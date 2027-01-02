@@ -15,8 +15,10 @@ let typed_zipper = Test_TypingOrder.typed_zipper;
      up to its limit.
 
    The judge is [typed_zipper], which types key by key and settles the whole
-   program after each one. It shares Settle and Segment.rescan with the reader,
-   so a mistake there is for Test_TypingOrder to find. */
+   program after each one. It shares lexical keys, bare quotes, Settle and Segment.rescan
+   with the reader. A whole comment is one key. Pasting its opener separately
+   could first absorb the code at the right, including its probes and holes,
+   so that is a different edit. Test_TypingOrder checks character entry. */
 
 /* Compare the entire saved zipper, including the side of the caret, spaces
    owed by holes, and sharing between shards and refractors. Number the fresh
@@ -388,7 +390,7 @@ let blank_counts = QCheck.int_range(32, 64);
 let minus_with_blanks = n => [("-", String.make(n, ' '))];
 
 /* Texts that no program prints as: strings and quoted labels left open at a
-   line's end (the reader then closes them behind the caret), comments side by
+   line's end (a quote with no mate is a bare tile), comments side by
    side, projectors, probes on unfinished operands, delimiters without the rest
    of their form, and both kinds of line ends. Each token is followed by a gap.
    The shrinker drops tokens. [often] are more likely than the others. */
@@ -436,8 +438,8 @@ let arb_tokens_with = (~often) => {
     "`l",
     "`l`",
     "#",
-    "#c#",
-    "#c##d#",
+    "#(c)#",
+    "#(c)##(d)#",
     "^^probe(",
     "^^probe()x",
     "^^probe()^^probe()",
@@ -972,6 +974,31 @@ let tests = (
         false,
       )),
     ),
+    Alcotest.test_case(
+      "a pasted comment before a hole, as on the keyboard",
+      `Quick,
+      () => {
+        let was = with_caret("a 1", 1);
+        let text = "#(c)# ";
+        let typed = Test_TypingOrder.enter(Typed, was, text);
+        let pasted = Test_TypingOrder.enter(Pasted, was, text);
+        Alcotest.(check(string))(
+          "text",
+          Test_Editing.printer(typed),
+          Test_Editing.printer(pasted),
+        );
+        Alcotest.(check(bool))(
+          "same hole and caret",
+          true,
+          same_state(Some(typed), Some(pasted)),
+        );
+        Alcotest.(check(bool))(
+          "same in pieces",
+          true,
+          reads_as_typed(~was, ~zipper_init=was, text, ~root=Exp),
+        );
+      },
+    ),
     /* The `;` ends no item of the module, as the type arguments are open. */
     same(
       "a let after a semicolon in open type arguments",
@@ -1058,7 +1085,10 @@ let tests = (
       ~root=Mod,
       "\"" ++ long('a') ++ "\n ; let y = 2",
     ),
-    same("two comments side by side", "a + # " ++ long('c') ++ " ## d # b"),
+    same(
+      "two comments side by side",
+      "a + #( " ++ long('c') ++ " )##( d )# b",
+    ),
     same(
       "a probe on an unfinished operand",
       "^^probe(" ++ long('a') ++ " +) ; 2",
@@ -1449,5 +1479,32 @@ let tests = (
       arb_exp_text(~fuel=2, ()),
       x =>
       lengthen(exp_text(x))
+    )
+  @ [
+    Alcotest.test_case(
+      "an unfinished comment cannot rejoin words across a cut",
+      `Quick,
+      () => {
+        List.iter([Sort.Exp, Drv(Exp), Mod], ~f=root =>
+          Alcotest.(check(bool))(
+            "same words",
+            true,
+            reads_as_whole(~min_segment_size=1, "let x rec; #", ~root),
+          )
+        );
+        let was = with_caret("a", 1);
+        Alcotest.(check(bool))(
+          "a paste after a word",
+          true,
+          reads_as_typed(
+            ~loading=true,
+            ~was,
+            ~zipper_init=was,
+            "^^probe(a + b) ; #",
+            ~root=Exp,
+          ),
+        );
+      },
     ),
+  ],
 );

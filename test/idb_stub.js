@@ -2,6 +2,8 @@
 // The test suite runs in Node.js which lacks these browser APIs.
 if (typeof window === "undefined") {
   globalThis.window = globalThis;
+  // A headless editor has nobody to accept an alternative edit.
+  globalThis.confirm ??= () => false;
 }
 // Url.Current captures the location object when the bundle loads.
 globalThis.location ??= {

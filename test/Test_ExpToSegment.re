@@ -1425,7 +1425,7 @@ let tests = (
           Test_Evaluator_Prelude.(elaborate(parse_exp(source)))
           |> exp_to_segment
           |> print_seg;
-        switch (AtOnce.exp(printed).term) {
+        switch (AtOnce.written_exp(printed).term) {
         | ModuleExp({ term: Var("m"), _ }, _, _) => ()
         | _ =>
           failf(
@@ -2583,13 +2583,17 @@ let exp_to_segment_roundtrip =
     ~settings=exp_to_segment_roundtrip_settings,
   );
 
+/* Keep the written layout through completion, including around holes. */
+let written_term = input =>
+  Parser.to_segment(input, ~root=Exp) |> Option.map(~f=AtOnce.written);
+
 /* Text-only roundtrip: for forms with known segment-level infidelities
    (drv printers hardcode child sorts, e.g. Truth printed at Drv Prop where
    the parser molded it Drv Exp) where secondary preservation is still
    worth pinning. */
 let roundtrip_text_test = (name: string, input: string) =>
   test_case(name, `Quick, () => {
-    switch (Parser.to_term(input, ~root=Exp)) {
+    switch (written_term(input)) {
     | Some(term) =>
       let input2 = print_seg(exp_to_segment_roundtrip(term));
       check(string, {|Round-trip text|}, input, input2);
@@ -2676,8 +2680,7 @@ let roundtrip_tests = (
         ],
         ~f=text => {
           let seg = Option.value_exn(Parser.to_segment(text, ~root=Exp));
-          let term =
-            MakeTerm.from_zip_for_sem(Zipper.unzip(seg), ~root=Exp).term;
+          let term = AtOnce.written(seg);
           let printed = exp_to_segment_roundtrip(term);
           let semis = seg =>
             List.filter(tile_ids(seg), ~f=String.is_prefix(~prefix=";:"));
@@ -3004,14 +3007,17 @@ in f(42)|},
       {|of_alfa_exp 1  +  2 end|},
     ),
     roundtrip_text_test({|Drv: of_ctx L|}, {|of_ctx L(x) end|}),
-    roundtrip_text_test({|Drv: of_ctx comment L|}, {|of_ctx#note#L(x) end|}),
+    roundtrip_text_test(
+      {|Drv: of_ctx comment L|},
+      {|of_ctx#(note)#L(x) end|},
+    ),
     roundtrip_text_test(
       {|Drv: of_alfa_exp R snd|},
       {|of_alfa_exp R(1).snd end|},
     ),
     roundtrip_text_test(
       {|Drv: of_alfa_exp fst comment|},
-      {|of_alfa_exp x. #note# fst end|},
+      {|of_alfa_exp x. #(note)# fst end|},
     ),
     roundtrip_text_test(
       {|Drv: of_alfa_exp roll/unroll|},
@@ -3021,7 +3027,7 @@ in f(42)|},
     roundtrip_text_test({|Drv: of_alfa_pat R|}, {|of_alfa_pat R(x) end|}),
     roundtrip_text_test(
       {|Drv: surrounding comments|},
-      {|#before# of_ctx L(x) end #after#|},
+      {|#(before)# of_ctx L(x) end #after|},
     ),
     roundtrip_test(
       {|QuotedLabel: label needing quotes (has dash)|},
@@ -3273,7 +3279,7 @@ end|}),
 let roundtrip_defensive_paren_tests = (
   "Round-Trip: Defensive Parenthesization Forms",
   [
-    roundtrip_test("Comment in a function's parens", "( # c # fun x -> x )"),
+    roundtrip_test("Comment in a function's parens", "( #( c )# fun x -> x )"),
     roundtrip_test("Space in a fixpoint's parens", "( fix f -> f )"),
     /* What can't be a label is molded with what is around it. */
     roundtrip_test("Braces as a label in a type", "x @<? . {}>"),
@@ -3281,7 +3287,7 @@ let roundtrip_defensive_paren_tests = (
     roundtrip_test("Number as a fact's name", "theorem - 007 = true in 0"),
     roundtrip_test(
       "Whitespace around a misplaced pattern",
-      "theorem  # a # - # b # 1.50 # c # = true in 0",
+      "theorem  #( a )# - #( b )# 1.50 #( c )# = true in 0",
     ),
     roundtrip_test("String as a label in a pattern", {|fun ("s"=x) -> x|}),
     /* Rec types after type annotation - previously got wrapped in parens
@@ -3350,12 +3356,12 @@ in fact(5)|},
     ),
     roundtrip_test(
       {|Factorial: with comments|},
-      {|#recursive factorial#
+      {|#recursive factorial
 let fact = fun n ->
-  #base case#
+  #base case
   if n <= 0
   then 1
-  #recursive case#
+  #recursive case
   else n * fact(n - 1)
 in fact(5)|},
     ),
@@ -3376,12 +3382,12 @@ in fib(10)|},
     ),
     roundtrip_test(
       {|Fibonacci: commented|},
-      {|#fibonacci sequence#
+      {|#fibonacci sequence
 let fib = fun n ->
   if n <= 1 then n
   else fib(n - 1) + fib(n - 2)
 in
-#compute 10th fibonacci number#
+#compute 10th fibonacci number
 fib(10)|},
     ),
     /* List map with case expression */
@@ -3400,14 +3406,14 @@ in map(fun x -> x + 1)([1, 2, 3])|},
     ),
     roundtrip_test(
       {|Map: with comments|},
-      {|#map a function over a list#
+      {|#map a function over a list
 let map = fun f -> fun xs ->
   case xs
-  | [] => []  #empty list base case#
-  | hd::tl => f(hd)::map(f)(tl)  #recursive case#
+  | [] => []  #empty list base case
+  | hd::tl => f(hd)::map(f)(tl)  #recursive case
   end
 in
-#increment each element#
+#increment each element
 map(fun x -> x + 1)([1, 2, 3])|},
     ),
     /* Fold with multiple function arguments */
@@ -3427,18 +3433,18 @@ in fold(fun (a, b) -> a + b)(0)([1, 2, 3, 4, 5])|},
     ),
     roundtrip_test(
       {|Fold: heavily commented|},
-      {|#left fold over a list#
+      {|#left fold over a list
 
-let fold = fun f ->  #combining function#
-  fun acc ->  #initial accumulator#
-  fun xs ->  #list to fold#
+let fold = fun f ->  #combining function
+  fun acc ->  #initial accumulator
+  fun xs ->  #list to fold
     case xs
     | [] => acc
     | hd::tl => fold(f)(f(acc, hd))(tl)
     end
 
 in
-#sum a list of numbers#
+#sum a list of numbers
 fold(fun (a, b) -> a + b)(0)([1, 2, 3, 4, 5])|},
     ),
     /* Filter with nested if */
@@ -3482,13 +3488,13 @@ a + b + c|},
     ),
     roundtrip_test(
       {|Multiple lets: with comments|},
-      {|#first binding#
+      {|#first binding
 let a = 1 in
-#second binding#
+#second binding
 let b = 2 in
-#third binding#
+#third binding
 let c = 3 in
-#result#
+#result
 a + b + c|},
     ),
     /* Nested functions and applications */
@@ -3531,14 +3537,14 @@ in result|},
     ),
     roundtrip_test(
       {|Complex: mixed constructs|},
-      {|#a complex example with multiple constructs#
+      {|#a complex example with multiple constructs
 
 let process = fun data ->
-  #extract and transform#
+  #extract and transform
   let filtered = filter(fun x -> x > 0)(data) in
   let doubled = map(fun x -> x * 2)(filtered) in
 
-  #aggregate#
+  #aggregate
   fold(fun (acc, x) -> acc + x)(0)(doubled)
 
 in process([1, -2, 3, -4, 5])|},
@@ -3577,7 +3583,7 @@ in process([1, -2, 3, -4, 5])|},
    prevents tokens from merging and allows the parser to recognize separate tiles. */
 let roundtrip_grout_text_test = (name: string, input: string) =>
   test_case(name, `Quick, () => {
-    switch (Parser.to_term(input, ~root=Exp)) {
+    switch (written_term(input)) {
     | Some(term) =>
       /* Print grout as empty string so it doesn't appear in output.
          This achieves true string round-tripping since grout is internally
@@ -4202,7 +4208,7 @@ let as_result = (~core=CoreSettings.on, term: Exp.t): string =>
   |> print_seg;
 
 let result_text = (~show_ascriptions, ~show_fixpoints, src) =>
-  AtOnce.exp(src)
+  AtOnce.written_exp(src)
   |> value_of
   |> as_result(
        ~core={
@@ -5413,8 +5419,7 @@ let hole_operator_tests = (
       "No hole stays where a missing delimiter was",
       `Quick,
       () => {
-        let read = seg =>
-          MakeTerm.from_zip_for_sem(Zipper.unzip(seg), ~root=Exp).term;
+        let read = seg => AtOnce.written(seg);
         let e =
           read(
             Option.value_exn(
@@ -5491,7 +5496,7 @@ let hole_operator_tests = (
       "type ( a === b ) = Int in 1",
     ),
     roundtrip_test("Negative pattern in a hole", "fun a === -2 -> 1"),
-    roundtrip_test("Negative pattern, spaced", "fun  - # sign # 2  -> 1"),
+    roundtrip_test("Negative pattern, spaced", "fun  - #( sign )# 2  -> 1"),
     roundtrip_test("Negative pattern's spelling", "fun -007 -> 1"),
     roundtrip_test(
       "Negative float pattern",
@@ -5848,8 +5853,7 @@ let incomplete_layout_tests = (
       () => {
         let seg =
           Option.value_exn(Parser.to_segment("let y = 1", ~root=Exp));
-        let term =
-          MakeTerm.from_zip_for_sem(Zipper.unzip(seg), ~root=Exp).term;
+        let term = AtOnce.written(seg);
         let (before, after) = term.annotation.secondary;
         let spaces =
           List.init(50_000, ~f=_ =>
@@ -7161,7 +7165,7 @@ let projection = (rhs: Exp.t): Exp.t =>
 let a_module_stays_a_module = (text: string): bool => {
   let names = module_names(text);
   List.for_all(shown_while_running(text), ~f=shown =>
-    List.is_empty(let_bound_modules(names, AtOnce.exp(shown)))
+    List.is_empty(let_bound_modules(names, AtOnce.written_exp(shown)))
   );
 };
 

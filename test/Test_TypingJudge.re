@@ -1570,7 +1570,7 @@ let implied_brace =
         [
           "m:{let x=1}}",
           "m:{module I=B}}",
-          "m:{let x#c#=1}}",
+          "m:{let x#(c)#=1}}",
           "m:{let x=1}\n}",
           "m:{let x}}",
           "m:{type T=I}}",
@@ -1730,7 +1730,7 @@ let separate_lines =
             },
           );
           List.iter(
-            ["{1;\n  2}", "{1;#c#\n  2}", "1:{let x;\n  let y}"]
+            ["{1;\n  2}", "{1;#c\n  2}", "1:{let x;\n  let y}"]
             |> List.filteri(~f=in_turn(entry)),
             ~f=text => {
               let z = Order.enter(entry, Zipper.init(), text);
@@ -2176,7 +2176,7 @@ let tests = [
         `Slow,
         "retyping the opener also works after a comment or a line break",
         [
-          "{#c#",
+          "{#(c)#",
           "{1;\n",
           "{let a=1\n  ",
           "{module N=1\n  ",

@@ -248,7 +248,7 @@ module Local = {
     let pad_fusing_edges = (z: Zipper.t, seg: Segment.t): Segment.t => {
       let edge_token = (d: Direction.t, p: Piece.t): option(Token.t) =>
         switch (p) {
-        | Secondary({ content: Whitespace(s) | Comment(s), _ }) => Some(s)
+        | Secondary(w) => Some(Secondary.get_string(w.content))
         | Grout(_)
         | Projector(_) => None
         | Tile(t) =>
@@ -657,51 +657,25 @@ module Local = {
        eval cannot turn it into a reserved name. */
     let note_bytes = 1024;
 
+    /* QuotedText.split keeps a final unfinished literal together too.
+       A separator or a keyword inside it is still literal text. */
+    let opaque_part = part =>
+      Token.is_string_or_comment_delim(String.prefix(part, 1));
+
     /* Split [code] into Hazel tokens for diagnostics without requiring Menhir
        to accept every token (so an unrelated unknown operator like `===` never
-       hides a reserved-binder note). Comments `#...#` are gaps; `"..."` and
-       `` `...` `` stay single tokens; other runs use Form.tokens_of_run. */
+       hides a reserved-binder note). QuotedText already recognizes literals and gaps. */
     let tokens_of_code = (code: string): list(Token.t) => {
       let oversized = String.length(code) > max_chunk_chars;
-      let n = oversized ? note_bytes : String.length(code);
-      let is_ws = c => c == ' ' || c == '\t' || c == '\n' || c == '\r';
-      let is_delim = c => c == '#' || c == '"' || c == '`';
-      let flush_run = (start, stop, acc) =>
-        stop > start
-          ? List.rev_append(
-              Form.tokens_of_run(
-                String.sub(code, ~pos=start, ~len=stop - start),
-              ),
-              acc,
-            )
-          : acc;
-      let rec scan_delim = (delim, i) =>
-        if (i >= n) {
-          n;
-        } else if (Char.equal(code.[i], delim)) {
-          i + 1;
-        } else {
-          scan_delim(delim, i + 1);
-        };
-      let rec go = (i, run_start, acc) =>
-        if (i >= n) {
-          List.rev(oversized ? acc : flush_run(run_start, n, acc));
-        } else {
-          let c = code.[i];
-          if (is_ws(c)) {
-            go(i + 1, i + 1, flush_run(run_start, i, acc));
-          } else if (is_delim(c)) {
-            let acc = flush_run(run_start, i, acc);
-            let next = scan_delim(c, i + 1);
-            let acc =
-              Char.equal(c, '#') || oversized && next == n
-                ? acc : [String.sub(code, ~pos=i, ~len=next - i), ...acc];
-            go(next, next, acc);
-          } else {
-            go(i + 1, run_start, acc);
-          };
-        };
-      go(0, 0, []);
+      let parts =
+        Language.QuotedText.split(
+          oversized ? String.prefix(code, note_bytes) : code,
+        );
+      let parts = oversized ? List.drop_last_exn(parts) : parts;
+      List.concat_map(parts, ~f=part =>
+        opaque_part(part) ? [part] : Form.exposed_tokens([part])
+      )
+      |> List.filter(~f=part => !Token.is_secondary(part) && part != "\r");
     };
 
     /* For diagnostics without a segment, scan Hazel's tokens directly so
@@ -733,11 +707,6 @@ module Local = {
         ~f=keyword_note,
       );
 
-    /* Every agent-supplied code string funnels through here. Strip
-       per-line leading whitespace (models emit indented code; Hazel
-       re-indents structurally on render), then parse to a segment and
-       paste it. Safe: Hazel strings and comments are single-line, so
-       no token can span a linebreak. */
     /* When the batch parser rejected the chunk, its position-bearing
        message is far more useful than term-level static-error soup;
        attach it to rejections. */
@@ -776,8 +745,17 @@ module Local = {
            | _ => None
            }
          );
+    /* A final space or semicolon inside a line note belongs to the
+       note, even at the edge of an assistant-supplied chunk. */
+    let strip_code = code =>
+      Language.QuotedText.split(code)
+      |> List.drop_while(~f=p => String.is_empty(String.strip(p)))
+      |> List.rev
+      |> List.drop_while(~f=p => String.is_empty(String.strip(p)))
+      |> List.rev
+      |> String.concat;
     let edge_ws = (code: string): (string, string) => {
-      let trimmed = String.strip(code);
+      let trimmed = strip_code(code);
       switch (Util.StringUtil.plain_search(trimmed, code, 0)) {
       | i when i >= 0 => (
           String.sub(code, ~pos=0, ~len=i),
@@ -802,7 +780,7 @@ module Local = {
     let split_separators =
         (code: string): (option(string), string, option(string)) => {
       let is_ws = c => c == ' ' || c == '\t' || c == '\n' || c == '\r';
-      let t = String.strip(code);
+      let t = strip_code(code);
       let n = String.length(t);
       let (lead, t) =
         if (n > 0 && t.[0] == ';') {
@@ -820,7 +798,13 @@ module Local = {
         };
       let n = String.length(t);
       let (trail, t) =
-        if (n > 0 && t.[n - 1] == ';') {
+        if (n > 0
+            && t.[n - 1] == ';'
+            && !
+                 Option.exists(
+                   List.last(Language.QuotedText.split(t)),
+                   ~f=opaque_part,
+                 )) {
           let rest = String.sub(t, ~pos=0, ~len=n - 1);
           let k = ref(String.length(rest));
           while (k^ > 0 && is_ws(rest.[k^ - 1])) {
@@ -839,7 +823,7 @@ module Local = {
        Check the opener in source order, even when the introducer and
        binder are separate incomplete tiles. */
     let reserved_binder_garbage = (code: string, segment): option(string) => {
-      let whole = String.strip(code);
+      let whole = strip_code(code);
       let rec scan = (binder, pieces: Segment.t) =>
         switch (pieces) {
         | [] => None
@@ -877,6 +861,23 @@ module Local = {
           ),
         )
       | None =>
+        /* A block can pair across a newline with a close in retained
+           code. Complete it while the submitted text is still isolated. */
+        let segment =
+          Segment.exists_deep(~f=Piece.is_unclosed_comment, segment)
+            ? CanonicalCompletion.close_comments(segment) : segment;
+        /* A trailing note must not absorb a retained token, including a
+           delimiter of the surrounding form. Reuse an existing break. */
+        let rec code_follows = rs =>
+          switch (Relatives.pop(Right, rs)) {
+          | None => false
+          | Some((p, rest)) =>
+            Piece.is_gap(p) || Piece.is_space(p)
+              ? code_follows(rest) : !Piece.is_linebreak(p)
+          };
+        let segment =
+          code_follows(z.relatives)
+            ? Segment.before_close(segment) : segment;
         let kept = EditIdentity.reuse(z.selection.content, segment);
         /* Reused code keeps its own probes. Don't attach submitted
            probes to discarded ids. Projector contents aren't indexed
@@ -921,7 +922,7 @@ module Local = {
               ~materialize=Triggers.invoked_projector,
               ~collect_refractors=true,
               ~root,
-              String.strip(core),
+              strip_code(core),
             )
             |> Result.ok
             |> Option.bind(~f=({ FastParse.segment, refractors }) => {
@@ -1097,50 +1098,41 @@ module Local = {
        splice: after → ";\n" ++ code (the member's original following `;` —
        or `}` for the last member — ends the new code), before → code ++
        ";\n". `introduce` trims leading whitespace, so the `;` must lead. */
-    /* Member boundaries: `;` at bracket depth 0, outside strings and
-       single-line #...# comments. */
+    /* A member separator is outside every pair of brackets and every
+       literal, label and comment. Keep the exact input slice. */
     let split_members = (code: string): list(string) => {
       let n = String.length(code);
       let parts = ref([])
       and start = ref(0)
       and depth = ref(0)
-      and in_str = ref(false)
-      and in_comment = ref(false);
-      let i = ref(0);
-      while (i^ < n) {
-        let c = code.[i^];
-        if (in_comment^) {
-          if (c == '#' || c == '\n') {
-            in_comment := false;
+      and offset = ref(0);
+      List.iter(
+        Language.QuotedText.split(code),
+        ~f=part => {
+          if (!opaque_part(part)) {
+            String.iteri(part, ~f=(index, c) =>
+              switch (c) {
+              | '('
+              | '['
+              | '{' => incr(depth)
+              | ')'
+              | ']'
+              | '}' => decr(depth)
+              | ';' when depth^ == 0 =>
+                let i = offset^ + index;
+                parts :=
+                  [String.sub(code, ~pos=start^, ~len=i - start^), ...parts^];
+                start := i + 1;
+              | _ => ()
+              }
+            );
           };
-        } else if (in_str^) {
-          if (c == '\\') {
-            incr(i);
-          } else if (c == '"') {
-            in_str := false;
-          };
-        } else {
-          switch (c) {
-          | '#' => in_comment := true
-          | '"' => in_str := true
-          | '('
-          | '['
-          | '{' => incr(depth)
-          | ')'
-          | ']'
-          | '}' => decr(depth)
-          | ';' when depth^ == 0 =>
-            parts :=
-              [String.sub(code, ~pos=start^, ~len=i^ - start^), ...parts^];
-            start := i^ + 1;
-          | _ => ()
-          };
-        };
-        incr(i);
-      };
+          offset := offset^ + String.length(part);
+        },
+      );
       let last = String.sub(code, ~pos=start^, ~len=n - start^);
       List.rev([last, ...parts^])
-      |> List.map(~f=String.strip)
+      |> List.map(~f=strip_code)
       |> List.filter(~f=m => !String.is_empty(m));
     };
 
@@ -1182,13 +1174,26 @@ module Local = {
           switch (acc) {
           | Error(e) => Error(e)
           | Ok(z) =>
+            /* End the submitted text before adding a separator. Otherwise
+               recovery can put the separator inside the final literal. */
+            let m =
+              switch (List.last(Language.QuotedText.split(m))) {
+              | None => m
+              | Some(part) =>
+                switch (Token.comment(part)) {
+                | Some(content) => Token.ends_line(content) ? m ++ "\n" : m
+                | None =>
+                  opaque_part(part) && !Token.is_quoted(part)
+                    ? m ++ String.prefix(part, 1) : m
+                }
+              };
             introduce(
               ~root,
               ~fast,
               ~keep_edge_ws=true,
               z,
               d == Left ? m ++ ";\n" : ";\n" ++ m,
-            )
+            );
           }
         );
       };

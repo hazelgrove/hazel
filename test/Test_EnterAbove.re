@@ -9,8 +9,8 @@ let enter_above = (~nested=false, program, cut, below) => {
   let indent = String.length(next) - String.length(String.lstrip(next));
   let (text, row, col) =
     nested
-      ? ("(\n  # comment #\n  \n  " ++ below ++ "\n)", 2, 2)
-      : ("# comment #\n\n" ++ below, 1, 0);
+      ? ("(\n  # comment\n  \n  " ++ below ++ "\n)", 2, 2)
+      : ("# comment\n\n" ++ below, 1, 0);
   let z =
     EditorWork.perform(parse_text(text), [move_point(~row, ~col, ())]);
   let z =

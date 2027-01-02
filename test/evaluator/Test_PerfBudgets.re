@@ -1129,11 +1129,12 @@ let pasted_tests = {
       ~budget=n => 6 * n,
       modl("let a = (1 : A + B)"),
     ),
-    /* The quote ends the string, and the next opens another, which has all the
-       rest in it and is read at once. */
+    /* The quote after the backslash ends the string. The last quote
+       stands alone, so paste reads every following definition as code.
+       Bound that work per definition as in the derivation case. */
     pasted(
       "an escaped quote in a module",
-      ~budget=_ => 34,
+      ~budget=n => 24 * n,
       modl({|let s = "a\"b"|}),
     ),
     pasted(
@@ -1385,7 +1386,7 @@ let edit_among_others_test = () => {
   open Haz3lcore;
   let parse = z => {
     ignore(MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp));
-    ignore(MakeTerm.go(Zipper.unselect_and_zip(z)));
+    ignore(MakeTerm.for_syntax(Zipper.unselect_and_zip(z)));
   };
   let versions = edit_versions("", 100);
   let round = (i: int): list(int) => {
@@ -1465,7 +1466,7 @@ let other_memos_among_others_test = () => {
       edits(round),
       ~f=z => {
         let seg = Zipper.unselect_and_zip(z);
-        (seg, MakeTerm.go(seg).term);
+        (seg, MakeTerm.for_syntax(seg).term);
       },
     );
   let measure = ((seg, _)) =>
@@ -1542,7 +1543,7 @@ let module_cache_test = () => {
   within_budget(
     "Cache for 64 module members",
     ~what=Bytes,
-    ~budget=25400,
+    ~budget=19064,
     String.length(Stdlib.Marshal.to_string(cache, [])),
   );
 };

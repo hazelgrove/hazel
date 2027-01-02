@@ -421,7 +421,7 @@ let pieces = ({ tree, cuts, ranks, _ }: case): list((int, string)) => {
 };
 
 /* The text that was entered, and what is there. */
-let entered = (case: case): (string, Zipper.t) => {
+let entered = (~enter=enter, case: case): (string, Zipper.t) => {
   let pieces = pieces(case);
   /* The pieces that are there, by rank, as they were entered */
   let there = (ranks, done_) =>
@@ -471,7 +471,14 @@ let show_case = (case: case): string => {
    aside. Keep the whole program at the caret for every key here. The keys of a
    name before existing code are one there too, those of a string are not. */
 let typed_zipper =
-    (~loading=false, ~was=?, ~zipper_init=Zipper.init(), text, ~root) => {
+    (
+      ~keys_at=Parser.keys_at,
+      ~loading=false,
+      ~was=?,
+      ~zipper_init=Zipper.init(),
+      text,
+      ~root,
+    ) => {
   let go_on_from = z =>
     Option.value_map(was, ~default=z, ~f=was => Settle.step(~was, z, ~root));
   let rec type_keys = (~last, z: Zipper.t, keys) =>
@@ -483,18 +490,23 @@ let typed_zipper =
         | Outer => Parser.next_keys(z, keys)
         | Inner(_) => ([key], others)
         };
-      Settle.type_text(
-        ~loading,
-        ~auto_indent=false,
-        ~apart=Parser.is_apart(~loading, ~last, z, keys),
-        [String.concat(run)],
-        z,
-        ~root,
-      )
-      |> Option.bind(~f=z => type_keys(~last=List.last_exn(run), z, rest));
+      let text = String.concat(run);
+      switch (Parser.literal(~root, z, text, rest)) {
+      | Some((next, last, rest)) => type_keys(~last, next, rest)
+      | None =>
+        Settle.type_text(
+          ~loading,
+          ~auto_indent=false,
+          ~apart=Parser.is_apart(~loading, ~last, z, keys),
+          [text],
+          z,
+          ~root,
+        )
+        |> Option.bind(~f=z => type_keys(~last=List.last_exn(run), z, rest))
+      };
     };
-  Token.to_list(Util.StringUtil.unix_linebreaks(text))
-  |> type_keys(~last="", go_on_from(zipper_init))
+  let (z, keys) = keys_at(go_on_from(zipper_init), text);
+  type_keys(~last="", z, keys)
   |> Option.map(~f=z =>
        Option.value_map(was, ~default=z, ~f=was => Settle.go(~was, z, ~root))
      );
@@ -602,7 +614,15 @@ let retype = (side: Util.Direction.t, text, i, z) =>
     : z
       |> move_to(~side, Poly.equal(side, Left) ? i + 1 : i)
       |> perform(_, Destruct(Local(side, ByChar)))
-      |> perform(_, Insert(String.of_char(text.[i])));
+      /* Here we need exactly the removed character. Delimiter keys
+         can supply a pair or step over an existing close. */
+      |> perform(
+           _,
+           String.contains(text, '#')
+           && List.mem(['#', '(', ')'], text.[i], ~equal=Char.equal)
+             ? Paste(String.of_char(text.[i]))
+             : Insert(String.of_char(text.[i])),
+         );
 
 /* What follows from an edit that raises names the edit, as any other fault. */
 let raising = (what, f) =>
@@ -664,12 +684,12 @@ let example =
 /* --- The check --- */
 
 /* Nine in ten are of more than one leaf, and not entered from left to right. */
-let gen_case = (~size): QCheck.Gen.t(case) => {
+let gen_case = (~size, tree): QCheck.Gen.t(case) => {
   open QCheck.Gen;
   let mostly = (often, seldom) =>
     oneof_weighted([(9, often), (1, seldom)]);
   let* n = mostly(int_range(Int.min(2, size), size), return(0));
-  let* tree = gen_tree(E, n);
+  let* tree = tree(n);
   let* two = bool;
   let length = String.length(text_of(tree));
   let+ cuts =
@@ -733,7 +753,8 @@ let rec shrink_tree = (Node(kind, parts): tree): list(tree) => {
 };
 
 let arb_case = (~size) =>
-  QCheck.make(gen_case(~size), ~print=show_case, ~shrink=(case, yield) =>
+  QCheck.make(
+    gen_case(~size, gen_tree(E)), ~print=show_case, ~shrink=(case, yield) =>
     List.iter(shrink_tree(case.tree), ~f=tree =>
       yield({
         ...case,
@@ -1290,9 +1311,9 @@ let finished_as_printed = (~root: Sort.t=Exp, text, read) => {
 
 /* Both laws for what is there: it is the program of its text, or it differs from it
    by hysteresis alone; and it is settled. */
-let obeys_its_text = (~tally, ~property, text, z) => {
+let obeys_its_text = (~pieces=holes_first, ~tally, ~property, text, z) => {
   let fail = QCheck.Test.fail_reportf("%s: %s in %S", property);
-  let verdict = against_whole(text, read_whole(text), z);
+  let verdict = against_whole(~pieces, text, read_whole(text), z);
   count(tally, text, verdict);
   switch (verdict) {
   | Alike => true
@@ -1317,9 +1338,9 @@ let out_of_order =
 
 /* However its pieces arrived, the program reads whole, and does so after a
    character of it is retyped. */
-let typed_in_any_order = (~tally, case) => {
+let typed_in_any_order = (~enter=enter, ~normalize=holes_first, ~tally, case) => {
   let property = "typed_in_any_order";
-  let (text, z) = entered(case);
+  let (text, z) = entered(~enter, case);
   let ranks =
     List.filter_map(pieces(case), ~f=((rank, piece)) =>
       String.is_empty(piece) ? None : Some(rank)
@@ -1328,13 +1349,47 @@ let typed_in_any_order = (~tally, case) => {
       && List.length(tokens_in(Zipper.unselect_and_zip(z))) > 3) {
     QuickAndSlow.reach(out_of_order);
   };
-  obeys_its_text(~tally, ~property, text, z)
+  obeys_its_text(~pieces=normalize, ~tally, ~property, text, z)
   && obeys_its_text(
+       ~pieces=normalize,
        ~tally,
        ~property=property ++ ", retyped",
        text,
        retype(case.side, text, at(text, case.retyped), z),
      );
+};
+
+let hashes = {
+  /* Enter delimiter characters literally. A keyboard opener
+     supplies its own closer and may step over an existing one. */
+  let enter = (entry, z, text) =>
+    switch (entry) {
+    | Pasted => enter(Pasted, z, text)
+    | Typed =>
+      String.fold(text, ~init=z, ~f=(z, c) =>
+        perform(
+          z,
+          List.mem(['#', '(', ')'], c, ~equal=Char.equal)
+            ? Paste(String.of_char(c)) : Insert(String.of_char(c)),
+        )
+      )
+    };
+  let tree = _ =>
+    QCheck.Gen.map(
+      leaf(E),
+      CommentExamples.fragments_with([" ", " + ", "(a)", "1,2", "[1]"]),
+    );
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=200,
+    "Comments entered in any order agree with the text",
+    QCheck.make(~print=show_case, gen_case(~size=3, tree)),
+    typed_in_any_order(
+      ~enter,
+      ~normalize=EditingPrelude.holes_before_layout,
+      ~tally=tally(),
+    ),
+  );
 };
 
 let any_order = {
@@ -1869,7 +1924,7 @@ let gen_local_edit = (~size): QCheck.Gen.t((string, edit)) => {
         return((text, Cut(from, until))),
         here(
           {
-            /* A quote pasted by itself is closed, as one typed is. */
+            /* Only typing wraps a selection in quotes. */
             let* (entry, over) =
               oneof_list([
                 (Typed, ["x", "1", "=", "\""]),
@@ -3889,7 +3944,7 @@ let reads_as_typed = text => {
 let one_hole_per_gap = ((expected, text)) => {
   /* Paste can indent a line, and grout can sit on either side of a comment. */
   let compact = s =>
-    String.substr_replace_all(s, ~pattern="#comment#", ~with_="")
+    String.substr_replace_all(s, ~pattern="#(comment)#", ~with_="")
     |> String.filter(~f=c => !Char.is_whitespace(c));
   let check = (via, seg) => {
     let got = EditingPrelude.print_seg(seg);
@@ -4314,14 +4369,19 @@ let pasted_strings = {
   ];
 };
 
-/* Read whole, the inside of a string, a comment or a quoted label is typed at
-   once (Parser.next_keys); so also one never closed, with all that follows. */
+/* Reading whole batches comments and the insides of strings and
+   quoted labels. Compare with individual keys, using the same input
+   line ending convention (CRLF or CR is a single newline). */
 let read_at_once = text =>
   Alcotest.test_case(
     "read at once, as key by key: " ++ String.escaped(text),
     `Quick,
     () => {
-      let z = typed_zipper(text, ~root=Exp);
+      let chars = (z, s) => (
+        z,
+        Token.to_list(Util.StringUtil.unix_linebreaks(s)),
+      );
+      let z = typed_zipper(~keys_at=chars, text, ~root=Exp);
       Alcotest.(check(EditingPrelude.segment))(
         text,
         holes_first(
@@ -4340,11 +4400,13 @@ let combining_in_text =
     List.iter(
       [
         ("\"e\"", "\"e\xcc\x81xy\"", "\"e\xcc\x81\""),
-        ("#e#", "#e\xcc\x81xy#", "#e\xcc\x81#"),
+        ("#(e)#", "#(e\xcc\x81xy)#", "#(e\xcc\x81)#"),
         ("`e`", "`e\xcc\x81xy`", "`e\xcc\x81`"),
       ],
       ~f=((init_text, after_y, after_bs)) => {
-        let z0 = enter(Typed, Zipper.init(), init_text) |> move_to(2);
+        let z0 =
+          enter(Typed, Zipper.init(), init_text)
+          |> move_to(Token.is_block(init_text) ? 3 : 2);
         let zp = perform(z0, Paste("\xcc\x81x"));
         let z_kbk =
           Settle.type_text(
@@ -4446,6 +4508,51 @@ let agent_members = {
   );
 };
 
+/* Completing a fragment in isolation must give the same edit as supplying
+   its closing delimiters, even with matching closes in the next member. */
+let agent_member_completion = {
+  open QCheck.Gen;
+  let cases = {
+    let* depth = int_range(1, 4);
+    let+ parts =
+      list_size(
+        int_range(0, 8),
+        oneof_list(["a", ";", " ", "\n", "#(", ")#"]),
+      );
+    (depth, String.concat(parts));
+  };
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=40,
+    "completing a member preserves its text and its neighbors",
+    QCheck.make(cases, ~print=QCheck.Print.(pair(int, string))),
+    ((depth, text)) => {
+      let repeat = s => String.concat(List.init(depth, ~f=_ => s));
+      let closes = repeat(")#");
+      let program =
+        "module M = { let x = 1; let y = 3 # "
+        ++ closes
+        ++ "\n; let z = 4 } in M.x";
+      let same = (edit, fragment, suffix) => {
+        let run = s => Test_AgentTools.apply_and_render(program, edit(s));
+        let actual = run(fragment);
+        let expected = run(fragment ++ suffix);
+        String.equal(actual, expected)
+        || QCheck.Test.fail_reportf("expected %S, got %S", expected, actual);
+      };
+      let insert = (side, s) => Action.Structural.Insert(side, "M/x", s);
+      let member = "let msg = \"" ++ text;
+      same(insert(Before), member, "\"")
+      && same(insert(After), member, "\"")
+      && same(
+           s => Action.Structural.Update(Definition, "M/x", s),
+           "2 " ++ repeat("#( note"),
+           closes,
+         );
+    },
+  );
+};
+
 /* Form an expression with a junction between two operators. Menhir reads
    each operator on its own even with no space there. */
 let agent_expression = {
@@ -4464,7 +4571,7 @@ let agent_expression = {
   | "if" =>
     flag
       ? {|if true then "let if" else ""|}
-      : "# let if # if true then " ++ left ++ " else " ++ right
+      : "#( let if )# if true then " ++ left ++ " else " ++ right
   | _ => left ++ op ++ right
   };
 };
@@ -4538,8 +4645,8 @@ let agent_previews = {
   );
 };
 
-/* A closing quote supplied by the editor is still to the right of the
-   caret. Continue typing to distinguish that from a closed token. */
+/* A pasted quote stays bare. A subsequent typed quote opens a pair,
+   except inside a line note where it is ordinary text. */
 let open_quotes = {
   open QCheck.Gen;
   let gen = {
@@ -4557,14 +4664,25 @@ let open_quotes = {
   QuickAndSlow.law(
     ~quick=6,
     ~count=100,
-    "typing continues inside a pasted open quote",
+    "paste preserves a quote and typing supplies its mate",
     QCheck.make(gen, ~print=QCheck.Print.(pair(string, string))),
     ((start, rest)) => {
       let z = enter(Typed, Zipper.init(), "1 + ");
-      let pasted = enter(Pasted, z, start) |> enter(Typed, _, rest);
-      let read = read_whole("1 + " ++ start ++ rest);
-      Option.is_none(difference(print(read), read, pasted))
-      || QCheck.Test.fail_reportf("got %s", Test_Editing.printer(pasted));
+      let pasted = enter(Pasted, z, start);
+      let text = "1 + " ++ start;
+      let read = read_whole(text);
+      let typed = enter(Typed, pasted, rest);
+      let quote = String.suffix(rest, 1);
+      let close = Token.is_comment_delim(quote) ? "" : quote;
+      String.equal(print(Zipper.zip(pasted)), text)
+      && Option.is_none(difference(text, read, pasted))
+      && String.equal(print(Zipper.zip(typed)), text ++ rest ++ close)
+      && offset(typed) == String.length(text ++ rest)
+      || QCheck.Test.fail_reportf(
+           "pasted %s, typed %s",
+           Test_Editing.printer(pasted),
+           Test_Editing.printer(typed),
+         );
     },
   );
 };
@@ -4722,9 +4840,9 @@ let typed_last = [
 let gen_paste = (~size) => {
   open QCheck.Gen;
   let anywhere = {
-    let* program = gen_case(~size);
+    let* program = gen_case(~size, gen_tree(E));
     let text = text_of(program.tree);
-    let* clipboard = gen_case(~size);
+    let* clipboard = gen_case(~size, gen_tree(E));
     let+ (_, s) = oneof_list(pieces(clipboard));
     let i = at(text, program.retyped);
     let j = at(text, List.hd_exn(program.cuts));
@@ -5276,10 +5394,7 @@ let layout = {
     | ToggleLineComment =>
       let lines = List.take(String.split(text, ~on='\n'), 2);
       String.equal(selected(z), String.concat(~sep="\n", lines))
-      && List.for_all(lines, ~f=s =>
-           String.is_prefix(s, ~prefix="#")
-           && String.is_suffix(s, ~suffix="#")
-         );
+      && List.for_all(lines, ~f=s => String.is_prefix(s, ~prefix="# "));
     | _ => Option.is_none(difference(text, read_whole(text), z))
     };
   };
@@ -5403,7 +5518,7 @@ let range_tests = {
       `Quick,
       () => {
         let z = Test_Editing.parse_zipper("let abcdef§gh¦");
-        let z = perform(z, Paste("#p\n q#\n1"));
+        let z = perform(z, Paste("#(p\n q)#\n1"));
         let line =
           List.nth_exn(
             String.split(print(Zipper.unselect_and_zip(z)), ~on='\n'),
@@ -5439,7 +5554,7 @@ let range_tests = {
       },
     ),
     check("i§f x then y els¦e z", [Insert("{")], "f x then y els"),
-    check("§#a\n #¦", [Insert("{")], "#a\n #"),
+    check("§#(a\n )#¦", [Insert("{")], "#(a\n )#"),
     check("let x §=¦ 1 in x", [Insert("(")], "="),
     check(
       "let§ x =\n  1 in¦\nx",
@@ -5452,23 +5567,17 @@ let range_tests = {
       [ToggleLineComment, ToggleLineComment],
       "1 in\nx",
     ),
-    Alcotest.test_case(
-      "refuse a nested comment across lines",
-      `Quick,
-      () => {
-        let z = Test_Editing.parse_zipper("§let x = \"#\" in\nx¦");
-        switch (Test_Editing.perform_one(ToggleLineComment, z)) {
-        | Error(Cant_destruct) => ()
-        | _ => Alcotest.fail("comment contains a delimiter")
-        };
-      },
+    check(
+      "§let x = \"#\" in\nx¦",
+      [ToggleLineComment],
+      "# let x = \"#\" in\n# x",
     ),
     check(
       "case x§\n| 1 =¦> 2\n| y => 3\nend",
       [ToggleLineComment],
-      "#case x#\n#| 1 => 2#",
+      "# case x\n# | 1 => 2",
     ),
-    check("ab¦c +\n§x", [ToggleLineComment], "#abc +#\n#x#"),
+    check("ab¦c +\n§x", [ToggleLineComment], "# abc +"),
     Alcotest.test_case(
       "wrap a displaced closer, then remove the wrapper",
       `Quick,
@@ -5851,7 +5960,7 @@ let tests = [
             let check = check_saved_pins(1, name ++ "(¿)");
             check(
               Test_Editing.perform(
-                Test_Editing.parse_zipper("¦#" ++ text ++ "#"),
+                Test_Editing.parse_zipper("¦#" ++ text),
                 [Destruct(Local(Right, ByChar))],
               ),
             );
@@ -6327,7 +6436,7 @@ let tests = [
         ("if a then (b else c)", Over(Pasted, 13, 13, "+ d ")),
       ),
       edit_case(`Quick, ("x", Over(Pasted, 0, 0, "a\r\nb"))),
-      edit_case(`Quick, ("x", Over(Pasted, 0, 0, "a #c# b"))),
+      edit_case(`Quick, ("x", Over(Pasted, 0, 0, "a #(c)# b"))),
       edit_case(`Quick, ("ax", Type(1, "\n"))),
       edit_case(`Quick, ("casex || 1 => 2 end", Cut(4, 7))),
       edit_case(`Quick, ("x : M.fun T -> 1", Cut(6, 10))),
@@ -6459,66 +6568,61 @@ let tests = [
             {| [] >= ["b",_]|},
             Insert("\n"),
           );
-          edit(Exp, "let x = 1 in", " 1", Paste("#c#"));
+          edit(Exp, "let x = 1 in", " 1", Paste("#(c)#"));
         },
       ),
       Alcotest.test_case(
-        "a comment cut apart by a selection closes again around the caret",
+        "a selected closing hash is quoted and can be deleted again",
         `Quick,
         () => {
           let back = Action.Destruct(Local(Left, ByChar));
-          let check = (root, text, edits, left, right) => {
-            /* Explicitly wrap the last hash to leave two loose hashes.
-               Typing a quote there now keeps the comment closed. */
-            let play = (z, actions) =>
-              List.fold(actions, ~init=z, ~f=(z, a) =>
+          let check = (root, text, replace, edits, left, right, comment) => {
+            /* Replace the closing # of a balanced block. Typing a quote
+               replaces the hash; pasting "#" quotes it into raw prose. */
+            let actions =
+              [
+                Action.Paste("#(" ++ text ++ ")#"),
+                Select(Resize(Local(Left, ByChar))),
+                replace,
+              ]
+              @ edits;
+            let z =
+              List.fold(actions, ~init=Zipper.init(), ~f=(z, a) =>
                 perform_at(~root, ~syntax=CachedSyntax.init(z), z, a)
               );
-            let was =
-              play(
-                Zipper.init(),
-                Test_Editing.string_to_ltr_actions(text)
-                @ [
-                  Action.ToggleLineComment,
-                  Select(Resize(Local(Left, ByChar))),
-                ],
-              );
-            let split =
-              Insert.try_wrap_selection("\"", was, ~root)
-              |> Option.value_exn
-              |> Settle.go(~was, ~d=Left, ~root);
-            let z = play(split, edits);
             Alcotest.(check(string))(
               text,
               left ++ right,
               print(Zipper.zip(z)),
             );
             Alcotest.(check(int))("caret", String.length(left), offset(z));
-            Alcotest.(check(bool))(
-              "only comments and layout remain",
-              true,
-              List.is_empty(Segment.tiles(Zipper.zip(z))),
+            Alcotest.(check(list(string)))(
+              "the remaining comment",
+              [comment],
+              List.filter_map(Zipper.zip(z), ~f=(p: Piece.t) =>
+                switch (p) {
+                | Secondary({ content: Comment(s) | UnclosedComment(s), _ }) =>
+                  Some(s)
+                | Secondary({ content: Whitespace(_), _ })
+                | Tile(_)
+                | Projector(_)
+                | Grout(_) => None
+                }
+              ),
             );
           };
           check(
             Exp,
             "f()",
-            [
-              Select(Resize(Line(Left))),
-              Select(Resize(Local(Right, ByToken))),
-              Insert("["),
-              back,
-            ],
-            "#[",
-            "]#",
+            Paste("\"#\""),
+            [],
+            "#(f())\"#\"",
+            "",
+            "#(f())\"#\"",
           );
-          check(
-            Mod,
-            "(??=of_alfa_typ (? -> 1) end)",
-            [Move(Local(Left, ByChar)), back, Insert("\n")],
-            "#(??=of_alfa_typ (? -> 1) end)#\n",
-            "##",
-          );
+          check(Mod, "1", Paste("\"#\""), [back], "#(1)\"#", "", "#(1)\"#");
+          check(Exp, "f()", Insert("\""), [], "#(f())\"", "", "#(f())\"");
+          check(Mod, "1", Insert("\""), [back], "#(1)", "", "#(1)");
         },
       ),
       Alcotest.test_case(
@@ -6729,7 +6833,7 @@ let tests = [
           "\"a\"\xcc\x81b\"",
           "`a`\xcc\x81b`",
           "\"a\r\xcc\x81b\" + 1",
-          "#a\r\xcc\x81b# + 1",
+          "#(a\r\xcc\x81b)# + 1",
         ],
       )
     @ [combining_in_text]
@@ -6738,7 +6842,13 @@ let tests = [
         ["(1 : A + B)", {|"a\"b"|}, "1 : poly", "let s = \"a\r\nb\" in s"],
       ),
   ),
-  ("Typing Order: Agent", agent_members @ agent_expressions @ agent_previews),
+  (
+    "Typing Order: Agent",
+    agent_members
+    @ agent_expressions
+    @ agent_previews
+    @ agent_member_completion,
+  ),
   ("Typing Order: Paste", open_quotes @ cached_copy),
   (
     "Typing Order: Touching Symbols",
@@ -6779,6 +6889,7 @@ let tests = [
   (
     "Typing Order: Any Order",
     any_order
+    @ hashes
     @ any_order_of_symbols
     @ [
       Alcotest.test_case("a leaf for every atomic form", `Quick, check_atoms),

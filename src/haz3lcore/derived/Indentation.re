@@ -77,7 +77,13 @@ let split_at_rule = (rest: Segment.t): (Segment.t, Segment.t) => {
       back_off(acc, [p, ...after])
     /* Comments stay in the open tile's pending child (matching where
        Enter placed them while typing it), along with any other content. */
-    | [Piece.Secondary({ content: Whitespace(_) | Comment(_), _ }), ..._]
+    | [
+        Piece.Secondary({
+          content: Whitespace(_) | Comment(_) | UnclosedComment(_),
+          _,
+        }),
+        ..._,
+      ]
     | [Piece.Tile(_), ..._]
     | [Piece.Grout(_), ..._]
     | [Piece.Projector(_), ..._] => (List.rev(acc), after)
@@ -107,7 +113,13 @@ let split_trailing_linebreak = (seg: Segment.t): (Segment.t, Segment.t) =>
       [p],
     )
   | []
-  | [Piece.Secondary({ content: Whitespace(_) | Comment(_), _ }), ..._]
+  | [
+      Piece.Secondary({
+        content: Whitespace(_) | Comment(_) | UnclosedComment(_),
+        _,
+      }),
+      ..._,
+    ]
   | [Piece.Tile(_), ..._]
   | [Piece.Grout(_), ..._]
   | [Piece.Projector(_), ..._] => (seg, [])
@@ -542,10 +554,6 @@ let fix_leading_indentation =
    so whatever moves the row its opening `#` sits on must move the rest
    of the comment by the same amount. Comments are matched by id. */
 
-let is_multiline_comment = (w: Secondary.t): bool =>
-  Secondary.is_comment(w)
-  && String.contains(Secondary.get_string(w.content), '\n');
-
 /* Visit each piece once, interleaving the shards of a tile with its
    children. Both comment columns and leading delimiters need this order. */
 let iter_layout = (~piece, ~shard, seg) => {
@@ -604,13 +612,18 @@ let opening_indents = (~local=true, ~line=(_, _) => (), seg) => {
       if (local && Tile.is_multidelimiter(t)) {
         openings := Id.Map.set(openings^, ~key=t.id, ~data=indent^);
       }
-    | Secondary({ content: Comment(text), _ }) =>
-      /* An opener after the closing # is on the comment's last row. */
-      Option.iter(String.rsplit2(text, ~on='\n'), ~f=((_, row)) =>
+    | Secondary(w) when Piece.is_multiline_comment(p) =>
+      /* An opener after the closing )# is on the comment's last row. */
+      Option.iter(
+        String.rsplit2(Secondary.get_string(w.content), ~on='\n'),
+        ~f=((_, row)) =>
         indent := Token.leading_spaces(row)
       );
       see(None);
-    | Secondary({ content: Whitespace(_), _ })
+    | Secondary({
+        content: Comment(_) | UnclosedComment(_) | Whitespace(_),
+        _,
+      })
     | Projector(_) => see(None)
     };
   iter_layout(
@@ -638,7 +651,6 @@ let level_of = (~local, ~target_id: Id.t, seg: Segment.t): int =>
 
   | Found_indent(level) => level
   };
-
 /* Walk pieces in textual order tracking the column; at each multiline
    comment, on_comment(w, col) gives the text to continue from. `restart`
    resets the column (once) at the first piece it accepts. Grout and
@@ -659,7 +671,7 @@ let walk_columns =
     };
     switch (p) {
     | Secondary(w) when Secondary.is_linebreak(w) => col := 0
-    | Secondary(w) when is_multiline_comment(w) =>
+    | Secondary(w) when Piece.is_multiline_comment(p) =>
       let text = on_comment(w, col^);
       col := Token.columns(List.last_exn(String.split(text, ~on='\n')));
     | Secondary(w) => col := col^ + Secondary.columns(w)

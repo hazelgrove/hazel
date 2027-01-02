@@ -238,10 +238,9 @@ let merging =
     : Zipper.t => {
   let seam = deleted ? without_gap(~was, z) : z;
   (
-    switch (Insert.will_merge(seam)) {
-    | Some(_) =>
-      seam
-      |> Insert.merge_or_noop(~root)
+    switch (Insert.merge(seam, ~root)) {
+    | Some(merged) =>
+      merged
       |> Insert.read_on(~root)
       |> around_caret(~deleted, ~was, ~settled, ~d=Left, ~root)
     | None =>
@@ -341,6 +340,8 @@ let close_empty_pairs = (z: Zipper.t): Zipper.t =>
 let settle =
     (
       ~is_step: bool,
+      ~writes_hash=false,
+      ~writes_quote=false,
       ~was: Zipper.t,
       ~settled: Segment.t=[],
       ~d: Direction.t=Right,
@@ -376,7 +377,17 @@ let settle =
     let deleted = deleted || !List.is_empty(selected_code(was));
     let was = program(was);
     let reassociate = z =>
-      is_step ? z : Reassociate.go(~was, ~join=merge_tokens, ~root, z);
+      is_step
+        ? z
+        : Reassociate.go(
+            ~was,
+            ~join=merge_tokens,
+            ~writes_hash,
+            ~writes_quote,
+            ~root,
+            ~d,
+            z,
+          );
     switch (selected_code(z)) {
     | [_, ..._] => around_selection(~was, z, ~reassociate, ~root)
     | [] =>
@@ -426,27 +437,53 @@ let type_text =
     Insert.go(~auto_indent, ~apart, c, z, ~root)
     |> Option.map(~f=z' => {
          let z' = step(~was=z, z', ~root);
+         let z' =
+           switch (Token.comment(c)) {
+           | Some(UnclosedComment(_) | Comment(_))
+               when
+                 Option.is_some(Zipper.in_comment(z'))
+                 && !loading
+                 && (
+                   !List.is_empty(snd(z'.relatives.siblings))
+                   || Token.is_comment_delim(c)
+                 ) =>
+             Reassociate.comments(~root, z')
+           | Some(Comment(_) | UnclosedComment(_) | Whitespace(_))
+           | None => z'
+           };
          defer_triggers ? z' : trigger(~loading, z', ~root);
        });
-  /* A mark pasted next to a space or literal delimiter can share its
-     grapheme on readback. Type the boundary first, keeping emoji such
-     as the hash keycap together. */
+  /* A mark pasted next to a space, literal delimiter, or load-time hole
+     marker can share its grapheme on readback. Type the boundary first,
+     keeping emoji such as the hash keycap together. */
+  let boundary_prefix = (c: string): option(int) =>
+    if (String.length(c) <= 1 || Token.length(c) != 1) {
+      None;
+    } else if (Option.is_some(Token.delimiter_of_cluster(c))
+               || Char.equal(c.[0], ' ')) {
+      Some(1);
+    } else if (loading
+               && String.is_prefix(c, ~prefix=Token.implicit_hole_marker)
+               && String.length(c)
+               > String.length(Token.implicit_hole_marker)) {
+      Some(String.length(Token.implicit_hole_marker));
+    } else if (loading
+               && String.is_prefix(c, ~prefix=Token.concave_hole_marker)
+               && String.length(c) > String.length(Token.concave_hole_marker)) {
+      Some(String.length(Token.concave_hole_marker));
+    } else {
+      None;
+    };
   let typed =
     OptUtil.fold_left_opt(
       (z, c) =>
-        if (String.length(c) > 1
-            && Token.length(c) == 1
-            && (
-              Option.is_some(Token.delimiter_of_cluster(c))
-              || Char.equal(c.[0], ' ')
-              && !Unicode.Width.is_wide_cluster(c)
-            )) {
-          type_key(~apart, z, String.prefix(c, 1))
+        switch (boundary_prefix(c)) {
+        | Some(n) =>
+          type_key(~apart, z, String.prefix(c, n))
           |> Option.bind(~f=z =>
-               type_key(~apart=false, z, String.drop_prefix(c, 1))
-             );
-        } else {
-          type_key(~apart, z, c);
+               type_key(~apart=false, z, String.drop_prefix(c, n))
+             )
+        | None => type_key(~apart, z, c)
         },
       cs,
       Option.value_map(was, ~default=z, ~f=was => step(~was, z, ~root)),

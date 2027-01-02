@@ -639,7 +639,7 @@ let caret_work = n => {
   let z = EditorWork.zipper_of(text);
   let make = (z, seg) => {
     ignore(MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp));
-    ignore(MakeTerm.go(seg));
+    ignore(MakeTerm.for_syntax(seg));
   };
   make(z, Zipper.unselect_and_zip(z));
   let moved = Option.get(Zipper.move(Util.Direction.Left, z));

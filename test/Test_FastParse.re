@@ -223,7 +223,7 @@ let tests = (
     verbatim("simple binding", "let x = 1 in x + 1"),
     verbatim(
       "multiline with comment",
-      "let x = 1 in # a comment #\nlet y = 2 in\n\nx + y",
+      "let x = 1 in # a comment \nlet y = 2 in\n\nx + y",
     ),
     verbatim(
       "module with members",

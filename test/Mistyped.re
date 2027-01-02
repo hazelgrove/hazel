@@ -28,7 +28,7 @@ let delimiters = [
   "=>",
   "end",
 ];
-let quoted = [{|"s"|}, "`l`", "#c#"];
+let quoted = [{|"s"|}, "`l`", "#(c)#"];
 let strays = ["zz", "7", "true"] @ quoted;
 
 let change = (~loose=false, seed, render): list(FastParse.tok) => {

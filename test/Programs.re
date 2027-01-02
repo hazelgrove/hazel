@@ -2694,7 +2694,7 @@ module SignaturePrograms = {
       let first = "let x = " ++ literal;
       let src =
         fmt(
-          "{\n  let x =%s%s\n%s# c #\n%slet y = x + 1\n}",
+          "{\n  let x =%s%s\n%s# c \n%slet y = x + 1\n}",
           indent ? "\n    " : " ",
           literal,
           indent ? "    " : "  ",

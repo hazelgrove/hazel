@@ -50,6 +50,11 @@ let keeps = (plan: CanonicalCompletion.completion_result, before, after) => {
            d.text == y
            && d.typed_len == Some(String.length(x))
            && Option.exists(d.of_shard, ~f=names(id))
+           || Token.is_comment_close(d.text)
+           && Util.Id.equal(ins.adjacent_id, id)
+           && ins.side == Right
+           && y == x
+           ++ d.text
          )
        );
   let rec go = (before, after) =>
@@ -170,15 +175,15 @@ let check_accept = (model, key, after) => {
         String.concat(~sep=";", observed),
       ),
     );
-  let preserve = () => {
+  let preserve = name => {
     let original = source_words(seg);
     if (!keeps(plan, original, observed)) {
-      fail(show_key(key), List.map(original, ~f=snd));
+      fail(name, List.map(original, ~f=snd));
     };
   };
   switch (key) {
   | Edit(ApplyCompletion(All)) =>
-    preserve();
+    preserve(show_key(key));
     let expected = words(plan.completed_seg);
     if (expected != observed) {
       fail("accept-all plan", expected);
@@ -203,7 +208,7 @@ let check_accept = (model, key, after) => {
         }
       | None =>
         if (z.selection.mode == Normal) {
-          preserve();
+          preserve(name);
         };
         insert_at(name, before, offered, code(actual));
       };
@@ -218,7 +223,7 @@ let check_accept = (model, key, after) => {
             [{ of_shard: Some((id, 0)), typed_len: None, _ }, ..._],
           _,
         }) =>
-        preserve();
+        preserve("opener");
         /* This form's other missing shards can arrive with its opener. */
         Option.iter(
           CanonicalCompletion.materialize_one(~sort=Exp, seg, id), ~f=one =>
@@ -232,17 +237,30 @@ let check_accept = (model, key, after) => {
         let offered =
           switch (d.typed_len) {
           | Some(n) => String.drop_prefix(d.text, n)
-          | None => d.text ++ snd(CompletionQuery.padding(z, d))
+          | None =>
+            let (before, after) = CompletionQuery.padding(z, d);
+            /* The preview can put a generated delimiter on a fresh row.
+               The hole glyph still represents no typed character. */
+            String.substr_replace_all(
+              before,
+              ~pattern=Token.implicit_hole_marker,
+              ~with_="",
+            )
+            ++ d.text
+            ++ after;
           };
         insert("chip", offered);
       | None
       | Some({ delimiters: [], _ }) =>
         if (Zipper.can_put_down(z)) {
           let t = Option.value_exn(Zipper.missing_shards_hd(z));
+          let prefix =
+            Option.is_some(Zipper.in_comment(Move.unselect_at_focus(z)))
+              ? "\n" : "";
           insert(
             ~put_down=true,
             "put down",
-            Tile.token(t, Tile.l_shard(t)),
+            prefix ++ Tile.token(t, Tile.l_shard(t)),
           );
         } else {
           /* Moving to the next problem is not an edit. */
@@ -278,7 +296,10 @@ let scenarios = {
       "(" ++ word,
       "[" ++ word,
       "{",
-      "x :? # a #)",
+      "x :? #( a )#)",
+      "1 # " ++ word,
+      "(" ++ word ++ " #",
+      "# a #123 + # " ++ word ++ "\n1",
       "^^fold(1 + 2",
     ]);
   let* keys = oneof_list([type_keys(s), [Edit(Paste(s))]]);
@@ -338,6 +359,27 @@ let close_call = (keys, check) =>
         };
       },
     keys @ [Tab],
+  );
+
+let exposed_bracket =
+  Alcotest.test_case(
+    "Tab keeps the missing opener out of the note before the selected newline",
+    `Quick,
+    () =>
+    close_call(
+      [
+        Edit(Paste("1#\n")),
+        shift(Local(Left, ByChar)),
+        Edit(Insert("[")),
+        left,
+      ],
+      (_, z) =>
+      Alcotest.(check(list(string)))(
+        "the new opener is code",
+        ["1", "#[", "[", "]"],
+        words(segment(z)),
+      )
+    )
   );
 
 let projector =
@@ -409,7 +451,8 @@ let probe =
       close(call_before(~paste=true, "", "^^probe(1", "=> 2"));
       close(call_before(~paste=true, "if ", "^^probe(1 ", "then 2 else 3"));
       close([Edit(Paste("^^probe_table(dx"))]);
-      /* Cutting a probed fragment puts its invocation on the clipboard. */
+      /* An invocation without its end, pasted where a part of a probed word
+         was cut out. The probe of that word is still on the list. */
       let select = (a, b) => Edit(Select(PointToPoint((at(a), at(b)))));
       close([
         Edit(Paste("^^fold")),
@@ -420,7 +463,7 @@ let probe =
         select(7, 3),
         Edit(Cut),
         Edit(Move(Vertical(Down, ByChar))),
-        PasteClipboard,
+        Edit(Paste("o=>^^probe(dx")),
       ]);
     },
   );
@@ -447,8 +490,69 @@ let comment_indent =
         words(segment(Test_CompletionScoreboard.build(text)));
       Alcotest.(check(list(string)))(
         "keep the first row, internal and trailing spaces, and string indentation",
-        ["# a\nb  c \nd#", "\"x\n  y\""],
-        tokens("# a\n  b  c \n d# \"x\n  y\""),
+        ["#( a\nb  c \nd)#", "\"x\n  y\""],
+        tokens("#( a\n  b  c \n d)# \"x\n  y\""),
+      );
+    },
+  );
+
+let open_comment =
+  Alcotest.test_case(
+    "Only the end of the unfinished block offers )#, accepted once",
+    `Quick,
+    () => {
+      let check = (left, right) => {
+        let text = left ++ right;
+        let expected = left ++ ")#" ++ right;
+        let keys = [Edit(Paste(text)), click(at(String.length(left)))];
+        close_call(
+          keys,
+          (before, after) => {
+            let plan = CanonicalCompletion.for_editor(segment(before));
+            let one =
+              Option.value_exn(CompletionQuery.chip_at_caret(before));
+            Alcotest.(check(string))(
+              "Tab",
+              expected,
+              code(segment(after)),
+            );
+            Alcotest.(check(string))(
+              "One",
+              expected,
+              code(
+                Option.value_exn(
+                  CanonicalCompletion.materialize_one(
+                    ~sort=Exp,
+                    segment(before),
+                    one.adjacent_id,
+                  ),
+                ),
+              ),
+            );
+            Alcotest.(check(string))(
+              "All",
+              expected,
+              code(plan.completed_seg),
+            );
+            Alcotest.(check(bool))(
+              "discharged",
+              true,
+              List.is_empty(
+                CanonicalCompletion.for_editor(segment(after)).insertions,
+              ),
+            );
+          },
+        );
+      };
+      check("#(", "");
+      check("1 #( unfinished ", "");
+      check("#( a #123 + # b", "\n1");
+      check("(1 #( note", "\n)");
+      let z = Test_Editing.parse_zipper("1 # here\n¦+ 2");
+      Alcotest.(check(bool))(
+        "no # on next line",
+        true,
+        List.is_empty(CompletionQuery.chips_at_caret(z)),
       );
     },
   );
@@ -513,14 +617,14 @@ let materialized_calls =
           1,
           invocations(segment(z)),
         );
-      let play = keys =>
+      let play = (~check=written, keys) =>
         run(
           ~attempt=_ => (),
           ~observe=
             (before, key, clipboard, after) => {
               start((), before, key, clipboard, after);
               if (key == all) {
-                written(zipper(after));
+                check(zipper(after));
               };
             },
           keys,
@@ -531,6 +635,10 @@ let materialized_calls =
           let paste = Edit(Paste(prefix ++ "1"));
           let inside = [paste, click(at(Token.length(prefix)))];
           play(inside @ [all]);
+          /* Repairs on both sides of an intact comment do not expose
+             a new invocation. The written call is part of the plan. */
+          play([Edit(Paste("3#()#+[" ++ prefix ++ " , ])")), all]);
+          play([Edit(Paste("]#()#+[" ++ prefix ++ " , ])")), all]);
           play([paste, all, Edit(Move(Line(Right))), all]);
           let z = Test_Editing.mk_zipper(prefix ++ "¦1");
           let t = List.hd_exn(Segment.incomplete_tiles_deep(segment(z)));
@@ -543,21 +651,77 @@ let materialized_calls =
           );
         },
       );
-      /* The clipboard closes the probe inside the open string. */
-      play([
-        Edit(Paste("\"a.b12>=")),
-        Edit(Select(PointToPoint((at(6), at(8))))),
-        /* Insert the fragment as one token so the string stays open. */
-        Edit(Insert({|">="|})),
-        click(at(15)),
-        Edit(Probe(ToggleManual)),
-        shift(Local(Left, ByToken)),
-        Edit(Cut),
-        PasteClipboard,
-        all,
-      ]);
+      /* A quoted parenthesis leaves the call unfinished. In contrast,
+         the bare quote in the cut text lets the parenthesis close the
+         probe on paste, before acceptance. */
+      play([Edit(Paste("^^probe(\")\"")), all]);
+      let pinned = z => {
+        Alcotest.(check(int))("call consumed", 0, invocations(segment(z)));
+        Alcotest.(check(int))(
+          "pasted probe replaces the cut one",
+          1,
+          List.length(z.refractors.manuals),
+        );
+      };
+      play(
+        ~check=pinned,
+        [
+          /* Leave a trailing bare quote without an earlier unpaired quote. */
+          Edit(Paste("\"a.b12\">=\"")),
+          click(at(15)),
+          Edit(Probe(ToggleManual)),
+          shift(Local(Left, ByToken)),
+          Edit(Cut),
+          PasteClipboard,
+          all,
+        ],
+      );
     },
   );
+
+/* A completion can insert on both sides of a comment. That leaves
+   the existing comment and the quotes beside it as separate tokens. */
+let beside_comments = {
+  open QCheck.Gen;
+  let* opener = oneof_list(["(", "[", "{"]);
+  let* text = oneof_list(["#", "# hi", "1 #"]);
+  let* quote = oneof_list(["\"", "`"]);
+  let* tail = oneof_list([[], [Edit(Paste(" #"))]]);
+  let range = (hi, lo) => [
+    click(at(hi)),
+    shift(Point(at(lo), Some(ByChar))),
+  ];
+  let all = Edit(ApplyCompletion(All));
+  let bracket = Edit(Insert(opener));
+  let wrap = Edit(Insert(quote));
+  oneof_list([
+    [Edit(Paste("(#")), Tab],
+    [
+      Edit(Paste(text ++ "\n")),
+      shift(Local(Left, ByChar)),
+      bracket,
+      left,
+      Tab,
+    ],
+    [Edit(Paste(quote ++ "?)" ++ quote))]
+    @ range(2, 0)
+    @ [Edit(Insert("#")), Edit(Move(End)), bracket, ...tail]
+    @ [all],
+    type_keys("#  ")
+    @ range(4, 0)
+    @ [wrap]
+    @ range(5, 4)
+    @ [
+      wrap,
+      Edit(ToggleLineComment),
+      bracket,
+      all,
+      Redo,
+      Edit(Insert(")")),
+      all,
+    ],
+  ]);
+};
 
 let tests = (
   "Completion Law",
@@ -566,13 +730,23 @@ let tests = (
     repeated_prefix,
     probe,
     comment_indent,
+    open_comment,
     exposed_spaces,
     materialized_calls,
+    exposed_bracket,
     ...law(
          ~cases,
          ~start,
          ~kinds=["offer", "tokens"],
          "Tab and accept-all keep code and insert the offer where shown",
        ),
-  ],
+  ]
+  @ law(
+      ~cases=beside_comments,
+      ~count=30,
+      ~quick=6,
+      ~start,
+      ~kinds=["offer", "tokens"],
+      "Accepting an offer preserves the comments on both sides",
+    ),
 );

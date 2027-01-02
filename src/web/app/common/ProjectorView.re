@@ -25,6 +25,7 @@ module Actions = {
  * whole model they were made for, and that would stay as long as the view. */
 module ViewCache = {
   type entry = {
+    syntax: Segment.t,
     statics_map: Language.Statics.Map.t,
     dynamics_map: Language.Dynamics.Map.t,
     sample_focus: Language.Sample.Focus.t,
@@ -71,6 +72,7 @@ module ViewCache = {
   let reuse =
       (
         id,
+        ~syntax,
         ~statics_map,
         ~dynamics_map,
         ~sample_focus,
@@ -82,7 +84,10 @@ module ViewCache = {
       )
       : option(View.t) => {
     let same = e =>
+      /* Fold draws the source even when a comment edit leaves both maps
+         intact. Structural comparison stops at shared subtrees. */
       phys_equal(e.statics_map, statics_map)
+      && Poly.equal(e.syntax, syntax)
       && phys_equal(e.dynamics_map, dynamics_map)
       && Language.Sample.Focus.equal(e.sample_focus, sample_focus)
       && CachedSyntax.elaborated_phys_eq(e.elaborated, elaborated)
@@ -558,6 +563,7 @@ let mk_view =
     | _ =>
       ViewCache.reuse(
         p.id,
+        ~syntax=data.info.syntax,
         ~statics_map,
         ~dynamics_map,
         ~sample_focus,
@@ -587,6 +593,7 @@ let mk_view =
     ViewCache.store(
       p.id,
       {
+        syntax: data.info.syntax,
         statics_map,
         dynamics_map,
         sample_focus,

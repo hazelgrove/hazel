@@ -11,7 +11,7 @@ let students : [Student] = (
   ]
 ) in
 
-# (benchmark) find #
+# (benchmark) find 
 let requires = [
   (enforced=("no"), "for all c in header(r), c is in header(t)"),
   (enforced=("no"), "for all c in header(r), schema(r)[c] == schema(t)[c]")
@@ -40,7 +40,7 @@ let find =
 test
   find(students, (age= 13)) == Some(2) end;
 
-# (idiomatic) Idiomatic way to do this is type safe but requires the user to project the labels manually #
+# (idiomatic) Idiomatic way to do this is type safe but requires the user to project the labels manually 
 test
   find_index(students, fun r -> r == (r ... (age= 13)))
   == Some(2) end

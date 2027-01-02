@@ -183,6 +183,7 @@ let expand_projector = (z: t): option(t) => {
 let refractor_to_invoke =
     (~model: option(string)=?, kind: ProjectorCore.Kind.t, seg: Segment.t)
     : Segment.t => {
+  let seg = Segment.before_close(seg);
   let opt_suffix =
     switch (Option.bind(model, ~f=refractor_opt_of_model(kind))) {
     | Some(opt) => "_" ++ opt
@@ -206,8 +207,9 @@ let refractor_to_invoke_text =
     (kind: ProjectorCore.Kind.t, seg: Segment.t): Segment.t =>
   switch (kind) {
   | Probe =>
+    let seg = Segment.before_close(seg);
     [Piece.mk_tile((Form.Tok(Token.probe_start), Sort.Any), []), ...seg]
-    @ [Piece.mk_tile((Form.Tok(Token.probe_end), Sort.Any), [])]
+    @ [Piece.mk_tile((Form.Tok(Token.probe_end), Sort.Any), [])];
   | Fold
   | Statics
   | Checkbox
@@ -322,13 +324,14 @@ let destruct = (z: t): option(t) =>
   };
 
 /* Parameterized version: takes a wrapper function for customizing output */
-let refractor_seg_to_seg_with =
-    (
-      ~wrapper: (Refractor.entry, Segment.t) => Segment.t,
-      refractors: Zipper.Refractor.RefractorList.t,
-      seg: Segment.t,
-    )
-    : (Zipper.Refractor.RefractorList.t, Segment.t) => {
+let rec refractor_seg_to_seg_with =
+        (
+          ~include_term=_ => true,
+          ~wrapper: (Refractor.entry, Segment.t) => Segment.t,
+          refractors: Zipper.Refractor.RefractorList.t,
+          seg: Segment.t,
+        )
+        : (Zipper.Refractor.RefractorList.t, Segment.t) => {
   /* This function transforms a segment by wrapping terms that have refractors
    * with their invocation syntax (e.g., ^^probe(...)).
    *
@@ -339,6 +342,8 @@ let refractor_seg_to_seg_with =
    * The Aba structure for a compound operator like `let x = 1 in`:
    *   ([let_idx, eq_idx, in_idx], [pat_skel, def_skel])
    * The children between delimiters must be recursively processed. */
+  let seg =
+    List.is_empty(refractors) ? seg : Segment.holes_before_comments(seg);
 
   /* Process an Aba root, returning segment from first_a to last_a (inclusive).
    * Recursively processes all child skeletons in the Aba. */
@@ -439,10 +444,11 @@ let refractor_seg_to_seg_with =
     /* Check if this term needs to be wrapped with a refractor invocation */
     let root_id = Segment.root_id(skel, seg);
     switch (List.Assoc.find(map, root_id, ~equal=Id.equal)) {
-    | Some(entry) => (
+    | Some(entry) when include_term(result) => (
         List.Assoc.remove(map, root_id, ~equal=Id.equal),
         wrapper(entry, result),
       )
+    | Some(_)
     | None => (map, result)
     };
   };
@@ -450,9 +456,7 @@ let refractor_seg_to_seg_with =
   if (List.is_empty(refractors)) {
     (refractors, seg);
   } else {
-    /* Segment.skel throws exceptions for incomplete/malformed segments
-     * (e.g., "1 +" without the right operand). In such cases, return
-     * the segment unchanged. */
+    /* Only fragments can have missing operands at their edges. */
     try({
       let skel = Segment.skel(seg);
       let (skel_start, skel_end) = Skel.range(skel);
@@ -465,16 +469,51 @@ let refractor_seg_to_seg_with =
       (map, leading @ new_seg @ trailing);
     }) {
     | Skel.Nonconvex_segment
-    | Failure(_) => (refractors, seg)
+    | Failure(_) =>
+      /* A line going into a comment or onto the clipboard can be
+         just the tail of an expression, e.g. + ^^probe(1). Supply
+         the missing operands for the skeleton only. An invocation
+         that needs an outside operand is itself outside the cut. */
+      let needs_operand = d =>
+        switch (Segment.shape_affix(d, seg, Convex)) {
+        | Convex => false
+        | Concave(_) => true
+        };
+      let left = needs_operand(Right);
+      let right = needs_operand(Left);
+      if (!left && !right) {
+        (refractors, seg);
+      } else {
+        let pad = Piece.Grout(Grout.mk(Convex));
+        let outside = p => phys_equal(p, pad);
+        let seg = left ? [pad, ...seg] : seg;
+        let seg = right ? Segment.snoc(seg, pad) : seg;
+        let (map, printed) =
+          refractor_seg_to_seg_with(
+            ~include_term,
+            ~wrapper=
+              (entry, body) =>
+                List.exists(body, ~f=outside) ? body : wrapper(entry, body),
+            refractors,
+            seg,
+          );
+        (map, List.filter(printed, ~f=p => !outside(p)));
+      };
     };
   };
 };
 
 /* Standard version using ^^probe(...) syntax */
-let refractor_seg_to_seg_recording =
-    (~on_entry, refractors: Refractor.RefractorList.t, seg: Segment.t)
+let write_invocations =
+    (
+      ~include_term=?,
+      ~on_entry,
+      refractors: Refractor.RefractorList.t,
+      seg: Segment.t,
+    )
     : (Refractor.RefractorList.t, Segment.t) =>
   refractor_seg_to_seg_with(
+    ~include_term?,
     ~wrapper=
       (entry: Refractor.entry, seg) => {
         on_entry(entry);
@@ -484,7 +523,31 @@ let refractor_seg_to_seg_recording =
     seg,
   );
 
+let refractor_seg_to_seg_recording = (~on_entry, manuals, seg) =>
+  write_invocations(~on_entry, manuals, seg);
 let refractor_seg_to_seg = refractor_seg_to_seg_recording(~on_entry=_ => ());
+let invocations_at = (~id, manuals, seg) =>
+  write_invocations(
+    ~on_entry=_ => (),
+    ~include_term=
+      body => List.mem(Segment.IDs.all(body), id, ~equal=Id.equal),
+    manuals,
+    seg,
+  );
+
+/* For a selection that starts or ends inside the pieces [cut]: an invocation
+   is of a whole term, so a term with a part of one of them has none. */
+let refractor_seg_to_seg_uncut = (~cut, refractors, seg) =>
+  refractor_seg_to_seg_with(
+    ~wrapper=
+      (entry: Refractor.entry, body) =>
+        List.exists(body, ~f=p =>
+          List.mem(cut, Piece.id(p), ~equal=Id.equal)
+        )
+          ? body : refractor_to_invoke(~model=entry.model, entry.kind, body),
+    refractors,
+    seg,
+  );
 
 /* Text-only version using Unicode brackets for CLI output */
 let refractor_seg_to_seg_text =

@@ -127,8 +127,17 @@ let text_reproducer_cases = [
    * trailing whitespace, etc. Add new shapes here as we find them. */
   text_fixed_point_case(~name="empty input", ""),
   text_fixed_point_case(~name="only whitespace", "  \n  "),
-  text_fixed_point_case(~name="only comment", "# hello #"),
-  text_fixed_point_case(~name="comment then hole", "# leading comment #\n¿"),
+  text_fixed_point_case(~name="only comment", "# hello "),
+  text_fixed_point_case(~name="an empty line note", "#"),
+  text_fixed_point_case(
+    ~name="a missing operand before a line comment",
+    "1 + # note",
+  ),
+  text_fixed_point_case(
+    ~name="a line comment inside a tuple",
+    "(1, # note\n)",
+  ),
+  text_fixed_point_case(~name="comment then hole", "# leading comment \n¿"),
   text_fixed_point_case(~name="hole in pattern position", "let ¿ = 1 in 2"),
   text_fixed_point_case(~name="hole in type position", "let x : ¿ = 1 in x"),
   text_fixed_point_case(~name="multiple adjacent holes", "let x = ¿ in ¿"),
@@ -850,9 +859,35 @@ let slow_parse_note_cases = [
   ),
 ];
 
+/* Source, sharing and the backup all preserve the complete written text. */
+let roundtrips_comments = ((text, _)) => {
+  let z = parse_or_fail(text);
+  let loaded = PersistentZipper.from_backup_text(text ++ "\n", ~root=Exp);
+  let saved = PersistentZipper.persist(loaded);
+  String.equal(text, MarkerParse.to_text(z))
+  && String.equal(text, roundtripped_text(z))
+  && String.equal(saved.backup_text, text ++ "\n")
+  || QCheck.Test.fail_reportf(
+       "printed %S, then %S and saved %S",
+       MarkerParse.to_text(z),
+       roundtripped_text(z),
+       saved.backup_text,
+     );
+};
+
 let tests = [
   ("TextRoundtrip.SlowParseNote", slow_parse_note_cases),
   ("TextRoundtrip.TextReproducers", text_reproducer_cases),
+  (
+    "TextRoundtrip.Comments",
+    QuickAndSlow.law(
+      ~quick=12,
+      ~count=100,
+      "Read, print and read with exactly the hashes in the source",
+      CommentExamples.arb,
+      roundtrips_comments,
+    ),
+  ),
   ("TextRoundtrip.SoleHoles", sole_hole_cases),
   ("TextRoundtrip.FoldedHoles", folded_holes @ folded_roundtrip),
   ("TextRoundtrip.ConcaveMarker", concave_marker_cases),

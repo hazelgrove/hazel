@@ -182,17 +182,6 @@ let folded_entry_or_label = (text: string): bool => {
   go("", tokens_of(text));
 };
 
-/* `editor_keeps_the_text`, where the last quote is not closed, as in `"a\"b"`:
-   the editor closes a quote as it is typed. */
-let quote_left_open = (text: string): bool =>
-  List.fold(Token.to_list(text), ~init=None, ~f=(quote, c) =>
-    switch (quote) {
-    | Some(q) => String.equal(q, c) ? None : quote
-    | None => Token.is_string_or_comment_delim(c) ? Some(c) : None
-    }
-  )
-  |> Option.is_some;
-
 /* `parses_the_program` and `editor_keeps_the_text`, at a `^^probe(...)` around
    an infix operator that no parentheses hold together. KNOWN FAILURE, on dev too:
    `^^probe(x + 1) * 2` loads as `x + 1 * 2`, with the probe on all of it, as
@@ -247,7 +236,6 @@ let exceptions = [
   ("parses_the_program", probe_around_an_operator),
   ("editor_keeps_the_text", probe_around_an_operator),
   ("editor_keeps_the_text", probed_type_binder),
-  ("editor_keeps_the_text", quote_left_open),
 ];
 
 type speed =
@@ -504,14 +492,19 @@ let arb_text = (~fuel=?, ()) => {
             "  ",
             "\t",
             "\n\t",
-            " # c # ",
-            "#c#",
+            " #( c )# ",
+            "#c",
           ]),
         ),
       ]);
     let+ gaps = list_size(pure(List.length(tokens)), gap);
     close_brackets(List.zip_exn(tokens, gaps));
   };
+  /* Give the five reader checks the same comment programs that
+     require a fast parse and an independently chosen term. */
+  let comments =
+    map(((text, _)) => [(text, "")], CommentExamples.programs);
+  let gen = oneof_weighted([(9, gen), (1, comments)]);
   make(~print=text_of, ~shrink=Shrink.list_spine, gen);
 };
 
@@ -605,7 +598,7 @@ let found = [
       "case !!true\n\t| true => 1\n\t| false => 2\nend",
       "x=-\"a\tb\"",
       "x=-\"\t\"",
-      "x=-1 #a\tb#",
+      "x=-1 #a\tb",
     ],
   ),
   (
@@ -634,10 +627,10 @@ let found = [
     [
       "{ type t = _⧖\n`a-b` + rec t-> t -> A }",
       "type t = { let x ⧖\r\nA (? =\rx ) } in 1 ",
-      "{ type t = A . A ( Int )⧖\r( _ = A ,  ? = B) + Void }#c#",
+      "{ type t = A . A ( Int )⧖\r( _ = A ,  ? = B) + Void }#c",
       "type s = { type t = + A ( Int )\n⧖ + ^^probe(Int) + A } in 1",
-      "{ let x = 0 ⧖ #comment#\nlet y = 1 }",
-      "type t = {type T = Int \n #comment# ⧖ let x : T} in 1",
+      "{ let x = 0 ⧖ #comment\nlet y = 1 }",
+      "type t = {type T = Int \n #(comment)# ⧖ let x : T} in 1",
     ],
   ),
   (
@@ -778,7 +771,10 @@ let found = [
       "1 : Int ⧖ { let x = 1 }",
     ],
   ),
-  ("brackets around a gap", ["[ ]", "{ }", "[ # c # ]", "{\n}", "[]", "{}"]),
+  (
+    "brackets around a gap",
+    ["[ ]", "{ }", "[ #( c )# ]", "{\n}", "[]", "{}"],
+  ),
   (
     "derivation keywords",
     [
@@ -829,10 +825,10 @@ let found = [
       "x @< Int> . 1",
       "(x). 1e3",
       "x@<Int>.007",
-      "x@<Int>. # c # 1.00",
+      "x@<Int>. #( c )# 1.00",
       "x@<M@<Int>.T>.1e2",
       "x.007",
-      "x . # c # 007",
+      "x . #( c )# 007",
       "x . (007)",
       "x . (1.)",
       "type t = (007 = Int) in 1",
@@ -883,7 +879,7 @@ let agree = [
     [
       "1:{type ^_^; type B}",
       "1:{type ^_^; ?}",
-      "{ type y = { type#c#?_? ; type(o(z)) } }",
+      "{ type y = { type#(c)#?_? ; type(o(z)) } }",
       "^o^ @< {type i; type ^_^; ?; ?} > @< Nat >",
     ],
   ),

@@ -7,24 +7,30 @@ open Poly;
    reparsing. CodeEditable caches whole selections without probes. */
 let segment_cache: ref(option((string, Segment.t))) = ref(None);
 
-/* A partial literal keeps its delimiters even when the moving end of
-   the selection is outside. Its pasted indentation is still content. */
+/* Clipboard preprocessing must retain indentation in text bodies,
+   including at the end of an unfinished comment or when a partial
+   selection leaves an open comment or string before the paste. */
 let prepare_clipboard = (z: Zipper.t, text: string): string => {
   let inside =
-    switch (z.caret, z.selection.content) {
-    | (Inner(_), _) => true
-    | (Outer, [_]) => Zipper.has_char_selection(z)
-    | (Outer, [])
-    | (Outer, [_, _, ..._]) => false
+    switch (z.selection.content) {
+    | [] =>
+      Option.is_some(Zipper.in_comment(z))
+      || z.caret != Outer
+      && Option.exists(Zipper.caret_token(z), ~f=Token.is_string)
+    | [p] when Zipper.has_char_selection(z) =>
+      Option.exists(Piece.token_of(p), ~f=token =>
+        Token.is_string(token)
+        || Token.is_comment(token)
+        && Option.is_some(fst(Zipper.char_selection_offsets(z)))
+      )
+    | [first, ..._] =>
+      Option.is_some(fst(Zipper.char_selection_offsets(z)))
+      && Option.exists(
+           Piece.token_of(Piece.l_shard_of(first)),
+           ~f=Token.is_comment,
+         )
     };
-  if (inside
-      && Option.exists(Zipper.caret_token(z), ~f=token =>
-           Token.is_comment(token) || Token.is_string(token)
-         )) {
-    text;
-  } else {
-    Token.trim_leading_code_whitespace(text);
-  };
+  inside ? text : Token.trim_leading_code_whitespace(text);
 };
 
 let set_segment_cache = (seg: option(Segment.t), str: string): unit =>
@@ -96,28 +102,74 @@ let splice = (z: Zipper.t, seg: Segment.t): Zipper.t => {
   Zipper.insert_segment(Option.value(filled, ~default=z), seg);
 };
 
-/* The keys that type a text. */
-let keys_of = (text: string): list(string) =>
-  Token.to_list(Util.StringUtil.unix_linebreaks(text));
+/* Look ahead before typing a comment. A later )# can close a block even
+   across a cut in read_in_pieces. With no partner only its opening
+   line belongs to it. Keep the usual key stream for everything else. */
+let keys_of = text => {
+  /* Preserve graphemes across every other boundary. A combining mark
+     just after a quote, for instance, belongs to that key. */
+  let rec go = (rev, parts) => {
+    let (plain, rest) =
+      List.split_while(parts, ~f=s => !Token.is_comment(s));
+    let rev = List.rev_append(Token.to_list(String.concat(plain)), rev);
+    switch (rest) {
+    | [] => List.rev(rev)
+    | [comment, ...rest] => go([comment, ...rev], rest)
+    };
+  };
+  go([], Language.QuotedText.split(Util.StringUtil.unix_linebreaks(text)));
+};
+
+/* Whether the key ends the string or quoted label [t]. A grapheme cluster
+   can hold the quote with combining marks (Token.quote_of_cluster). */
+let ends_quoted = (t, key) =>
+  Option.equal(
+    Char.equal,
+    Token.quote_of_cluster(key),
+    Some(Token.is_string(t) ? '"' : '`'),
+  );
+
+/* Until the first close, a paste continues the comment, string or quoted
+   label at the caret. Starting the lexer in code would treat that close as an
+   opener, and take a # in a string for a comment. */
+let keys_at = (z, text) => {
+  let text = Util.StringUtil.unix_linebreaks(text);
+  switch (Zipper.in_comment(z), Zipper.caret_token(z)) {
+  | (Some(z), _) =>
+    let prefix =
+      switch (z.caret, Zipper.neighbor_tokens(z)) {
+      | (Inner(i), (_, Some(t))) => fst(Token.split_nth(t, i + 1))
+      | (Outer, (Some(t), _)) => t
+      | (Inner(_), (_, None))
+      | (Outer, (None, _)) => "#"
+      };
+    let part = Language.QuotedText.next(Lexing.from_string(prefix ++ text));
+    let body = String.drop_prefix(part, String.length(prefix));
+    let rest = keys_of(String.drop_prefix(text, String.length(body)));
+    (z, String.is_empty(body) ? rest : [body, ...rest]);
+  | (None, Some(t)) when Zipper.within_string_or_label(z) =>
+    let (body, rest) =
+      List.split_while(Token.to_list(text), ~f=c => !ends_quoted(t, c));
+    switch (rest) {
+    | [] => (z, body)
+    | [close, ...code] => (
+        z,
+        body @ [close, ...keys_of(String.concat(code))],
+      )
+    };
+  | (None, _) => (z, keys_of(text))
+  };
+};
 
 /* Read a run of characters together when it can only lengthen a token.
-   In a string, comment or quoted label this also avoids walking the
+   In a string or quoted label this also avoids walking the
    whole rest of the program for each key after an odd quote. */
 let next_keys = (z: Zipper.t, cs: list(string)) => {
   let continues =
     switch (z.caret, z.selection.content, Zipper.neighbor_token(Right, z)) {
-    | (Inner(_), [], Some(t)) when Token.is_string_or_comment(t) =>
-      /* A grapheme cluster can hold the closing delimiter with combining marks
-         (e.g. `#️⃣`), which also breaks the token's regexp if batched. */
-      let delim =
-        if (Token.is_comment(t)) {
-          '#';
-        } else if (Token.is_string(t)) {
-          '"';
-        } else {
-          '`';
-        };
-      (c => !String.contains(c, delim));
+    | (Inner(_), [], Some(t)) when Token.is_quoted(t) => (
+        c => !ends_quoted(t, c)
+      )
     /* Before existing code, a prefix of a pasted name must not claim a
        delimiter to its right (`forall2` before `->`). Where a character
        can join the right token, insertion must still place the caret
@@ -165,7 +217,7 @@ let next_keys = (z: Zipper.t, cs: list(string)) => {
 let ended = (~last: string, z: Zipper.t): bool =>
   z.caret == Outer
   && (
-    Token.is_string_or_comment_delim(last)
+    Token.is_quote_delim(last)
     || String.equal(last, ")")
     && !
          Option.exists(
@@ -191,13 +243,69 @@ let starts_trigger = cs =>
 
 /* Whether the first of `cs`, after `last`, is typed apart from what is before */
 let is_apart = (~loading, ~last, z: Zipper.t, cs) =>
-  ended(~last, z) || loading && z.caret == Outer && starts_trigger(cs);
+  /* An unfinished comment also has an Outer caret. A quote or trigger
+     there is still ordinary text on that line. */
+  (ended(~last, z) || loading && z.caret == Outer && starts_trigger(cs))
+  && Option.is_none(Zipper.in_comment(z));
+
+/* Only a typed quote supplies its own mate, or steps over the one beside the
+   caret. In a file or paste a quote is written as it stands: with its close as
+   a whole literal, or alone, with the following code still live. */
+let literal = (~following="", ~root, z: Zipper.t, key, rest) => {
+  Util.OptUtil.Syntax.(
+    switch (Token.quote_of_cluster(key)) {
+    | Some(q)
+        when
+          Token.length(key) == 1
+          && !Zipper.within_string_or_label(z)
+          && Option.is_none(Zipper.in_comment(z)) =>
+      let q_str = String.make(1, q);
+      let marks = String.drop_prefix(key, 1);
+      let has_quote = s => String.contains(s, q);
+      let* (text, rest) =
+        switch (List.split_while(rest, ~f=s => !has_quote(s))) {
+        | (body, [close, ...rest]) =>
+          /* Marks can share the key of the closing quote. */
+          let (last, after) = String.lsplit2_exn(close, ~on=q);
+          let text = String.concat([q_str, marks, ...body]) ++ last ++ q_str;
+          Some((
+            text,
+            String.is_empty(after)
+              ? rest : keys_of(String.concat([after, ...rest])),
+          ));
+        | (_, []) when has_quote(following) => None
+        /* QuotedText.split kept the tail together. Read it as code. */
+        | (_, []) =>
+          Some((q_str, keys_of(String.concat([marks, ...rest]))))
+        };
+      /* Typing parts the token around the caret. Its pair gives way to
+         [text], which would otherwise land before the whole token. */
+      let+ at =
+        switch (z.caret) {
+        | Outer => Some(z)
+        | Inner(_) =>
+          let* z = Insert.go(~auto_indent=false, q_str, z, ~root);
+          Zipper.delete(Right, Zipper.Caret.set(Outer, z));
+        };
+      let next =
+        Settle.step(
+          ~was=z,
+          Zipper.insert_segment(at, Zipper.exposed(text, at, ~root)),
+          ~root,
+        );
+      (next, q_str, rest);
+    | Some(_)
+    | None => None
+    }
+  );
+};
 
 /* Type the first of `cs`, after `last`, without auto_indent, so that the input
    is reproduced faithfully, with no spaces added. Also what was typed and what is
    left. */
 let type_keys =
     (
+      ~following="",
       ~loading,
       ~name: string,
       ~root,
@@ -206,22 +314,26 @@ let type_keys =
       cs: list(string),
     ) => {
   let (keys, rest) = next_keys(z, cs);
-  let z =
-    try(
+  let key = String.concat(keys);
+  try(
+    switch (literal(~following, ~root, z, key, rest)) {
+    | Some((next, last, rest)) => Some((next, [last], rest))
+    | None =>
       Settle.type_text(
         ~loading,
         ~auto_indent=false,
         ~apart=is_apart(~loading, ~last, z, cs),
-        [String.concat(keys)],
+        [key],
         z,
         ~root,
       )
-    ) {
-    | exn =>
-      print_endline("WARN: Parser." ++ name ++ ": " ++ Exn.to_string(exn));
-      None;
-    };
-  Option.map(z, ~f=z => (z, keys, rest));
+      |> Option.map(~f=z => (z, keys, rest))
+    }
+  ) {
+  | exn =>
+    print_endline("WARN: Parser." ++ name ++ ": " ++ Exn.to_string(exn));
+    None;
+  };
 };
 
 /* What has to hold at a cut. Reading goes on after a cut with the same zipper,
@@ -623,6 +735,7 @@ let is_blank = c =>
 let read =
     (
       ~last="",
+      ~following="",
       ~loading=false,
       ~name,
       ~within_budget=() => true,
@@ -636,7 +749,7 @@ let read =
     | _ when !within_budget() => Error(Budget_exceeded)
     | [] => Ok((settled, put_back(z, cuts)))
     | [_, ..._] =>
-      switch (type_keys(~loading, ~name, ~root, ~last, z, cs)) {
+      switch (type_keys(~following, ~loading, ~name, ~root, ~last, z, cs)) {
       | None => Error(Typing_failed)
       | Some((next, keys, rest)) =>
         /* Let the ordinary insertion decide which delimiter this is. If
@@ -675,7 +788,8 @@ let read =
         };
       }
     };
-  go(~last, [], [], 0, z, keys_of(str));
+  let (z, keys) = keys_at(z, str);
+  go(~last, [], [], 0, z, keys);
 };
 
 /* A cut was made at the top level. Put the pieces back there, even if
@@ -714,6 +828,7 @@ let to_zipper =
       ~was: option(Zipper.t)=?,
       ~zipper_init=Zipper.init(),
       ~last=?,
+      ~following=?,
       str: string,
     )
     : option(Zipper.t) => {
@@ -723,6 +838,7 @@ let to_zipper =
     );
   read(
     ~last?,
+    ~following?,
     ~loading,
     ~name="to_zipper",
     ~min_segment_size=1,
@@ -801,10 +917,11 @@ let recover = (~limit=recovery_limit, ~observe=ignore, str, ~root) => {
   );
 };
 
-/* An open quote or bracket needs typing at the caret: splicing a
-   segment parsed in isolation leaves the caret after its closing quote. */
-let has_balanced_delimiters = (s: string): bool => {
-  let chars = Token.to_list(s);
+/* Read unbalanced delimiters in the context of the insertion point. */
+let has_balanced_delimiters = (~has_hash, s: string): bool => {
+  /* Only comments need grouping into a single key. Without a hash,
+     keep the ordinary graphemes without lexing and rejoining them. */
+  let chars = has_hash ? keys_of(s) : Token.to_list(s);
   let stack = ref([]);
   let ok = ref(true);
   /* What closes the text that the character is in */
@@ -812,21 +929,29 @@ let has_balanced_delimiters = (s: string): bool => {
   List.iter(
     ~f=
       c =>
-        switch (c) {
-        | _ when quote^ == Some(c) => quote := None
-        | _ when Option.is_some(quote^) => ()
-        | _ when Token.is_string_or_comment_delim(c) => quote := Some(c)
-        | "(" => stack := [")", ...stack^]
-        | "[" => stack := ["]", ...stack^]
-        | "{" => stack := ["}", ...stack^]
-        | ")"
-        | "]"
-        | "}" =>
-          switch (stack^) {
-          | [top, ...rest] when String.equal(top, c) => stack := rest
-          | _ => ok := false
+        switch (Token.quote_of_cluster(c)) {
+        | Some(q) =>
+          switch (quote^) {
+          | Some(open_q) when Char.equal(open_q, q) => quote := None
+          | Some(_) => () /* Inside another quote kind. */
+          | None => quote := Some(q)
           }
-        | _ => ()
+        | None when Option.is_some(quote^) => () /* Inside a quote. */
+        | None =>
+          switch (c) {
+          | "(" => stack := [")", ...stack^]
+          | "[" => stack := ["]", ...stack^]
+          | "{" => stack := ["}", ...stack^]
+          | ")"
+          | "]"
+          | "}" =>
+            switch (stack^) {
+            | [top, ...rest] when String.equal(top, c) => stack := rest
+            | []
+            | [_, ..._] => ok := false
+            }
+          | _ => () /* Other keys have no closing delimiter. */
+          }
         },
     chars,
   );
@@ -842,16 +967,16 @@ let has_balanced_delimiters = (s: string): bool => {
    Returns the first failing condition (console telemetry), or None when
    the splice is safe. */
 let fast_paste_blocker =
-    (clipboard: string, z: Zipper.t, ~root): option(string) =>
+    (~has_hash, clipboard: string, z: Zipper.t, ~root): option(string) =>
   if (String.length(clipboard) == 0) {
     Some("empty clipboard");
-  } else if (z.caret != Outer) {
+  } else if (z.caret != Outer || Option.is_some(Zipper.in_comment(z))) {
     Some("caret is inside a token");
   } else if (!List.is_empty(Zipper.local_missing_shards(z))) {
     Some("incomplete tiles (missing shards) at the caret");
   } else if (Relatives.sort(~root, z.relatives) != Sort.Exp) {
     Some("caret sort is not Exp");
-  } else if (!has_balanced_delimiters(clipboard)) {
+  } else if (!has_balanced_delimiters(~has_hash, clipboard)) {
     Some("clipboard delimiters unbalanced");
   } else if (boundary_merges(clipboard, z)) {
     Some("clipboard would merge with a token at the caret boundary");
@@ -866,8 +991,9 @@ let fast_paste_blocker =
    parser's bail note — so the call site can report it; the failure POLICY
    (falling back to the slower typing parser) lives there too. */
 let fast_paste =
-    (clipboard: string, z: Zipper.t, ~root): result(Zipper.t, string) =>
-  switch (fast_paste_blocker(clipboard, z, ~root)) {
+    (~blocker, clipboard: string, z: Zipper.t, ~root)
+    : result(Zipper.t, string) =>
+  switch (Lazy.force(blocker)) {
   | Some(why) => Error("gate refused — " ++ why)
   | None =>
     /* untrimmed: an edge linebreak is pasted text, and the gate's
@@ -897,16 +1023,20 @@ let fast_paste =
    splice-shaped grout layout the partition-aware auto-indent reads as
    evidence (Test_Indentation flush pins). Sits between fast_paste and
    the char-by-char to_zipper fallback. */
-let can_splice_paste = (clipboard: string, z: Zipper.t, ~root): bool => {
+let can_splice_paste = (~blocker, z: Zipper.t): bool =>
   List.is_empty(z.relatives.ancestors)
-  && Option.is_none(fast_paste_blocker(clipboard, z, ~root));
-};
+  && Option.is_none(Lazy.force(blocker));
 
 /* Reuse a copy only where its text would be spliced even if the file
    parser refused it. Otherwise the intermediate keys matter: the `-`
    of `->` can end a type and change the forms to its right. */
 let try_segment_paste =
-    (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
+    (~blocker=?, clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
+  let blocker =
+    Option.value(
+      blocker,
+      ~default=lazy(fast_paste_blocker(~has_hash=true, clipboard, z, ~root)),
+    );
   let* (cached, seg) = segment_cache^;
   /* Paste reindents the lines after each new line break. The first
      line goes at the caret, so its leading spaces must match exactly. */
@@ -916,7 +1046,7 @@ let try_segment_paste =
          String.is_prefix(clipboard, ~prefix=String.prefix(cached, n))
          && String.equal(prepare_clipboard(z, cached), clipboard)
        );
-  if (!matches || !can_splice_paste(clipboard, z, ~root)) {
+  if (!matches || !can_splice_paste(~blocker, z)) {
     None;
   } else {
     let+ seg = FastParse.as_typed(~place=Insert.place(z, ~root), seg);

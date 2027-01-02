@@ -19,7 +19,7 @@ let expected = (
   ]
 ) in
 
-# (benchmark) This way closely follows the TableAPI by taking a string column name but provides no static guarantees #
+# (benchmark) This way closely follows the TableAPI by taking a string column name but provides no static guarantees 
 let requires = [
   (enforced=("no"), "c is in header(t1)"),
   (enforced=("no"), "schema(t1)[c] is a categorical sort")
@@ -70,11 +70,11 @@ test
   group_by_retentive(students, "favorite_color")
   == expected end;
 
-# (idiomatic) This is the more idiomatic way and takes a function to project out the group #
+# (idiomatic) This is the more idiomatic way and takes a function to project out the group 
 let requires = [
   (enforced=("static"), "c is in header(t1)"),
   (enforced=("static"), "schema(t1)[c] is a categorical sort")
-  # Verifies it's a string column #
+  # Verifies it's a string column 
 ] in
 let ensures = [
   (enforced=("static"), "header(t2) == [key, groups]"),

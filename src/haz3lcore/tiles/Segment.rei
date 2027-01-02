@@ -105,8 +105,9 @@ let next_sort: (Sort.t, Tile.t) => Sort.t;
    one that ends earlier opens there: `let x == y = 1 in x` in a module */
 let is_cut_at: (Form.Expansion.place, Tile.t) => bool;
 let sort_after: (~skip_labels: bool, Sort.t, t) => Sort.t;
-/* Returns its input unchanged (physically) if no shard changed. */
-let rescan: t => t;
+/* Returns its input unchanged (physically) if no shard changed.
+   [fresh] means every token is new and none already share a tile. */
+let rescan: (~fresh: bool=?, t) => t;
 let set_free: (~opened: list(Util.Id.t), t, Sort.t) => t;
 let take_back: t => t;
 let trim_secondary: (Util.Direction.t, t) => t;
@@ -126,6 +127,9 @@ let split_space_run: t => (list(Piece.t), t);
 let find_ctx: (t, Util.Id.t) => option((t, int, Piece.t));
 let map_deep: (t => t, Piece.segment) => t;
 let exists_deep: (~f: Piece.t => bool, t) => bool;
+let holes_before_comments: t => t;
+let closing_padding: t => t;
+let before_close: t => t;
 let without_owed_spaces: t => t;
 let map_indents: (~f: (Secondary.t, t) => t, t) => t;
 let skip_space: Piece.t => bool;

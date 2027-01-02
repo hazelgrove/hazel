@@ -86,7 +86,7 @@ let tests = (
       "member comment semicolon is preserved",
       `Quick,
       () => {
-        let code = "let a = 1 # first; second #; let b = 2";
+        let code = "let a = 1 #( first; second )#; let b = 2";
         let actual =
           apply_and_render(
             "let m = { let x = 0 } in m",

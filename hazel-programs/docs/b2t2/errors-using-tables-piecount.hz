@@ -1,5 +1,5 @@
 type Image = ? in
-# Using ? for the categorical variables #
+# Using ? for the categorical variables 
 let pie_chart
 : poly row -> ([row], row -> ?, row -> Int) -> Image =
   ? in

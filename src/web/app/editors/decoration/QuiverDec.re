@@ -89,7 +89,8 @@ let rest_position =
       })
     | Some((sg, i, p)) =>
       let left_edge =
-        is_free(p)
+        /* A missing comment delimiter rests at the text's own end. */
+        is_free(p) && !Piece.is_unclosed_comment(p)
           ? Segment.prev_content(~skip=is_free, sg, i)
             |> Option.map(~f=snd)
             |> Option.map(~f=q =>

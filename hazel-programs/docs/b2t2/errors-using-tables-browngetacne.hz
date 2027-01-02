@@ -1,9 +1,9 @@
 type Image = ? in
-# Representing column names as projection functions for better error localization since we don't do first-class labels #
+# Representing column names as projection functions for better error localization since we don't do first-class labels 
 let scatter_plot
 : poly row -> ([row], row -> Int, row -> Int) -> Image =
   ? in
-# Using ? for the categorical variables #
+# Using ? for the categorical variables 
 let pie_chart
 : poly row -> ([row], row -> ?, row -> Int) -> Image =
   ? in

@@ -43,8 +43,11 @@ let put_down = (z: Zipper.t, ~root) => {
     | None => false
     };
   let space = d => pad(d, z.relatives) ? " " : "";
+  /* The fallback for a missing shard must also keep the delimiter
+     out of a line comment, even across a zero-width hole. */
+  let before = Option.is_some(Zipper.in_comment(z)) ? "\n" : space(Left);
   let after = space(Right);
-  let keys = Token.to_list(space(Left) ++ token(target) ++ after);
+  let keys = Token.to_list(before ++ token(target) ++ after);
   let* z = Settle.type_text(keys, z, ~root);
   /* A blank inserted before the next word goes after the caret. */
   after == "" ? Some(z) : Zipper.move(Left, z);
@@ -210,13 +213,7 @@ let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
               };
             },
           );
-        [
-          Piece.Secondary({
-            ...w,
-            content: Comment(text),
-          }),
-          ...level(rest),
-        ];
+        [Piece.mk_secondary(w.id, text), ...level(rest)];
       | [p, ...rest] => [p, ...level(rest)]
       };
     let segment = Zipper.unselect_and_zip(z);
@@ -336,16 +333,26 @@ let resolve =
   | Structural(_) => Ordinary(a, z)
   };
 
-let normalize_paste = (z: Zipper.t, clipboard) =>
-  switch (z.caret, Zipper.caret_token(z)) {
-  | (Inner(_), Some(token)) when Token.is_string_or_comment(token) =>
-    Token.nfc_outside_strings(~inside=token.[0], clipboard)
-  | (Outer | Inner(_), _) => Token.nfc_outside_strings(clipboard)
+let normalize_paste = (~parts=?, z: Zipper.t, clipboard) =>
+  switch (parts) {
+  | Some((before, after)) =>
+    Token.nfc_outside_strings(~before, ~after, clipboard)
+  | None =>
+    switch (z.caret, Zipper.caret_token(z), Zipper.in_comment(z)) {
+    | (Inner(i), Some(token), _) when Token.is_string_or_comment(token) =>
+      let (before, after) = Token.split_nth(token, i + 1);
+      Token.nfc_outside_strings(~before, ~after, clipboard);
+    | (Outer, _, Some(z')) =>
+      let before =
+        Option.value(Zipper.neighbor_token(Left, z'), ~default="#");
+      Token.nfc_outside_strings(~before, clipboard);
+    | (Outer | Inner(_), _, _) => Token.nfc_outside_strings(clipboard)
+    }
   };
 
 /* Typing a closing quote steps past the rest of its literal. If the paste
-   can close it, read that rest after the clipboard, then put the caret
-   back between them. */
+   can close or split the literal, read the surviving suffix after the
+   clipboard, then put the caret back between them. */
 let paste_text =
     (
       ~place=CaretPreserving.return_to_paste,
@@ -356,24 +363,81 @@ let paste_text =
     ) => {
   OptUtil.Syntax.(
     switch (z.caret, Zipper.caret_token(z)) {
-    | (Inner(i), Some(token))
-        when
-          Token.is_string_or_comment(token)
-          && String.contains(clipboard, token.[0]) =>
+    | (Inner(i), Some(token)) when Token.is_string_or_comment(token) =>
       let (before, after) =
         Option.value_or_thunk(parts, ~default=() =>
           Token.split_nth(token, i + 1)
         );
-      let (_, closing) = Token.delims(token);
-      let* zipper_init =
-        Insert.replace_shard_inplace(Right, before ++ closing, z, ~root);
-      let* pasted = Parser.to_zipper(~root, ~zipper_init, clipboard);
-      /* The parser checks the last key to distinguish consecutive quotes. */
-      let last = List.last_exn(Token.to_list(clipboard));
-      let* finished =
-        Parser.to_zipper(~root, ~zipper_init=pasted, ~last, after);
-      place(pasted, finished);
-    | _ =>
+      if (String.is_empty(clipboard)) {
+        switch (parts) {
+        | None => Some(z)
+        | Some(_) =>
+          Insert.insert_inside(
+            ~auto_indent=false,
+            z,
+            "",
+            (before, after),
+            ~root,
+          )
+        };
+      } else if (Token.is_quoted(token)) {
+        if (String.contains(clipboard, token.[0])) {
+          let (_, closing) = Token.delims(token);
+          let* zipper_init =
+            Insert.replace_shard_inplace(Right, before ++ closing, z, ~root);
+          let* pasted =
+            Parser.to_zipper(
+              ~root,
+              ~zipper_init,
+              ~following=after,
+              clipboard,
+            );
+          /* The parser checks the last key to distinguish consecutive quotes. */
+          let last = List.last_exn(Token.to_list(clipboard));
+          let* finished =
+            Parser.to_zipper(~root, ~zipper_init=pasted, ~last, after);
+          place(pasted, finished);
+        } else {
+          Insert.insert_inside(
+            ~auto_indent=false,
+            z,
+            clipboard,
+            (before, after),
+            ~root,
+          );
+        };
+      } else {
+        let prefix = before ++ clipboard;
+        let full = prefix ++ after;
+        let first = Language.QuotedText.next(Lexing.from_string(full));
+        if (Form.is_potential_token(full)
+            || Token.is_comment(first)
+            && String.length(first) >= String.length(prefix)) {
+          Insert.insert_inside(
+            ~auto_indent=false,
+            z,
+            clipboard,
+            (before, after),
+            ~root,
+          );
+        } else {
+          let* zipper_init =
+            Zipper.delete(Right, Zipper.Caret.set(Outer, z));
+          let* pasted =
+            Parser.to_zipper(~root, ~zipper_init, ~following=after, prefix);
+          if (String.is_empty(after)) {
+            Some(pasted);
+          } else {
+            let last =
+              List.last(Token.to_list(prefix)) |> Option.value(~default="");
+            let* finished =
+              Parser.to_zipper(~root, ~zipper_init=pasted, ~last, after);
+            place(pasted, finished);
+          };
+        };
+      };
+    | (Outer, _)
+    | (Inner(_), None | Some(_)) =>
       switch (parts) {
       | Some(parts) =>
         Insert.insert_inside(~auto_indent=false, z, clipboard, parts, ~root)
@@ -390,16 +454,14 @@ let split_literal = (char, z: Zipper.t, ~root) => {
   let replacement = char ++ middle ++ char;
   let (z, parts) =
     Zipper.normalize_and_destroy_selection(z, ~replacement, ~root);
-  /* A split leaves the caret at the end, just inside a closing hash. */
-  let place = (_, finished) =>
-    Token.is_comment_delim(char)
-      ? Move.by_char(Left, finished) : Some(finished);
+  let place = (_, finished) => Some(finished);
   paste_text(~place, replacement, z, parts, ~root);
 };
 
 /* What `a` does to the code. An edit is not settled yet (Settle). */
 let act =
     (
+      ~has_hash,
       ~settings: Language.CoreSettings.t,
       ~statics: CachedStatics.t,
       ~syntax: CachedSyntax.t,
@@ -433,19 +495,21 @@ let act =
     |> return(Cant_insert)
   | Paste(clipboard) =>
     let clipboard = normalize_paste(z, clipboard);
-    switch (Parser.try_segment_paste(clipboard, z, ~root)) {
+    let blocker =
+      lazy(Parser.fast_paste_blocker(~has_hash, clipboard, z, ~root));
+    switch (Parser.try_segment_paste(~blocker, clipboard, z, ~root)) {
     | Some(z) => ok(z)
     | None =>
       /* console-visible paste telemetry (dev): which parser ran and why */
       let n = string_of_int(String.length(clipboard)) ++ " chars";
-      switch (Parser.fast_paste(clipboard, z, ~root)) {
+      switch (Parser.fast_paste(~blocker, clipboard, z, ~root)) {
       | Ok(z) =>
         print_endline("FastParse paste (" ++ n ++ "): linear path");
         ok(z);
       | Error(why) =>
         print_endline("FastParse paste fallback (" ++ n ++ "): " ++ why);
         (
-          Parser.can_splice_paste(clipboard, z, ~root)
+          Parser.can_splice_paste(~blocker, z)
             ? Parser.splice_paste(clipboard, z, ~root)
             /* Typed over what is selected, a bracket or a quote would go
                around it, which pasted text replaces. Read the first key
@@ -736,7 +800,7 @@ let act =
       };
     };
   | Insert(char) =>
-    Insert.go(~split_literal, char, z, ~root) |> return(Cant_insert)
+    Insert.key(~split_literal, char, z, ~root) |> return(Cant_insert)
   | ApplyCompletion(Next) =>
     switch (CompletionQuery.next_input(z)) {
     | None => Error(Cant_put_down)
@@ -820,10 +884,26 @@ let act =
   };
 };
 
+/* Ask once for the paste gate, indentation and reassociation. */
+let writes_hash = (a: Action.t) =>
+  switch (a) {
+  /* One key can be a hash with marks on it, as in a keycap emoji. */
+  | Insert(text)
+  | Paste(text) => Language.QuotedText.has_hash(text)
+  | _ => false /* Other commands change delimiters as pieces. */
+  };
+
+let writes_quote = (a: Action.t) =>
+  switch (a) {
+  | Paste(text) => Token.has_quote(text)
+  /* Typing supplies its own mate; other actions do not paste quotes. */
+  | _ => false
+  };
+
 /* The indentation to give what `a` completed or put in, from what the code is
    before. That changes only whitespace, in which no form or sort can change. */
 let reformat =
-    (~settings: Language.CoreSettings.t, a: Action.t, z: Zipper.t)
+    (~has_hash, ~settings: Language.CoreSettings.t, a: Action.t, z: Zipper.t)
     : (Zipper.t => Zipper.t) => {
   let pieces_before = () =>
     LocalReformat.snapshot_pieces(~enabled=settings.auto_reindent, z);
@@ -854,15 +934,20 @@ let reformat =
      re-indents the pasted lines themselves) */
   | Paste(clipboard) =>
     let completed = delimiters(Paste);
-    let before_pieces = pieces_before();
-    let comment_pieces =
+    let follows_comments =
+      String.contains(clipboard, '\n')
+      && has_hash
+      && Zipper.equal_caret(z.caret, Outer)
+      /* A pasted continuation belongs to an existing comment,
+         even at its unfinished Outer edge. */
+      && Option.is_none(Zipper.in_comment(z));
+    let snapshot =
       LocalReformat.snapshot_pieces(
-        ~enabled=
-          String.contains(clipboard, '#')
-          && String.contains(clipboard, '\n')
-          && Zipper.equal_caret(z.caret, Outer),
+        ~enabled=settings.auto_reindent || follows_comments,
         z,
       );
+    let before_pieces = settings.auto_reindent ? snapshot : None;
+    let comment_pieces = follows_comments ? snapshot : None;
     (
       z =>
         z
@@ -894,6 +979,7 @@ let reformat =
 /* What `a` made of the settled `was`, settled */
 let settle =
     (
+      ~has_hash,
       ~grout_id,
       ~statics: CachedStatics.t,
       ~was: Zipper.t,
@@ -902,6 +988,13 @@ let settle =
       z: Zipper.t,
     )
     : Zipper.t => {
+  let settle =
+    Settle.go(
+      ~writes_hash=has_hash,
+      ~writes_quote=writes_quote(a),
+      ~was,
+      ~root,
+    );
   let trigger = z =>
     Settle.trigger(~ci=Indicated.ci_of(was, statics.info_map), z, ~root);
   switch (a) {
@@ -916,13 +1009,11 @@ let settle =
      before another action can read the code or dismiss the rest. */
   | Select(Resize(Local(Right, _)))
       when was.selection.mode == Buffer(Parsed) =>
-    Settle.go(~was, z, ~root)
+    settle(z)
   | Paste(_) =>
     /* What is pasted stands before the caret now, and is settled in itself,
        whichever way it was read. */
-    let z =
-      Settle.go(~was, ~settled=fst(z.relatives.siblings), z, ~root)
-      |> trigger;
+    let z = settle(~settled=fst(z.relatives.siblings), z) |> trigger;
     /* A paste into an empty editor or over the whole program has no
        surviving tiles. Avoid taking the pasted program apart. */
     switch (was.relatives) {
@@ -961,8 +1052,7 @@ let settle =
       | _ => Right
       };
     let z =
-      Settle.go(
-        ~was,
+      settle(
         ~d,
         ~grout_id?,
         ~deleted=
@@ -990,7 +1080,6 @@ let settle =
         /* The hole that is introduced, as in `B(?)`, is to be filled. */
         ~merge_tokens=a != Introduce,
         z,
-        ~root,
       );
     switch (a) {
     | Insert(_)
@@ -1034,22 +1123,33 @@ let prune_comments = (a, z: Zipper.t) =>
     };
   };
 
-let go =
+let perform =
     (~settings, ~statics, ~syntax, ~root, a: Action.t, state)
     : Action.Result.t(Zipper.t) => {
-  let run = (a, z, edit) => {
-    let reformat = reformat(~settings, a, z);
-    edit()
+  let was = state.zipper;
+  let run = (a, resolved: Zipper.t, edit) => {
+    let has_hash = writes_hash(a);
+    let z =
+      List.is_empty(resolved.refractors.manuals)
+      || !Selection.is_empty(was.selection)
+        ? resolved
+        : Reassociate.before_hash(~writes_hash=has_hash, a, resolved);
+    /* A written invocation can hide the edited hash inside a new argument
+       in the difference. Read that boundary even for a deletion. */
+    let has_hash = has_hash || !phys_equal(z, resolved);
+    let reformat = reformat(~has_hash, ~settings, a, z);
+    edit(~has_hash, z)
     |> Result.map(~f=((z', grout_id)) =>
-         settle(~grout_id, ~statics, ~was=state.zipper, ~root, a, z')
+         settle(~has_hash, ~grout_id, ~statics, ~was, ~root, a, z')
          |> reformat
          |> prune_comments(a)
        );
   };
-  switch (resolve(~settings, ~root, a, state.zipper)) {
+  switch (resolve(~settings, ~root, a, was)) {
   | Ordinary(a, z) =>
-    run(a, z, () =>
+    run(a, z, (~has_hash, z) =>
       act(
+        ~has_hash,
         ~settings,
         ~statics,
         ~syntax,
@@ -1062,7 +1162,7 @@ let go =
       )
     )
   | LiteralPaste(clipboard, z, parts) =>
-    run(Paste(clipboard), z, () =>
+    run(Paste(clipboard), z, (~has_hash as _, z) =>
       (
         multiline_string(clipboard, z)
           ? text_in_string(
@@ -1071,9 +1171,159 @@ let go =
               z,
               clipboard,
             )
-          : paste_text(normalize_paste(z, clipboard), z, Some(parts), ~root)
+          : paste_text(
+              normalize_paste(~parts, z, clipboard),
+              z,
+              Some(parts),
+              ~root,
+            )
       )
       |> return(CantPaste)
     )
+  };
+};
+
+/* The page owns the undo stack. Keep just the most recent toggle or
+   closing pair here, so a literal inverse can also recover ids and
+   projector settings that cannot be encoded in the text. */
+let go = (~settings, ~statics, ~syntax, ~root, a: Action.t, state) => {
+  let was = state.zipper;
+  /* Advancing across an existing close is a move. Settling it as an
+     insertion can remove unrelated holes and arm a spurious inverse. */
+  let a =
+    switch (a, was.caret, was.selection.content) {
+    | (Insert((")" | "#") as c), Inner(i), []) =>
+      switch (Siblings.neighbor(Right, was.relatives.siblings)) {
+      | Some(Secondary({ content: Comment(t), _ }))
+          when
+            Token.is_block(t)
+            && String.equal(
+                 snd(Token.split_nth(t, i + 1)),
+                 c == ")" ? ")#" : "#",
+               ) =>
+        Action.Move(Local(Right, ByChar))
+      /* Only a closed block comment right before its closing delimiter steps
+         over the close; any other neighbor leaves the command unchanged. */
+      | _ => a
+      }
+    /* Only typing ")" or "#" at an inner caret with no selection can advance
+       across a block close; every other command runs as given. */
+    | _ => a
+    };
+  let apply = () => perform(~settings, ~statics, ~syntax, ~root, a, state);
+  switch (a, was.reversal) {
+  | (ToggleLineComment, Some((`Toggle, before))) => Ok(before)
+  | (Insert("("), Some((`Hash, before))) when was.caret == Inner(0) =>
+    /* The # just took the suffix into a line note. Put down the
+       complete block at that same gap so the released code keeps
+       its holes, targets and renderer settings. */
+    let paired = {
+      open OptUtil.Syntax;
+      let* z =
+        perform(
+          ~settings,
+          ~statics,
+          ~syntax,
+          ~root,
+          Paste("#()#"),
+          {
+            ...state,
+            zipper: before,
+          },
+        )
+        |> Result.ok;
+      let* z = Zipper.move(Left, z);
+      Zipper.neighbor_token(Right, z) == Some("#()#")
+        ? Some({
+            ...z,
+            caret: Inner(1),
+            reversal: None,
+          })
+        : None;
+    };
+    switch (paired) {
+    | Some(z) => Ok(z)
+    | None =>
+      apply()
+      |> Result.map(~f=(z: Zipper.t) =>
+           {
+             ...z,
+             reversal: None,
+           }
+         )
+    };
+  /* Every other command or reversal state runs through perform before
+     updating reversal. */
+  | _ =>
+    apply()
+    |> Result.map(~f=(after: Zipper.t) => {
+         let keep = (kind, before) => {
+           ...after,
+           reversal: Some((kind, before)),
+         };
+         let before = {
+           ...was,
+           reversal: None,
+         };
+         switch (a, was.reversal) {
+         | (ToggleLineComment, _) => keep(`Toggle, before)
+         | (Insert(")") | Paste(")"), _) => keep(`Paren, before)
+         | (Insert("#") | Paste("#"), _)
+             when
+               after.caret == Inner(0)
+               && Selection.is_empty(was.selection)
+               && Option.exists(Zipper.caret_token(after), ~f=t =>
+                    Token.is_comment(t) && !Token.is_block(t)
+                  ) =>
+           keep(`Hash, before)
+         | (Insert("#") | Paste("#"), Some((`Paren, _))) =>
+           keep(`Close, was)
+         | (Insert("#") | Paste("#") | Paste(")#") | ApplyCompletion(_), _) =>
+           keep(`Close, before)
+         | (Destruct(_), Some((`Hash | `Close | `Half, original))) =>
+           /* Compare the text the close covered. It has no markers for
+              hidden holes, so deleting a hole alone must never count as
+              deleting the close, even after pasting # over itself. */
+           let source = z =>
+             Printer.of_zipper(~holes="", ~concave_holes="", z);
+           let written = source(after);
+           let previous = source(original);
+           let forget = {
+             ...after,
+             reversal: None,
+           };
+           /* Deleting a different copy of the same character after moving
+              can also reproduce the old text. The seam must agree too. */
+           let restore = z =>
+             String.equal(source(was), written)
+             || Reassociate.source_offset(z)
+             != Reassociate.source_offset(after)
+               ? forget : z;
+           if (String.equal(previous, written)) {
+             restore(original);
+           } else {
+             switch (original.reversal) {
+             | Some((`Paren, z)) when String.equal(source(z), written) =>
+               restore(z)
+             /* Regardless of prior history, deleting one byte of a two-char
+                close leaves one half pending. */
+             | _ when String.length(written) == String.length(previous) + 1 =>
+               keep(`Half, original)
+             /* Any other remaining text no longer matches the pending inverse,
+                so drop it. */
+             | _ => forget
+             };
+           };
+         | (Select(_) | Move(_) | Unselect, Some((`Close | `Hash, original))) =>
+           keep(`Close, original)
+         /* Any other command invalidates pending reversal; avoid allocating
+            when it is already None. */
+         | _ when Option.is_none(after.reversal) => after
+         | _ => {
+             ...after,
+             reversal: None,
+           }
+         };
+       })
   };
 };

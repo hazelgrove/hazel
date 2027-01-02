@@ -15,7 +15,7 @@ let students : [Student] = (
   ]
 ) in
 let incorrect =
-  # No static error. Dynamic error `undefined.favorite_color`#
+  # No static error. Dynamic error `undefined.favorite_color`
   nth(tfilter@<Student>(students, fun r -> r.name == "Alice"), 1).favorite_color in
 let correct =
   nth(tfilter@<Student>(students, fun r -> r.name == "Alice"), 0).favorite_color in

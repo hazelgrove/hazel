@@ -202,10 +202,11 @@ let view =
     | Whitespace(str) when String.equal(str, Token.space) =>
       Node.text(ws_icon)
     | Whitespace(_) => failwith("Code: Unrecognized Secondary")
-    | Comment(str) =>
-      let cls =
-        List.mem(buffer_ids, secondary.id, ~equal=Id.equal)
-          ? "in-unparsed-buffer" : "comment";
+    | Comment(str)
+    | UnclosedComment(str) =>
+      /* TyDi stores an unparsed suggestion in a Comment too. */
+      let suggestion = List.mem(buffer_ids, secondary.id, ~equal=Id.equal);
+      let cls = suggestion ? "in-unparsed-buffer" : "comment";
       let lines = String.split(str, ~on='\n');
       let nodes =
         List.mapi(lines, ~f=(i, line) =>
@@ -221,7 +222,15 @@ let view =
           @ [comment_text(~font_metrics, cls, line)]
         )
         |> List.concat;
-      span(nodes);
+      let attrs =
+        !suggestion && !Token.is_block(str)
+          ? [
+            Attr.title(
+              "This note runs to the end of the line. Use #( … )# to keep code after it on the same line.",
+            ),
+          ]
+          : [];
+      span(~attrs, nodes);
     };
 
   let of_projector = (pr: Base.projector) => {

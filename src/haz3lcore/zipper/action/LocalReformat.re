@@ -430,6 +430,19 @@ let go_with_seg =
         |> Id.Map.of_list;
       if (Id.Map.is_empty(plans)) {
         z;
+      } else if (!Selection.is_buffer(z.selection)
+                 && (
+                   !Selection.is_empty(z.selection)
+                   || List.exists(z.relatives.ancestors, ~f=((a, _)) =>
+                        Id.Map.mem(plans, a.id)
+                      )
+                 )) {
+        /* A tile completed by uncommenting a closer (which selects the
+           line) or enclosing the caret is split across the zipper. */
+        CaretPreserving.transform(
+          z,
+          Segment.map_deep(apply_plans(~indent_map=levels, plans)),
+        );
       } else {
         ZipperBase.MapSegment.go(apply_plans(~indent_map=levels, plans), z);
       };

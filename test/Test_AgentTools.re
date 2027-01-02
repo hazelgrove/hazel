@@ -1918,6 +1918,26 @@ let high_level_node_map_tests = (
 let composition_view_print_tests = (
   "CompositionView.print_zipper",
   [
+    test_case(
+      "expanded notes are exact and folded definitions hide them",
+      `Quick,
+      () => {
+        let text = "1 # n\n+ #(why)# 2";
+        check(
+          string,
+          "both comments",
+          text,
+          CompositionView.Public.print_zipper(mk_zipper(text)),
+        );
+        let fold = "let a = ^^fold(" ++ text ++ ") in a";
+        check(
+          string,
+          "definition hidden",
+          "let a = ⋱ in a",
+          CompositionView.Public.print_zipper(mk_zipper(fold)),
+        );
+      },
+    ),
     test_case("hole renders as question mark, not absence", `Quick, () =>
       check_rendered(
         "hole as question mark",
@@ -4696,8 +4716,8 @@ let paste_funnel_tests = (
           ("let [[test]] = 1 in", "test"),
           ("let f = fun (eval, y) -> y in", "eval"),
           ("let {eval = 1 in", "eval"),
-          ("module # c # test = {} in", "test"),
-          ("let # c # eval = 1 in", "eval"),
+          ("module #( c )# test = {} in", "test"),
+          ("let #( c )# eval = 1 in", "eval"),
         ],
         ~f=((code, word)) =>
         expect_failure_mentioning(
@@ -4733,6 +4753,17 @@ let paste_funnel_tests = (
           )
         );
       },
+    ),
+    test_case(
+      "keywords inside unfinished literals are not binders", `Quick, () =>
+      List.iter(["\"let eval", "`let eval"], ~f=code =>
+        check(
+          option(string),
+          code,
+          None,
+          CompositionGo.Local.PerformUtils.find_reserved_binder(code),
+        )
+      )
     ),
     test_case(
       "missing binder before = or -> does not flag body keywords as reserved binders",
@@ -5357,20 +5388,30 @@ let whitespace_normalization_tests = (
         );
       },
     ),
+    test_case("a replacement note leaves the original body live", `Quick, () =>
+      check_rendered_exact(
+        "retained body",
+        "let x = 2 # note\nin x",
+        apply_and_render(
+          "let x = 1 in x",
+          Update(Definition, "x", "2 # note\n"),
+        ),
+      )
+    ),
     test_case(
       "top-level comment secondaries are preserved",
       `Quick,
       () => {
         let rendered =
           apply_and_render(
-            "let a = 1 in\n# note #\nlet b = 2 in a",
+            "let a = 1 in\n# note \nlet b = 2 in a",
             Update(Definition, "a", "5"),
           );
         check(
           bool,
           "comment survives",
           true,
-          contains_sub(rendered, "# note #"),
+          contains_sub(rendered, "# note "),
         );
       },
     ),
@@ -5394,6 +5435,75 @@ let oversized_literal = () =>
 let module_member_tests = (
   "AgentTools.ModuleMembers",
   [
+    test_case(
+      "a recovered string keeps its text on either side of a member",
+      `Quick,
+      () =>
+      List.iter(
+        [Action.Structural.Before, After],
+        ~f=side => {
+          let insert = code =>
+            apply_and_render(
+              "module M = { let x = 1 } in M.x",
+              Insert(side, "M/x", code),
+            );
+          List.iter(
+            ["a; let z = 2", "a;"],
+            ~f=text => {
+              let code = "let msg = \"" ++ text;
+              let closed = code ++ "\"";
+              let result = insert(code);
+              check(bool, result, true, contains_sub(result, closed));
+              check_rendered(
+                "same member and separator",
+                insert(closed),
+                result,
+              );
+            },
+          );
+        },
+      )
+    ),
+    test_case(
+      "an unfinished block in an update cannot absorb the next member",
+      `Quick,
+      () => {
+        let code = "module M = { let x = 1; let y = 3 # )#\n; let z = 4 } in M.x";
+        let z =
+          run_agent_action(code, Update(Definition, "M/x", "2 #( note"))
+          |> Result.ok
+          |> Option.value_exn;
+        let nodes =
+          HighLevelNodeMap.build(z, mk_statics(z)) |> Option.value_exn;
+        check(
+          bool,
+          render_zipper(z),
+          true,
+          Option.is_some(HighLevelNodeMap.path_to_id_opt(nodes, "M/y")),
+        );
+      },
+    ),
+    test_case(
+      "semicolons and keywords in notes stay inert",
+      `Quick,
+      () => {
+        let first = "let x = 1 #( ; #( ; )# ; )#";
+        let second = "let y = 2 # ; let eval = 1; ";
+        let input = first ++ "; " ++ second;
+        check(
+          list(string),
+          "only two members",
+          [first, second],
+          CompositionGo.Local.PerformUtils.split_members(input),
+        );
+        check(
+          option(string),
+          "no reserved binder",
+          None,
+          CompositionGo.Local.PerformUtils.find_reserved_binder(input),
+        );
+      },
+    ),
     test_case(
       "expanding a member keeps the route to it open",
       `Quick,

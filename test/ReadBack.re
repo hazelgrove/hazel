@@ -20,7 +20,8 @@ let defensive_print = (exp: Exp.t): string =>
 
 /* Type the text through the editor, one character at a time. */
 let defensive_reprint = (text: string): option(string) =>
-  Parser.to_term(text, ~root=Exp) |> Option.map(~f=defensive_print);
+  Parser.to_segment(text, ~root=Exp)
+  |> Option.map(~f=seg => defensive_print(AtOnce.written(seg)));
 
 /* Defensive printing reaches a fixpoint: reparsing what it prints gives a
    term that prints the same, so the parens it adds don't pile up. */
@@ -41,7 +42,7 @@ let defensive_print_stable_test = (name: string, text: string) =>
 module Typed = {
   let read = (text: string): option(Exp.t) =>
     PersistentZipper.parse_text(~source="property", ~root=Exp, text)
-    |> Option.map(~f=z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term);
+    |> Option.map(~f=z => AtOnce.written(Zipper.unselect_and_zip(z)));
 };
 
 let some_annotation = (~f: IdTagged.IdTag.t => bool, e: Exp.t): bool => {

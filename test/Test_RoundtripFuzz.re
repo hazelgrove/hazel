@@ -714,7 +714,7 @@ let replay_regressions = (
     replay_case("crossed synthesized delimiters", [220, 280, 6, 220, 250]),
     beside_implied_hole("space before an orphan closer", " )"),
     beside_implied_hole("line before an orphan closer", "\n]"),
-    beside_implied_hole("comment before an orphan closer", "# c #\n)"),
+    beside_implied_hole("comment before an orphan closer", "# c \n)"),
     replay_case(
       "prefix witness right after an orphan closer",
       [20, 177, 250, 177, 0, 30, 37, 15, 18, 50],
@@ -1326,8 +1326,7 @@ let typed = (text: string): Segment.t =>
 
 /* The program that some pieces are, with what is unfinished in them completed
    as in the editor. */
-let program_of = (seg: Segment.t): Language.Exp.t =>
-  MakeTerm.from_zip_for_sem(Zipper.unzip(seg), ~root=Exp).term;
+let program_of = (seg: Segment.t): Language.Exp.t => AtOnce.written(seg);
 
 /* What a print promises, one definition for each property. `printed` is what the
    printer makes for editing of the program `e`, which is written `seg`. */

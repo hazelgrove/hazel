@@ -11,7 +11,7 @@ let students : [Student] = (
   ]
 ) in
 
-# (benchmark) transformColumn #
+# (benchmark) transformColumn 
 let requires = [
   (enforced=("no"), "c is in header(t1) ")
 ] in
@@ -47,7 +47,7 @@ test
   transform_column(students, "name", fun n -> n ++ " Smith")
   == expected end;
 
-# (idiomatic) Idiomatic way to do this #
+# (idiomatic) Idiomatic way to do this 
 test
   map(students, fun r -> r ... (name= r.name ++ " Smith"))
   == expected end

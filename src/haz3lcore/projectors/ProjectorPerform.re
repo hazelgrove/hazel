@@ -29,6 +29,19 @@ let seg_root_id = (seg: Base.segment): option(Id.t) =>
   | _ => None
   };
 
+let projection_value = (kind, seg) => {
+  /* A fold stores the whole selection. Only its value, used for
+     initialization, excludes leading and trailing layout. */
+  let value =
+    ProjectorCore.Kind.equal(kind, Fold)
+    && List.exists(seg, ~f=p =>
+         Option.exists(Piece.token_of(p), ~f=Token.is_comment)
+       )
+      ? seg |> Segment.trim_secondary(Left) |> Segment.trim_secondary(Right)
+      : seg;
+  List.is_empty(value) ? None : MakeTerm.for_projection(value);
+};
+
 /* Initialize a projector on a segment. For projectors with
  * elaborate_syntax=true, if the raw syntax doesn't pass init,
  * validates against the elaborated form but stores the original
@@ -41,8 +54,8 @@ let init =
     )
     : option(syntax) => {
   let (module P) = ProjectorInit.to_module(kind);
-  let orig_piece = Segment.parenthesize(seg);
-  let any = MakeTerm.for_projection(seg);
+  let orig_piece = Segment.parenthesize(Segment.before_close(seg));
+  let any = projection_value(kind, seg);
 
   /* Try raw syntax first; for elaborate_syntax projectors, fall back to the
      elaborated form keyed by the term's id. */
@@ -736,7 +749,7 @@ let revalidate_projectors_in_segment =
     | Projector(pr) =>
       let inner0 = Piece.unparenthesize(pr.syntax);
       let (z1, inner_seg, inner_ch) = go_seg(z, inner0);
-      switch (MakeTerm.for_projection(inner_seg)) {
+      switch (projection_value(pr.kind, inner_seg)) {
       | None =>
         let z2 =
           switch (seg_root_id(inner_seg)) {

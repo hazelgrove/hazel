@@ -102,6 +102,67 @@ let start = () => {
   };
 };
 
+/* The Node dialog declines. Require the selection and both populated
+   stacks to survive the disputed action independently of the model. */
+let cancel =
+  Alcotest.test_case(
+    "Cancel a wrap without changing history",
+    `Quick,
+    () => {
+      let observe = start();
+      let watch = (before, key, text, after) => {
+        switch (key) {
+        | Edit(Insert("#")) =>
+          Alcotest.(
+            check(
+              bool,
+              "unsafe selection",
+              true,
+              Insert.unsafe_comment_wrap(zipper(before)),
+            )
+          );
+          expect("decline", before, after);
+          Alcotest.(
+            check(
+              bool,
+              "undo stack",
+              true,
+              !List.is_empty(before.undo_stack)
+              && phys_equal(before.undo_stack, after.undo_stack),
+            )
+          );
+          Alcotest.(
+            check(
+              bool,
+              "redo stack",
+              true,
+              !List.is_empty(before.redo_stack)
+              && phys_equal(before.redo_stack, after.redo_stack),
+            )
+          );
+        /* Only the declined "#" wrap asserts unchanged stacks; observe checks
+           every step below. */
+        | _ => ()
+        };
+        observe(before, key, text, after);
+      };
+      run(
+        ~observe=watch,
+        ~attempt=_ => (),
+        [
+          Edit(Paste("x#(")),
+          Edit(Paste("y")),
+          Undo,
+          shift(Point(at(1), Some(ByChar))),
+          Edit(Insert("#")),
+          Redo,
+          Undo,
+          Undo,
+        ],
+      );
+    },
+  );
+
 let restores =
   Alcotest.test_case(
     "History around Tab, accept-all, a probe and a fold",
@@ -212,7 +273,11 @@ let probe_cursor =
       literal("\"a\"", TextArea);
       play(
         [
-          Edit(Paste("1 :#")),
+          /* Turning on the automatic probe needs the caret inside
+             the empty pair. Only typing supplies that pair. */
+          Edit(Paste("1 :")),
+          Edit(Insert("#")),
+          Edit(Insert("(")),
           Edit(Probe(ToggleAuto)),
           Edit(Select(All)),
           Edit(Copy),
@@ -412,6 +477,7 @@ let probe_join_law =
 let tests = (
   "History Law",
   [
+    cancel,
     restores,
     restored_offer,
     probe_cursor,

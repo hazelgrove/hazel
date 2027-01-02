@@ -16,6 +16,17 @@ let of_segment:
     Segment.t
   ) =>
   string;
+/* The selected characters, and the text of all the pieces that they are in.
+   [printed] is the selection's content as it should be printed. */
+let selected_text:
+  (
+    ~holes: string=?,
+    ~concave_holes: string=?,
+    ~refractors: Zipper.Refractor.RefractorList.t,
+    ~printed: Segment.t=?,
+    Zipper.t
+  ) =>
+  (string, string);
 /* The selection as it goes on the clipboard. A multiline comment on its
    first row moves to the clipboard's frame, where that row starts at
    column 0, so its continuation rows keep their place relative to `#`.

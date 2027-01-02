@@ -11,6 +11,28 @@ module Refractor = Refractors;
 
 // shards may appear in the selection or siblings; "missing" shards
 // (the derived missing-shard set) are those an incomplete tile still lacks
+/* A single inverse belongs to the editor that made the change. The page
+   undo stack owns earlier versions. Persistence saves only accepted code. */
+type reversal('a) =
+  option(
+    (
+      [
+        | `Toggle
+        | `Paren
+        | `Hash
+        | `Close
+        | `Half
+      ],
+      'a,
+    ),
+  );
+let pp_reversal = (_, fmt, _) =>
+  Format.pp_print_string(fmt, "<edit history>");
+let equal_reversal = (_, _, _) => true;
+let sexp_of_reversal = (_, _) => Sexplib.Sexp.List([]);
+let reversal_of_sexp = (_, _) => None;
+let yojson_of_reversal = (_, _) => `Null;
+let reversal_of_yojson = (_, _) => None;
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = {
   selection: Selection.t,
@@ -18,6 +40,7 @@ type t = {
   caret,
   /* Like projectors but not replacing syntax */
   refractors: Refractor.t,
+  reversal: reversal(t),
   /* A temporary leading delimiter can push comment rows past column
      zero. Keep only non-invertible shifts (comment id, delta, original
      text) in the live editor, never in the saved program. */

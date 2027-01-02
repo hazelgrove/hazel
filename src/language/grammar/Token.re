@@ -42,12 +42,37 @@ let of_list = Unicode.of_list;
 let empty = ""; /* This is invalid for view */
 let space = " ";
 let linebreak = "\n";
-let comment_regexp = regexp("^#[^#]*#$");
-/* JS regex `$` also matches before a final newline. Do not absorb the
-   newline typed AFTER a closed comment into that comment. */
-let is_comment = t =>
-  String.is_suffix(~suffix="#", t) && match(comment_regexp, t);
-let is_comment_delim = t => String.equal(t, "#");
+let comment_delim = "#";
+let is_comment_delim = t => String.equal(t, comment_delim);
+/* Both kinds store exactly what is in the source, including delimiters.
+   A final newline belongs to neither. */
+let comment = (t: t): option(Secondary.secondary_content) =>
+  if (!String.is_prefix(t, ~prefix=comment_delim)) {
+    None;
+  } else {
+    let rest = String.drop_prefix(t, 1);
+    let (body, missing) = QuotedText.after_hash(Lexing.from_string(rest));
+    if (!String.equal(rest, body)) {
+      None;
+    } else if (missing == 0) {
+      Some(Comment(t));
+    } else {
+      Some(UnclosedComment(t));
+    };
+  };
+let is_block = t => String.is_prefix(t, ~prefix="#(");
+let ends_line: Secondary.secondary_content => bool =
+  fun
+  | Comment(t) => !is_block(t)
+  | UnclosedComment(_) => true
+  | Whitespace(_) => false;
+let comment_close = t => {
+  let (_, missing) =
+    QuotedText.after_hash(Lexing.from_string(String.drop_prefix(t, 1)));
+  String.concat(List.init(missing, ~f=_ => ")#"));
+};
+let is_comment_close = t => String.is_prefix(t, ~prefix=")#");
+let is_comment = t => Option.is_some(comment(t));
 let is_secondary = t =>
   List.mem([space, linebreak], t, ~equal) || is_comment(t);
 
@@ -107,11 +132,10 @@ let label_delim = "`";
 let is_quoted_label_delim = y => String.equal(label_delim, y);
 let label_quote = s => label_delim ++ s ++ label_delim;
 
-let closing_stringlit_or_comment = (char, t: t): bool =>
+let is_quoted = t => is_string(t) || is_quoted_label(t);
+let closing_quote = (char, t: t): bool =>
   is_string(t)
   && is_string_delim(char)
-  || is_comment(t)
-  && is_comment_delim(char)
   || is_quoted_label(t)
   && is_quoted_label_delim(char);
 
@@ -128,8 +152,18 @@ let is_string_or_comment = t =>
     | _ => false
     }
   );
+/* This text of the program's as code: a tab is a space there, and stays what it
+   is in a string or a comment. */
+let in_code = t =>
+  if (String.length(t) == 1) {
+    Char.equal(t.[0], '\t') ? space : t;
+  } else {
+    is_string_or_comment(t)
+      ? t : String.tr(t, ~target='\t', ~replacement=' ');
+  };
+let is_quote_delim = t => is_string_delim(t) || is_quoted_label_delim(t);
 let is_string_or_comment_delim = t =>
-  is_string_delim(t) || is_comment_delim(t) || is_quoted_label_delim(t);
+  is_quote_delim(t) || is_comment_delim(t);
 
 /* Number of leading ASCII spaces in one line of a token's text. */
 let leading_spaces = (line: string): int => {
@@ -192,70 +226,72 @@ let realign_offset = (~before: string, ~after: string, k: int): int => {
   go(0, k, String.split(before, ~on='\n'), String.split(after, ~on='\n'));
 };
 
-let is_delim_char = c =>
-  Char.equal(c, '#') || Char.equal(c, '"') || Char.equal(c, '`');
+let is_quote_char = c => Char.equal(c, '"') || Char.equal(c, '`');
 
-/* A leading ASCII delimiter starts or ends a literal only when the
-   typing parser splits it from any trailing marks, keeping wide emoji
-   clusters such as `#️⃣` out of delimiter matching. */
-let delimiter_of_cluster = (cluster: string): option(char) =>
-  if (!String.is_empty(cluster)
-      && is_delim_char(cluster.[0])
-      && !Unicode.Width.is_wide_cluster(cluster)) {
+/* A quote character is always a quote delimiter, whatever combining marks
+   or variation selectors follow it. QuotedText, Menhir's Lexer, Parser,
+   Settle and Form all share this rule. */
+let quote_of_cluster = (cluster: string): option(char) =>
+  if (!String.is_empty(cluster) && is_quote_char(cluster.[0])) {
     Some(cluster.[0]);
   } else {
     None;
   };
 
-/* Indentation and NFC normalization must agree on which text belongs
-   to a literal. Only its own delimiter closes it, even across lines. */
-let quote_after_delim = (quote, c) =>
-  switch (quote) {
-  | Some(q) => Char.equal(c, q) ? None : quote
-  | None => Some(c)
-  };
+let has_quote = (s: string): bool =>
+  String.contains(s, '"') || String.contains(s, '`');
 
-let quote_after_cluster = (quote, cluster) =>
-  switch (delimiter_of_cluster(cluster)) {
-  | Some(c) => quote_after_delim(quote, c)
-  | None => quote
+/* Whether the typing parser splits a leading ASCII delimiter from trailing
+   marks. Quotes always split (quote_of_cluster); `#` splits except in wide
+   emoji clusters such as `#️⃣` (in code `#` still opens a line comment,
+   while keeping `#️⃣` as one grapheme prevents `(` after it from forming
+   `#(`). */
+let delimiter_of_cluster = (cluster: string): option(char) =>
+  switch (quote_of_cluster(cluster)) {
+  | Some(_) as q => q
+  | None =>
+    if (!String.is_empty(cluster)
+        && Char.equal(cluster.[0], '#')
+        && !Unicode.Width.is_wide_cluster(cluster)) {
+      Some('#');
+    } else {
+      None;
+    }
   };
 
 /* A clipboard can start inside a token. String contents keep their
-   exact code points, while names on either side use NFC. */
-let nfc_outside_strings = (~inside=?, s) =>
+   exact code points, while names and comments use NFC. */
+let nfc_outside_strings = (~before="", ~after="", s) =>
   if (Unicode.is_simple_ascii(s)) {
     s;
   } else {
+    let full = before ++ s ++ after;
+    let lo = String.length(before);
+    let hi = lo + String.length(s);
     let buf = Buffer.create(String.length(s));
-    let start = ref(0);
-    let offset = ref(0);
-    let quote = ref(inside);
-    let flush = stop => {
-      let run = String.sub(s, ~pos=start^, ~len=stop - start^);
-      Buffer.add_string(
-        buf,
-        Option.equal(Char.equal, quote^, Some('"'))
-          ? run : Unicode.normalize_nfc(run),
-      );
-      start := stop;
-    };
-    List.iter(
-      to_list(s),
-      ~f=cluster => {
-        let next = quote_after_cluster(quote^, cluster);
-        if (!Option.equal(Char.equal, next, quote^)
-            && (
-              Option.equal(Char.equal, quote^, Some('"'))
-              || Option.equal(Char.equal, next, Some('"'))
-            )) {
-          flush(offset^);
+    let lexbuf = Lexing.from_string(full);
+    let pairs = QuotedText.pairs();
+    let rec go = pos =>
+      if (pos >= hi) {
+        ();
+      } else {
+        switch (QuotedText.next(~pairs, lexbuf)) {
+        | "" => ()
+        | part =>
+          let next_pos = pos + String.length(part);
+          if (next_pos > lo) {
+            let a = max(lo, pos);
+            let b = min(hi, next_pos);
+            let slice = String.sub(part, ~pos=a - pos, ~len=b - a);
+            Buffer.add_string(
+              buf,
+              is_string(part) ? slice : Unicode.normalize_nfc(slice),
+            );
+          };
+          go(next_pos);
         };
-        quote := next;
-        offset := offset^ + String.length(cluster);
-      },
-    );
-    flush(String.length(s));
+      };
+    go(0);
     Buffer.contents(buf);
   };
 
@@ -268,79 +304,39 @@ let nfc_outside_strings = (~inside=?, s) =>
 let trim_leading_code_whitespace = (s: string): string => {
   let s = StringUtil.unix_linebreaks(s);
   let result = Buffer.create(String.length(s));
-  let quote = ref(None);
   let line_start = ref(true);
-  /* columns dropped from the current line, and from the line the open
-     comment started on */
   let line_cut = ref(0);
-  let comment_cut = ref(0);
-  let drop_indent = () =>
-    line_start^
-    && (
-      switch (quote^) {
-      | None => true
-      | Some('#') => line_cut^ < comment_cut^
-      | Some(_) => false
-      }
-    );
-  let advance_quote = next => {
-    if (Option.is_none(quote^) && Option.is_some(next)) {
-      comment_cut := line_cut^;
+  let lexbuf = Lexing.from_string(s);
+  let pairs = QuotedText.pairs();
+  let rec go = () =>
+    switch (QuotedText.next(~pairs, lexbuf)) {
+    | "" => ()
+    | part =>
+      let cut =
+        if (is_comment(part)) {
+          line_cut^;
+        } else if (String.equal(part, " ") || String.equal(part, "\t")) {
+          Int.max_value;
+        } else {
+          0;
+        };
+      String.iter(part, ~f=c =>
+        if (Char.equal(c, '\n')) {
+          Buffer.add_char(result, c);
+          line_start := true;
+          line_cut := 0;
+        } else if (line_start^
+                   && line_cut^ < cut
+                   && (Char.equal(c, ' ') || Char.equal(c, '\t'))) {
+          incr(line_cut);
+        } else {
+          Buffer.add_char(result, c);
+          line_start := false;
+        }
+      );
+      go();
     };
-    quote := next;
-  };
-  if (Unicode.is_simple_ascii(s)) {
-    String.iter(
-      ~f=
-        c =>
-          if (Char.equal(c, '\n')) {
-            Buffer.add_char(result, c);
-            line_start := true;
-            line_cut := 0;
-          } else if ((Char.equal(c, ' ') || Char.equal(c, '\t'))
-                     && drop_indent()) {
-            incr(line_cut);
-          } else {
-            Buffer.add_char(result, c);
-            line_start := false;
-            if (is_delim_char(c)) {
-              advance_quote(quote_after_delim(quote^, c));
-            };
-          },
-      s,
-    );
-  } else {
-    List.iter(
-      ~f=
-        cluster =>
-          if (String.equal(cluster, "\n")) {
-            Buffer.add_string(result, cluster);
-            line_start := true;
-            line_cut := 0;
-          } else if ((
-                       String.equal(cluster, " ")
-                       || String.equal(cluster, "\t")
-                     )
-                     && drop_indent()) {
-            incr(line_cut);
-          } else if (String.length(cluster) > 1
-                     && (
-                       Char.equal(cluster.[0], ' ')
-                       || Char.equal(cluster.[0], '\t')
-                     )
-                     && !Unicode.Width.is_wide_cluster(cluster)
-                     && drop_indent()) {
-            incr(line_cut);
-            Buffer.add_string(result, String.drop_prefix(cluster, 1));
-            line_start := false;
-          } else {
-            Buffer.add_string(result, cluster);
-            line_start := false;
-            advance_quote(quote_after_cluster(quote^, cluster));
-          },
-      to_list(s),
-    );
-  };
+  go();
   Buffer.contents(result);
 };
 

@@ -13,7 +13,7 @@ let gradebookSeq : [GradebookEntrySeq] = (
   ]
 ) in
 
-# (benchmark) flatten #
+# (benchmark) flatten 
 let requires = [
   (enforced=("no"), "cs has no duplicates"),
   (enforced=("no"), "for all c in cs, c is in header(t1)"),
@@ -62,7 +62,7 @@ let expected = (
 test
   flatten(gradebookSeq, ["quizzes"]) == expected end;
 
-# (idiomatic) Idiomatic way to do this #
+# (idiomatic) Idiomatic way to do this 
 test
   flat_map(
     gradebookSeq,

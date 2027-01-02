@@ -309,7 +309,7 @@ let tests = (
               false,
               ProjectorPerform.can_newline_in_string(parse(source)),
             ),
-        ["# a¦b #", "¦\"ab\"", "\"ab\"¦", "12¦3"],
+        ["# a¦b ", "¦\"ab\"", "\"ab\"¦", "12¦3"],
       )
     }),
     test_case(

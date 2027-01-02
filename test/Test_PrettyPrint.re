@@ -940,14 +940,14 @@ let comment_tests = [
     ~name=
       "A long continuation row does not push a short comment opener off the line",
     ~width=20,
-    ~input="1 + #a\n    long continuation# 2",
-    ~expected="1 + #a\n    long continuation# 2",
+    ~input="1 + #(a\n    long continuation)# 2",
+    ~expected="1 + #(a\n    long continuation)# 2",
     (),
   ),
   test_format_seg(
     ~name="A comment after an operator stays after it",
-    ~input="1 + #c# 2",
-    ~expected="1 + #c# 2",
+    ~input="1 + #(c)# 2",
+    ~expected="1 + #(c)# 2",
     (),
   ),
   /* Trailing comments stay on same line after comma */
@@ -955,12 +955,12 @@ let comment_tests = [
     ~name="Record trailing comments break",
     ~width=45,
     ~input=
-      "let x = (canvas = 1, # The 2D grid # brush = 2, # Selected emoji # palette = 3 # Available emojis #) in x",
+      "let x = (canvas = 1, #( The 2D grid )# brush = 2, #( Selected emoji )# palette = 3 #( Available emojis )#) in x",
     ~expected=
       {|let x = (
-  canvas = 1, # The 2D grid #
-  brush = 2, # Selected emoji #
-  palette = 3 # Available emojis #
+  canvas = 1, #( The 2D grid )#
+  brush = 2, #( Selected emoji )#
+  palette = 3 #( Available emojis )#
 ) in
 x|},
     (),
@@ -969,8 +969,9 @@ x|},
   test_format_seg(
     ~name="Record trailing comments flat",
     ~width=80,
-    ~input="let x = (a = 1, # field a # b = 2, # field b # c = 3) in x",
-    ~expected={|let x = (a = 1, # field a # b = 2, # field b # c = 3) in
+    ~input="let x = (a = 1, #( field a )# b = 2, #( field b )# c = 3) in x",
+    ~expected=
+      {|let x = (a = 1, #( field a )# b = 2, #( field b )# c = 3) in
 x|},
     (),
   ),
@@ -978,8 +979,8 @@ x|},
   test_format_seg(
     ~name="Trailing comment after comma",
     ~width=35,
-    ~input="let x = (a = 1, # hi # b = 2) in x",
-    ~expected={|let x = (a = 1, # hi # b = 2) in
+    ~input="let x = (a = 1, #( hi )# b = 2) in x",
+    ~expected={|let x = (a = 1, #( hi )# b = 2) in
 x|},
     (),
   ),
@@ -987,9 +988,9 @@ x|},
   test_format_seg(
     ~name="Standalone comment before let",
     ~width=25,
-    ~input={|# standalone comment #
+    ~input={|#( standalone comment )#
 let x = 1 in x|},
-    ~expected={|# standalone comment #
+    ~expected={|#( standalone comment )#
 let x = 1 in
 x|},
     (),
@@ -1000,12 +1001,12 @@ x|},
     ~name="Sum type + with trailing comments",
     ~width=40,
     ~input=
-      "type T = + A # a long comment here # + B # another long comment # + C # third # in 1",
+      "type T = + A #( a long comment here )# + B #( another long comment )# + C #( third )# in 1",
     ~expected=
       {|type T =
-  + A # a long comment here #
-  + B # another long comment #
-  + C # third # in
+  + A #( a long comment here )#
+  + B #( another long comment )#
+  + C #( third )# in
 1|},
     (),
   ),
@@ -1762,8 +1763,8 @@ f(2)",
   ),
   test_respace(
     ~name="comment-adjacent runs untouched",
-    ~input="1 + 2   # note #",
-    ~expected="1 + 2   # note #",
+    ~input="1 + 2   #( note )#",
+    ~expected="1 + 2   #( note )#",
     (),
   ),
   test_respace(

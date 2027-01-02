@@ -11,7 +11,7 @@ let students : [Student] = (
   ]
 ) in
 
-# (benchmark) pivotTable #
+# (benchmark) pivotTable 
 let requires = [
   (enforced=("no"), "for all c in cs, c is in header(t1)"),
   (enforced=("no"), "for all c in cs, schema(t1)[c] is a categorical sort"),

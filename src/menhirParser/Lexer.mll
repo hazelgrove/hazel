@@ -43,7 +43,13 @@ let projects = function
    starts a fact name or a projection label. *)
 let last_token = ref ("", 0, false, false)
 
-let reset () = delim_stack := []; open_hints := 0; last_token := ("", 0, false, false)
+let comment_pairs = ref (Language.QuotedText.pairs ())
+
+let reset () =
+  delim_stack := [];
+  open_hints := 0;
+  last_token := ("", 0, false, false);
+  comment_pairs := Language.QuotedText.pairs ()
 
 (* Whether the editor reads two tokens otherwise for the gap between them.
    Without one, it goes on with a token as long as it can: `a|=>b` has the
@@ -209,7 +215,6 @@ let projector_invoke = "^^" ['a'-'z' 'A'-'Z' '0'-'9' '_']+
 (* Same name alphabet as `identifier`, minus `'`, matching Token.is_livelit:
    `^é` is a livelit in the editor, so it must be one token here too. *)
 let livelit_ident = '^' name_start name_rest*
-let comment = '#' [^ '#']* '#'
 (* Face-shaped invalid tiles (same set as AST.invalid_token_examples).
    Exact matches so Menhir can round-trip MakeTerm Invalids; longest-match
    keeps these ahead of `?`/`_`/`o`/unknown `^`. *)
@@ -220,7 +225,8 @@ rule raw_token =
     parse 
     | invalid_face as s { INVALID s }
     | whitespace { raw_token lexbuf }
-    | comment as text { advance_lines lexbuf text; raw_token lexbuf }
+    | '#' { let text, _ = Language.QuotedText.after_hash ~pairs:!comment_pairs lexbuf in
+            advance_lines lexbuf text; raw_token lexbuf }
     | newline { advance_line lexbuf; raw_token lexbuf }
     | ints as i { INT (Bigint.of_string i) }
     | float as f { FLOAT (parse_float_string f )}

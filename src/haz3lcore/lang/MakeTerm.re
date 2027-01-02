@@ -3023,14 +3023,22 @@ let reset = (~masks=Id.Map.empty, ()) => {
  * completion (tile id -> originally-present shard indices); it cannot be
  * folded into a segment-keyed memo because the same completed segment can
  * arise from different visible segments with different masks. */
-let go_impl =
-    (~masks: Id.Map.t(IdTagged.IdTag.incomplete_mask)=Id.Map.empty, seg) => {
+let parse_segment =
+    (
+      ~keep_secondary,
+      ~masks: Id.Map.t(IdTagged.IdTag.incomplete_mask)=Id.Map.empty,
+      seg,
+    ) => {
   reset(~masks, ());
   Fun.protect(
     ~finally=() => reset(),
     () => {
-      secondary_map :=
-        Segment.SecondaryCollection.collect(~levels=levels^, seg);
+      /* Exact printing needs layout. A term for statics or evaluation
+         need never carry the source's comments to the worker. */
+      if (keep_secondary) {
+        secondary_map :=
+          Segment.SecondaryCollection.collect(~levels=levels^, seg);
+      };
       let term =
         exp(unsorted(Exp, skel_of(~sort=Exp, level_of(seg)), seg));
       consolidate_adopted();
@@ -3053,11 +3061,17 @@ let memo_by_size = (~hash=?, ~is_large, f) =>
 
 let is_large_seg = Segment.has_more_pieces(~than=1000);
 
-let go =
+let go_impl = parse_segment(~keep_secondary=true);
+/* A source printer needs layout in the term annotations. The syntax
+   cache has the original pieces in term_data and only needs the term
+   map. Share its parse with statics under the same size bound. */
+let unmasked =
   memo_by_size(
-    ~is_large=(seg, _) => is_large_seg(seg),
-    go_impl(~masks=Id.Map.empty),
+    ~is_large=((_, seg), _) => is_large_seg(seg),
+    ((keep_secondary, seg)) => parse_segment(~keep_secondary, seg),
   );
+let go = seg => unmasked((true, seg));
+let for_syntax = seg => unmasked((false, seg));
 
 let for_projection =
   /* Returns Nul() unless segment represents a well-structured term in isolation.
@@ -3169,10 +3183,10 @@ let of_semantic_source =
         && Id.Map.is_empty(masks)
         && Poly.equal(result.completed_seg, seg)
           ? seg : result.completed_seg;
-      /* When completion found no missing shards, reuse go's parse rather than
-         building and retaining a second copy of the same whole-program parse. */
       let parsed =
-        Id.Map.is_empty(masks) ? go(completed) : go_impl(~masks, completed);
+        Id.Map.is_empty(masks)
+          ? for_syntax(completed)
+          : parse_segment(~keep_secondary=false, ~masks, completed);
       (
         is_large_seg(seg),
         (

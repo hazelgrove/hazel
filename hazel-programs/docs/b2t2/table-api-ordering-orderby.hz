@@ -16,15 +16,15 @@ let gradebook : [GradebookEntry] = (
   ]
 ) in
 
-# (benchmark) orderBy #
+# (benchmark) orderBy 
 let requires = [] in
 let ensures = [
   (enforced=("static"), "schema(r) is equal to schema(t1)"),
   (enforced=("static"), "schema(t2) is equal to schema(t1)"),
   (enforced=("no"), "nrows(t2) is equal to nrows(t1)")
 ] in
-# order_by is benchmark-style higher-order: B2T2 itself passes each sort key as #
-# a getKey function paired with a comparator. It uses only `.` projection. #
+# order_by is benchmark-style higher-order: B2T2 itself passes each sort key as 
+# a getKey function paired with a comparator. It uses only `.` projection. 
 let order_by =
   typfun row ->
     fun (

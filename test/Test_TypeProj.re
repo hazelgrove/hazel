@@ -1421,6 +1421,16 @@ let tests = (
         ignore(frame(4, ~hits=1, ~misses=1, [a, b]));
         Web.ProjectorView.ViewCache.clear();
         ignore(frame(5, ~hits=0, ~misses=2, [a, b]));
+        let note = Piece.mk_secondary(Id.mk(), "# change");
+        let changed = {
+          ...a,
+          info: {
+            ...a.info,
+            syntax: a.info.syntax @ [note],
+          },
+        };
+        ignore(frame(6, ~hits=0, ~misses=1, [changed]));
+        ignore(frame(7, ~hits=1, ~misses=0, [changed]));
         Web.ProjectorView.ViewCache.clear();
       },
     ),

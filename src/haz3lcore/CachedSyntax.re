@@ -118,7 +118,7 @@ let mk =
     (~show_implicit_quantifiers, ~info_map, ~dyn_map, ~elaborated=None, z): t => {
   let segment = Zipper.unselect_and_zip(z);
   let MakeTerm.{ term: _, terms, projectors, projector_list, term_data } =
-    MakeTerm.go(segment);
+    MakeTerm.for_syntax(segment);
   let (projector_shapes, projector_errors) =
     ProjectorInfo.ShapeMapSemantics.mk(
       ~show_implicit_quantifiers,

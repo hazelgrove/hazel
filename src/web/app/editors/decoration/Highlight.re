@@ -192,7 +192,8 @@ let segment_rows =
           |> tag(
                switch (w.content) {
                | Whitespace(_) => Space
-               | Comment(_) => Content
+               | Comment(_)
+               | UnclosedComment(_) => Content
                },
              ),
         ]

@@ -86,15 +86,15 @@ let tests = (
         "rows",
         [
           "0 0-12 convex/concave",
-          "1 2-9 none/none",
+          "1 2-10 none/none",
           "2 4-8 none/none",
           "3 4-8 none/none",
           "4 4-8 none/none",
-          "5 2-3 none/none",
+          "5 2-4 none/none",
           "6 2-3 convex/convex",
         ],
         rows(
-          parse("let f = 1 in\n  # first\n    cont\n\n    more\n  #\n  f"),
+          parse("let f = 1 in\n  #( first\n    cont\n\n    more\n  )#\n  f"),
         ),
       )
     ),
@@ -103,12 +103,12 @@ let tests = (
         list(string),
         "rows",
         [
-          "0 0-5 convex/none",
-          "1 2-5 none/none",
-          "2 2-5 none/none",
+          "0 0-6 convex/none",
+          "1 2-6 none/none",
+          "2 2-6 none/none",
           "3 0-3 concave/convex",
         ],
-        rows(parse("1 # a\n\n  b #\n+ 2")),
+        rows(parse("1 #( a\n\n  b )#\n+ 2")),
       )
     ),
     test_case(

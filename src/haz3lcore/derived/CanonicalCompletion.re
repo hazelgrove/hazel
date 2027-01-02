@@ -143,9 +143,9 @@ type delimiter_info = {
      delimiter the user already typed (viz bolds the typed prefix and
      fades the completed remainder) */
   typed_len: option(int),
-  /* (tile id, shard index) — lets the driver verify trailing_hole
-     against the MATERIALIZED completion instead of trusting the
-     nib-shape prediction */
+  /* (piece id, delimiter index). For a tile this locates the shard
+     whose trailing hole the driver verifies. A comment owns its own
+     second delimiter and has no hole. */
   of_shard: option((Id.t, int)),
 };
 
@@ -2831,11 +2831,27 @@ let complete_segment_deep =
   );
 };
 
+/* Comments do not affect a term. Keep their original spelling for
+   printing and saving. Supply missing delimiters on completion or
+   when committing a structural edit. */
+let close_comments = (~only=?, seg) =>
+  Segment.map_deep(
+    List.map(~f=(p: Piece.t) =>
+      switch (p) {
+      | Secondary({ content: UnclosedComment(text), id })
+          when Option.for_all(only, ~f=Id.equal(id)) =>
+        Piece.mk_secondary(id, text ++ Token.comment_close(text))
+      | p => p /* Code, whitespace and all untargeted comments stay as written. */
+      }
+    ),
+    seg,
+  );
+
 /* Materialization: the virtual reading, committed. ALL = the joint
    result verbatim; ONE = a single pass pinned to the given tile.
    None when the obligation could not be discharged. */
 let materialize_all = (~sort: Sort.t, seg: Segment.t): Segment.t =>
-  complete_segment_deep(~sort, seg).completed_seg;
+  close_comments(complete_segment_deep(~sort, seg).completed_seg);
 
 let materialize_one =
     (~sort: Sort.t, seg: Segment.t, id: Id.t): option(Segment.t) => {
@@ -2843,7 +2859,12 @@ let materialize_one =
     Segment.incomplete_tiles_deep(seg)
     |> List.exists(~f=(t: Tile.t) => Id.equal(t.id, id));
   if (!is_obligation) {
-    None; /* not an incomplete tile here — nothing to discharge */
+    switch (Segment.find_ctx(seg, id)) {
+    | Some((_, _, p)) when Piece.is_unclosed_comment(p) =>
+      Some(close_comments(~only=id, seg))
+    | Some(_)
+    | None => None /* No obligation at this id. */
+    };
   } else {
     let result = complete_segment_deep(~sort, ~only_tile=Some(id), seg);
     Segment.incomplete_tiles_deep(result.completed_seg)
@@ -2941,6 +2962,11 @@ let derive_insertions =
                 @ weave(rest, chrest);
               };
             weave(t.shards, t.children);
+          /* The written part anchors the synthesized closing delimiter. */
+          | Secondary(_) as p when Piece.is_unclosed_comment(p) => [
+              (LPiece(p), true),
+              (LPiece(p), false),
+            ]
           | (Grout(_) | Secondary(_) | Projector(_)) as p => [
               (LPiece(p), Hash_set.mem(orig_ids, Piece.id(p))),
             ]
@@ -2954,6 +2980,8 @@ let derive_insertions =
       None;
     } else {
       switch (l) {
+      | LPiece(p) when right && Piece.is_unclosed_comment(p) =>
+        Some(Piece.id(p))
       | LPiece(Secondary(_))
       | LPiece(Grout(_)) => None
       | LPiece((Tile(_) | Projector(_)) as p) => Some(Piece.id(p))
@@ -3067,6 +3095,14 @@ let derive_insertions =
                        ),
                   of_shard: Some((t.id, i)),
                 });
+              | LPiece(Secondary({ content: UnclosedComment(text), id })) =>
+                Some({
+                  text: Token.comment_close(text),
+                  leading_hole: false,
+                  trailing_hole: None,
+                  typed_len: None,
+                  of_shard: Some((id, 1)),
+                })
               | LPiece(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) =>
                 None
               }
@@ -3125,15 +3161,20 @@ let complete_virtually = (seg: Segment.t): completion_result =>
 let for_make_term = complete_virtually;
 
 let for_editor = (seg: Segment.t): completion_result => {
-  let result = complete_virtually(seg);
+  let { completed_seg, shard_records, _ } as result =
+    complete_virtually(seg);
+  let insertions =
+    derive_insertions(~original=seg, ~records=shard_records, completed_seg);
+  /* Only a preview that offers a closing hash needs to revisit the code. */
+  let missing_hash =
+    List.exists(insertions, ~f=i =>
+      List.exists(i.delimiters, ~f=d => Token.is_comment_close(d.text))
+    );
   {
     ...result,
-    insertions:
-      derive_insertions(
-        ~original=seg,
-        ~records=result.shard_records,
-        result.completed_seg,
-      ),
+    completed_seg:
+      missing_hash ? close_comments(completed_seg) : completed_seg,
+    insertions,
   };
 };
 

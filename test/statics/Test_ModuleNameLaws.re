@@ -5388,9 +5388,9 @@ let signature_clients =
         "a comment between two members",
         "{\n  "
         ++ first
-        ++ "\n  # c # "
+        ++ " "
         ++ Haz3lcore.Token.concave_hole_marker
-        ++ "\n  let y = x + 1\n}",
+        ++ "\n  # c \n  let y = x + 1\n}",
         printed,
       );
     | Captured(path) => Test_ModuleDisplay.check_call((source, path, ""))

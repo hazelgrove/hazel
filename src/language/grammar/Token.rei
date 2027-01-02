@@ -21,6 +21,12 @@ let of_list: list(string) => string;
 let empty: string;
 let space: string;
 let linebreak: string;
+let comment: t => option(Secondary.secondary_content);
+let is_block: t => bool;
+/* Only a matched block lets code follow on the same line. */
+let ends_line: Secondary.secondary_content => bool;
+let comment_close: t => string;
+let is_comment_close: t => bool;
 let is_comment: string => bool;
 let is_comment_delim: string => bool;
 let is_secondary: string => bool;
@@ -38,8 +44,11 @@ let is_quoted_label: string => bool;
 let label_delim: string;
 let is_quoted_label_delim: string => bool;
 let label_quote: string => string;
-let closing_stringlit_or_comment: (string, t) => bool;
+let is_quoted: t => bool;
+let closing_quote: (string, t) => bool;
 let is_string_or_comment: string => bool;
+let in_code: string => string;
+let is_quote_delim: string => bool;
 let is_string_or_comment_delim: string => bool;
 /* Number of leading ASCII spaces in one line of a token's text. */
 let leading_spaces: t => int;
@@ -59,11 +68,18 @@ let realign_offset: (~before: t, ~after: t, int) => int;
    ASCII delimiters without changing UTF-8 bytes; hashes in strings or
    quoted labels must not open comments. */
 let trim_leading_code_whitespace: t => t;
-/* [Some c] when a grapheme cluster begins with literal delimiter [c] and
-   is not a wide emoji cluster such as `#️⃣`. */
+/* [Some c] when a grapheme cluster begins with a quote delimiter (double
+   quote or backtick), whatever trailing marks follow it. */
+let quote_of_cluster: string => option(char);
+let has_quote: string => bool;
+/* [Some c] when the typing parser splits a leading ASCII delimiter [c] from
+   trailing marks. Quotes always split; `#` splits except in wide emoji
+   clusters such as `#️⃣`. */
 let delimiter_of_cluster: string => option(char);
-/* [inside] is the delimiter of a token containing the start of the paste. */
-let nfc_outside_strings: (~inside: char=?, string) => string;
+/* [before] and [after] are the surviving sides of a literal containing the
+   paste, so strings stay verbatim across comments and nested blocks. */
+let nfc_outside_strings:
+  (~before: string=?, ~after: string=?, string) => string;
 let true_: string;
 let false_: string;
 let is_bool: string => bool;

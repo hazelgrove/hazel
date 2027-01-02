@@ -49,6 +49,8 @@ let go_impl:
   ) =>
   t;
 let go: Core.Memo.fn(Segment.t, t);
+/* Keep the source segments in term_data without putting layout in terms. */
+let for_syntax: Core.Memo.fn(Segment.t, t);
 let for_projection:
   Core.Memo.fn(
     Segment.t,

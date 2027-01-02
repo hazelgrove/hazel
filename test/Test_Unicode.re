@@ -51,7 +51,7 @@ let corpus = [
   ("regional indicator flag", "\xf0\x9f\x87\xba\xf0\x9f\x87\xb8"), /* 🇺🇸 */
   ("hangul syllable", "\xed\x95\x9c\xea\xb5\xad"), /* 한국 */
   ("hangul jamo", "\xe1\x84\x92\xe1\x85\xa1\xe1\x86\xab"), /* ᄒ + ᅡ + ᆫ */
-  ("mixed", "x = \"\xf0\x9f\x98\x80\xe6\x97\xa5\" # \xc3\xa9 #"),
+  ("mixed", "x = \"\xf0\x9f\x98\x80\xe6\x97\xa5\" # \xc3\xa9 "),
 ];
 
 /* Columns computed the slow way: segment with the reference, then add up the
@@ -505,7 +505,7 @@ let operator_tests = [
       potential(Token.implicit_hole_marker);
       /* non-ASCII inside quoted forms */
       potential("\"caf\xc3\xa9\"");
-      potential("#\xf0\x9f\x98\x80#");
+      potential("#\xf0\x9f\x98\x80");
       potential("`\xe6\x97\xa5\xe6\x9c\xac`");
     },
   ),
@@ -869,15 +869,45 @@ let nfc_tests = [
       );
       check(
         string,
-        "a wide cluster with a mark before VS16 does not open a comment",
-        "#\xcc\x81\xef\xb8\x8f ++ \"e\xcc\x81\"",
-        go("#\xcc\x81\xef\xb8\x8f ++ \"e\xcc\x81\""),
+        "a line comment ends at the newline before a string",
+        "#\xcc\x81\xef\xb8\x8f\n\"e\xcc\x81\"",
+        go("#\xcc\x81\xef\xb8\x8f\n\"e\xcc\x81\""),
       );
       check(
         string,
-        "trim_leading_code_whitespace ignores a wide cluster with a mark before VS16",
+        "a quote in a line or nested block comment does not disturb a later string",
+        "# \"\n#( #( \" )# \" )# \"e\xcc\x81\" ++ \xc3\xa9",
+        go("# \"\n#( #( \" )# \" )# \"e\xcc\x81\" ++ e\xcc\x81"),
+      );
+      check(
+        string,
+        "trim_leading_code_whitespace ends a line comment at the newline",
         "#\xcc\x81\xef\xb8\x8f\nx",
         Token.trim_leading_code_whitespace("#\xcc\x81\xef\xb8\x8f\n  x"),
+      );
+      check(
+        string,
+        "a quote followed by accent and VS16 still opens a string in nfc_outside_strings",
+        "\"\xcc\x81\xef\xb8\x8f ++ \"\xc3\xa9\"",
+        go("\"\xcc\x81\xef\xb8\x8f ++ \"e\xcc\x81\""),
+      );
+      check(
+        string,
+        "trim_leading_code_whitespace trims code after a lone quote",
+        "\"a\nb",
+        Token.trim_leading_code_whitespace("  \"a\n    b"),
+      );
+      check(
+        string,
+        "trim_leading_code_whitespace trims code after a lone quote with accent and VS16",
+        "\"\xcc\x81\xef\xb8\x8f\nb",
+        Token.trim_leading_code_whitespace("  \"\xcc\x81\xef\xb8\x8f\n    b"),
+      );
+      check(
+        string,
+        "trim_leading_code_whitespace keeps relative indent in block comments",
+        "#(a\n  b\n)#",
+        Token.trim_leading_code_whitespace("  #(a\n    b\n  )#"),
       );
     },
   ),

@@ -55,6 +55,8 @@ let complete_segment_deep:
     Segment.t
   ) =>
   completion_result;
+/* Complete just the unfinished block comments, leaving code as written. */
+let close_comments: (~only: Util.Id.t=?, Segment.t) => Segment.t;
 let materialize_all: (~sort: Sort.t, Segment.t) => Segment.t;
 let materialize_one:
   (~sort: Sort.t, Segment.t, Util.Id.t) => option(Segment.t);

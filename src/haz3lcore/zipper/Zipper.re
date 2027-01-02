@@ -11,6 +11,7 @@ let init: unit => t = () => {
   },
   caret: Outer,
   refractors: Refractor.init,
+  reversal: None,
   clamped_comments: [],
 };
 
@@ -29,6 +30,7 @@ let unzip = (~direction: Direction.t=Right, seg: Segment.t): t => {
   },
   caret: Outer,
   refractors: Refractor.init,
+  reversal: None,
   clamped_comments: [],
 };
 
@@ -47,7 +49,13 @@ let leading_whitespace = (z: t): option((int, option(Id.t))) =>
         count_spaces(rest, n + 1)
       | [Piece.Secondary(w), ..._] when Secondary.is_linebreak(w) =>
         Some((n, Some(w.id)))
-      | [Piece.Secondary({ content: Whitespace(_) | Comment(_), _ }), ..._]
+      | [
+          Piece.Secondary({
+            content: Whitespace(_) | Comment(_) | UnclosedComment(_),
+            _,
+          }),
+          ..._,
+        ]
       | [Piece.Tile(_), ..._]
       | [Piece.Grout(_), ..._]
       | [Piece.Projector(_), ..._] => None
@@ -120,6 +128,17 @@ let hole_markers = (~protect, ~added=?, ()) => {
           z,
         );
   (mark, restore);
+};
+
+/* Probes that become text belong to the comment until their
+   invocation becomes code again. All other attachments stay live. */
+let take_manuals = (seg, z: t) => {
+  let covered = lazy(Id.Set.of_list(Segment.IDs.all(seg)));
+  let (taken, kept) =
+    List.partition_tf(z.refractors.manuals, ~f=((id, _)) =>
+      Id.Set.mem(Lazy.force(covered), id)
+    );
+  (taken, List.is_empty(taken) ? z : update_manuals(_ => kept, z));
 };
 
 let has_manual = (z: t, id) =>
@@ -456,6 +475,19 @@ let typed_piece = (~id, t: Token.t, z: t, ~root): Piece.t => {
   };
 };
 
+/* What remains on either side of a cut through a comment. The caret
+   stays at the cut. Reassociate joins any comments extending beyond it. */
+let exposed_pieces = (words, z, ~root) =>
+  List.map(words, ~f=t => typed_piece(~id=Id.mk(), t, z, ~root))
+  |> Segment.rescan(~fresh=true);
+
+let exposed = (text, z, ~root) =>
+  exposed_pieces(
+    Form.exposed_tokens(Language.QuotedText.split(text)),
+    z,
+    ~root,
+  );
+
 let destroy_selection = (z: t): t =>
   unselect({
     ...z,
@@ -631,7 +663,7 @@ let normalize_selection = (z: t, ~replacement, ~root) =>
     let left_remainder = outside(List.hd(content), left_offset, fst);
     let right_remainder = outside(List.last(content), right_offset, snd);
 
-    /* A string or comment cut by a selection boundary must stay closed:
+    /* A string or quoted label cut by a selection boundary must stay closed:
      * add back each of its delimiters that falls inside the selection.
      * Within one piece, the opening delimiter is selected iff the
      * selection starts at the piece's edge, and likewise the closing one.
@@ -639,8 +671,7 @@ let normalize_selection = (z: t, ~replacement, ~root) =>
      * delimiter and a last piece cut partway loses its opening one. */
     let delims = (p: Piece.t): option((Token.t, Token.t)) =>
       switch (Piece.token_of(p)) {
-      | Some(tok) when Token.is_string_or_comment(tok) =>
-        Some(Token.delims(tok))
+      | Some(tok) when Token.is_quoted(tok) => Some(Token.delims(tok))
       | Some(_)
       | None => None
       };
@@ -684,19 +715,37 @@ let normalize_selection = (z: t, ~replacement, ~root) =>
     let is_single_piece = List.length(content) == 1;
     /* Within one token the same term survives. A cut across terms can
        carry the probe away with the copied fragment. */
-    let mk_remainder_piece = tok => {
+    let mk_remainder_piece = (tok, z) => {
       let old = is_single_piece ? monotile_id(List.hd(content)) : None;
       let id = Option.value_or_thunk(old, ~default=Id.mk);
       typed_piece(~id, tok, z, ~root);
     };
+    /* A comment can lose either delimiter. Its unselected text can
+       now be any number of tokens. */
+    let remainder = (edge, tok, z) =>
+      Option.exists(
+        Option.bind(edge, ~f=Piece.token_of),
+        ~f=Token.is_comment,
+      )
+        ? exposed(tok, z, ~root) : [mk_remainder_piece(tok, z)];
 
     /* A following mark can attach to the left fragment. Keep the original
        literal under the caret until its replacement is ready to be read. */
     let parts =
       switch (content) {
-      | [p] when !String.is_empty(replacement) && Option.is_some(delims(p)) =>
+      | [p]
+          when
+            !String.is_empty(replacement)
+            && (
+              Option.is_some(delims(p))
+              || !String.is_empty(left_str)
+              && !String.is_empty(right_str)
+              && Option.exists(Piece.token_of(p), ~f=Token.is_comment)
+            ) =>
         Some((left_str, right_str))
-      | _ => None
+      | []
+      | [_]
+      | [_, _, ..._] => None
       };
     let (left, right, caret): (Segment.t, Segment.t, caret) =
       if (Option.is_some(parts)) {
@@ -715,42 +764,51 @@ let normalize_selection = (z: t, ~replacement, ~root) =>
           (
             /* No left remainder: piece on right, caret before it */
             [],
-            [mk_remainder_piece(combined)],
+            remainder(List.hd(content), combined, z),
             Outer,
           );
         } else if (seam_pos >= combined_len) {
           (
             /* No right remainder: piece on left, caret after it */
-            [mk_remainder_piece(combined)],
+            remainder(List.hd(content), combined, z),
             [],
+            Outer,
+          );
+        } else if (Option.exists(List.hd(content), ~f=p =>
+                     Option.exists(Piece.token_of(p), ~f=Token.is_comment)
+                   )
+                   && !Token.is_comment(combined)) {
+          (
+            exposed(left_str, z, ~root),
+            exposed(right_str, z, ~root),
             Outer,
           );
         } else {
           (
             /* Seam in middle: piece on right, Inner caret at seam */
             [],
-            [mk_remainder_piece(combined)],
+            [mk_remainder_piece(combined, z)],
             Inner(min(seam_pos - 1, combined_len - 2)),
           );
         };
       } else {
         /* Multi-piece: separate remainders. Callers (Destruct.go) run
-         * merge_or_noop which will merge adjacent compatible tokens. */
+         * Insert.merge to join compatible adjacent tokens. */
         let left =
-          Option.to_list(left_remainder) |> List.map(~f=mk_remainder_piece);
+          Option.to_list(left_remainder)
+          |> List.concat_map(~f=tok => remainder(List.hd(content), tok, z));
         /* The left fragment can open a form for the right one, as
            when deleting the x and first bar in casex ||. */
         let right =
           Option.to_list(right_remainder)
-          |> List.map(~f=tok =>
-               typed_piece(
-                 ~id=Id.mk(),
+          |> List.concat_map(~f=tok =>
+               remainder(
+                 List.last(content),
                  tok,
                  {
                    ...z,
                    relatives: Relatives.prepend(Left, left, z.relatives),
                  },
-                 ~root,
                )
              );
         (left, right, Outer);
@@ -1268,6 +1326,24 @@ let caret_token = (z: t): option(Token.t) =>
   switch (Selection.focus_piece(z.selection)) {
   | Some(p) => Piece.token_of(p)
   | None => neighbor_token(Right, z)
+  };
+
+/* Holes at the same column contribute no characters. Look across
+   them for a comment edge before deciding what a hash does. */
+let rec after_note = (z: t) =>
+  switch (Siblings.neighbor(Left, z.relatives.siblings)) {
+  | Some(p) when Piece.ends_line(p) => Some(z)
+  | Some(p) when Piece.is_gap(p) && Selection.is_empty(z.selection) =>
+    Option.bind(move(Left, z), ~f=after_note)
+  | Some(_) /* An actual character intervenes. */
+  | None => None
+  };
+
+let in_comment = (z: t) =>
+  switch (z.caret) {
+  | Inner(_) =>
+    Option.exists(caret_token(z), ~f=Token.is_comment) ? Some(z) : None
+  | Outer => after_note(z)
   };
 
 /* Caret (and any selection) within one string or quoted label, where an

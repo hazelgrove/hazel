@@ -659,7 +659,7 @@ let fuzz_whitespace = (choices: array(int), s: string): string => {
           | 1 => "  "
           | 2 => "\n"
           | 3 => "\n  "
-          | 5 => " #comment# "
+          | 5 => " #(comment)# "
           | _ => " \n "
           };
         Core.Buffer.add_string(buf, replacement);

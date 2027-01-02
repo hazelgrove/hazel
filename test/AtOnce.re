@@ -24,12 +24,20 @@ let zipper = (text: string): Zipper.t =>
     }
   };
 
+/* Printers need the written layout as well as the provenance of
+   incomplete syntax. The parse for statics omits that layout. */
+let written = seg => {
+  let result = CanonicalCompletion.for_make_term(seg);
+  let masks = CanonicalCompletion.masks_of_records(result.shard_records);
+  MakeTerm.go_impl(~masks, result.completed_seg).term;
+};
+
+let written_exp = text => written(Zipper.unselect_and_zip(zipper(text)));
+
 let exp_and_segment = (text: string): (Language.Exp.t, Segment.t) => {
   let z = zipper(text);
-  (
-    MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
-    Zipper.unselect_and_zip(z),
-  );
+  let seg = Zipper.unselect_and_zip(z);
+  (written(seg), seg);
 };
 
 /* The term of a program read so. */

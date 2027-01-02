@@ -4645,11 +4645,11 @@ let lexed_once =
   test_case("Tokens parse as their text does", `Quick, () =>
     List.iter(
       [
-        "let x = -1 in\n# a\nb # [x, 007, 1.50]",
+        "let x = -1 in\n#( a\nb )# [x, 007, 1.50]",
         "{ let x = 1; let y = (x; 2) }",
         "",
         "let x = 1 in",
-        "[1,\n 2,\n # c # +]\n",
+        "[1,\n 2,\n #( c )# +]\n",
         "(1, 2",
         "x : A ⧖ y",
         "(x : A ⧖ y)",

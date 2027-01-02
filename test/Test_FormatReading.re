@@ -27,6 +27,7 @@ let without_whitespace = z =>
              }),
            );
          | Secondary({ content: Whitespace(_), _ }) => None
+         | Secondary({ content: UnclosedComment(_), _ })
          | Tile(_)
          | Grout(_)
          | Projector(_) => Some(p)
@@ -65,7 +66,7 @@ let follow_code = z => {
     switch (p) {
     | Secondary({ content: Whitespace(_), _ }) =>
       after := after^ && !Piece.is_linebreak(p)
-    | Secondary({ content: Comment(_), _ }) =>
+    | Secondary({ content: Comment(_) | UnclosedComment(_), _ }) =>
       comments := [after^, ...comments^];
       after := true;
     | Tile({ children, _ }) =>
@@ -286,7 +287,7 @@ let programs = (~size, ~fuel) => {
             "\n  ",
             "\n\n",
             "\n  \n",
-            " #a\n  b# ",
+            " #(a\n  b)# ",
           ]),
         );
       List.map2_exn(tokens, gaps, ~f=(t, gap) => t ++ gap)
@@ -345,9 +346,9 @@ let programs = (~size, ~fuel) => {
           "\n",
           "\n\n",
           "\n\n\n",
-          " #c# ",
-          " #c#\n",
-          "\n#c#\n",
+          " #(c)# ",
+          " #(c)#\n",
+          "\n#(c)#\n",
         ]),
       );
     List.map2_exn(tokens, gaps, ~f=(t, gap) => t ++ gap)
@@ -642,8 +643,8 @@ let items_without_semicolons =
     [
       "{ let a = 1\nlet b = 2 }",
       "{ let a = 1\n\nlet b = 2 }",
-      "{ let a = 1 # c #\nlet b = 2 }",
-      "{ let a = 1\n# c #\nlet b = 2 }",
+      "{ let a = 1 #( c )#\nlet b = 2 }",
+      "{ let a = 1\n#( c )#\nlet b = 2 }",
       "module M = {\n let a = (1, 2)\n f(a)\n\n type t = Int\n} in 1",
       "type t = { let x : Int\nlet y : Int } in 1",
       "type t = { let x : Int let y : Int } in 1",
@@ -655,11 +656,11 @@ let items_without_semicolons =
       "{ let a = 12345678 let b = 2",
       "{ let a = 1\nlet b = 2",
       "type t = { let a : Int\nlet b : Int",
-      "{ aaaaaaaaaaaaaa # c # bbbbbbbbbbbbbbbbbbbb }",
-      "{ aaaaaaaaaaaaaa # c # # d # bbbbbbbbbbbbbbbbbbbb }",
-      "{ aaaaaaaaaaaaaa\n# c # bbbbbbbbbbbbbbbbbbbb }",
-      "{ aaaaaaaaaaaaaa # c #\nbbbbbbbbbbbbbbbbbbbb }",
-      "type t = { let aaaaaaaaaaaa # c # bbbbbbbbbbbb } in 1",
+      "{ aaaaaaaaaaaaaa #( c )# bbbbbbbbbbbbbbbbbbbb }",
+      "{ aaaaaaaaaaaaaa #( c )# #( d )# bbbbbbbbbbbbbbbbbbbb }",
+      "{ aaaaaaaaaaaaaa\n#( c )# bbbbbbbbbbbbbbbbbbbb }",
+      "{ aaaaaaaaaaaaaa #( c )#\nbbbbbbbbbbbbbbbbbbbb }",
+      "type t = { let aaaaaaaaaaaa #( c )# bbbbbbbbbbbb } in 1",
     ],
   );
 
@@ -674,7 +675,7 @@ let tests = [
           let z =
             Parser.to_zipper(
               ~root=Exp,
-              "{ aaaaaaaaaaaaaa # c # bbbbbbbbbbbbbbbbbbbb }",
+              "{ aaaaaaaaaaaaaa #( c )# bbbbbbbbbbbbbbbbbbbb }",
             )
             |> Option.value_exn
             |> holes_first;
@@ -682,7 +683,7 @@ let tests = [
           check(
             string,
             "text",
-            "{\n  aaaaaaaaaaaaaa   # c # bbbbbbbbbbbbbbbbbbbb\n}",
+            "{\n  aaaaaaaaaaaaaa   #( c )# bbbbbbbbbbbbbbbbbbbb\n}",
             text(out),
           );
           check(bool, "read the same", true, same_reading(z, out));
@@ -777,9 +778,9 @@ let tests = [
       ),
       example(
         ~auto_indent=false,
-        ~expected="( 1 #a\n     b#",
+        ~expected="( 1 #(a\n     b)#",
         "a multiline comment follows an unfinished opener",
-        "(1 #a\n    b#",
+        "(1 #(a\n    b)#",
       ),
       test_case(
         "a closing shard after a blank line stays flush",
@@ -858,40 +859,40 @@ let tests = [
       ),
       example(
         ~auto_indent=false,
-        ~expected="[ 1 # one #\n 2",
+        ~expected="[ 1 #( one )#\n 2",
         "a comment before the end of an unfinished part",
-        "[\n  1 # one #\n2",
+        "[\n  1 #( one )#\n2",
       ),
       example(
         ~auto_indent=false,
-        ~expected="f(1); # first #\nf(2)",
+        ~expected="f(1); #( first )#\nf(2)",
         "a comment stays after its semicolon",
-        "f(1); # first #\nf(2)",
+        "f(1); #( first )#\nf(2)",
       ),
       example(
         ~auto_indent=false,
         ~expected=
-          "case xs\n| x::\n  # the rest of the list xxxxxxxxxxxxxxxxxxxxxxxx#\n  rest => 1 + length(rest)\nend",
+          "case xs\n| x::\n  #( the rest of the list xxxxxxxxxxxxxxxxxxxxxxxx)#\n  rest => 1 + length(rest)\nend",
         "indentation inside a pattern does not count toward the width",
-        "case xs\n| x::\n# the rest of the list xxxxxxxxxxxxxxxxxxxxxxxx#\nrest => 1 + length(rest)\nend",
+        "case xs\n| x::\n#( the rest of the list xxxxxxxxxxxxxxxxxxxxxxxx)#\nrest => 1 + length(rest)\nend",
       ),
       example(
         ~auto_indent=false,
-        ~expected="{\n?a() #a\n    b#",
+        ~expected="{\n?a() #(a\n    b)#",
         "the rows of a comment stay together at each format",
-        "{\n?a\n() #a\n  b#",
+        "{\n?a\n() #(a\n  b)#",
       ),
       example(
         ~auto_indent=false,
-        ~expected="case x\n| 1 =>\n  # one #\n  f(1)\n 4",
+        ~expected="case x\n| 1 =>\n  #( one )#\n  f(1)\n 4",
         "a comment on its own line stays inside an unfinished case",
-        "case x\n| 1 =>\n  # one #\n  f( 1)\n4",
+        "case x\n| 1 =>\n  #( one )#\n  f( 1)\n4",
       ),
       example(
         ~auto_indent=false,
-        ~expected="[\n  (\n    # one #\n    f(1)\n   4\n]",
+        ~expected="[\n  (\n    #( one )#\n    f(1)\n   4\n]",
         "a comment on its own line stays inside an unfinished pair",
-        "[(\n  # one #\n  f( 1)\n4]",
+        "[(\n  #( one )#\n  f( 1)\n4]",
       ),
       example(
         ~auto_indent=false,
@@ -921,7 +922,7 @@ let tests = [
         () => {
           let z =
             Option.value_exn(
-              Parser.to_zipper(~root=Exp, "[   true #a\n         b# ]"),
+              Parser.to_zipper(~root=Exp, "[   true #(a\n         b)# ]"),
             );
           let z =
             Test_Editing.perform(

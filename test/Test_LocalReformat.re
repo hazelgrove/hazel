@@ -120,7 +120,7 @@ let paste_tests = [
     "a paste restores each comment's own margin when its line moves back",
     `Quick,
     () => {
-      let clipboard = "\n  # first\nb #\n  # second\n c #";
+      let clipboard = "\n  #( first\nb )#\n  #( second\n c )#";
       let pasted =
         Test_Editing.perform(
           ~settings,
@@ -130,7 +130,7 @@ let paste_tests = [
       check(
         string,
         "both clamped",
-        "1\n# first\nb #\n# second\nc #",
+        "1\n#( first\nb )#\n#( second\nc )#",
         text_of(pasted),
       );
       let before_seg = Zipper.unselect_and_zip(pasted);

@@ -50,20 +50,39 @@ let remove_neighbor = (d, z, ~root) =>
 
 let without_id = z => (z, None);
 
-/* Unwrap a string/comment/label: delete the token and retype its content.
- * This is the inverse of selection wrapping for quote delimiters. */
-let unwrap_quote = (d: Direction.t, t: Token.t, z: t, ~root): option(t) => {
-  let content = String.sub(t, ~pos=1, ~len=String.length(t) - 2);
-  let was = z;
-  let* z = delete(d, z);
-  Settle.type_text(~was, Token.to_list(content), z, ~root);
-};
+/* Deleting a comment delimiter is exactly deleting a one-character
+   selection. A string or quoted label still unwraps as a pair. */
+let remove_edge = (d: Direction.t, t, z: t, ~root) =>
+  if (Token.is_comment(t)) {
+    let* selected = Select.local_by_char(d, z);
+    delete_selection(selected, ~root) |> Option.map(~f=fst);
+  } else {
+    let side = z.caret == Outer ? d : Right;
+    let content = String.sub(t, ~pos=1, ~len=String.length(t) - 2);
+    let was = Caret.set(Outer, z);
+    let* z = delete(side, was);
+    Settle.type_text(~was, Token.to_list(content), z, ~root);
+  };
 
-let outer = (d: Direction.t, z: t, ~root) =>
+let rec outer = (d: Direction.t, z: t, ~root) =>
   switch (Zipper.neighbor_token(d, z)) {
-  | None => remove_neighbor(d, z, ~root)
+  | None =>
+    /* The implicit operand in a comment-only program can be on
+       either side of the comment. It has no character to erase and
+       settling would only put it back, creating a spurious Undo. */
+    let* selected = select(d, z);
+    switch (selected.selection.content, selected.relatives) {
+    | ([Grout({ id, spaces: 0, _ })], { siblings, ancestors: [] })
+        when
+          !Zipper.has_manual(z, id)
+          && List.for_all(fst(siblings), ~f=Piece.is_secondary)
+          && List.for_all(snd(siblings), ~f=Piece.is_secondary) =>
+      let* next = Zipper.move(d, z);
+      outer(d, next, ~root);
+    | _ => delete_selection(selected, ~root) /* A real hole or projector. */
+    };
   | Some(t) when Token.is_string_or_comment(t) =>
-    unwrap_quote(d, t, z, ~root) |> Option.map(~f=without_id)
+    remove_edge(d, t, z, ~root) |> Option.map(~f=without_id)
   | Some(t) when Token.length(t) > 1 =>
     let t' = Token.rm_edge(d, t);
     Insert.replace_shard(d, t', z, ~root) |> Option.map(~f=without_id);
@@ -76,8 +95,8 @@ let rm_nth_right = (idx, t, z, ~root) =>
 
 let inner_left = (idx: int, z: t, ~root): option(t) =>
   switch (Zipper.neighbor_token(Right, z)) {
-  | Some(t) when Token.is_string_or_comment(t) && idx == 0 =>
-    unwrap_quote(Right, t, z |> Caret.set(Outer), ~root)
+  | Some(t) when Token.is_comment(t) || idx == 0 && Token.is_quoted(t) =>
+    remove_edge(Left, t, z, ~root)
   | Some(t) =>
     let z = Caret.set(idx == 0 ? Outer : Inner(idx - 1), z);
     rm_nth_right(idx, t, z, ~root);
@@ -88,8 +107,12 @@ let is_last_inner_pos = (t, idx) => Token.length(t) - 2 == idx;
 
 let inner_right = (idx: int, z: t, ~root): option(t) =>
   switch (Zipper.neighbor_token(Right, z)) {
-  | Some(t) when Token.is_string_or_comment(t) && is_last_inner_pos(t, idx) =>
-    unwrap_quote(Right, t, z |> Caret.set(Outer), ~root)
+  | Some(t)
+      when
+        Token.is_comment(t)
+        || is_last_inner_pos(t, idx)
+        && Token.is_quoted(t) =>
+    remove_edge(Right, t, z, ~root)
   | Some(t) =>
     let* z = rm_nth_right(idx + 1, t, z, ~root);
     is_last_inner_pos(t, idx)
@@ -98,10 +121,10 @@ let inner_right = (idx: int, z: t, ~root): option(t) =>
   };
 
 let destruct = (d: Direction.t, z: t, ~root) =>
-  switch (z.caret) {
-  | _ when !List.is_empty(z.selection.content) => delete_selection(z, ~root)
-  | Outer => outer(d, z, ~root)
-  | Inner(idx) =>
+  switch (z.selection.content, z.caret) {
+  | ([_, ..._], _) => delete_selection(z, ~root)
+  | ([], Outer) => outer(d, z, ~root)
+  | ([], Inner(idx)) =>
     (d == Left ? inner_left : inner_right)(idx, z, ~root)
     |> Option.map(~f=without_id)
   };
@@ -131,16 +154,6 @@ let rec hungry_delete = (z: t, seen_linebreak: bool): option(t) =>
   | _ => Some(z)
   };
 
-let is_multiline_comment: option(Piece.t) => bool =
-  fun
-  | Some(Secondary(w))
-      when
-        Secondary.is_comment(w)
-        && String.contains(Secondary.get_string(w.content), '\n') =>
-    true
-  | Some(Secondary(_) | Tile(_) | Grout(_) | Projector(_))
-  | None => false;
-
 /* Delete from caret to start of line (Cmd+Backspace). Inside a multiline
  * comment, Select.to_linebreak steps by character and stops at the
  * comment's internal linebreak; normalizing keeps the rest of the comment.
@@ -152,11 +165,13 @@ let delete_to_line_start = (z: t, ~root) => {
   let in_multiline_comment =
     switch (z.caret, Zipper.caret_token(z)) {
     | (Inner(idx), Some(token)) when Zipper.multiline_step(Left, z) =>
-      Some((idx, fst(Token.split_nth(token, idx + 1))))
+      let opener = Token.is_block(token) ? 2 : 1;
+      Some((idx + 1 - opener, fst(Token.split_nth(token, idx + 1))));
     | (Inner(_) | Outer, _) => None
     };
   let row_start = ((left, _) as neighbors) =>
-    Zipper.linebreak_on(Left, neighbors) || is_multiline_comment(left);
+    Zipper.linebreak_on(Left, neighbors)
+    || Option.exists(left, ~f=Piece.is_multiline_comment);
   let rec select_chars = (n, z) =>
     n <= 0
       ? Some(z)
@@ -165,7 +180,7 @@ let delete_to_line_start = (z: t, ~root) => {
     switch (in_multiline_comment) {
     | Some((_, before)) when String.contains(before, '\n') =>
       Select.to_linebreak(Left, z)
-    | Some((idx, _)) when idx > 0 => select_chars(idx, z)
+    | Some((n, _)) when n > 0 => select_chars(n, z)
     | Some(_)
     | None =>
       let z =
@@ -178,7 +193,8 @@ let delete_to_line_start = (z: t, ~root) => {
   let z = Option.value_map(removed, ~default=z, ~f=fst);
   let removed_in_comment =
     switch (z.caret, Zipper.generalized_neighbor(Left, z)) {
-    | (Outer, left) when is_multiline_comment(left) =>
+    | (Outer, left) when Option.exists(left, ~f=Piece.is_multiline_comment) =>
+      let* z = Move.by_char(Left, z);
       let* z = Move.by_char(Left, z);
       let* z = Select.to_linebreak(Left, z);
       delete_selection(z, ~root);

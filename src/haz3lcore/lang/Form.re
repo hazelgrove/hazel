@@ -446,37 +446,57 @@ let is_potential_token = (t: Token.t): bool =>
     || Token.is_implicit_hole_marker(t)
     || Token.is_concave_hole_marker(t)
     || Token.is_potential_operand(t)
-    || Token.is_string(t)
-    || Token.is_comment(t)
-    || Token.is_quoted_label(t);
+    || Token.is_string_or_comment(t);
   };
 
 /* What symbols and words that touch come apart into, typed from left to right:
  * `=>>` is one token, `+++` is `++` `+`, and `||-1` is `||` `-` `1`. Typed in
  * another order, Settle cuts them like this too. */
-let tokens_of_run = (run: string): list(Token.t) =>
+let tokens_of_run = (run: string): list(Token.t) => {
+  let step = (tokens, char) =>
+    switch (tokens) {
+    /* The opening bracket of a type application stays whole even
+       when its first character had joined the preceding operator. */
+    | [last, ...before]
+        when
+          String.equal(char, "<")
+          && String.length(last) > 1
+          && String.is_suffix(last, ~suffix="@") => [
+        "@<",
+        String.drop_suffix(last, 1),
+        ...before,
+      ]
+    | [last, ...before] when is_potential_token(Token.append(last, char)) => [
+        Token.append(last, char),
+        ...before,
+      ]
+    | _ => [char, ...tokens]
+    };
   Token.to_list(run)
-  |> List.fold(~init=[], ~f=(tokens, char) =>
-       switch (tokens) {
-       /* The opening bracket of a type application stays whole even
-          when its first character had joined the preceding operator. */
-       | [last, ...before]
-           when
-             String.equal(char, "<")
-             && String.length(last) > 1
-             && String.is_suffix(last, ~suffix="@") => [
-           "@<",
-           String.drop_suffix(last, 1),
-           ...before,
-         ]
-       | [last, ...before] when is_potential_token(Token.append(last, char)) => [
-           Token.append(last, char),
-           ...before,
-         ]
-       | _ => [char, ...tokens]
-       }
-     )
+  |> List.fold(~init=[], ~f=(tokens, char)
+       /* Keep a bare quote separate from trailing combining marks, matching
+          Settle.type_text and Parser.literal (Token.quote_of_cluster). */
+       =>
+         if (String.length(char) > 1
+             && Option.is_some(Token.quote_of_cluster(char))) {
+           step(
+             step(tokens, String.prefix(char, 1)),
+             String.drop_prefix(char, 1),
+           );
+         } else {
+           step(tokens, char);
+         }
+       )
   |> List.rev;
+};
+
+/* Text exposed by cutting a comment can contain any number of tokens.
+   Keep the same quoted texts whole as the file reader does. */
+let exposed_tokens = parts =>
+  List.concat_map(parts, ~f=part =>
+    Token.is_string_or_comment(part)
+      ? [part] : tokens_of_run(Token.in_code(part))
+  );
 
 /* These are tokens that have proven annoying as TyDi suggestions.
  * This category is doubly nominative in that it has proven hard

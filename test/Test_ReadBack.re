@@ -295,7 +295,7 @@ let check_reprint = ((text, printed)) => {
 
 /* Two or three strings, labels and comments, typed without a space. */
 let quoted_pieces: list(list(string)) = {
-  let pieces = ["\"s\"", "\"\"", "`a`", "#c#"];
+  let pieces = ["\"s\"", "\"\"", "`a`", "#(c)#"];
   let followed = rests =>
     List.concat_map(pieces, ~f=piece =>
       List.map(rests, ~f=List.cons(piece))
@@ -1084,7 +1084,7 @@ let invalid_input_tests = (
           "case\n^b:Float\n  let\n  |",
           /* A signature item in the unfinished expression's body. */
           "1 : { p let\nmodule\nN }",
-          "1 : { p type\n#c# let _ }",
+          "1 : { p type\n#(c)# let _ }",
           /* parentheses were added */
           "typfun (x.(y)) -> 1",
         ],
@@ -1529,7 +1529,8 @@ let semicolon_cases = {
   ];
   let* n = int_range(2, 5);
   let* cut = int_range(1, n - 1);
-  let* gap = oneof_list(["\n", "\n  ", " #before#\n ", "\n#after# ", "\n\n"]);
+  let* gap =
+    oneof_list(["\n", "\n  ", " #(before)#\n ", "\n#(after)# ", "\n\n"]);
   let* definitions =
     list_size(return(n), pair(int_bound(7), int_bound(99)));
   let definitions = List.mapi(definitions, ~f=module_definition);

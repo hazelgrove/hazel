@@ -907,7 +907,7 @@ let check_fold_roundtrip = (z: Zipper.t) => {
 /* A comment has a measured position but no term. A saved probe on that
    piece still belongs to the program. */
 let measured_probe = () => {
-  let z = Test_Editing.parse_zipper("1 + # comment # 2¦");
+  let z = Test_Editing.parse_zipper("1 + #( comment )# 2¦");
   let comment =
     List.find_exn(
       Zipper.unselect_and_zip(z),
