@@ -32,11 +32,43 @@ type sample = {
   heap: float,
 };
 
+/* Id.mk encodes its monotonic counter in bytes 0..3 (little-endian), so a
+   change to startup, warm-up or an earlier stage's id count shifts where
+   subsequent ids wrap at 256 and perturbs Id.Map tree shapes and hashes.
+   Advance the counter to a fixed multiple before warm-up, before the counted
+   run and before each counted stage so every revision starts on the same id
+   stream. Decoded locally rather than in Util.Id so perf-compare.sh can still
+   build this harness against older merge bases; test/Test_Id.re (lo_of) pins
+   the byte layout of Id.minter. */
+let id_counter = (id: Id.t): int => {
+  let s = Id.to_string(id);
+  let byte = i => int_of_string("0x" ++ String.sub(s, i * 2, 2));
+  let b0 = byte(0);
+  let b1 = byte(1) lsl 8;
+  let b2 = byte(2) lsl 16;
+  let b3 = (byte(3) land 0x3f) lsl 24;
+  b0 lor b1 lor b2 lor b3;
+};
+
+let id_alignment = 65_536;
+
+let align_ids = (step: int): unit => {
+  let cur = id_counter(Id.mk());
+  let rem = cur mod step;
+  if (rem != 0) {
+    for (_ in 1 to step - rem) {
+      ignore(Id.mk());
+    };
+  };
+};
+
 let stage = (samples, label, run) =>
   switch (samples) {
   | None => run() /* warm-up needs neither coverage snapshots nor heap samples */
   | Some(samples) =>
-    if (!counting) {
+    if (counting) {
+      align_ids(id_alignment);
+    } else {
       gc();
     };
     let start = counting ? take_work() : now();
@@ -300,8 +332,14 @@ let eval_benchmark = (path: string): bench => {
    does it, whichever benchmarks ran before this one. The measured run has its
    program anew, with fresh ids, so its own work is not done yet. */
 let run_bench = (~reps, b: bench) => {
+  if (counting) {
+    align_ids(id_alignment);
+  };
   b.run(None);
   let once = () => {
+    if (counting) {
+      align_ids(id_alignment);
+    };
     let samples = ref([]);
     b.run(Some(samples));
     List.rev_map(s => (b.name ++ "/" ++ s.label, s), samples^);

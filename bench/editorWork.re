@@ -82,20 +82,11 @@ let poly_placement = (~leaves, k) => {
    variable use and the size of the expression before it there, before any
    implicit quantification. */
 let check_poly_placement = (~leaves, k, exp) => {
+  let name = i => "a" ++ string_of_int(i);
   let binders = ref([]);
   let uses = ref([]);
-  let numbers = ref(0);
   let _ =
     Exp.map_term(
-      ~f_exp=
-        (continue, e) => {
-          switch (e.term) {
-          | Atom(Int(_)) => incr(numbers)
-          /* Only the leaves are numbers. */
-          | _ => ()
-          };
-          continue(e);
-        },
       ~f_typ=
         (continue, ty) => {
           switch (ty.term) {
@@ -109,12 +100,45 @@ let check_poly_placement = (~leaves, k, exp) => {
         },
       exp,
     );
-  let name = i => "a" ++ string_of_int(i);
-  if (List.rev(binders^) != List.init(k, i => name(i + 1))
-      || uses^ != [name(k)]
-      /* One more stands below the use. */
-      || numbers^ != leaves
-      + 1) {
+  let rec tree = (n, e) =>
+    switch (Exp.strip_wrappers(e).term) {
+    | Atom(Int(_)) => n == 1
+    | BinOp(Int(Plus), l, r) when n > 1 => tree(n / 2, l) && tree(n / 2, r)
+    /* Any other expression constructor is not a leaf or addition node. */
+    | _ => false
+    };
+  /* Only the left operand in f is searched before reaching the use. */
+  let placed =
+    switch (Exp.strip_wrappers(exp).term) {
+    | Let(
+        { term: Asc({ term: Var("f"), _ }, { term: Poly(_), _ }), _ },
+        { term: Seq(sum, _), _ },
+        _,
+      ) =>
+      switch (Exp.strip_wrappers(sum).term) {
+      | BinOp(Int(Plus), left, right) =>
+        tree(leaves, left)
+        && (
+          switch (Exp.strip_wrappers(right).term) {
+          | Let(
+              { term: Asc(_, { term: List({ term: Var(x), _ }), _ }), _ },
+              _,
+              _,
+            ) =>
+            TyVar.written(x) == name(k)
+          /* Any other expression form is not the annotated let binding. */
+          | _ => false
+          }
+        )
+      /* Any other expression form is not the sum placing leaves before the use. */
+      | _ => false
+      }
+    /* Any other expression form is not the outer polymorphic let binding. */
+    | _ => false
+    };
+  if (!placed
+      || List.rev(binders^) != List.init(k, i => name(i + 1))
+      || uses^ != [name(k)]) {
     failwith(
       Printf.sprintf(
         "expected %d poly binders, %d leaves and a use of a%d",
@@ -246,12 +270,16 @@ let zipper_of = (text: string): Zipper.t =>
    none of them has seen, without clearing anything. */
 let fresh_copy =
     (~make=Util.Id.mk, ~renaming=ref(Util.Id.Map.empty), z: Zipper.t)
-    : Zipper.t =>
+    : Zipper.t => {
+  /* Name the pieces of the whole program first, whatever the caret splits:
+     the id of a delimiter that a form can take back comes from the form's. */
+  ignore(Segment.IDs.replace(~make, ~renaming, Zipper.zip(z)));
   ZipperBase.map_segments(
     ~ancestor_id=Segment.IDs.fresh(~make, ~renaming),
     seg => fst(Segment.IDs.replace(~make, ~renaming, seg)),
     z,
   );
+};
 
 /* --- The pipeline --- */
 

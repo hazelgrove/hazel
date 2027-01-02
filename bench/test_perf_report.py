@@ -294,9 +294,18 @@ class BlockFailure(unittest.TestCase):
         with mock.patch.object(pr, "run_json", return_value=(data, None)) as run:
             self.assertEqual(pr.measure_blocks("a.js", "scratch", "base", 1)["status"], "ok")
             commands = [call.args[0] for call in run.call_args_list]
-            self.assertCountEqual([cmd[cmd.index("--filter") + 1] for cmd in commands],
-                                  ["let100", "let500", "rich", "type-name", "paste/list", "paste/tuple"])
-            for names in ([], "oops", [None], ["x", "x"], ["eval-bench"], ["type-name"], ["paste-list"]):
+            self.assertCountEqual(
+                [cmd[cmd.index("--filter") + 1] for cmd in commands],
+                [
+                    "rich/cold", "rich/tydi",
+                    "let100/cold", "let100/move", "let100/edit",
+                    "let500/cold", "let500/move", "let500/edit",
+                    "type-name/alone", "type-name/int", "type-name/bool",
+                    "paste/list64", "paste/list256", "paste/tuple64", "paste/tuple256",
+                ],
+            )
+            for names in ([], "oops", [None], ["x", "x"], ["eval-bench"],
+                          ["type-name"], ["paste"], ["paste-list"]):
                 data["editor_programs"] = names
                 self.assertEqual(pr.measure_blocks("a.js", "scratch", "head", 1)["status"], "failed")
 
@@ -306,6 +315,7 @@ class BlockFailure(unittest.TestCase):
                 ("counts", {"blocks": {"x": 50.0}}, "ok", "ok"),
                 ("no counter", {"results": {"x": 1.5}}, "unsupported", "failed"),
                 ("none", {"blocks": {}}, "failed", "failed"),
+                ("all skipped", {"blocks": {}, "skipped": {"f": "Failure"}}, "failed", "failed"),
                 ("boolean", {"blocks": {"x": True}}, "failed", "failed"),
                 ("missing on skip", {"skipped": {"x": "Failure"}}, "unsupported", "failed"),
                 *((n, {"blocks": {"x": n}}, "failed", "failed")
@@ -320,6 +330,45 @@ class BlockFailure(unittest.TestCase):
                     if expected == "failed":
                         self.assertEqual(run["failure"]["kind"], "invalid")
                         self.assertIn("f: ", run["failure"]["last_line"])
+
+    def test_all_skipped_default_benchmarks_keep_error_in_rendered_line(self):
+        data = {
+            "blocks": {},
+            "skipped": {"rich/cold": 'Failure("boom")'},
+            "editor_programs": [
+                "let100", "let500", "labeled-records",
+                "module", "sum-type", "nested-functions",
+            ],
+        }
+        with mock.patch.object(pr, "run_json", return_value=(data, None)):
+            run = pr.measure_blocks("a.js", "scratch", "head", 1, eval_bench="e.hz")
+        self.assertEqual(run["status"], "failed")
+        rendered = pr.fmt_last_line(run["failure"])
+        self.assertIn("missing or invalid block counts", rendered)
+        self.assertIn('rich/cold: Failure("boom")', rendered)
+
+    def test_absent_family_leaves_the_others_comparable(self):
+        absent = {"blocks": {}, "skipped": {}}
+        added = {"blocks": {"type-name/read": 20}}
+        old = {"blocks": {"let100/read": 100}}
+        changed = {"blocks": {"let100/read": 120}}
+        for family in (added, absent):
+            def measure(cmd, out, timeout):
+                if "type-name" in cmd:
+                    return (absent if "blocks-base" in out else family), None
+                return (old if "blocks-base" in out else changed), None
+
+            with self.subTest(head=family), mock.patch.object(pr, "run_json", measure):
+                base, head = pr.work_sides({"base": "a", "head": "b"}, lambda side:
+                    pr.measure_blocks("a.js", "scratch", side, 1, families=("type-name", "let100")))
+                self.assertEqual((base["status"], head["status"]), ("ok", "ok"))
+                self.assertEqual(base["blocks"], old["blocks"])
+                self.assertEqual(head["blocks"], {**family["blocks"], **changed["blocks"]})
+                result = pr.compare_blocks(base, head)
+                self.assertTrue(result["available"])
+                row, = result["passes"]
+                self.assertEqual((row["name"], row["base"], row["head"]), ("let100/read", 100, 120))
+                self.assertTrue(row["significant"])
 
     def test_exception_leaves_other_benchmarks_comparable(self):
         failed = {"blocks": {}, "skipped": {"rich/tydi": "Failure | bad"}}
@@ -459,6 +508,60 @@ class BlockCoverage(unittest.TestCase):
                         self.assertEqual(pr.summary(rep), "")
                         self.assertNotRegex(pr.render(rep), "Worse|Better|⚠️")
 
+    def test_benchmarks_do_not_share_memo_tables(self):
+        """A tighter bounded cache must not cause eviction work in a later
+        benchmark of the same family (the #2628 / type-name/bool regression)."""
+        fixture = """
+const args = process.argv.slice(2);
+const filter = args[args.indexOf('--filter') + 1];
+const bound = Number(process.argv[1].endsWith('tight.js') ? 4 : 64);
+const cache = [];
+function runOne(name) {
+  let work = 0;
+  for (let i = 0; i < 3; i++) {
+    takeWork();
+    cache.push(name + i);
+    if (cache.length > bound) {
+      cache.shift();
+      for (let j = 0; j < 200; j++) work += j;
+    }
+    work = takeWork();
+  }
+  return work;
+}
+const all = ['type-name/alone', 'type-name/int', 'type-name/bool'];
+const selected = all.filter(n => n.includes(filter));
+const blocks = {};
+for (const name of selected) blocks[name + '/completion'] = runOne(name);
+require('fs').writeFileSync(args[args.indexOf('--out') + 1],
+  JSON.stringify({editor_programs: ['let100'], blocks}));
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            loose = Path(tmp) / "loose.js"
+            tight = Path(tmp) / "tight.js"
+            loose.write_text(fixture)
+            tight.write_text(fixture)
+            # In one shared process (--filter type-name), the tighter bound
+            # evicts earlier benchmarks' entries and flags type-name/bool.
+            shared_b = pr.measure_blocks(str(loose), tmp, "sb", 10, families=("type-name",))
+            shared_h = pr.measure_blocks(str(tight), tmp, "sh", 10, families=("type-name",))
+            self.assertTrue(pr.compare_blocks(shared_b, shared_h)["significant"])
+            # Separated per benchmark (the default), each starts empty.
+            sep_b = pr.measure_blocks(str(loose), tmp, "b", 10)
+            sep_h = pr.measure_blocks(str(tight), tmp, "h", 10)
+            self.assertEqual(sep_b["status"], "ok")
+            self.assertEqual(sep_h["status"], "ok")
+            self.assertEqual(
+                set(sep_b["blocks"]),
+                {
+                    "type-name/alone/completion",
+                    "type-name/int/completion",
+                    "type-name/bool/completion",
+                },
+            )
+            self.assertFalse(pr.compare_blocks(sep_b, sep_h)["significant"])
+            self.assertEqual(sep_b["blocks"], sep_h["blocks"])
+
 
 class CompareWork(unittest.TestCase):
     def test_comment_keeps_changes_and_missing_stages(self):
@@ -514,11 +617,15 @@ class CompareWork(unittest.TestCase):
 
 
 class BaseReadsAnotherProgram(unittest.TestCase):
-    """A base with more static errors than the head on the same program."""
+    """A base with more static errors than the head, or without a value where
+    the head gives one, on the same program."""
 
-    def side(self, steps, errors):
+    def side(self, steps, errors=None, is_value=None):
         side = work_side(a=steps)
-        side["programs"]["a"]["static_errors"] = errors
+        if errors is not None:
+            side["programs"]["a"]["static_errors"] = errors
+        if is_value is not None:
+            side["programs"]["a"]["is_value"] = is_value
         return side
 
     def test_work_is_not_compared(self):
@@ -531,6 +638,58 @@ class BaseReadsAnotherProgram(unittest.TestCase):
         for base, head in ((1, 1), (0, 1)):
             w = pr.compare_work(self.side(1640, base), self.side(3251, head))
             self.assertTrue(w["significant"], (base, head))
+
+    def test_no_value_on_base_is_not_compared_and_reason_is_shown(self):
+        base = work_side(a=150, ok=100)
+        head = work_side(a=3251, ok=100)
+        base["programs"]["a"].update(static_errors=0, is_value=False)
+        head["programs"]["a"].update(static_errors=0, is_value=True)
+        w = pr.compare_work(base, head)
+        self.assertFalse(w["significant"])
+        self.assertEqual(w["compared"], 1)
+        row = next(r for r in w["programs"] if r["program"] == "a")
+        self.assertEqual(row["base_status"], "no-value")
+        self.assertIsNone(row["base"])
+        rep = report(work=w)
+        self.assertEqual(pr.verdict(rep), "false")
+        self.assertIn("| `a` | no-value | 3,251 | – | – |  |",
+                      pr.render(rep, full=False))
+
+    def test_no_value_other_direction_and_missing_field_stay_compared(self):
+        # Base gives a value and head does not (a finding), both have the same
+        # value status, or either side is from an older harness without is_value.
+        for base_v, head_v in (
+            (True, False),
+            (False, False),
+            (True, True),
+            (None, True),
+            (False, None),
+            (None, None),
+        ):
+            with self.subTest(base=base_v, head=head_v):
+                w = pr.compare_work(
+                    self.side(1640, 0, is_value=base_v),
+                    self.side(3251, 0, is_value=head_v),
+                )
+                self.assertTrue(w["significant"])
+                self.assertEqual(w["compared"], 1)
+                self.assertEqual(w["programs"][0]["base_status"], "ok")
+
+    def test_no_value_does_not_hide_head_crash_or_limit(self):
+        base = self.side(150, 0, is_value=False)
+        for status in ("error: Failure", "over-limit"):
+            with self.subTest(status=status):
+                w = pr.compare_work(base, self.side(status, 0))
+                self.assertTrue(w["significant"])
+                self.assertEqual(w["programs"][0]["base_status"], "ok")
+
+    def test_static_errors_precede_no_value(self):
+        w = pr.compare_work(
+            self.side(150, 1, is_value=False),
+            self.side(3251, 0, is_value=True),
+        )
+        self.assertFalse(w["significant"])
+        self.assertEqual(w["programs"][0]["base_status"], "static-errors")
 
     def test_incremental_is_not_compared(self):
         old, new = (incr_program("a.hz", [10.0], [5.0], incr_steps=steps)
