@@ -208,6 +208,8 @@ let has_leading_plus = (t: Typ.t): bool =>
 /* With `memory`, each pair of expressions, types or module tails is compared once. */
 let equality_with =
     (
+      ~evaluation=false,
+      ~targets=Id.Map.empty,
       memory: option(memory),
       {
         type_alpha,
@@ -278,6 +280,15 @@ let equality_with =
     };
   let differs: 'a. (IdTagged.t('a), IdTagged.t('a)) => bool = (x, y) =>
     compare_annotations && !IdTagged.same_annotation_entry(x, y);
+  /* Probe all samples even a literal with no placed probe. A hit on
+     its parent would replay the sample at the previous tile. Only
+     compare sites the current evaluation actually samples, since
+     lowering can give fresh ids to inserted terms on every check. */
+  let sampling = !Id.Map.is_empty(targets);
+  let moved_sample = (previous, current) =>
+    sampling
+    && !Id.equal(IdTagged.rep_id(previous), IdTagged.rep_id(current))
+    && Id.Map.mem(targets, IdTagged.rep_id(current));
   let differently_called = (same: (Typ.t, Typ.t) => bool, t1: Typ.t, t2) =>
     compare_annotations && !same_names(same, t1, t2);
 
@@ -316,7 +327,19 @@ let equality_with =
     let filter' = filter(alphas_exp, alphas_typ);
     let any' = any(alphas_exp, alphas_typ);
     switch (e1 |> Annotated.term_of, e2 |> Annotated.term_of) {
-    | _ when differs(e1, e2) => false
+    | _ when differs(e1, e2) || moved_sample(e1, e2) => false
+    /* EvaluatorState records tests and theorems at their own tile,
+       and call frames at the application and definition. Repasting the
+       same text moves those observations. Comparing every id would also
+       invalidate unchanged modules on the fresh ids in their lowering. */
+    | (
+        Test(_) | HintedTest(_) | Theorem(_) | Ap(_) | TypAp(_) | Fun(_) |
+        TypFun(_),
+        _,
+      )
+        when
+          evaluation && !Id.equal(IdTagged.rep_id(e1), IdTagged.rep_id(e2)) =>
+      false
     // Wrappers when ignored: unwrap. These cases must come first.
     | (DynamicErrorHole(x, _), _) when ignore_dynamic_errors => exp'(x, e2)
     | (_, DynamicErrorHole(x, _)) when ignore_dynamic_errors => exp'(e1, x)
@@ -898,7 +921,7 @@ let equality_with =
     let typ' = typ_among(equal_to, alphas_exp, alphas_typ);
     let any' = any(alphas_exp, alphas_typ);
     switch (p1 |> Annotated.term_of, p2 |> Annotated.term_of) {
-    | _ when differs(p1, p2) => None
+    | _ when differs(p1, p2) || moved_sample(p1, p2) => None
     // Wrappers when ignored: unwrap.
     | (Parens(x), _) when ignore_parens => pat'(x, p2)
     | (_, Parens(x)) when ignore_parens => pat'(p1, x)
@@ -1988,13 +2011,19 @@ let syntactic_with_annotations_settings = {
 };
 let syntactic_with_annotations =
   equality(syntactic_with_annotations_settings);
+let memory = () =>
+  Some({
+    exps: PhysMemo.create(),
+    typs: PhysMemo.create(),
+    suffixes: PhysMemo.create(),
+  });
 let syntactic_with_annotations_remembering = (): equality =>
+  equality_with(memory(), syntactic_with_annotations_settings);
+let for_evaluation = (~remember, ~targets=?, ()): equality =>
   equality_with(
-    Some({
-      exps: PhysMemo.create(),
-      typs: PhysMemo.create(),
-      suffixes: PhysMemo.create(),
-    }),
+    ~evaluation=true,
+    ~targets?,
+    remember ? memory() : None,
     syntactic_with_annotations_settings,
   );
 let semantic_with_annotations = with_annotations(semantic);

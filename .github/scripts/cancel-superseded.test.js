@@ -24,11 +24,20 @@ test('a push cancels the runs of older commits and no other', () => {
   assert.deepEqual(ids, [1, 2]);
 });
 
-test('a run that has just ended does not fail the job', async () => {
+test('a run that has just ended does not fail the job', () =>
+  checkCancellation({ ref: 'refs/heads/a/b', sha: 'pushed' }));
+
+test('a working PR spares the branch head even though the run uses a merge ref', () =>
+  checkCancellation({
+    ref: 'refs/pull/12/merge', sha: 'merge',
+    payload: { pull_request: { head: { ref: 'a/b', sha: 'pushed' } } },
+  }));
+
+async function checkCancellation(event) {
   const cancelled = [];
   const warnings = [];
   await run({
-    context: { repo: { owner: 'o', repo: 'r' }, runId: 7, ref: 'refs/heads/a/b', sha: 'pushed' },
+    context: { repo: { owner: 'o', repo: 'r' }, runId: 7, ...event },
     core: { info: () => {}, warning: (w) => warnings.push(w) },
     github: { rest: { actions: {
       getWorkflowRun: async () => ({ data: { created_at: at(10) } }),
@@ -50,4 +59,4 @@ test('a run that has just ended does not fail the job', async () => {
   });
   assert.deepEqual(cancelled, [2]);
   assert.equal(warnings.length, 1);
-});
+}
