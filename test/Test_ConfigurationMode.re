@@ -239,7 +239,7 @@ let the_table_is_only_for_the_committed_slide = () => {
 
 /* ── The theme follows the model, not the event ────────────────────────
 
-   `perform_side_effect` paints the theme when an evaluation ARRIVES. Undo
+   `ConfigurationMode.Update.update` paints the theme when an evaluation ARRIVES. Undo
    installs a whole `Page.Model.t` from the history stack and never replays the
    actions that produced it, so no `UpdateResult` is sent and nothing repaints
    -- the buffer and the printed result went back while the document kept the
@@ -277,6 +277,71 @@ let value_read_back_matches_the_event = () => {
   );
 };
 
+/* Tiny user programs stand in for the two long built-in slides. */
+let small_slides = () => (
+  0,
+  List.mapi(CM.Model.all_of_config_type, ~f=(i, slide) =>
+    (
+      CM.Model.persistence_key(slide),
+      Some(
+        Web.CellEditor.Model.from_persistent_zipper(
+          ~root=Exp,
+          {
+            zipper: "",
+            backup_text: Int.to_string(i + 1),
+          },
+        ),
+      ),
+    )
+  ),
+);
+
+/* The page handles the answer to its request number `answers`, when the open
+   slide waits for number `asked`. What is sent to the rest of the page. */
+let handle_answer =
+    (~slide=CM.Model.ColorScheme, ~asked, ~answers, result: Language.Exp.t)
+    : list(Web.Settings.Update.t) => {
+  let sent = ref([]);
+  let model =
+    CM.Model.switch_config(
+      slide,
+      CM.Model.unpersist(~settings=Language.CoreSettings.on, small_slides()),
+    );
+  let waits = (cell: Web.CellEditor.Model.t) => {
+    ...cell,
+    result: {
+      ...cell.result,
+      asked: Some(asked),
+    },
+  };
+  let _ =
+    CM.Update.update(
+      ~schedule_action=_ => (),
+      ~apply_settings=a => sent := [a, ...sent^],
+      ~settings=Web.Settings.Model.init,
+      CellAction(
+        ResultAction(
+          Answer(
+            answers,
+            UpdateResult(
+              ResultOk({
+                result,
+                state: Language.EvaluatorState.empty,
+              }),
+            ),
+          ),
+        ),
+      ),
+      {
+        ...model,
+        configs:
+          List.map(model.configs, ~f=((t, cell)) => (t, waits(cell))),
+      },
+    );
+  sent^;
+};
+let cached_theme = () => Util.JsUtil.get_local_storage("HAZEL_THEME");
+
 /* Every evaluation of the slide arrives here, those of a half-finished edit
    included, and such a slide may be no theme at all. The cached theme has to
    survive it, or a reload before the slide is repaired loses the colors. */
@@ -285,31 +350,12 @@ let a_non_theme_keeps_the_cached_theme = () => {
   let cached =
     CM.encode_theme(~key="k", [("ui-bkg", "oklch(18% 0.02 250)")]);
   Util.JsUtil.set_local_storage("HAZEL_THEME", cached);
-  let _ =
-    CM.Update.update(
-      ~schedule_action=_ => (),
-      ~schedule_global=_ => (),
-      ~settings=Web.Settings.Model.init,
-      CellAction(
-        ResultAction(
-          UpdateResult(
-            ResultOk({
-              result: Language.Exp.fresh(EmptyHole),
-              state: Language.EvaluatorState.empty,
-            }),
-          ),
-        ),
-      ),
-      CM.Model.unpersist(
-        ~settings=Language.CoreSettings.on,
-        CM.StoreConfig.default(),
-      ),
-    );
+  let _ = handle_answer(~asked=1, ~answers=1, Language.Exp.fresh(EmptyHole));
   check(
     option(string),
     "the cache still holds the last theme",
     Some(cached),
-    Util.JsUtil.get_local_storage("HAZEL_THEME"),
+    cached_theme(),
   );
 };
 
@@ -398,48 +444,78 @@ let slide_models = () => {
   );
 };
 
-let pending_shortcuts = () => {
-  let model =
-    CM.Model.unpersist(
-      ~settings=Language.CoreSettings.on,
-      CM.StoreConfig.default(),
-    )
-    |> CM.Model.switch_config(Shortcuts);
-  let keys = [(Web.ShortcutAction.label(Fold), Some("alt+j"))];
-  let current = ref(keys);
-  let _ =
-    CM.Update.update(
-      ~schedule_action=_ => (),
-      ~schedule_global=
-        fun
-        | Set(SetShortcutOverrides(next)) => current := next
-        /* Only SetShortcutOverrides writes the bindings under test. */
-        | _ => (),
-      ~settings={
-        ...Web.Settings.Model.init,
-        shortcut_overrides: keys,
-      },
-      CellAction(
-        ResultAction(
-          UpdateResult(
-            ResultOk({
-              result: Language.Exp.fresh(Tuple([])),
-              state: Language.EvaluatorState.empty,
-            }),
+let one_shortcut = () =>
+  Language.IdTagged.FreshGrammar.Exp.(
+    tuple_entries([
+      labeled(
+        "Edit",
+        tuple_entries([
+          labeled(
+            Web.ShortcutAction.label(Fold),
+            Language.BuiltinsADT.Shortcut.exp_of_binding(Bound([Alt], "j")),
           ),
-        ),
+        ]),
       ),
-      model,
+    ])
+  );
+
+let pending_shortcuts = () => {
+  let sent =
+    handle_answer(
+      ~slide=Shortcuts,
+      ~asked=1,
+      ~answers=1,
+      Language.Exp.fresh(Tuple([])),
     );
-  check(list(pair(string, option(string))), "keep Alt+J", keys, current^);
+  check(bool, "interim () keeps active bindings", true, List.is_empty(sent));
 };
+
+/* An answer can come after an undo, or after the next edit. What it says is
+   then of another text than the slide has. */
+let an_old_answer_is_not_applied = () => {
+  Test_HazelDB.fake_storage();
+  let shows = color =>
+    cached_theme()
+    |> Option.exists(
+         ~f=
+           String.is_substring(
+             ~substring=Web.ColorConfiguration.C.to_css(color),
+           ),
+       );
+  let (now, old) = Web.ColorConfiguration.C.(Rgb(1, 2, 3), Rgb(4, 5, 6));
+  let _ =
+    handle_answer(
+      ~asked=2,
+      ~answers=2,
+      Test_ColorConfiguration.uniform_value(now),
+    );
+  check(bool, "its own colors", true, shows(now));
+  let _ =
+    handle_answer(
+      ~asked=2,
+      ~answers=1,
+      Test_ColorConfiguration.uniform_value(old),
+    );
+  check(
+    pair(bool, bool),
+    "and not the old ones after",
+    (true, false),
+    (shows(now), shows(old)),
+  );
+  let sent = answers =>
+    one_shortcut()
+    |> handle_answer(~slide=Shortcuts, ~asked=2, ~answers)
+    |> List.length;
+  check(pair(int, int), "nor old shortcuts", (1, 0), (sent(2), sent(1)));
+};
+
 let tests = [
   (
     "ConfigurationMode.models",
     [
       test_case(
         "pending shortcuts keep active bindings",
-        `Slow,
+        `Quick,
         pending_shortcuts,
       ),
       test_case("save model-only changes", `Slow, slide_models),
@@ -500,6 +576,11 @@ let tests = [
         "a slide that is no theme keeps the cached one",
         `Quick,
         a_non_theme_keeps_the_cached_theme,
+      ),
+      test_case(
+        "an old answer is not applied",
+        `Quick,
+        an_old_answer_is_not_applied,
       ),
     ],
   ),
