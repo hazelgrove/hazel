@@ -313,8 +313,10 @@ let exchanges_visible_ends = (measured, before: Zipper.t, action) => {
     | (p, None) => (p, None)
     };
   let after = perform(before, [action]);
+  Test_EditSequence.check_caret(after);
   (
     Poly.equal(ends(after), expected)
+    && !after.selection.smart_rounded
     || QCheck.Test.fail_reportf(
          "exchanges_visible_ends: %s",
          Action.show(action),
@@ -338,10 +340,11 @@ let smart_focus =
         QuickAndSlow.reach(rounded);
       };
       let other = Util.Direction.toggle(before.selection.focus);
-      List.for_all(
-        [focus(other), Action.Select(ToggleFocus)],
-        ~f=exchanges_visible_ends(measured, before),
-      );
+      idempotent(before.selection.focus, before)
+      && List.for_all(
+           [focus(other), Action.Select(ToggleFocus)],
+           ~f=exchanges_visible_ends(measured, before),
+         );
     },
   );
 
