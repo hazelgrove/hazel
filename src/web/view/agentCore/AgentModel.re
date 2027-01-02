@@ -46,18 +46,22 @@ module Model = {
     pending_dispatch_send: option(Id.t),
     /* Accumulated SSE deltas for the in-flight main reply. Cleared on
        HandleLLMResponse, ApiErrorResponse, and StopAgenticLoop. The XHR
-       handle itself is not serializable and lives in a module-level ref
-       ([pending_main_stream_handle] inside Update). */
+       handle itself is not serializable and lives in a registry in AgentFlight. */
     [@yojson.default ""] [@sexp.default ""]
     pending_assistant_content: string,
     [@yojson.default ""] [@sexp.default ""]
     pending_assistant_reasoning: string,
   };
 
+  let main_request_pending = (m: t) =>
+    Option.is_some(m.awaiting_response)
+    || Option.is_some(m.pending_dispatch_send);
+
   /* Single source of truth for transient (per-session) field defaults; used
      by [Persistent.persist]/[unpersist] and [Utils.init]. */
   let reset_transients = (m: t): t => {
     ...m,
+    chat_system: ChatSystem.Utils.dismiss(m.chat_system),
     restore_editor_state: None,
     last_empty_retry_attempt: None,
     last_active_task_nudge_attempt: None,
@@ -128,8 +132,9 @@ module Persistent = {
           api_message: None,
         }
         : msg;
+    let model = Model.reset_transients(model);
     {
-      ...Model.reset_transients(model),
+      ...model,
       chat_system: map_prompt_messages(swap_out, model.chat_system),
       prompting: {
         ...model.prompting,
@@ -154,8 +159,9 @@ module Persistent = {
           api_message: Some(OpenRouter.Message.Utils.mk_system_msg(cur_msg)),
         }
         : msg;
+    let p = Model.reset_transients(p);
     {
-      ...Model.reset_transients(p),
+      ...p,
       chat_system: map_prompt_messages(swap_in, p.chat_system),
       prompting: {
         ...p.prompting,

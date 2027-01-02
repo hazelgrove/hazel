@@ -28,8 +28,7 @@ let handle_llm_response =
       {
         ...model,
         pending_ignore_main_reply_seq: None,
-        awaiting_response:
-          model.main_llm_seq > flight_seq ? model.awaiting_response : None,
+        awaiting_response: None,
         last_empty_retry_attempt: None,
       },
       cell_editor |> Updated.return_quiet,
@@ -43,7 +42,10 @@ let handle_llm_response =
         Option.value(~default=-1, model.last_empty_retry_attempt);
       let next_retry = current_retry + 1;
       if (next_retry < AgentSend.max_empty_retries) {
-        schedule_action(Action.RetryEmptyResponse(chat_id, next_retry));
+        AgentFlight.mark_deferred(flight_seq);
+        schedule_action(
+          Action.RetryEmptyResponse(chat_id, next_retry, flight_seq),
+        );
         (
           {
             ...model,

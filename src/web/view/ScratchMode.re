@@ -254,9 +254,7 @@ module Persist = {
         };
       /* while the agent works (tools landing every few hundred ms) one save
          per 10 s is enough; the final save comes when it goes idle */
-      let busy =
-        Option.is_some(agent.awaiting_response)
-        || Option.is_some(agent.pending_dispatch_send);
+      let busy = Agent.Model.main_request_pending(agent);
       let now = JsUtil.timestamp();
       let recently =
         Option.exists(Hashtbl.find(last_agent_save_ts, agent_key_str), ~f=t =>

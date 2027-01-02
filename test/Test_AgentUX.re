@@ -1868,12 +1868,100 @@ let chat_system_tests = {
       },
     ),
     test_case(
-      "ChatSystem.delete_chat: deleting the only chat does not raise",
+      "ChatSystem.delete_chat: deleting the current chat switches to the most recent chat",
+      `Quick,
+      () => {
+        let sys = two_chats();
+        let sys =
+          ChatSystem.Utils.new_chat(~system_prompt="s", ~dev_notes="d", sys);
+        let chats = Id.Map.data(sys.chat_map);
+        let oldest = List.nth_exn(chats, 0);
+        let newest = List.nth_exn(chats, 2);
+        let current = List.nth_exn(chats, 1);
+        let sys =
+          {
+            ...sys,
+            current: current.id,
+          }
+          |> ChatSystem.Utils.update_chat({
+               ...oldest,
+               created_at: 1.0,
+             })
+          |> ChatSystem.Utils.update_chat({
+               ...newest,
+               created_at: 3.0,
+             })
+          |> ChatSystem.Utils.update_chat({
+               ...current,
+               created_at: 2.0,
+             });
+        let sys' = ChatSystem.Utils.delete_chat(current.id, sys);
+        check_bool(
+          "current is the most recent remaining chat",
+          true,
+          Id.equal(sys'.current, newest.id),
+        );
+      },
+    ),
+    test_case(
+      "ChatSystem.delete_chat: deleting another chat keeps the current chat",
+      `Quick,
+      () => {
+        let sys = two_chats();
+        let sys =
+          ChatSystem.Utils.new_chat(~system_prompt="s", ~dev_notes="d", sys);
+        let (first, _) = Id.Map.min_elt_exn(sys.chat_map);
+        let (current, _) = Id.Map.max_elt_exn(sys.chat_map);
+        let sys = {
+          ...sys,
+          current,
+        };
+        let sys' = ChatSystem.Utils.delete_chat(first, sys);
+        check_bool(
+          "current unchanged when another chat is deleted",
+          true,
+          Id.equal(sys'.current, sys.current),
+        );
+      },
+    ),
+    test_case(
+      "ChatSystem.delete_chat: deleting the last chat leaves current in place",
       `Quick,
       () => {
         let sys = ChatSystem.Utils.init(~system_prompt="s", ~dev_notes="d");
-        let sys' = ChatSystem.Utils.delete_chat(sys.current, sys);
-        check_bool("no chats left", true, Id.Map.is_empty(sys'.chat_map));
+        let after = ChatSystem.Utils.delete_chat(sys.current, sys);
+        check_bool("no chats left", true, Id.Map.is_empty(after.chat_map));
+        check_bool(
+          "current stays when nothing remains",
+          true,
+          Id.equal(after.current, sys.current),
+        );
+      },
+    ),
+    test_case(
+      "ChatSystem.update: ChatAction on a deleted chat is a no-op",
+      `Quick,
+      () => {
+        let sys = two_chats();
+        let (first, _) = Id.Map.min_elt_exn(sys.chat_map);
+        let sys' = ChatSystem.Utils.delete_chat(first, sys);
+        let result =
+          ChatSystem.Update.update(
+            ChatSystem.Update.Action.ChatAction(
+              Chat.Update.Action.BranchOff(Id.mk()),
+              first,
+            ),
+            sys',
+          );
+        check_bool(
+          "model unchanged by a late response for a deleted chat",
+          true,
+          switch (result) {
+          | Ok(m) =>
+            ChatSystem.Model.sexp_of_t(m) == ChatSystem.Model.sexp_of_t(sys')
+          | Error(_) => false
+          },
+        );
       },
     ),
   ];

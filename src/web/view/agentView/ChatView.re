@@ -5,6 +5,52 @@ open Util;
 open Icons;
 open Poly;
 
+/* Keep the button in place so it retains keyboard focus while asking. */
+let delete_button =
+    (~agent_inject, id, screen: ChatSystem.Model.active_screen) => {
+  let asking = screen == ConfirmDelete(id);
+  let act = (action: ChatSystem.Update.Action.t) =>
+    Effect.Many([
+      Effect.Stop_propagation,
+      agent_inject(Agent.Update.Action.ChatSystemAction(action)),
+    ]);
+  let keep = () => act(SwitchScreen(History));
+  let choose = () =>
+    act(asking ? DeleteChat(id) : SwitchScreen(ConfirmDelete(id)));
+  let on_key = activate =>
+    Attr.on_keydown_js_of_ocaml(event => {
+      module J = Js_of_ocaml.Js;
+      switch (J.to_string(J.Unsafe.get(event, "key"))) {
+      | "Escape" when asking => keep()
+      | "Enter" =>
+        Js_of_ocaml.Dom.preventDefault(event);
+        J.to_bool(event##.repeat) ? Effect.Stop_propagation : activate();
+      | _ => Effect.Ignore
+      };
+    });
+  span([
+    Node.button(
+      ~attrs=[
+        clss(["history-chat-item-delete"]),
+        Attr.title("Delete chat"),
+        Attr.create(
+          "aria-label",
+          asking ? "Confirm deletion" : "Delete chat",
+        ),
+        Attr.on_click(_ => choose()),
+        on_key(choose),
+      ],
+      [text(asking ? "Delete chat?" : "×")],
+    ),
+    asking
+      ? Node.button(
+          ~attrs=[Attr.on_click(_ => keep()), on_key(keep)],
+          [text("Keep")],
+        )
+      : Node.none,
+  ]);
+};
+
 let view =
     (
       ~globals: Globals.t,
@@ -179,13 +225,14 @@ let view =
                   clss(
                     ["chat-view-header-icon-button"]
                     @ (
-                      chat_system.ui.active_screen == ChatSystem.Model.History
+                      chat_system.ui.active_screen != ChatSystem.Model.Chat
                         ? ["active"] : []
                     ),
                   ),
                   Attr.on_click_js_of_ocaml(_ =>
                     toggle_history(
                       switch (chat_system.ui.active_screen) {
+                      | ChatSystem.Model.ConfirmDelete(_)
                       | ChatSystem.Model.History => ChatSystem.Model.Chat
                       | ChatSystem.Model.Chat => ChatSystem.Model.History
                       },
@@ -277,6 +324,7 @@ let view =
             },
           ],
         );
+      | ChatSystem.Model.ConfirmDelete(_)
       | ChatSystem.Model.History =>
         div(
           ~attrs=[clss(["chat-view-content", "history-view"])],
@@ -330,6 +378,11 @@ let view =
                       [
                         div_c("history-chat-item-title", [text(chat.title)]),
                         div_c("history-chat-item-time", [text(time_ago)]),
+                        delete_button(
+                          ~agent_inject,
+                          chat.id,
+                          chat_system.ui.active_screen,
+                        ),
                       ],
                     );
                   },

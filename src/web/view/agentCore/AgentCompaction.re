@@ -6,21 +6,6 @@ open Poly;
 module Utils = AgentUtils;
 module Action = AgentAction;
 
-/* In-flight compaction stream handle. Not part of Model.t because
-   [API.streaming_handle] holds a closure and is not serializable; strictly
-   transient and meaningless across reloads. Cleared in the stream's
-   [on_done] and on Stop. */
-let pending_compaction_stream_handle: ref(option(API.streaming_handle)) =
-  ref(None);
-
-let abort_compaction_stream_handle = (): unit =>
-  switch (pending_compaction_stream_handle^) {
-  | Some(h) =>
-    pending_compaction_stream_handle := None;
-    h.abort();
-  | None => ()
-  };
-
 /** Same [[context]] payload the main agent sees ([[mk_context_message]]), built from the
     live editor and [[agent_view]] — appended last to the compaction API so the summarizer
     has current program text, errors, tests, and workbench (without changing UI state). */
@@ -71,7 +56,6 @@ let send_compaction_request =
     ();
   };
   let on_done = (): unit => {
-    pending_compaction_stream_handle := None;
     switch (OpenRouter.Utils.StreamAccumulator.finalize(acc)) {
     | OpenRouter.Model.Reply(reply) =>
       schedule_action(
@@ -102,7 +86,7 @@ let send_compaction_request =
       ~on_chunk,
       ~on_done,
     );
-  pending_compaction_stream_handle := Some(handle);
+  AgentFlight.register(compaction_flight_seq, handle);
 };
 
 /** On the manual (/compact) path, surface [content] as a failure message;
@@ -135,8 +119,7 @@ let maybe_start_compaction =
       "Compaction is already in progress.",
       model,
     );
-  } else if (Option.is_some(model.awaiting_response)
-             || Option.is_some(model.pending_dispatch_send)) {
+  } else if (Model.main_request_pending(model)) {
     compaction_unavailable(
       ~manual,
       ~chat_id,
@@ -184,7 +167,7 @@ let maybe_start_compaction =
         AgentGlobals.get_active_llm_id(settings.agent_globals),
       ) {
       | (Some(api_key), Some(llm_id)) =>
-        let compaction_flight_seq = model.compaction_llm_seq + 1;
+        let compaction_flight_seq = AgentFlight.fresh();
         send_compaction_request(
           ~api_key,
           ~llm_id,

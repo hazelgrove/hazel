@@ -16,6 +16,7 @@ type t =
         the browser paints between the phases. */
     DispatchSend(
       Id.t,
+      int,
     )
   | /** Last [int] is elapsed wall-time (ms) from send to reply,
         used to render "Thought for Ns" on reasoning-bearing turns. */
@@ -28,9 +29,9 @@ type t =
   | HandleCompactionLLMReply(OpenRouter.Reply.Model.t, Id.t, int)
   | HandleChatNamingResponse(string, Id.t)
   | ApiErrorResponse(Id.t, Message.Model.t, llm_error_origin)
-  | RetryApiError(Id.t, int)
-  | DoRetryApiSend(Id.t, int)
-  | RetryEmptyResponse(Id.t, int)
+  | RetryApiError(Id.t, int, int)
+  | DoRetryApiSend(Id.t, int, int)
+  | RetryEmptyResponse(Id.t, int, int)
   | LoadTimelineSegment(Segment.t, int)
   | RestoreOriginal
   | LoadSegmentIntoEditor(Segment.t)
@@ -56,3 +57,33 @@ type t =
       string,
       string,
     );
+
+let completed_flight =
+  fun
+  | HandleLLMResponse(_, _, seq, _)
+  | HandleCompactionLLMReply(_, _, seq)
+  | ApiErrorResponse(_, _, MainRequest(seq) | CompactionRequest(seq))
+  | RetryApiError(_, _, seq)
+  | DispatchSend(_, seq)
+  | DoRetryApiSend(_, _, seq)
+  | RetryEmptyResponse(_, _, seq) => Some(seq)
+  | ChatSystemAction(_)
+  | SendMessage(_)
+  | HandleChatNamingResponse(_)
+  | LoadTimelineSegment(_)
+  | RestoreOriginal
+  | LoadSegmentIntoEditor(_)
+  | SetActiveTimelineNode(_)
+  | SetToolEnabled(_)
+  | SetToolsInCategoryEnabled(_)
+  | ToggleToolsViewExpanded(_)
+  | RequestForcedCompaction(_)
+  | StopAgenticLoop
+  | FlushPendingSend(_)
+  | RunSlashCommandCost(_)
+  | RunSlashCommandHelp(_)
+  | RunSlashCommandShowKey(_)
+  | RunSlashCommandFetchCredits(_)
+  | RunSlashCommandFetchUsage(_)
+  | AppendSlashCommandOutput(_)
+  | StreamDelta(_) => None;

@@ -14,13 +14,6 @@ let is_retryable_api_error = (code: int): bool =>
 let format_api_error_content = (~code: int, ~message: string): string =>
   "Code: " ++ string_of_int(code) ++ "\nError: " ++ message;
 
-/* In-flight main stream handle. Not part of Model.t because
-   [API.streaming_handle] holds a closure and is not serializable; strictly
-   transient and meaningless across reloads. Cleared in the stream's
-   [on_done] and on Stop. */
-let pending_main_stream_handle: ref(option(API.streaming_handle)) =
-  ref(None);
-
 /* Deferral for phase 2 of a send: a 0ms timeout is a macrotask, so the
    browser paints the just-appended user message before the expensive
    context/payload work runs (a bare schedule_action could batch into the
@@ -50,14 +43,6 @@ let eval_settled = (result: EvalResult.Model.t): bool =>
   | Language.ProgramResult.ResultOk(_)
   | ResultFail(_) => true
   | ResultPending(_) => false
-  };
-
-let abort_main_stream_handle = (): unit =>
-  switch (pending_main_stream_handle^) {
-  | Some(h) =>
-    pending_main_stream_handle := None;
-    h.abort();
-  | None => ()
   };
 
 /** Max retries when the assistant returns an empty reply with no tool calls. */
@@ -158,7 +143,6 @@ let send_llm_request =
     };
   };
   let on_done = (): unit => {
-    pending_main_stream_handle := None;
     let elapsed_ms = int_of_float(JsUtil.timestamp() -. send_started_at);
     switch (OpenRouter.Utils.StreamAccumulator.finalize(acc)) {
     | OpenRouter.Model.Reply(reply) =>
@@ -184,7 +168,9 @@ let send_llm_request =
       );
     | OpenRouter.Model.Error({ message, code }) =>
       if (is_retryable_api_error(code) && retry_attempt < max_api_retries) {
-        schedule_action(Action.RetryApiError(chat_id, retry_attempt));
+        schedule_action(
+          Action.RetryApiError(chat_id, retry_attempt, main_flight_seq),
+        );
       } else {
         let api_error_content = format_api_error_content(~code, ~message);
         let api_error_message =
@@ -206,15 +192,14 @@ let send_llm_request =
       ~on_chunk,
       ~on_done,
     );
-  pending_main_stream_handle := Some(handle);
+  AgentFlight.register(main_flight_seq, handle);
 };
 
 /** True while a send/response cycle or compaction is active, including the
     phase-1 → phase-2 dispatch gap. New user sends queue instead of firing. */
 let busy_for_send = (model: Model.t): bool =>
   Option.is_some(model.compaction_in_progress)
-  || Option.is_some(model.awaiting_response)
-  || Option.is_some(model.pending_dispatch_send);
+  || Model.main_request_pending(model);
 
 let enqueue_while_busy =
     (model: Model.t, chat_id: Id.t, text: string): Model.t => {
@@ -266,7 +251,7 @@ let dispatch_send =
       model,
     )
   | (Some(api_key), Some(llm_id)) =>
-    let main_flight_seq = model.main_llm_seq + 1;
+    let main_flight_seq = AgentFlight.fresh();
     send_llm_request(
       ~api_key,
       ~payload=
@@ -311,6 +296,21 @@ let dispatch_send =
   };
 };
 
+let defer_send = (model: Model.t, chat_id, schedule_action) => {
+  let seq = AgentFlight.fresh();
+  eval_wait_attempts := 0;
+  defer_dispatch_send^(
+    AgentFlight.deferred(seq, () =>
+      schedule_action(Action.DispatchSend(chat_id, seq))
+    ),
+  );
+  {
+    ...model,
+    main_llm_seq: seq,
+    pending_dispatch_send: Some(chat_id),
+  };
+};
+
 /** Start the next model turn after tool results are on the chat: route
     through the deferred phase-2 dispatch (DispatchSend) so the context
     refresh waits for evaluation to settle — probe values and test
@@ -320,15 +320,7 @@ let defer_follow_up_llm =
     : Model.t =>
   switch (model.compaction_in_progress) {
   | Some(_) => model
-  | None =>
-    eval_wait_attempts := 0;
-    defer_dispatch_send^(() =>
-      schedule_action(Action.DispatchSend(chat_id))
-    );
-    {
-      ...model,
-      pending_dispatch_send: Some(chat_id),
-    };
+  | None => defer_send(model, chat_id, schedule_action)
   };
 
 let schedule_flush_pending_if_idle_for_chat =
@@ -337,9 +329,12 @@ let schedule_flush_pending_if_idle_for_chat =
   if (busy_for_send(model_after)) {
     ();
   } else {
-    let chat = ChatSystem.Utils.find_chat(chat_id, model_after.chat_system);
-    if (chat.pending_send_queue != []) {
-      schedule_action(Action.FlushPendingSend(chat_id));
+    /* [chat_id] may name a chat deleted while its request was in flight. */
+    switch (Id.Map.find(model_after.chat_system.chat_map, chat_id)) {
+    | Some(chat) when chat.pending_send_queue != [] =>
+      schedule_action(Action.FlushPendingSend(chat_id))
+    | Some(_)
+    | None => ()
     };
   };
 
@@ -368,14 +363,12 @@ let send_message =
   } else {
     /* Phase 1: append only, so the message paints this frame; DispatchSend
        picks up the context refresh and payload work a macrotask later. */
-    let model = {
-      ...Utils.append_message(~chat_id, message, model),
-      pending_dispatch_send: Some(chat_id),
-    };
-    eval_wait_attempts := 0;
-    defer_dispatch_send^(() =>
-      schedule_action(Action.DispatchSend(chat_id))
-    );
+    let model =
+      defer_send(
+        Utils.append_message(~chat_id, message, model),
+        chat_id,
+        schedule_action,
+      );
     (model, editor |> Updated.return);
   };
 };
@@ -402,8 +395,11 @@ let handle_dispatch_send =
         && eval_wait_attempts^ < max_eval_wait_attempts^ =>
     /* keep the pending flag; look again once evaluation has had a beat */
     incr(eval_wait_attempts);
-    defer_eval_wait^(eval_wait_interval_ms, () =>
-      schedule_action(Action.DispatchSend(chat_id))
+    defer_eval_wait^(
+      eval_wait_interval_ms,
+      AgentFlight.deferred(model.main_llm_seq, () =>
+        schedule_action(Action.DispatchSend(chat_id, model.main_llm_seq))
+      ),
     );
     (model, editor |> Updated.return_quiet);
   | Some(pending_chat_id) when pending_chat_id == chat_id =>
@@ -437,6 +433,55 @@ let handle_dispatch_send =
     (model, editor |> Updated.return_quiet)
   };
 
+/** Drop the in-flight main request: abort the stream so the user stops
+    paying for generation, and arm the flight-seq gate so its late reply,
+    error or retry is ignored (the gate also catches any delta that slipped
+    through before [abort] took effect). */
+let cancel_main_request = (model: Model.t): Model.t => {
+  AgentFlight.abort(model.main_llm_seq);
+  Utils.clear_pending_assistant_stream({
+    ...model,
+    awaiting_response: None,
+    pending_dispatch_send: None,
+    last_empty_retry_attempt: None,
+    last_active_task_nudge_attempt: None,
+    pending_ignore_main_reply_seq: Some(model.main_llm_seq),
+  });
+};
+
+/** Drop the in-flight compaction, gating its late reply like
+    [cancel_main_request]. */
+let cancel_compaction = (model: Model.t): Model.t => {
+  AgentFlight.abort(model.compaction_llm_seq);
+  {
+    ...model,
+    compaction_in_progress: None,
+    compaction_method_override: None,
+    pending_ignore_compaction_reply_seq: Some(model.compaction_llm_seq),
+  };
+};
+
+/** Cancel everything in flight for [chat_id] before it is deleted, so its
+    late replies, errors and retries are dropped and the remaining chats are
+    not left waiting on it. Unlike Stop, this appends no cancel line: the
+    chat is about to disappear. */
+let cancel_work_for_chat = (chat_id: Id.t, model: Model.t): Model.t => {
+  let is_chat = Option.exists(~f=Id.equal(chat_id));
+  let model =
+    is_chat(model.awaiting_response) ? cancel_main_request(model) : model;
+  let model =
+    is_chat(model.compaction_in_progress) ? cancel_compaction(model) : model;
+  if (is_chat(model.pending_dispatch_send)) {
+    AgentFlight.abort(model.main_llm_seq);
+    {
+      ...model,
+      pending_dispatch_send: None,
+    };
+  } else {
+    model;
+  };
+};
+
 let stop_agentic_loop =
     (
       model: Model.t,
@@ -447,10 +492,6 @@ let stop_agentic_loop =
   let (m, e) =
     switch (model.awaiting_response, model.compaction_in_progress) {
     | (Some(awaiting_chat_id), _) =>
-      /* Abort the in-flight XHR so the user stops paying for generation.
-         The seq gate still catches any delta that slipped through before
-         [abort] took effect. */
-      abort_main_stream_handle();
       /* Append cancel immediately so it stays above e.g. a flushed
          queued user message (late HTTP still uses pending_ignore_*). */
       let cancelled =
@@ -458,34 +499,20 @@ let stop_agentic_loop =
           ~content="Agent response cancelled.",
         );
       (
-        Utils.clear_pending_assistant_stream({
-          ...
-            Utils.append_message(~chat_id=awaiting_chat_id, cancelled, model),
-          awaiting_response: None,
-          last_empty_retry_attempt: None,
-          last_active_task_nudge_attempt: None,
-          pending_ignore_main_reply_seq: Some(model.main_llm_seq),
-        }),
+        cancel_main_request(
+          Utils.append_message(~chat_id=awaiting_chat_id, cancelled, model),
+        ),
         editor |> Updated.return,
       );
     | (None, Some(compaction_chat_id)) =>
-      AgentCompaction.abort_compaction_stream_handle();
       let cancelled =
         Message.Utils.mk_response_cancelled_message(
           ~content="Compaction cancelled.",
         );
       (
-        {
-          ...
-            Utils.append_message(
-              ~chat_id=compaction_chat_id,
-              cancelled,
-              model,
-            ),
-          compaction_in_progress: None,
-          compaction_method_override: None,
-          pending_ignore_compaction_reply_seq: Some(model.compaction_llm_seq),
-        },
+        cancel_compaction(
+          Utils.append_message(~chat_id=compaction_chat_id, cancelled, model),
+        ),
         editor |> Updated.return,
       );
     | (None, None) =>
@@ -498,15 +525,10 @@ let stop_agentic_loop =
             ~content="Agent response cancelled.",
           );
         (
-          {
-            ...
-              Utils.append_message(
-                ~chat_id=pending_chat_id,
-                cancelled,
-                model,
-              ),
-            pending_dispatch_send: None,
-          },
+          cancel_work_for_chat(
+            pending_chat_id,
+            Utils.append_message(~chat_id=pending_chat_id, cancelled, model),
+          ),
           editor |> Updated.return,
         );
       | None => (model, editor |> Updated.return)
@@ -575,8 +597,7 @@ let handle_api_error_response =
           {
             ...model,
             pending_ignore_main_reply_seq: None,
-            awaiting_response:
-              model.main_llm_seq > seq ? model.awaiting_response : None,
+            awaiting_response: None,
           },
           editor |> Updated.return,
         )
@@ -594,12 +615,8 @@ let handle_api_error_response =
           {
             ...model,
             pending_ignore_compaction_reply_seq: None,
-            compaction_in_progress:
-              model.compaction_llm_seq > seq
-                ? model.compaction_in_progress : None,
-            compaction_method_override:
-              model.compaction_llm_seq > seq
-                ? model.compaction_method_override : None,
+            compaction_in_progress: None,
+            compaction_method_override: None,
           },
           editor |> Updated.return,
         )
@@ -650,8 +667,13 @@ let retry_api_error =
       ~deliver_as_user_on_api=false,
     );
   let delay_ms = backoff_ms(attempt);
-  JsUtil.delay(delay_ms, () =>
-    schedule_action(Action.DoRetryApiSend(chat_id, attempt))
+  JsUtil.delay(
+    delay_ms,
+    AgentFlight.deferred(model.main_llm_seq, () =>
+      schedule_action(
+        Action.DoRetryApiSend(chat_id, attempt, model.main_llm_seq),
+      )
+    ),
   );
   (
     Utils.append_message(~chat_id, retry_note, model),
@@ -668,16 +690,14 @@ let do_retry_api_send =
       settings: Settings.t,
       schedule_action: Action.t => unit,
     )
-    : (Model.t, Updated.t(CellEditor.Model.t)) => {
-  let model =
-    Utils.update_context(
-      ~session_mode=settings.agent_globals.session_mode,
-      ~test_results=?EvalResult.Model.test_results(editor.result),
-      model,
-      editor.editor,
-      chat_id,
-    );
-  if (Option.is_some(model.pending_ignore_main_reply_seq)) {
+    : (Model.t, Updated.t(CellEditor.Model.t)) =>
+  /* Stopped (or its chat deleted) during the backoff: check before touching
+     the chat, which may no longer exist. */
+  if (Option.equal(
+        Int.equal,
+        model.pending_ignore_main_reply_seq,
+        Some(model.main_llm_seq),
+      )) {
     (
       {
         ...model,
@@ -687,7 +707,15 @@ let do_retry_api_send =
       editor |> Updated.return,
     );
   } else {
-    let main_flight_seq = model.main_llm_seq + 1;
+    let model =
+      Utils.update_context(
+        ~session_mode=settings.agent_globals.session_mode,
+        ~test_results=?EvalResult.Model.test_results(editor.result),
+        model,
+        editor.editor,
+        chat_id,
+      );
+    let main_flight_seq = AgentFlight.fresh();
     let chat_system = model.chat_system;
     switch (
       settings.agent_globals.api_key,
@@ -742,7 +770,6 @@ let do_retry_api_send =
       );
     };
   };
-};
 
 let retry_empty_response =
     (
@@ -754,7 +781,11 @@ let retry_empty_response =
       schedule_action: Action.t => unit,
     )
     : (Model.t, Updated.t(CellEditor.Model.t)) =>
-  if (Option.is_some(model.pending_ignore_main_reply_seq)) {
+  if (Option.equal(
+        Int.equal,
+        model.pending_ignore_main_reply_seq,
+        Some(model.main_llm_seq),
+      )) {
     (
       {
         ...model,
@@ -786,7 +817,7 @@ let retry_empty_response =
       AgentGlobals.get_active_llm_id(settings.agent_globals),
     ) {
     | (Some(api_key), Some(llm_id)) =>
-      let main_flight_seq = model.main_llm_seq + 1;
+      let main_flight_seq = AgentFlight.fresh();
       send_llm_request(
         ~api_key,
         ~payload=

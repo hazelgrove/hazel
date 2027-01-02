@@ -30,6 +30,7 @@ module Model: {
     pending_assistant_content: string,
     pending_assistant_reasoning: string,
   };
+  let main_request_pending: t => bool;
   let reset_transients: t => t;
 };
 module Persistent: {

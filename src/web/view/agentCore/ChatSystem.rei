@@ -2,7 +2,8 @@ module Model: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type active_screen =
     | Chat
-    | History;
+    | History
+    | ConfirmDelete(Haz3lcore.Id.t);
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type slash_menu_state = {
     filter: string,
@@ -27,6 +28,7 @@ module Utils: {
   let update_chat: (Chat.Model.t, Model.t) => Model.t;
   let new_chat:
     (~system_prompt: string, ~dev_notes: string, Model.t) => Model.t;
+  let dismiss: Model.t => Model.t;
   let delete_chat: (Haz3lcore.Id.t, Model.t) => Model.t;
   let chats_to_list: Model.t => list(Chat.Model.t);
   let init: (~system_prompt: string, ~dev_notes: string) => Model.t;

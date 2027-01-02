@@ -37,9 +37,79 @@ module Model = {
 module Update = {
   open Updated;
 
+  /* Undo restores transcripts. A timer or HTTP callback that was
+     consumed or cancelled since the snapshot cannot be recreated. */
+  let restore_agent = (agent: Agent.Model.t) => {
+    let chat_system = ChatSystem.Utils.dismiss(agent.chat_system);
+    /* Another slide may still hold the same waiting flag after its reply
+       was discarded. Only registered work can still deliver an action. */
+    let outstanding =
+      Option.is_some(agent.compaction_in_progress)
+      && AgentFlight.live(agent.compaction_llm_seq)
+      || Agent.Model.main_request_pending(agent)
+      && AgentFlight.live(agent.main_llm_seq);
+    if (AgentSend.busy_for_send(agent) && !outstanding) {
+      {
+        ...Agent.Model.reset_transients(agent),
+        awaiting_response: None,
+        restore_editor_state: agent.restore_editor_state,
+        tools_view_expanded: agent.tools_view_expanded,
+      };
+    } else if (phys_equal(chat_system, agent.chat_system)) {
+      agent;
+    } else {
+      {
+        ...agent,
+        chat_system,
+      };
+    };
+  };
+
+  let restore_scratch = (model: ScratchMode.Model.t) =>
+    ListUtil.map_keep(
+      (sp: ScratchMode.Scratchpad.t) =>
+        switch (sp.kind) {
+        | Code(code) =>
+          let agent = restore_agent(code.agent);
+          phys_equal(agent, code.agent)
+            ? sp
+            : {
+              ...sp,
+              kind:
+                Code({
+                  ...code,
+                  agent,
+                }),
+            };
+        | Drv(_) => sp
+        },
+      model.scratchpads,
+    );
+
   /* Undo and redo replace the page without Editors.Update.update. */
   let restore = (~from: Model.state, state: Model.state): Model.state => {
     SampleAnchor.restore_focus();
+    let restore_mode = (m: ScratchMode.Model.t, wrap) => {
+      let scratchpads = restore_scratch(m);
+      phys_equal(scratchpads, m.scratchpads)
+        ? state
+        : {
+          ...state,
+          editors:
+            wrap({
+              ...m,
+              scratchpads,
+            }),
+        };
+    };
+    let state =
+      switch (state.editors) {
+      | Scratch(m) => restore_mode(m, x => Scratch(x))
+      | Documentation(m) => restore_mode(m, x => Documentation(x))
+      | Exercises(_)
+      | Config(_)
+      | Tutorial(_) => state
+      };
     Editors.Store.save_left(~from=from.editors, state.editors);
     Page.Model.keep_environment(~from, state);
   };
@@ -95,6 +165,14 @@ module Update = {
       )
       : Updated.t(Model.t) => {
     let focus = Haz3lcore.FocusEffect.capture();
+    /* Retire work when its action leaves the queue, even if the active
+       page refuses it. Handling it may register a new wait for the same id. */
+    switch (action) {
+    | Editors(Scratch(AgentAction(a))) =>
+      Option.iter(AgentAction.completed_flight(a), ~f=AgentFlight.finish)
+    /* Only agent actions can complete work registered with AgentFlight. */
+    | _ => ()
+    };
     switch (action) {
     | Globals(Undo) => navigate(~focus, ~undo=true, model)
     | Globals(Redo) => navigate(~focus, ~undo=false, model)
