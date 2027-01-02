@@ -241,6 +241,7 @@ let can_be_label = (t: Tile.t): bool =>
 /* How many times a tile was remolded, for the performance budgets. */
 let tiles_remolded = ref(0);
 let pieces_searched = ref(0);
+let tokens_counted = ref(0);
 
 /* A declaration recovered after a missing separator also starts
    a new item on the same line. It cannot continue a type. */
@@ -2068,17 +2069,19 @@ let is_cut_at = (place: Form.Expansion.place, t: Tile.t): bool => {
 };
 
 /* How many tokens there are, with those inside of others, and gaps. */
-let rec count_tokens = (seg: t): int =>
-  List.sum((module Int), seg, ~f=(p: Piece.t) =>
-    switch (p) {
-    | Tile(t) =>
-      List.length(t.shards)
-      + List.sum((module Int), t.children, ~f=count_tokens)
-    | Grout(_)
-    | Secondary(_)
-    | Projector(_) => 1
-    }
-  );
+let rec piece_tokens = (p: Piece.t): int => {
+  incr(tokens_counted);
+  switch (p) {
+  | Tile(t) =>
+    List.length(t.shards)
+    + List.sum((module Int), t.children, ~f=count_tokens)
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => 1
+  };
+}
+and count_tokens = (seg: t): int =>
+  List.sum((module Int), seg, ~f=piece_tokens);
 
 /* `seg` after its first `n` tokens and gaps, with the form that these are inside
    of, if any, taken apart. */
@@ -2086,7 +2089,7 @@ let split_tokens = (n: int, seg: t): (t, t) => {
   let rec go = (n, before: t, seg: t) =>
     switch (seg) {
     | [p, ...tl] when n > 0 =>
-      let size = count_tokens([p]);
+      let size = piece_tokens(p);
       switch (p) {
       | Tile(t) when size > n => go(n, before, Tile.disassemble(t) @ tl)
       | Tile(_)
@@ -2193,11 +2196,11 @@ let reopen_forms =
   };
   let has_opener = (waiting, t: Tile.t) =>
     List.exists(Lazy.force(waiting), ~f=((id, _)) => Id.equal(id, t.id));
-  /* `seen` is what `acc` is made of. */
+  /* `seen` is the token count of the pieces `acc` is made of. */
   let rec go =
           (
             ~is_open,
-            seen: t,
+            seen: int,
             waiting,
             place: Form.Expansion.place,
             acc: t,
@@ -2208,7 +2211,7 @@ let reopen_forms =
     | [] => List.rev(acc)
     | [p, ..._] when !is_open && stops(p) => List.rev_append(acc, seg)
     | [(Grout(_) | Secondary(_) | Projector(_)) as p, ...tl] =>
-      go(~is_open, [p, ...seen], waiting, place, [p, ...acc], tl)
+      go(~is_open, seen + piece_tokens(p), waiting, place, [p, ...acc], tl)
     | [Tile(t) as p, ...tl] =>
       incr(pieces_searched);
       let place =
@@ -2252,15 +2255,16 @@ let reopen_forms =
               )
             : !opens_one(place, t) || has_opener(waiting, t)
         )
-        || count_tokens(seen) < Lazy.force(from);
+        || seen < Lazy.force(from);
+      let seen_after = seen + piece_tokens(p);
       if (stays && !definition) {
         let waiting =
           Tile.is_complete(t)
             ? waiting : (lazy(waiting_after(t, Lazy.force(waiting))));
-        go(~is_open, [p, ...seen], waiting, place_after, [p, ...acc], tl);
+        go(~is_open, seen_after, waiting, place_after, [p, ...acc], tl);
       } else {
         if (Option.is_none(first^)) {
-          first := Some(count_tokens(seen) + 1);
+          first := Some(seen + 1);
         };
         let (sort, label, d) =
           definition
@@ -2300,7 +2304,7 @@ let reopen_forms =
           );
         go(
           ~is_open=true,
-          [p, ...seen],
+          seen_after,
           waiting,
           place_after,
           List.rev_append([Piece.Tile(opener), ...List.concat(rest)], acc),
@@ -2308,7 +2312,7 @@ let reopen_forms =
         );
       };
     };
-  let seg = go(~is_open=false, [], waiting, place, [], seg);
+  let seg = go(~is_open=false, 0, waiting, place, [], seg);
   Option.map(first^, ~f=n => (n, seg));
 };
 
