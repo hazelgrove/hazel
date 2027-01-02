@@ -223,7 +223,31 @@ module Update = {
       switch (
         Chat.Update.update(chat_action, Utils.find_chat(chat_id, model))
       ) {
-      | Ok(updated_chat) => Ok(Utils.update_chat(updated_chat, model))
+      | Ok(updated_chat) =>
+        let model = Utils.update_chat(updated_chat, model);
+        switch (chat_action) {
+        | AppendMessage({
+            role:
+              ToolResult({
+                success: true,
+                before_text: Some(before),
+                after_text: Some(after),
+                _,
+              }),
+            _,
+          }) =>
+          Ok({
+            ...model,
+            chat_map:
+              Id.Map.map(
+                model.chat_map,
+                ~f=Chat.Utils.after_tool(~before, ~after),
+              ),
+          })
+        /* Only appending a successful result with both snapshots records a tool
+           write. No other action establishes who changed the source. */
+        | _ => Ok(model)
+        };
       | Error(error) => Error(error)
       }
     };
