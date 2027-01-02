@@ -29,6 +29,14 @@ let probe_ids_of_zipper: Zipper.t => Language.Id.Map.t(unit);
 /* Walks are transient. A frame can keep a walk only for an editor
    it calculated with the same identity, even across deferred edits. */
 module Walks: {
+  let eligible:
+    (
+      ~settings: Language.CoreSettings.t,
+      ~is_dynamic_term: bool,
+      ~ctx: option(Language.Ctx.t),
+      ~ana: option(Language.Typ.t)
+    ) =>
+    bool;
   let reset: unit => unit;
   let during: (~key: string, unit => 'a) => 'a;
   let keep: (~root: Language.Sort.t, t) => unit;

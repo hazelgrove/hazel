@@ -904,7 +904,42 @@ and exp_step =
     | Use(_)
     | Filter(_)
     | Theorem(_) => check(pass, m)
-    | _ =>
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Forall(_)
+    | FixF(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Test(_)
+    | HintedTest(_)
+    | Closure(_)
+    | Parens(_)
+    | Projector(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_) =>
       let source = {
         term: uexp,
         result,
@@ -10376,7 +10411,8 @@ let lookup = ((ana, ctx, e, _) as key) => {
 let recalled = (~probe_ids, ctx, exp, shown) =>
   switch (lookup((syn, ctx, exp, probe_ids))) {
   | Hit((m, _, cache)) when phys_equal(m, shown) => cache
-  | _ => None
+  | Miss(_)
+  | Hit(_) => None
   };
 
 let mk = (~ana=syn, ~probe_ids=Id.Map.empty, core: CoreSettings.t, ctx, exp) =>

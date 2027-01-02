@@ -350,11 +350,20 @@ let mark_dynamic_errors = (term, info_map) => {
   visit(info_map, term);
 };
 
+let starting_context = (~is_dynamic_term) =>
+  Builtins.ctx_init(is_dynamic_term ? None : Some(Int));
+
 /* A page history keeps statics for display. It must not keep walks too.
    A live editor presents its last completed Info map on refresh. During
    page calculation only editors still on screen carry a walk forward,
    including one waiting for the end of a burst of typing. */
 module Walks = {
+  let eligible = (~settings: CoreSettings.t, ~is_dynamic_term, ~ctx, ~ana) =>
+    settings.statics
+    && !is_dynamic_term
+    && Option.is_none(ctx)
+    && Option.is_none(ana);
+
   type saved = (Sort.t, Statics.cache);
   type table = ObjectTable.t(Statics.Map.t, option(saved));
   let live: ref(table) = ref(ObjectTable.create());
@@ -402,7 +411,7 @@ module Walks = {
     | None =>
       Statics.recalled(
         ~probe_ids=s.probe_ids,
-        Builtins.ctx_init(Some(Int)),
+        starting_context(~is_dynamic_term=false),
         s.term,
         s.info_map,
       )
@@ -426,25 +435,19 @@ let from_term =
     )
     : t => {
   let ctx_init =
-    Option.value(
-      ~default=Builtins.ctx_init(is_dynamic_term ? None : Some(Int)),
-      ctx,
-    );
+    Option.value(~default=starting_context(~is_dynamic_term), ctx);
   let (info_map, elaborated) =
     switch (previous) {
     | Some(before)
-        when
-          !is_dynamic_term
-          && Option.is_none(ctx)
-          && Option.is_none(ana)
-          && settings.CoreSettings.statics =>
+        when Walks.eligible(~settings, ~is_dynamic_term, ~ctx, ~ana) =>
       let previous = Walks.restore(~root, before);
       let (m, elab, cache, _) =
         Statics.incremental(~previous, ~probe_ids, ctx_init, term);
       Walks.forget(before);
       Walks.publish(~root, m, cache);
       (m, elab);
-    | _ =>
+    | None
+    | Some(_) =>
       Option.iter(previous, ~f=Walks.forget);
       Statics.mk(~ana?, ~probe_ids, settings, ctx_init, term);
     };
@@ -587,10 +590,8 @@ let init =
   };
   /* The agent's handoff is only valid for the ordinary, unstitched Exp
      editor. Contextual/analysis editors compute their own statics. */
-  if (!is_dynamic_term
+  if (Walks.eligible(~settings, ~is_dynamic_term, ~ctx, ~ana)
       && Sort.equal(root, Sort.Exp)
-      && Option.is_none(ctx)
-      && Option.is_none(ana)
       && phys_equal(term, make_term_result.term)) {
     remember(entry(~settings, z, st));
   };

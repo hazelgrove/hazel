@@ -251,6 +251,8 @@ module Update = {
         { editor, statics, context_menu, _ }: Model.t,
       )
       : Model.t => {
+    let can_keep_walk =
+      CachedStatics.Walks.eligible(~settings, ~is_dynamic_term, ~ctx, ~ana);
     /* Throttle gate for full statics recompute. Bypass the debounce when probe
      * ids change, else stale info_map probe_targets let IncrEval.reuse_check
      * reuse old probes and a new probe shows ∅ until the next refresh. */
@@ -270,11 +272,7 @@ module Update = {
     let do_init = (~previous=?, editor: Editor.t) =>
       try(
         switch (
-          settings.Language.CoreSettings.statics
-          && ctx == None
-          && ana == None
-          && !is_dynamic_term
-          && editor.root == Sort.Exp
+          can_keep_walk && editor.root == Sort.Exp
             ? CachedStatics.offered_for(~settings, editor.state.zipper) : None
         ) {
         | Some(st)
@@ -365,7 +363,7 @@ module Update = {
       is_dynamic_term
         ? statics
         : CachedStatics.with_targets(~settings, editor.state.zipper, statics);
-    if (!is_dynamic_term && ctx == None && ana == None && settings.statics) {
+    if (can_keep_walk) {
       CachedStatics.Walks.keep(~root=editor.root, statics);
     };
     {

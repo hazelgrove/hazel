@@ -128,7 +128,8 @@ type pass = {
 let active = pass =>
   switch (pass) {
   | Some({ stopped: true, _ }) => None
-  | p => p
+  | Some({ stopped: false, _ }) as p => p
+  | None => None
   };
 
 /* Consecutive items share the whole ancestor list but its head. */
@@ -138,7 +139,8 @@ let same_parents = (pass, old, now) => {
     || (
       switch (ObjectTable.find(pass.parents, a)) {
       | Some((prior, equal)) when phys_equal(prior, b) => equal
-      | _ =>
+      | None
+      | Some(_) =>
         switch (a, b) {
         | ([x, ...xs], [y, ...ys]) => Id.equal(x, y) && same(xs, ys)
         | ([], _)
@@ -334,7 +336,8 @@ let share = (~pass, ~ctx, prior, scope: Ctx.t) =>
              Ctx.added_bindings(scope, ctx).entries,
              Ctx.added_bindings(after, before).entries,
            ) => after
-  | _ =>
+  | None
+  | Some(_) =>
     if (scope.size > ctx.size
         && (
           !Id.Map.is_empty(pass.previous.bindings)
@@ -417,7 +420,8 @@ type walk('a) =
 let bind = (step, f) =>
   switch (step) {
   | Done(r) => f(r)
-  | _ => Bind(step, f)
+  | Next(_)
+  | Bind(_) => Bind(step, f)
   };
 
 let after_step = (step, f) =>
@@ -575,7 +579,8 @@ let prepare =
         | Moved(move) => move_finish(s, down, move)
         | Fresh => None
         }
-      | _ => None
+      | (None, _)
+      | (Some(_), Fresh | Unchanged | Moved(_)) => None
       };
     let saved =
       Option.value_or_thunk(
@@ -599,7 +604,8 @@ let prepare =
         ObjectTable.set(pass.visited, s, ());
         pass.remaining = pass.remaining - 1;
         phys_equal(s, saved);
-      | _ => false
+      | None
+      | Some(_) => false
       };
     if (!kept) {
       let before = Option.value_map(old, ~default=Map.empty, ~f=s => s.local);
