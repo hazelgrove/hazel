@@ -21,7 +21,7 @@
    because this module's default bindings are written in terms of them. */
 module S = Language.BuiltinsADT.Shortcut;
 
-type key_mod = S.key_mod = | Meta | Ctrl | Shift | Alt;
+type key_mod = S.key_mod = | Meta | Meta2 | Ctrl | Shift | Alt;
 
 type binding = S.binding = | Unbound | Bound(list(key_mod), string);
 
@@ -84,9 +84,11 @@ type t =
   | ExtendSelectionRightByToken
   | Fold
   | Probe
+  | AutoProbe
   | Statics
   | Livelit
   | Introduce
+  | ApplyCompletion
   | ReIndent
   | NormalizeSpacing
   | PrettyPrint
@@ -151,7 +153,7 @@ let meta = (a: t): action_meta =>
       label: "TyDi Assistant",
       section: General,
       mdIcon: "assistant",
-      default_binding: Bound([Meta], "/"),
+      default_binding: Unbound,
     }
   | GoToDefinition => {
       label: "Go to Definition",
@@ -205,43 +207,55 @@ let meta = (a: t): action_meta =>
       label: "Extend Selection Left by Token",
       section: Selection,
       mdIcon: "chevron_left",
-      default_binding: Bound([Alt, Shift], "left"),
+      default_binding: Unbound,
     }
   | ExtendSelectionRightByToken => {
       label: "Extend Selection Right by Token",
       section: Selection,
       mdIcon: "chevron_right",
-      default_binding: Bound([Alt, Shift], "right"),
+      default_binding: Unbound,
     }
   | Fold => {
       label: "Fold",
       section: Projection,
       mdIcon: "camera",
-      default_binding: Bound([Alt], "f"),
+      default_binding: Bound([Meta2], "f"),
     }
   | Probe => {
       label: "Probe",
       section: Projection,
       mdIcon: "camera",
-      default_binding: Bound([Meta], "e"),
+      default_binding: Bound([Meta], "p"),
+    }
+  | AutoProbe => {
+      label: "Auto Probe",
+      section: Projection,
+      mdIcon: "camera",
+      default_binding: Bound([Meta2], "p"),
     }
   | Statics => {
       label: "Statics",
       section: Projection,
       mdIcon: "camera",
-      default_binding: Bound([Alt], "t"),
+      default_binding: Bound([Meta2], "t"),
     }
   | Livelit => {
       label: "Livelit",
       section: Projection,
       mdIcon: "camera",
-      default_binding: Bound([Alt], "l"),
+      default_binding: Bound([Meta2], "l"),
     }
   | Introduce => {
       label: "Introduce",
       section: Refactoring,
       mdIcon: "bolt",
       default_binding: Bound([Meta], "i"),
+    }
+  | ApplyCompletion => {
+      label: "Apply Completion",
+      section: Refactoring,
+      mdIcon: "done_all",
+      default_binding: Bound([Meta2], "m"),
     }
   | ReIndent => {
       label: "Re-indent",
@@ -486,3 +500,145 @@ let string_of_binding = S.string_of_binding;
 
 let default_hotkey = (a: t): option(string) =>
   string_of_binding(default_binding(a));
+
+/* A slide can be incomplete. Give its first explicit assignment priority
+   over later rows and over defaults for missing rows. Ignore unknown names. */
+let known = List.map(all, ~f=label) |> Set.of_list((module String));
+/* The named keys with two spellings in hotkeys-js. Compare both before
+   registration, so the order in which the listeners were installed is immaterial. */
+let alias = chord => {
+  let (prefix, key) =
+    switch (String.rsplit2(chord, ~on='+')) {
+    | None => ("", chord)
+    | Some((mods, key)) => (mods ++ "+", key)
+    };
+  List.find_map(
+    [
+      ("enter", "return"),
+      ("escape", "esc"),
+      ("delete", "del"),
+      ("insert", "ins"),
+      ("capslock", {js|⇪|js}),
+    ],
+    ~f=((name, other)) =>
+    String.Caseless.equal(name, key)
+      ? Some(prefix ++ other)
+      : String.Caseless.equal(other, key) ? Some(prefix ++ name) : None
+  );
+};
+let explicit_owner = (~overrides, key) => {
+  let other = alias(key);
+  let matches = k =>
+    String.Caseless.equal(key, k)
+    || Option.exists(other, ~f=String.Caseless.equal(k));
+  List.find_map(overrides, ~f=((name, binding)) =>
+    Option.exists(binding, ~f=matches) && Set.mem(known, name)
+      ? Some(name) : None
+  );
+};
+
+let resolve = (~overrides, a) => {
+  let name = label(a);
+  let requested =
+    List.Assoc.find(overrides, name, ~equal=String.equal)
+    |> Option.value(~default=default_hotkey(a));
+  switch (requested) {
+  | None => Ok(None)
+  | Some(key) =>
+    switch (explicit_owner(~overrides, key)) {
+    | Some(owner) when !String.equal(owner, name) => Error((key, owner))
+    | _ => Ok(requested)
+    }
+  };
+};
+
+let hotkey = (~overrides, a) =>
+  Result.ok(resolve(~overrides, a)) |> Option.join;
+
+let conflicts = (~overrides) =>
+  List.filter_map(all, ~f=a =>
+    switch (resolve(~overrides, a)) {
+    | Ok(_) => None
+    | Error((key, owner)) =>
+      Some(
+        S.label_of_chord(key)
+        ++ " runs "
+        ++ owner
+        ++ ". Choose another key for "
+        ++ label(a)
+        ++ ".",
+      )
+    }
+  );
+
+/* That key as shown to the user: ⌃P on a Mac, Alt+P elsewhere. */
+let key_label = (~overrides=[], a: t): option(string) =>
+  hotkey(~overrides, a) |> Option.map(~f=S.label_of_chord);
+
+/* Whether the action's key also works while a probe has the focus: it does if
+   the action is on the probe, the whole program or the page. An action at the
+   editor's caret or selection would change something the user is not at. */
+let works_in_probe = (a: t): bool =>
+  switch (a) {
+  | Probe
+  | AutoProbe
+  | Undo
+  | Redo
+  | ReIndent
+  | NormalizeSpacing
+  | PrettyPrint
+  | AddNewCodeScratchpad
+  | AddNewDerivationScratchpad
+  | RenameCurrentScratchpad
+  | DeleteCurrentScratchpad
+  | ExportCurrentScratchpad
+  | EncodeCurrentScratchpadInUrl
+  | ExportForInit
+  | ExportSubmission
+  | ExportExerciseModule
+  | ExportTransitionaryExerciseModule
+  | RunBenchmark
+  | ReparseCurrentEditor
+  | ToggleStatics
+  | ToggleCompletion
+  | ToggleWarnings
+  | CompletionDisplayQuiver
+  | CompletionDisplayFlag
+  | CompletionDisplayNone
+  | ToggleShowWhitespace
+  | ToggleCharacterLevelMouse
+  | TogglePrintBenchmarks
+  | ToggleDebugSidebar
+  | ToggleDynamics
+  | ToggleShowElaboration
+  | ToggleShowFunctionBodies
+  | ToggleShowCaseClauses
+  | ToggleShowFixpoints
+  | ToggleShowAscriptionSteps
+  | ToggleShowLookupSteps
+  | ToggleShowStepperFilters
+  | ToggleShowHiddenSteps
+  | ToggleShowSidebar
+  | ToggleShowDocsFeedback => true
+  | TydiAssistant
+  | GoToDefinition
+  | GoToPreviousProblem
+  | GoToNextProblem
+  | SelectCurrentTerm
+  | SelectAll
+  | ToggleSelectionFocus
+  | SetSelectionFocusLeft
+  | SetSelectionFocusRight
+  | ExtendSelectionLeftByToken
+  | ExtendSelectionRightByToken
+  | Fold
+  | Statics
+  | Livelit
+  | Introduce
+  | ApplyCompletion => false
+  };
+
+/* Whether the action's key also works while the text of a projector or a
+   dropdown has the focus. All other keys are for the field itself. */
+let works_in_field = (a: t): bool =>
+  List.mem([Undo, Redo], a, ~equal=Poly.equal);

@@ -201,6 +201,10 @@ let suites =
     ]
     @ [Test_TypeProjToggle.tests]
     @ Test_ShortcutConfiguration.tests
+    @ Test_Keyboard.tests
+    @ Test_ProbeKeys.tests
+    @ Test_PaletteHotkeys.tests
+    @ Test_UndoKeys.tests
     @ Test_ColorConfiguration.tests
     @ Test_ConfigurationMode.tests
     @ Test_BrowserCheck.tests

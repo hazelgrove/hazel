@@ -118,6 +118,20 @@ module QueryParams: {
   /* `None` removes the param */
   let set_param: (string, option(string)) => unit;
 };
+/** The sample container that owns keyboard focus, including focus in a child. */
+let focused_probe:
+  unit => option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element));
+let focused_probe_id: unit => option(Id.t);
+/** Whether an event comes from a focused probe, or from something in it. */
+let from_probe: Js_of_ocaml.Js.t(#Js_of_ocaml.Dom_html.event) => bool;
+/** Whether an event comes from the text field of a projector. */
+let from_text_projector:
+  Js_of_ocaml.Js.t(#Js_of_ocaml.Dom_html.event) => bool;
+/** Whether an event comes from a dropdown. */
+let from_dropdown: Js_of_ocaml.Js.t(#Js_of_ocaml.Dom_html.event) => bool;
+/** If a color's text field has the focus, runs the browser's own editing
+    command ("undo" or "redo") in it. Returns whether it has the focus. */
+let run_in_color_text: string => bool;
 let navigate_probes:
   (
     ~skip_unaligned: bool=?,

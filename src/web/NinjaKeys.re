@@ -15,14 +15,24 @@ let open_command_palette = (): unit => {
   );
 };
 
+let accepts =
+    (action: ShortcutAction.t, evt: Js.t(Dom_html.keyboardEvent)): bool =>
+  (!JsUtil.from_probe(evt) || ShortcutAction.works_in_probe(action))
+  && (
+    !(JsUtil.from_text_projector(evt) || JsUtil.from_dropdown(evt))
+    || ShortcutAction.works_in_field(action)
+  );
+
 let of_contextual_action =
-    (action: ContextualAction.t)
+    (~redo_alias, action: ContextualAction.t)
     : {
         .
+        "accepts": Js.readonly_prop(Js.t(Dom_html.keyboardEvent) => bool),
         "handler": Js.readonly_prop(unit => unit),
         "id": Js.readonly_prop(string),
         "mdIcon": Js.readonly_prop(Js.optdef(string)),
-        "hotkey": Js.readonly_prop(Js.optdef(string)),
+        "alias": Js.readonly_prop(Js.optdef(string)),
+        "hotkey": Js.readonly_prop(Js.optdef(Js.t(Js.js_string))),
         "title": Js.readonly_prop(string),
         "section": Js.readonly_prop(Js.optdef(string)),
       } => {
@@ -31,8 +41,13 @@ let of_contextual_action =
      val id = action.label;
      val title = action.label;
      val mdIcon = Js.Optdef.option(action.mdIcon);
-     val hotkey = Js.Optdef.option(action.hotkey);
+     val alias =
+       Js.Optdef.option(
+         Poly.equal(action.id, ShortcutAction.Redo) ? redo_alias : None,
+       );
+     val hotkey = Js.Optdef.option(Option.map(action.hotkey, ~f=Js.string));
      val section = Js.Optdef.option(action.section);
+     val accepts = accepts(action.id);
      val handler =
        () => {
          switch (action.update_action) {
@@ -57,24 +72,64 @@ let apply_override =
       ~overrides: list((string, option(string))),
       action: ContextualAction.t,
     )
-    : ContextualAction.t =>
-  switch (List.Assoc.find(overrides, action.label, ~equal=String.equal)) {
-  | Some(hotkey) => {
-      ...action,
-      hotkey,
-    }
-  | None => action
-  };
+    : ContextualAction.t => {
+  ...action,
+  hotkey: ShortcutAction.hotkey(~overrides, action.id),
+};
 
-let initialize =
+let bound = (~overrides, chord, id) =>
+  ShortcutAction.hotkey(~overrides, id)
+  |> Option.exists(~f=String.Caseless.equal(chord));
+
+/* The editor must only yield text to a command this palette can run. */
+let has_shortcut = (~overrides, actions, chord) =>
+  List.exists(actions, ~f=(a: ContextualAction.t) =>
+    bound(~overrides, chord, a.id)
+  );
+
+/* Match character keys as recorded. Named navigation keys and their aliases
+   still go through hotkeys-js. */
+let character_chord = (evt: Js.t(Dom_html.keyboardEvent)) => {
+  let key = Key.mk(KeyDown, evt);
+  let chord =
+    switch (key.key) {
+    | D(raw) when String.equal(raw, "Dead") || Unicode.length(raw) == 1 =>
+      ShortcutAction.S.binding_of_key(key)
+      |> Option.bind(~f=ShortcutAction.S.string_of_binding)
+    | D(_)
+    | U(_) => None
+    };
+  Js.Optdef.option(Option.map(chord, ~f=Js.string));
+};
+
+let data =
     (
       ~overrides: list((string, option(string)))=[],
       actions: list(ContextualAction.t),
-    ) => {
-  let opts =
+    )
+    : Js.Unsafe.any => {
+  /* Ctrl+Y is an alias only while Redo still has its PC default and
+     the user has not given Ctrl+Y to another command. */
+
+  let redo_alias =
+    ! Util.Os.is_mac^
+    && Option.equal(
+         String.equal,
+         ShortcutAction.hotkey(~overrides, Redo),
+         ShortcutAction.default_hotkey(Redo),
+       )
+    && !List.exists(ShortcutAction.all, ~f=bound(~overrides, "ctrl+y"))
+      ? Some("ctrl+y") : None;
+  let items =
     actions
     |> List.map(~f=apply_override(~overrides))
-    |> List.map(~f=of_contextual_action)
-    |> Array.of_list;
-  Js.Unsafe.set(elem(), "data", Js.array(opts));
+    |> List.map(~f=of_contextual_action(~redo_alias))
+    |> Array.of_list
+    |> Js.array;
+  Js.Unsafe.set(items, "mac", Js.bool(Os.is_mac^));
+  Js.Unsafe.set(items, "characterChord", Js.wrap_callback(character_chord));
+  Js.Unsafe.inject(items);
 };
+
+let initialize = (~overrides=?, actions: list(ContextualAction.t)) =>
+  Js.Unsafe.set(elem(), "data", data(~overrides?, actions));

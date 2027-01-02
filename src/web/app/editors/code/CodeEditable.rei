@@ -32,13 +32,18 @@ module Selection: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = unit;
   let is_command_palette_open: unit => bool;
+  /* Navigation and selection are also available on read-only results. */
+  let selectable_cursor:
+    (~inject: Update.t => Ui_effect.t(unit), ~selection: unit, Model.t) =>
+    Cursor.cursor(Update.t);
   let get_cursor_info:
     (~inject: Update.t => Ui_effect.t(unit), ~selection: unit, Model.t) =>
     Cursor.cursor(Update.t);
   let focus_indicated_probe: Model.t => option(Update.t);
   let focus_probe_on_row: Model.t => option(Update.t);
   let handle_key_event:
-    (~selection: unit, Model.t, Util.Key.t) => option(Update.t);
+    (~has_shortcut: string => bool=?, ~selection: unit, Model.t, Util.Key.t) =>
+    option(Update.t);
   let jump_to_tile: (Util.Id.t, Model.t) => option(Update.t);
 };
 /* Always exactly one node, so the siblings after it keep their positions. */
@@ -148,7 +153,8 @@ module View: {
     | /** Copy or cut with nothing selected: the key ends here. */
       NothingSelected
     | Ignore;
-  let dispatch_key: (Model.t, Util.Key.t) => key_dispatch;
+  let dispatch_key:
+    (~has_shortcut: string => bool=?, Model.t, Util.Key.t) => key_dispatch;
   let view:
     (
       ~globals: Globals.t,

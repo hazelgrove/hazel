@@ -56,6 +56,7 @@
   goldens/corpus-layout.txt
   ../src/web/www/index.html
   ../src/web/www/prebundle.js
+  ../node_modules/hotkeys-js/dist/hotkeys.js
   ../src/web/www/style/theme-generated.css
   (source_tree ../hazel-programs)))
 

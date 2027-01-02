@@ -635,18 +635,20 @@ module JSON = {
  * `Meta` is deliberately abstract rather than a literal "cmd"/"ctrl"
  * string: it resolves to cmd on macOS and ctrl elsewhere at the moment a
  * binding is applied, so one config program means the same thing on every
- * machine. `Ctrl` is the literal control key, for bindings that should NOT
- * follow the platform.
+ * machine. `Meta2` is the second such modifier: Control on macOS, where
+ * Option is for typing characters, and Alt elsewhere. `Ctrl` is the literal
+ * control key, for bindings that should NOT follow the platform.
  *
  * `Unbound` is how an action says it has no shortcut — the reason the type
  * is a sum rather than a bare String. */
 module Shortcut = {
   /* ---- The Hazel types, registered in the builtin context ---- */
 
-  /* type KeyMod = Meta + Ctrl + Shift + Alt */
+  /* type KeyMod = Meta + Meta2 + Ctrl + Shift + Alt */
   let key_mod_typ: Typ.t =
     sum_type([
       ("Meta", None),
+      ("Meta2", None),
       ("Ctrl", None),
       ("Shift", None),
       ("Alt", None),
@@ -674,6 +676,7 @@ module Shortcut = {
   [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type key_mod =
     | Meta
+    | Meta2
     | Ctrl
     | Shift
     | Alt;
@@ -683,11 +686,13 @@ module Shortcut = {
     | Unbound
     | Bound(list(key_mod), string);
 
-  let all_key_mods = [Meta, Ctrl, Shift, Alt];
+  /* Canonical order both in the recorder and in resolved chords. */
+  let all_key_mods = [Meta, Meta2, Ctrl, Alt, Shift];
 
   let name_of_key_mod = (m: key_mod): string =>
     switch (m) {
     | Meta => "Meta"
+    | Meta2 => "Meta2"
     | Ctrl => "Ctrl"
     | Shift => "Shift"
     | Alt => "Alt"
@@ -759,33 +764,123 @@ module Shortcut = {
 
   /* ---- Resolution: the ONLY place the platform is consulted ---- */
 
+  /* The platform modifiers record as the abstract `Meta` and `Meta2`, never
+     as a literal cmd/ctrl/alt — that is what makes a shortcut recorded here
+     mean the same thing on another machine. In particular, Alt recorded on
+     PC must not become Option on a Mac, which types characters. */
+  let mods_of = (key: Util.Key.t): list(key_mod) => {
+    let platform =
+      switch (key.sys) {
+      | Mac =>
+        (Poly.equal(key.meta, Down) ? [Meta] : [])
+        @ (Poly.equal(key.ctrl, Down) ? [Meta2] : [])
+        @ (Poly.equal(key.alt, Down) ? [Alt] : [])
+      | PC =>
+        (
+          Poly.equal(key.ctrl, Down) || Poly.equal(key.meta, Down)
+            ? [Meta] : []
+        )
+        @ (Poly.equal(key.alt, Down) ? [Meta2] : [])
+      };
+    platform @ (Poly.equal(key.shift, Down) ? [Shift] : []);
+  };
+
+  /* Recording, yielding a character in the editor and dispatching it must
+     agree. Option can compose a different character or a dead key. Use the
+     physical name where known and the reported character elsewhere. */
+  let binding_of_key = (key: Util.Key.t): option(binding) => {
+    let bind = name => Some(Bound(mods_of(key), name));
+    switch (key.key) {
+    | U(_)
+    | D("Control" | "Shift" | "Alt" | "Meta") => None
+    | D("ArrowUp") => bind("up")
+    | D("ArrowDown") => bind("down")
+    | D("ArrowLeft") => bind("left")
+    | D("ArrowRight") => bind("right")
+    | D(" ") => bind("space")
+    | D(raw) =>
+      let physical =
+        switch (key.sys, key.alt) {
+        | (Mac, Down) => Util.Key.name_of_code(key.code)
+        | (Mac, Up)
+        | (PC, Up | Down) => None
+        };
+      switch (physical) {
+      | Some(name) => bind(name)
+      | None =>
+        String.equal(raw, "Dead") ? None : bind(String.lowercase(raw))
+      };
+    };
+  };
+
   let string_of_key_mod = (m: key_mod): string =>
     switch (m) {
     | Meta => Util.Os.is_mac^ ? "cmd" : "ctrl"
+    | Meta2 => Util.Os.is_mac^ ? "ctrl" : "alt"
     | Ctrl => "ctrl"
     | Shift => "shift"
     | Alt => "alt"
     };
 
-  /* Canonical modifier order so a rendered chord is stable; hotkeys-js
-     compares sorted key codes, so the order is display only. */
-  let string_of_chord = (mods: list(key_mod), key: string): string => {
-    let ordered =
-      List.filter(
-        ~f=m => List.mem(mods, m, ~equal=equal_key_mod),
-        [Meta, Ctrl, Alt, Shift],
-      );
+  /* Two portable and literal modifiers may resolve to the same key. Keep
+     the portable one for the widget's tooltip without rewriting the slide. */
+  let ordered_mods = (mods: list(key_mod)): list(key_mod) =>
+    List.filter_map(["cmd", "ctrl", "alt", "shift"], ~f=name =>
+      List.find(all_key_mods, ~f=m =>
+        String.equal(name, string_of_key_mod(m))
+        && List.mem(mods, m, ~equal=equal_key_mod)
+      )
+    );
+
+  let string_of_chord = (mods: list(key_mod), key: string): string =>
     String.concat(
       ~sep="+",
-      List.map(~f=string_of_key_mod, ordered) @ [key],
+      List.map(~f=string_of_key_mod, ordered_mods(mods)) @ [key],
     );
-  };
 
   let string_of_binding = (b: binding): option(string) =>
     switch (b) {
     | Unbound => None
     | Bound(mods, key) => Some(string_of_chord(mods, key))
     };
+
+  /* ---- Display: how a resolved chord is written for the user ---- */
+
+  /* One part of a chord, a modifier or the key, as the platform writes it. */
+  let symbol = (part: string): string =>
+    switch (part, Util.Os.is_mac^) {
+    | ("cmd", _) => {js|⌘|js}
+    | ("ctrl", true) => {js|⌃|js}
+    | ("ctrl", false) => "Ctrl"
+    | ("alt", true) => {js|⌥|js}
+    | ("alt", false) => "Alt"
+    | ("shift", true) => {js|⇧|js}
+    | ("shift", false) => "Shift"
+    | ("left", _) => {js|←|js}
+    | ("right", _) => {js|→|js}
+    | ("up", _) => {js|↑|js}
+    | ("down", _) => {js|↓|js}
+    | ("tab", _) => {js|⇥|js}
+    | ("space", _) => {js|␣|js}
+    | ("enter", _) => {js|↩|js}
+    | ("escape", _) => "Esc"
+    | ("backspace", _) => {js|⌫|js}
+    | (key, _) => String.uppercase(key)
+    };
+
+  /* A whole chord, from string_of_binding's form: "ctrl+p" is ⌃P on a Mac
+     and Ctrl+P elsewhere. A literal "+" key leaves two trailing empty strings
+     after splitting on '+'; restore it as the key part. */
+  let label_of_chord = (chord: string): string => {
+    let parts =
+      switch (List.rev(String.split(chord, ~on='+'))) {
+      | ["", "", ...mods] => List.rev(["+", ...mods])
+      | _ => String.split(chord, ~on='+')
+      };
+    parts
+    |> List.map(~f=symbol)
+    |> String.concat(~sep=Util.Os.is_mac^ ? "" : "+");
+  };
 };
 
 /* Colors, used as the analyzed type of the Colors config slide.

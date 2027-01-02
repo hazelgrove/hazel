@@ -249,8 +249,10 @@ let tests = (
         let original = bindings();
         act(page, Test_SaveLeft.config_cell);
         check(bool, "built-in bindings", false, List.is_empty(original));
+        let pasted = "(Edit = (Fold = Unbound))";
+        let changed = [(ShortcutAction.label(Fold), None)];
         act(page, Globals(ActiveEditor(Select(All))));
-        act(page, Globals(ActiveEditor(Paste("2"))));
+        act(page, Globals(ActiveEditor(Paste(pasted))));
         refresh(page);
         complete(page);
         Queue.enqueue(page.scheduled, undo);
@@ -261,10 +263,10 @@ let tests = (
           Queue.dequeue_exn(page.scheduled),
         );
         check(
-          bool,
-          "the answer clears the bindings",
-          true,
-          List.is_empty(bindings()),
+          list(pair(string, option(string))),
+          "the answer applies the new bindings",
+          changed,
+          bindings(),
         );
         check(bool, "save the new bindings", true, autosave^);
         settle(page);
@@ -276,8 +278,13 @@ let tests = (
         );
         check(int, "can redo the paste", 1, redo_len(history(page)));
         act(page, redo);
-        check(string, "redone program", "2", text_of(history(page)));
-        check(bool, "redone bindings", true, List.is_empty(bindings()));
+        check(string, "redone program", pasted, text_of(history(page)));
+        check(
+          list(pair(string, option(string))),
+          "redone bindings",
+          changed,
+          bindings(),
+        );
       })
     ),
     /* Leaving a configuration slide while it runs must abandon its request so

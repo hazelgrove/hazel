@@ -104,7 +104,31 @@ module Update = {
     | Select(Term(Current) | Smart(_))
     | Move(Goal(BindingSiteOfIndicatedVar))
     | Buffer(Set(TyDi)) => true
-    | _ => false
+    | Probe(ToggleFocused(_) | RemoveAll)
+    | Buffer(Set(LLM(_)) | Accept | Clear)
+    | Select(
+        All | PointToPoint(_) | Resize(_) | Tile(_) | Term(Id(_)) |
+        ToggleFocus |
+        SetFocus(_),
+      )
+    | Move(
+        Start | End | Line(_) | Local(_) | Vertical(_) | Point(_) |
+        Goal(Hole(_) | NextProblem(_) | TileId(_)),
+      )
+    | Reparse
+    | Paste(_)
+    | Copy
+    | Cut
+    | Project(_)
+    | Unselect
+    | Destruct(_)
+    | Insert(_)
+    | Put_down
+    | ApplyCompletion(_)
+    | Format(_)
+    | AdjustIndent(_)
+    | ToggleLineComment
+    | Structural(_) => false
     };
 
   let with_current_statics = (model: Model.t): Model.t => {
@@ -193,7 +217,9 @@ module Update = {
              | Unselect
              | Structural(_)
              | Probe(
-                 ToggleManual | ToggleAuto | ToggleStatics | Pin(_) | RemoveAll,
+                 ToggleManual | ToggleFocused(_) | ToggleAuto | ToggleStatics |
+                 Pin(_) |
+                 RemoveAll,
                ) =>
                Never
              };
@@ -284,7 +310,7 @@ module Selection = {
     Js.Unsafe.get(palette, "opened");
   };
 
-  let get_cursor_info =
+  let selectable_cursor =
       (
         ~inject: Update.t => Ui_effect.t(unit),
         ~selection as (),
@@ -293,19 +319,8 @@ module Selection = {
       : cursor(Update.t) => {
     let of_shortcut = ContextualAction.of_shortcut;
     let action = a => inject(Perform(a));
-    {
-      ...
-        CodeWithStatics.Model.get_cursor_info(model)
-        |> map(x => Update.Perform(x)),
-      editor_read_only: false,
-      implied_hole:
-        Lazy.from_fun(() =>
-          ImpliedHole.at_caret(
-            ~statics=model.statics,
-            model.editor.state.zipper,
-          )
-        ),
-    }
+    CodeWithStatics.Model.get_cursor_info(model)
+    |> map(x => Update.Perform(x))
     |> Cursor.with_actions([
          /* Navigation */
          of_shortcut(
@@ -346,12 +361,42 @@ module Selection = {
            ~action=action(Select(Resize(Local(Right, ByToken)))),
            ExtendSelectionRightByToken,
          ),
+       ]);
+  };
+
+  let get_cursor_info = (~inject, ~selection, model) => {
+    let of_shortcut = ContextualAction.of_shortcut;
+    let action = (a: Action.t) => inject(Update.Perform(a));
+    {
+      ...selectable_cursor(~inject, ~selection, model),
+      editor_read_only: false,
+      implied_hole:
+        Lazy.from_fun(() =>
+          ImpliedHole.at_caret(
+            ~statics=model.statics,
+            model.editor.state.zipper,
+          )
+        ),
+    }
+    |> Cursor.with_actions([
          /* Projection */
          of_shortcut(
            ~action=action(Project(SetIndicated(Specific(Fold)))),
            Fold,
          ),
-         of_shortcut(~action=action(Probe(ToggleManual)), Probe),
+         /* Focus can land past the operator in n+m. Read the actual probe
+            at invocation, since focus may change without a new cursor. */
+         of_shortcut(
+           ~action=
+             Ui_effect.bind(
+               Ui_effect.of_sync_fun(JsUtil.focused_probe_id, ()),
+               ~f=
+                 fun
+                 | Some(id) => action(Probe(ToggleFocused(id)))
+                 | None => action(Probe(ToggleManual)),
+             ),
+           Probe,
+         ),
          of_shortcut(~action=action(Probe(ToggleStatics)), Statics),
          of_shortcut(
            ~action=action(Project(SetIndicated(ChooseLivelit))),
@@ -359,11 +404,9 @@ module Selection = {
          ),
          /* Editor tools */
          of_shortcut(~action=action(Buffer(Set(TyDi))), TydiAssistant),
-         of_shortcut(
-           ~action=inject(Perform(Reparse)),
-           ReparseCurrentEditor,
-         ),
+         of_shortcut(~action=action(Reparse), ReparseCurrentEditor),
          of_shortcut(~action=action(Introduce), Introduce),
+         of_shortcut(~action=action(ApplyCompletion(All)), ApplyCompletion),
          of_shortcut(~action=action(Format(Indent)), ReIndent),
          of_shortcut(~action=action(Format(Spacing)), NormalizeSpacing),
          of_shortcut(~action=action(Format(Pretty)), PrettyPrint),
@@ -403,7 +446,8 @@ module Selection = {
   };
 
   let handle_key_event =
-      (~selection as (), model: Model.t): (Key.t => option(Update.t)) =>
+      (~has_shortcut=?, ~selection as (), model: Model.t)
+      : (Key.t => option(Update.t)) =>
     fun
     | { key: D("Escape"), _ } when is_command_palette_open() =>
       /* Let Escape bubble so NinjaKeys can close itself. */
@@ -459,7 +503,21 @@ module Selection = {
         when Keyboard.is_f_key(key) =>
       Some(Update.DebugConsole(key))
     | k =>
-      Keyboard.handle_key_event(k) |> Option.map(~f=x => Update.Perform(x));
+      Keyboard.handle_key_event(~has_shortcut?, k)
+      |> Option.map(~f=(action: Haz3lcore.Action.t) =>
+           switch (k, action) {
+           | ({ sys: Mac, alt: Down, _ }, Insert(" "))
+               when
+                 !
+                   ProjectorPerform.can_newline_in_string(
+                     model.editor.state.zipper,
+                   ) =>
+             Update.Perform(Insert(" "))
+           /* Only this inserted space needs the string-context check.
+              Leave all other actions exactly as the keyboard chose them. */
+           | _ => Update.Perform(action)
+           }
+         );
 
   let jump_to_tile = (id: Id.t, model: Model.t): option(Update.t) => {
     TermData.root_piece(id, model.editor.syntax.term_data)
@@ -723,7 +781,8 @@ module View = {
    * navigation handoffs, clipboard shortcuts, then normal editor handling.
    * Extracted from the Vdom listener so arrow-key behavior is directly
    * testable. */
-  let dispatch_key = (model: Model.t, key: Key.t): key_dispatch => {
+  let dispatch_key =
+      (~has_shortcut=?, model: Model.t, key: Key.t): key_dispatch => {
     let sel = model.editor.state.zipper.selection;
     let nothing_selected =
       Haz3lcore.Selection.is_empty(sel) || Haz3lcore.Selection.is_buffer(sel);
@@ -798,7 +857,14 @@ module View = {
       | _ =>
         /* 3. Normal editor key handling:
          *    context menu (capture listener) → Selection → Keyboard */
-        switch (Selection.handle_key_event(~selection=(), model, key)) {
+        switch (
+          Selection.handle_key_event(
+            ~has_shortcut?,
+            ~selection=(),
+            model,
+            key,
+          )
+        ) {
         | Some(action) => Action(action)
         | None => Ignore
         }
@@ -949,6 +1015,10 @@ module View = {
             switch (model.context_menu) {
             | Some(_) => [
                 ContextMenu.view(
+                  ~key_label=
+                    ShortcutAction.key_label(
+                      ~overrides=globals.settings.shortcut_overrides,
+                    ),
                   ~inject=perform_from_menu,
                   ~inject_menu=a => inject(ContextMenu(a)),
                   ~syntax=model.editor.syntax,
@@ -1260,41 +1330,48 @@ module View = {
       } else {
         /* This div already has a tabindex. A second one makes vdom warn
            on every render. */
-        Key.listener(~f=key =>
-          switch (dispatch_key(model, key)) {
-          | Escape(dir) => Effect.Many([Effect.Prevent_default, escape(dir)])
-          | NothingSelected =>
-            Effect.Many([Effect.Prevent_default, Effect.Stop_propagation])
-          | Copy =>
-            Effect.Many([
-              copy_selection(),
-              Effect.Prevent_default,
-              Effect.Stop_propagation,
-            ])
-          | Cut =>
-            Effect.Many([
-              copy_selection(),
-              Effect.Prevent_default,
-              Effect.Stop_propagation,
-              inject(Perform(Destruct(Local(Right, ByChar)))),
-            ])
-          | Paste =>
-            Effect.Many([
-              paste_from_clipboard(),
-              Effect.Prevent_default,
-              Effect.Stop_propagation,
-            ])
-          /* CodeSelectable drops TAB. Let it reach the next control,
-           * including an abbreviated step label. */
-          | Action(TAB) when read_only => Effect.Ignore
-          | Action(action) =>
-            Effect.Many([
-              Effect.Prevent_default,
-              Effect.Stop_propagation,
-              inject(action),
-            ])
-          | Ignore => Effect.Ignore
-          }
+        Key.listener_except(
+          ~ignore=
+            evt => JsUtil.from_probe(evt) || JsUtil.from_text_projector(evt),
+          ~f=
+            key =>
+              switch (
+                dispatch_key(~has_shortcut=globals.has_shortcut, model, key)
+              ) {
+              | Escape(dir) =>
+                Effect.Many([Effect.Prevent_default, escape(dir)])
+              | NothingSelected =>
+                Effect.Many([Effect.Prevent_default, Effect.Stop_propagation])
+              | Copy =>
+                Effect.Many([
+                  copy_selection(),
+                  Effect.Prevent_default,
+                  Effect.Stop_propagation,
+                ])
+              | Cut =>
+                Effect.Many([
+                  copy_selection(),
+                  Effect.Prevent_default,
+                  Effect.Stop_propagation,
+                  inject(Perform(Destruct(Local(Right, ByChar)))),
+                ])
+              | Paste =>
+                Effect.Many([
+                  paste_from_clipboard(),
+                  Effect.Prevent_default,
+                  Effect.Stop_propagation,
+                ])
+              /* CodeSelectable drops TAB. Let it reach the next control,
+               * including an abbreviated step label. */
+              | Action(TAB) when read_only => Effect.Ignore
+              | Action(action) =>
+                Effect.Many([
+                  Effect.Prevent_default,
+                  Effect.Stop_propagation,
+                  inject(action),
+                ])
+              | Ignore => Effect.Ignore
+              },
         );
       };
     Node.div(

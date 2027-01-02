@@ -444,6 +444,32 @@ let slide_models = () => {
   );
 };
 
+let one_shortcut = () =>
+  Language.IdTagged.FreshGrammar.Exp.(
+    tuple_entries([
+      labeled(
+        "Edit",
+        tuple_entries([
+          labeled(
+            Web.ShortcutAction.label(Fold),
+            Language.BuiltinsADT.Shortcut.exp_of_binding(Bound([Alt], "j")),
+          ),
+        ]),
+      ),
+    ])
+  );
+
+let pending_shortcuts = () => {
+  let sent =
+    handle_answer(
+      ~slide=Shortcuts,
+      ~asked=1,
+      ~answers=1,
+      Language.Exp.fresh(Tuple([])),
+    );
+  check(bool, "interim () keeps active bindings", true, List.is_empty(sent));
+};
+
 /* An answer can come after an undo, or after the next edit. What it says is
    then of another text than the slide has. */
 let an_old_answer_is_not_applied = () => {
@@ -477,7 +503,7 @@ let an_old_answer_is_not_applied = () => {
     (shows(now), shows(old)),
   );
   let sent = answers =>
-    Language.Exp.fresh(EmptyHole)
+    one_shortcut()
     |> handle_answer(~slide=Shortcuts, ~asked=2, ~answers)
     |> List.length;
   check(pair(int, int), "nor old shortcuts", (1, 0), (sent(2), sent(1)));
@@ -486,7 +512,14 @@ let an_old_answer_is_not_applied = () => {
 let tests = [
   (
     "ConfigurationMode.models",
-    [test_case("save model-only changes", `Slow, slide_models)],
+    [
+      test_case(
+        "pending shortcuts keep active bindings",
+        `Quick,
+        pending_shortcuts,
+      ),
+      test_case("save model-only changes", `Slow, slide_models),
+    ],
   ),
   (
     "ConfigurationMode.default_source",

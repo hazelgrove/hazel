@@ -138,7 +138,7 @@
 }
 
 #probe-sidebar .quick-ref .qr-when-focused,
-#probe-sidebar .quick-ref .qr-cmd-e,
+#probe-sidebar .quick-ref .qr-add-probe,
 #probe-sidebar .quick-ref .qr-focus-probe {
   display: inline-flex;
   gap: 0.4em;
@@ -178,18 +178,18 @@ body:not(:has(.live-offside:focus)) #probe-sidebar .qr-when-focused {
   opacity: 0.45;
 }
 
-/* ⌘E: dim when code focused and indicated term can't be probed */
+/* Add/remove probe: dim when code focused and indicated term can't be probed */
 body:not(:has(.live-offside:focus))
   #probe-sidebar
   .quick-ref:not(.can-probe)
-  .qr-cmd-e {
+  .qr-add-probe {
   opacity: 0.45;
 }
-/* ⌘E: dim when probe focused and no manual probe to remove */
+/* Add/remove probe: dim when probe focused and no manual probe to remove */
 body:has(.live-offside:focus)
   #probe-sidebar
   .quick-ref:not(.has-manual)
-  .qr-cmd-e {
+  .qr-add-probe {
   opacity: 0.45;
 }
 

@@ -443,10 +443,13 @@ let is_definition_form = (id: Id.t, info_map: Statics.Map.t): bool =>
   | _ => false
   };
 
+/* A removed manual sample must not immediately reappear through Auto Probe. */
+let remove_samples = (ids, z) => rm_manual(ids, z) |> add_suppression(ids);
+
 /* Unified probe toggle: on definitions and tests, adds/removes multi
    probes; on other terms, adds/removes manual probes. This merges the
    previously separate ToggleManual/ToggleMulti actions into a single
-   context-sensitive action behind one keyboard shortcut (Cmd+E). */
+   context-sensitive action behind one keyboard shortcut (ShortcutAction.Probe). */
 let toggle_probe =
     (~syntax: CachedSyntax.t, id: Id.t, ~info_map: Statics.Map.t, z: Zipper.t)
     : Zipper.t =>
@@ -467,7 +470,7 @@ let toggle_probe =
   } else {
     /* Non-definition: use manual probe */
     switch (probe_status(id, info_map, z.refractors)) {
-    | Manual(ids) => rm_manual(ids, z) |> add_suppression(ids)
+    | Manual(ids) => remove_samples(ids, z)
     | Multi => rm_multi(~syntax, ~info_map, id, z)
     | Statics(ids) => rm_manual(ids, z) |> add_manual(~syntax, id, info_map)
     | Ephemeral(ids) => add_suppression(ids, z)
@@ -796,11 +799,27 @@ let go =
     )
     : Zipper.t =>
   switch (a) {
+  | ToggleFocused(id) =>
+    /* A stale palette action must neither create a probe nor take focus
+       from another cell. Check both manual and ephemeral probes. */
+    if (Option.equal(
+          ProjectorCore.Kind.equal,
+          Refractors.kind_at(id, z.refractors),
+          Some(Probe),
+        )) {
+      FocusEffect.schedule_editor();
+      /* The sample already identifies the target. Toggling its source term
+         could remove a multi-probe anchor that Auto Probe will restore. */
+      remove_samples([id], z);
+    } else {
+      z;
+    }
   | ToggleManual =>
+    FocusEffect.schedule_editor();
     switch (toggle_target(~syntax, z)) {
     | Some((id, z)) => toggle_probe(~syntax, id, ~info_map, z)
     | None => z
-    }
+    };
   | ToggleAuto =>
     switch (Indicated.index(z)) {
     | Some(id) => toggle_multi(~syntax, id, info_map, z)

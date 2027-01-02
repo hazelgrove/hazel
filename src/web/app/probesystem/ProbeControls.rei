@@ -29,6 +29,7 @@ let samples_toggle:
   Virtual_dom.Vdom.Node.t;
 let quick_ref_panel:
   (
+    ~globals: Globals.t,
     ~context_clss: list(string),
     ~new_flags: list(feature)=?,
     list(feature)
