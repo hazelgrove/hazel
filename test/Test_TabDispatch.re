@@ -584,6 +584,64 @@ let curated = [
     )
   ),
   test_case(
+    "Tab on a nested parenthesized missing case pulls in its enclosing repair",
+    `Quick,
+    () => {
+      let program = "case x | 1 => (case y | 2 => 3 end) end";
+      let by_source =
+        Test_CompletionScoreboard.(targets(build(program)))
+        |> List.mapi(~f=(i, (_, p)) => (i, p))
+        |> List.sort(~compare=((_, p), (_, q)) =>
+             Util.Point.compare(p, q)
+           )
+        |> List.map(~f=fst);
+      let without_source_indices = (indices: list(int)): Zipper.t =>
+        List.filteri(by_source, ~f=(i, _) =>
+          List.mem(indices, i, ~equal=Int.equal)
+        )
+        |> without_targets(program);
+      /* Source-order targets:
+         0:case 1:| 2:=> 3:( 4:case 5:| 6:=> 7:end 8:) 9:end
+         Deleting outer case (0), outer => (2), inner case (4), inner end (7)
+         leaves the parenthesized rule in pattern sort until outer end is
+         repaired too. */
+      let z = without_source_indices([0, 2, 4, 7]);
+      check(
+        string,
+        "deleted nested parenthesized case",
+        " x | 1  ( y | 2 => 3 ) end",
+        Printer.of_zipper(~holes="?", ~caret="", z),
+      );
+      check(list(string), "nested parenthesized case sweep", [], sweep(z));
+      /* When outer => stays intact, the inner wrapper materializes alone
+         without pulling in the outer case. */
+      let z_alone = without_source_indices([0, 4, 7]);
+      check(
+        list(string),
+        "nested parenthesized case without outer => deleted",
+        [],
+        sweep(z_alone),
+      );
+      let inner_case_pos =
+        List.find_exn(positions(z_alone), ~f=zp =>
+          String.is_substring(state_string(zp), ~substring="(| y")
+        );
+      let inner_after =
+        go(
+          inner_case_pos,
+          Option.value_exn(CompletionQuery.tab_action(inner_case_pos)),
+        )
+        |> Result.ok
+        |> Option.value_exn;
+      check(
+        string,
+        "inner wrapper alone leaves outer case incomplete",
+        " x | 1 => ( case y | 2 => 3 end ) end",
+        Printer.of_zipper(~holes="?", ~caret="", inner_after),
+      );
+    },
+  ),
+  test_case(
     "ApplyCompletion(All) on a witness keeps the caret at the completion site",
     `Quick,
     () => {
@@ -633,6 +691,7 @@ let case_programs = [
   "let f = fun x -> case x | (1, 2) => (3) | [a] => 4 end in f",
   "test case x | 1 => true end end",
   "case x | 1 => case y | 2 => 3 end end",
+  "case x | 1 => (case y | 2 => 3 end) end",
   "let y =\ncase x\n| 1 => 2\n| 3 => 4\nend in\ny",
 ];
 

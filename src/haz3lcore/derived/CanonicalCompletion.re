@@ -2812,47 +2812,104 @@ let complete_segment_deep =
 let materialize_all = (~sort: Sort.t, seg: Segment.t): Segment.t =>
   complete_segment_deep(~sort, seg).completed_seg;
 
-/* The tiles to complete for `id`. What a missing `case` encloses is known
-   only once that is complete: an unfinished rule is not wrapped. So with it,
-   also all that the joint result completes inside. */
-let needed_for = (~sort: Sort.t, seg: Segment.t, id: Id.t): Id.Set.t => {
-  let joint = complete_segment_deep(~sort, seg);
-  let lacks_opener =
-    List.exists(joint.shard_records, ~f=(r: shard_record) =>
-      Id.equal(r.tile_id, id)
-      && !List.mem(r.original_shards, 0, ~equal=Int.equal)
-    );
-  let requested = Id.Set.singleton(id);
-  if (!lacks_opener) {
-    requested;
-  } else {
-    switch (Segment.find_ctx(joint.completed_seg, id)) {
-    | Some((_, _, Tile(t))) when Tile.is_case(t) =>
-      let inside =
-        List.concat_map(t.children, ~f=Segment.ids) |> Id.Set.of_list;
-      List.fold(
-        joint.shard_records, ~init=requested, ~f=(ids, r: shard_record) =>
-        Id.Set.mem(inside, r.tile_id) ? Id.Set.add(ids, r.tile_id) : ids
-      );
-    | Some((_, _, Tile(_) | Grout(_) | Secondary(_) | Projector(_)))
-    | None => requested
+/* Locate `id` together with its enclosing tiles, innermost first. */
+let find_with_ancestors =
+    (seg: Segment.t, id: Id.t): option((list(Tile.t), Piece.t)) => {
+  let rec go = (ancestors, ps: Segment.t) =>
+    switch (ps) {
+    | [] => None
+    | [p, ...rest] =>
+      if (Id.equal(Piece.id(p), id)) {
+        Some((ancestors, p));
+      } else {
+        let deeper =
+          switch (p) {
+          | Piece.Tile(t) =>
+            List.find_map(t.children, ~f=go([t, ...ancestors]))
+          | Piece.Grout(_)
+          | Piece.Secondary(_)
+          | Piece.Projector(_) => None
+          };
+        switch (deeper) {
+        | Some(_) as found => found
+        | None => go(ancestors, rest)
+        };
+      }
     };
-  };
+  go([], seg);
 };
 
+/* Materialize `id` together with the repairs it depends on: what a missing
+   `case` encloses is known only once those rules are complete, and a tile
+   whose enclosing form was itself repaired (for instance, remolding a
+   parenthesized rule from pattern to expression sort) cannot materialize
+   until that enclosing repair lands too. Try `id` alone first and pull in
+   repaired ancestors from innermost outward only when `id` does not
+   discharge on its own. */
 let materialize_one =
     (~sort: Sort.t, seg: Segment.t, id: Id.t): option(Segment.t) => {
-  let only_tiles = Some(needed_for(~sort, seg, id));
-  let result = complete_segment_deep(~sort, ~only_tiles, seg);
-  let discharged =
-    List.exists(result.shard_records, ~f=(r: shard_record) =>
-      Id.equal(r.tile_id, id)
-    )
-    && !(
-         Segment.incomplete_tiles_deep(result.completed_seg)
-         |> List.exists(~f=(t: Tile.t) => Id.equal(t.id, id))
-       );
-  discharged ? Some(result.completed_seg) : None;
+  let joint = complete_segment_deep(~sort, seg);
+  let repaired_ids =
+    List.fold(
+      joint.shard_records, ~init=Id.Set.empty, ~f=(acc, r: shard_record) =>
+      Id.Set.add(acc, r.tile_id)
+    );
+  let lacks_opener = tid =>
+    List.exists(joint.shard_records, ~f=(r: shard_record) =>
+      Id.equal(r.tile_id, tid)
+      && !List.mem(r.original_shards, 0, ~equal=Int.equal)
+    );
+  let with_inside = (ids: Id.Set.t, t: Tile.t): Id.Set.t =>
+    if (Tile.is_case(t) && lacks_opener(t.id)) {
+      let inside =
+        List.concat_map(t.children, ~f=Segment.ids) |> Id.Set.of_list;
+      List.fold(joint.shard_records, ~init=ids, ~f=(acc, r: shard_record) =>
+        Id.Set.mem(inside, r.tile_id) ? Id.Set.add(acc, r.tile_id) : acc
+      );
+    } else {
+      ids;
+    };
+  let (ancestors, initial) =
+    switch (find_with_ancestors(joint.completed_seg, id)) {
+    | Some((ancestors, Piece.Tile(t))) => (
+        ancestors,
+        with_inside(Id.Set.singleton(id), t),
+      )
+    | Some((
+        ancestors,
+        Piece.Grout(_) | Piece.Secondary(_) | Piece.Projector(_),
+      )) => (
+        ancestors,
+        Id.Set.singleton(id),
+      )
+    | None => ([], Id.Set.singleton(id))
+    };
+  let repaired_ancestors =
+    List.filter(ancestors, ~f=(a: Tile.t) => Id.Set.mem(repaired_ids, a.id));
+  let try_with = (ids: Id.Set.t): option(Segment.t) => {
+    let result = complete_segment_deep(~sort, ~only_tiles=Some(ids), seg);
+    let discharged =
+      List.exists(result.shard_records, ~f=(r: shard_record) =>
+        Id.equal(r.tile_id, id)
+      )
+      && !(
+           Segment.incomplete_tiles_deep(result.completed_seg)
+           |> List.exists(~f=(t: Tile.t) => Id.equal(t.id, id))
+         );
+    discharged ? Some(result.completed_seg) : None;
+  };
+  let rec attempt = (ids, ancestors: list(Tile.t)) =>
+    switch (try_with(ids)) {
+    | Some(_) as ok => ok
+    | None =>
+      switch (ancestors) {
+      | [] => None
+      | [anc, ...rest] =>
+        let ids = with_inside(Id.Set.add(ids, anc.id), anc);
+        attempt(ids, rest);
+      }
+    };
+  attempt(initial, repaired_ancestors);
 };
 
 /* === Diff-derived insertions (display) ===
