@@ -1729,6 +1729,38 @@ let f12_inflight_replay_undo = () => {
   run_case(~autosave=true);
 };
 
+/* After a hidden edit is recovered by another tab and this tab later autosaves,
+   ephemeral journal-created item keys must not stay in t.taken and trigger
+   spurious journal writes on every subsequent clean hide. */
+let taken_cleared_after_autosave = () =>
+  DB.run(() => {
+    let p0 = DeckHistory.fresh("first", 0);
+    let save = s =>
+      SlideStore.save_current(
+        ~autosave=true,
+        Scratch,
+        {
+          current: 0,
+          slides: [s],
+        },
+      );
+    save(p0);
+    DB.drain();
+    let p1 = {
+      ...Work.type_key(Work.act(Move(End), p0)),
+      name: p0.name,
+    };
+    HazelDB.kv_journal(() => save(p1));
+    another_tab(() => ());
+    ignore(
+      SlideStore.load_slide(~settings=DeckHistory.settings, Scratch, p0.name),
+    );
+    save(p1);
+    DB.drain();
+    HazelDB.kv_journal(() => save(p1));
+    Alcotest.(check(int, "clean hide writes no journal", 0, DB.entries()));
+  });
+
 /* A store written before stamps existed (no stamp headers on any key) must
    open with every slide and setting intact; an edit of one is saved with a
    stamp and read back; a second tab opened before that save cannot undo it. */
@@ -2566,6 +2598,11 @@ let tests = (
       "F12: undo during in-flight replay persists on close and autosave",
       `Quick,
       f12_inflight_replay_undo,
+    ),
+    Alcotest.test_case(
+      "clean hide after recovered edit and autosave writes no journal",
+      `Quick,
+      taken_cleared_after_autosave,
     ),
     Alcotest.test_case(
       "pre-stamp store opens intact and resists stale tab",

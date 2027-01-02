@@ -308,12 +308,6 @@ let local_storage = () =>
   | _ => None
   };
 
-let concrete_keys = (changes: batch): KV.t(bool) =>
-  KV.filter_map(changes, ~f=data =>
-    Option.is_some(data.reconcile)
-      ? None : Some(Option.is_none(data.value) || data.was_deleted)
-  );
-
 /* Entries removed from localStorage were taken by an opening tab. Track
    their concrete keys (never via guard) so an undo back to the pre-hide
    state bypasses save gates and emits a fresh write with allow_absent.
@@ -328,6 +322,22 @@ let merge_taken = (groups, next) => {
     );
   other @ [merged];
 };
+
+let clear_taken = (t, written) =>
+  t.taken =
+    List.filter_map(
+      t.taken,
+      ~f=ks => {
+        let rest =
+          KV.filteri(ks, ~f=(~key, ~data as _) => !KV.mem(written, key));
+        let touched = KV.length(rest) < KV.length(ks);
+        let has_local =
+          KV.existsi(rest, ~f=(~key, ~data as _) =>
+            KV.mem(t.cache, key) || KV.mem(t.committed, key)
+          );
+        KV.is_empty(rest) || touched && !has_local ? None : Some(rest);
+      },
+    );
 
 let journal_unclaimed = Js.string("0");
 let journal_claimed = Js.string("1");
@@ -352,7 +362,31 @@ let sync_taken = t =>
         List.iter(
           List.rev(gone),
           ~f=((_, b)) => {
-            let ks = concrete_keys(b);
+            let (pruned, ks) =
+              KV.fold(
+                b,
+                ~init=(KV.empty, KV.empty),
+                ~f=(~key, ~data, (pruned, ks)) =>
+                if (Option.is_some(data.reconcile)) {
+                  (pruned, ks);
+                } else if (Option.is_none(data.value)
+                           && !KV.mem(t.cache, key)
+                           && !KV.mem(t.committed, key)) {
+                  (KV.set(pruned, ~key, ~data=()), ks);
+                } else {
+                  (
+                    pruned,
+                    KV.set(
+                      ks,
+                      ~key,
+                      ~data=Option.is_none(data.value) || data.was_deleted,
+                    ),
+                  );
+                }
+              );
+            if (!KV.is_empty(pruned)) {
+              clear_taken(t, pruned);
+            };
             if (!KV.is_empty(ks)) {
               t.taken = merge_taken(t.taken, ks);
             };
@@ -371,17 +405,6 @@ let drop_entries = t => {
     t.entries = [];
   };
 };
-
-let clear_taken = (t, written) =>
-  t.taken =
-    List.filter_map(
-      t.taken,
-      ~f=ks => {
-        let rest =
-          KV.filteri(ks, ~f=(~key, ~data as _) => !KV.mem(written, key));
-        KV.is_empty(rest) ? None : Some(rest);
-      },
-    );
 
 let is_taken = (t, key) => List.exists(t.taken, ~f=ks => KV.mem(ks, key));
 
