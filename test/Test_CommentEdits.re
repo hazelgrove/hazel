@@ -95,6 +95,63 @@ let toggles = ((text, start, stop, expected)) => {
 };
 
 let cases = [
+  example("pasting a quote at EOF pairs with an earlier bare quote", () =>
+    List.iter(
+      ["\"", "`"],
+      ~f=q => {
+        let before = "1 + " ++ q ++ " a";
+        let expected = before ++ q;
+        same(
+          expected,
+          perform(perform(load(before), [Move(End)]), [Paste(q)]),
+        );
+        same(
+          expected ++ q,
+          perform(perform(load(before), [Move(End)]), [Paste(q ++ q)]),
+        );
+        same(
+          before ++ "# " ++ q,
+          perform(
+            perform(load(before), [Move(End)]),
+            [Paste("# " ++ q)],
+          ),
+        );
+      },
+    )
+  ),
+  example("a quote followed by combining marks or VS16 is always a quote", () =>
+    List.iter(
+      ["\"", "`"],
+      ~f=q => {
+        let lone_accent = q ++ "\xcc\x81";
+        let lone_vs16 = q ++ "\xcc\x81\xef\xb8\x8f";
+        let closed_vs16 = q ++ "a " ++ q ++ "\xcc\x81\xef\xb8\x8f";
+        List.iter(
+          [lone_accent, lone_vs16, closed_vs16],
+          ~f=text => {
+            let loaded = load(text);
+            let pasted = perform(Zipper.init(), [Paste(text)]);
+            same(text, loaded);
+            same(text, pasted);
+            ignore(survives_save(loaded));
+            ignore(survives_save(pasted));
+          },
+        );
+        check(
+          list(string),
+          "lone quote before combining mark stays two pieces",
+          [q, "\xcc\x81"],
+          Test_CommentAgreement.pieces(reading(load(lone_accent))),
+        );
+        check(
+          list(string),
+          "quote before accent and VS16 closes the earlier quote",
+          [q ++ "a " ++ q, "\xcc\x81\xef\xb8\x8f"],
+          Test_CommentAgreement.pieces(reading(load(closed_vs16))),
+        );
+      },
+    )
+  ),
   example("deleting another hash keeps the new caret", () => {
     let z =
       perform(
@@ -1101,6 +1158,118 @@ let restores = ((text, paste)) => {
   true;
 };
 
+let quote_atoms = [
+  "b",
+  "x",
+  " ",
+  "\n",
+  "\"",
+  "`",
+  "#",
+  "#(",
+  ")#",
+  "\xcc\x81",
+  "\xef\xb8\x8f",
+  "\xf0\x9f\x98\x80",
+  "#\xef\xb8\x8f\xe2\x83\xa3",
+];
+
+let quote_parts =
+  QCheck.Gen.(list_size(int_range(1, 12), oneof_list(quote_atoms)));
+
+let quote_text = QCheck.Gen.map(String.concat, quote_parts);
+
+let quote_cut = {
+  open QCheck.Gen;
+  let* parts = list_size(int_range(2, 12), oneof_list(quote_atoms));
+  let+ k = int_range(1, List.length(parts) - 1);
+  (
+    String.concat(List.take(parts, k)),
+    String.concat(List.drop(parts, k)),
+  );
+};
+
+/* Loading and pasting the same text into an empty editor give the same
+   pieces, print the text verbatim, and survive saving and reloading. */
+let load_and_paste_agree = t => {
+  let loaded = load(t);
+  let pasted = perform(Zipper.init(), [Paste(t)]);
+  check(string, "load_and_paste_agree: load prints text", t, source(loaded));
+  check(
+    string,
+    "load_and_paste_agree: paste prints text",
+    t,
+    source(pasted),
+  );
+  check(
+    EditingPrelude.segment,
+    "load_and_paste_agree: same pieces",
+    reading(loaded),
+    reading(pasted),
+  );
+  survives_save(pasted);
+};
+
+/* LocalReformat.follow_pasted_comments aligns continuation rows of a
+   multiline block comment pasted at a non-zero column. Strip continuation
+   indentation from comments when comparing across a paste cut. */
+let rec strip_comment_indents = seg =>
+  List.map(
+    seg,
+    ~f=
+      fun
+      | Piece.Secondary({ id, content: Comment(t) }) =>
+        Piece.Secondary({
+          id,
+          content:
+            Comment(Token.map_continuation_indents(~f=(_, _) => 0, t)),
+        })
+      | Piece.Tile(t) =>
+        Piece.Tile(Tile.map_children(strip_comment_indents, t))
+      | (
+          Piece.Secondary({ content: UnclosedComment(_) | Whitespace(_), _ }) |
+          Piece.Grout(_) |
+          Piece.Projector(_)
+        ) as p => p,
+  );
+
+/* Pasting the second part behind the loaded first part gives the same
+   pieces and text as loading their concatenation, up to continuation-row
+   alignment of newly pasted multiline block comments. */
+let paste_behind_agrees_with_load = ((t1, t2)) => {
+  let whole = load(t1 ++ t2);
+  let start = perform(load(t1), [Move(End)]);
+  let pasted = perform(start, [Paste(t2)]);
+  check(
+    string,
+    "paste_behind_agrees_with_load: load prints concatenation",
+    t1 ++ t2,
+    source(whole),
+  );
+  if (String.contains(t2, '\n') && Language.QuotedText.has_hash(t2)) {
+    check(
+      EditingPrelude.segment,
+      "paste_behind_agrees_with_load: same pieces up to block indent",
+      strip_comment_indents(reading(whole)),
+      strip_comment_indents(reading(pasted)),
+    );
+  } else {
+    check(
+      string,
+      "paste_behind_agrees_with_load: paste prints concatenation",
+      t1 ++ t2,
+      source(pasted),
+    );
+    check(
+      EditingPrelude.segment,
+      "paste_behind_agrees_with_load: same pieces",
+      reading(whole),
+      reading(pasted),
+    );
+  };
+  true;
+};
+
 let tests = (
   "Comment Edits",
   cases
@@ -1108,6 +1277,24 @@ let tests = (
     example("Undo across a fold and probe", undo_restores),
     test_case("Work on the first of 1000 rows", `Slow, cost),
   ]
+  @ QuickAndSlow.law(
+      ~quick=25,
+      ~count=300,
+      "Load and paste agree on random quote and comment texts",
+      QCheck.make(~print=Printf.sprintf("%S"), quote_text),
+      load_and_paste_agree,
+    )
+  @ QuickAndSlow.law(
+      ~quick=25,
+      ~count=300,
+      "Pasting behind loaded text agrees with loading the whole",
+      QCheck.make(
+        ~print=
+          QCheck.Print.(pair(Printf.sprintf("%S"), Printf.sprintf("%S"))),
+        quote_cut,
+      ),
+      paste_behind_agrees_with_load,
+    )
   @ QuickAndSlow.law(
       ~quick=4,
       ~count=100,
