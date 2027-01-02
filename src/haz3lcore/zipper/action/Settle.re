@@ -317,7 +317,7 @@ let close_empty_pairs = (z: Zipper.t): Zipper.t =>
     z,
   );
 
-/* Deleting the start of a token, or the last digit of a fraction, can
+/* Deleting the start of a float, or the last digit of a fraction, can
    expose a point to an operator on the left. Keep the remainder on its
    own side of the caret: in `x=1.2` the point belongs to the shortened
    number, not the `=`. */
@@ -328,7 +328,8 @@ let exposes_point = (~was: Zipper.t, z: Zipper.t) =>
     Option.exists(Zipper.caret_token(z), ~f=rest =>
       (String.equal(rest, ".") || Token.is_fraction(rest))
       && Option.exists(Zipper.caret_token(was), ~f=old =>
-           String.equal(Token.rm_edge(Right, old), rest)
+           Token.is_float(old)
+           && String.equal(Token.rm_edge(Right, old), rest)
          )
       && Option.exists(
            List.hd(touching(Left, z)),

@@ -5012,9 +5012,7 @@ let extend_fraction = (before, neighbor, old: Reading.token, bare, cut) => {
   String.equal(rest, ".") || check(String.length(rest)) && check(1);
 };
 
-/* Putting the deleted character back at the resulting caret restores the program.
-   Shortening -. can add holes beside the standalone dot, so only a
-   decimal must keep every other piece through the intermediate step. */
+/* Putting the deleted character back at the resulting caret restores the program. */
 let decimal_roundtrip = ((prefix, symbol, digit, rest, side)) => {
   let text = prefix ++ digit ++ rest;
   let z = Option.value_exn(Parser.to_zipper(~root=Exp, text));
@@ -5031,8 +5029,7 @@ let decimal_roundtrip = ((prefix, symbol, digit, rest, side)) => {
   && same_neighbor(neighbor, back)
   && extend_fraction(Zipper.zip(z), neighbor, old, bare, cut)
   && (
-    String.equal(digit, "-")
-    || only_digit_changed(~start=z, Key(at, side), cut)
+    only_digit_changed(~start=z, Key(at, side), cut)
     && only_digit_changed(~start=z, Key(at, side), bare)
     || QCheck.Test.fail_reportf(
          "only_digit_changed: %s",
@@ -5722,8 +5719,48 @@ let tests = [
         ]
       )
     @ [
-      Alcotest.test_case("shorten a minus beside a definition", `Quick, () =>
-        ignore(decimal_roundtrip(("let a =", "=", "-", ". in a", Left)))
+      /* Deleting the first character of a dot-ending operator is not
+         shortening a float: the exposed dot merges with the operator
+         on the left, matching the plain reading. */
+      edit_case(`Quick, ("a!=+.2", Key(4, Left))),
+      edit_case(`Quick, ("a!=+.2", Key(3, Right))),
+      edit_case(`Quick, ("let a =-. in a", Key(8, Left))),
+      edit_case(`Quick, ("let a =-. in a", Key(7, Right))),
+      Alcotest.test_case(
+        "deleting the start of a dot-ending operator reads as plain text",
+        `Quick,
+        () => {
+          let check = (text, actions, expected_text, expected_words) => {
+            Alcotest.(check(bool))(
+              text,
+              true,
+              action_sequence((Exp, text, actions)),
+            );
+            let z =
+              List.fold(
+                actions, ~init=enter(Typed, Zipper.init(), text), ~f=(z, a) =>
+                perform_at(~root=Exp, ~syntax=CachedSyntax.init(z), z, a)
+              );
+            let seg = Zipper.zip(z);
+            Alcotest.(check(string))(text, expected_text, print(seg));
+            let words =
+              reading(seg).tokens
+              |> List.map(~f=(t: Reading.token) => t.word);
+            Alcotest.(check(list(string)))(text, expected_words, words);
+          };
+          let left = Action.Move(Local(Left, ByChar));
+          let back = Action.Destruct(Local(Left, ByChar));
+          check("a!=+.2", [left, left, back], "a!=.2", ["a", "!=.", "2"]);
+          check(
+            "let a =-. in a",
+            [
+              Action.Move(Point(Util.Point.mk(~row=0, ~col=9), None)),
+              back,
+            ],
+            "let a =. in a",
+            ["let", "a", "=.", "in", "a"],
+          );
+        },
       ),
       Alcotest.test_case(
         "action sequences keep shortened fractions through later edits",
