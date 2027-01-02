@@ -53,3 +53,48 @@ let mk:
     Exp.t
   ) =>
   (Map.t, Exp.t);
+
+/* One full analysis without consulting or populating the program memo. */
+let whole:
+  (~ana: Typ.t=?, ~probe_ids: Util.Id.Map.t(unit)=?, Ctx.t, Exp.t) =>
+  (Map.t, Exp.t);
+
+/* Whole hits replace the map. A patch is relative to the supplied walk. */
+type changes =
+  | Replace(Map.t)
+  | Patch(list(DefinitionWalk.change));
+type cache;
+type answer = (Map.t, Exp.t, cache, changes);
+/* Recover the completed walk for a displayed map after undo or a slide
+   change. Both the program key and the map itself must match. */
+let recalled:
+  (~probe_ids: Util.Id.Map.t(unit), Ctx.t, Exp.t, Map.t) => option(cache);
+
+/* Call advance until it returns Some, or drop the check at any time.
+   A suspended check is single-use and never updates the previous result. */
+type check;
+/* With memoize=false exercise the definition walk even on a whole hit. */
+let start:
+  (
+    ~memoize: bool=?,
+    ~ana: Typ.t=?,
+    ~probe_ids: Util.Id.Map.t(unit)=?,
+    ~previous: option(cache),
+    Ctx.t,
+    Exp.t
+  ) =>
+  check;
+let advance: check => option(answer);
+let incremental:
+  (
+    ~ana: Typ.t=?,
+    ~probe_ids: Util.Id.Map.t(unit)=?,
+    ~previous: option(cache),
+    Ctx.t,
+    Exp.t
+  ) =>
+  answer;
+
+/* Entries into the let binding rule, including module containers and
+   trials. Scaling measures the difference across one check. */
+let binding_checks: ref(int);

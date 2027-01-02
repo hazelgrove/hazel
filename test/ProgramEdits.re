@@ -724,6 +724,128 @@ let break_signature = (index, item, replaces, exp) =>
     },
   );
 
+/* Keep all ids below the boundary, including that of the module name. */
+let reseal = (index, exp) =>
+  at_place(
+    index,
+    here => {
+      let f_mpat = (continue, p: MPat.t) =>
+        switch (p.term) {
+        | Asc(inner, _) => here() ? inner : p
+        | Var(_) when here() =>
+          MPat.fresh(Asc(p, Typ.fresh(Sig(Open([])))))
+        | _ => continue(p)
+        };
+      Exp.map_term(~f_mpat, exp);
+    },
+  );
+
+/* The first declaration leaves the module and retains its binding site. */
+let move_member = (index, exp) =>
+  change_exp(
+    index,
+    e =>
+      switch (e.term) {
+      | ModuleExp(
+          mp,
+          {
+            term: Module([{ term: ModLet(p, def), _ } as item, ...rest]),
+            _,
+          } as m,
+          body,
+        ) =>
+        let inside: Exp.t = {
+          ...e,
+          term:
+            ModuleExp(
+              mp,
+              {
+                ...m,
+                term: Module(rest),
+              },
+              body,
+            ),
+        };
+        Some(
+          {
+            annotation: item.annotation,
+            term: Let(p, def, inside),
+          }: Exp.t,
+        );
+      | _ => None
+      },
+    exp,
+  );
+
+let redirect = (index, exp) => {
+  let modules = ref([]);
+  let f_mpat = (continue, mp) => {
+    Option.iter(MPat.name(mp), ~f=x => modules := [x, ...modules^]);
+    continue(mp);
+  };
+  ignore(Exp.map_term(~f_mpat, exp));
+  let names = modules^ @ bound_names(exp);
+  change_exp(
+    index,
+    e =>
+      switch (e.term) {
+      | Ap(dir, fn, { term: Var(x) | Constructor(x, None), _ } as arg) =>
+        List.find(names, ~f=y => !String.equal(x, y))
+        |> Option.map(~f=y => {
+             let term: Exp.term =
+               Token.is_ctr(y) ? Constructor(y, None) : Var(y);
+             (
+               {
+                 ...e,
+                 term:
+                   Ap(
+                     dir,
+                     fn,
+                     {
+                       ...arg,
+                       term,
+                     },
+                   ),
+               }: Exp.t
+             );
+           })
+      | _ => None
+      },
+    exp,
+  );
+};
+
+/* A line put before a definition, which binds nothing. What follows keeps its
+   names, in another place or with other arithmetic. */
+type line =
+  | Use_float
+  | Test_first;
+
+let put_before = (index, line, exp: Exp.t): option(Exp.t) => {
+  let added = (e: Exp.t): Exp.t =>
+    Exp.fresh(
+      switch (line) {
+      | Use_float => Use(Typ.fresh(Atom(Float)), e)
+      | Test_first =>
+        Seq(Exp.fresh(Test(Exp.fresh(Atom(Bool(true))))), e)
+      },
+    );
+  change_exp(index, e => Option.map(definition(e), ~f=_ => added(e)), exp);
+};
+
+/* One expression in the place of another, with its ids: no two sites may have
+   one id, but a check of such a program has to end as a whole check does. */
+let repeat_ids = (index, exp: Exp.t): option(Exp.t) => {
+  let all = ref([]);
+  let f_exp = (continue, e: Exp.t) => {
+    all := [e, ...all^];
+    continue(e);
+  };
+  ignore(Exp.map_term(~f_exp, exp));
+  let from = List.nth_exn(all^, index / 7 mod List.length(all^));
+  change_exp(index, e => phys_equal(e, from) ? None : Some(from), exp);
+};
+
 type edit =
   | Type(int, change, place)
   | Spell_out(int)
@@ -738,7 +860,13 @@ type edit =
   | Delete(int)
   | Swap(int)
   | Apply(int)
-  | Misplace(int);
+  | Misplace(int)
+  /* Change only a module boundary or the identity used by a call. */
+  | Reseal(int)
+  | Move_member(int)
+  | Redirect(int)
+  | Put_before(int, line)
+  | Repeat_ids(int);
 
 let rec apply = (edit: edit, exp: Exp.t): Exp.t => {
   let (edited, otherwise) =
@@ -767,6 +895,11 @@ let rec apply = (edit: edit, exp: Exp.t): Exp.t => {
     | Delete(index) => (delete_definition(index, exp), None)
     | Swap(index) => (swap_definitions(index, exp), None)
     | Apply(index) => (apply_at_another_type(index, exp), None)
+    | Reseal(index) => (reseal(index, exp), None)
+    | Move_member(index) => (move_member(index, exp), None)
+    | Redirect(index) => (redirect(index, exp), None)
+    | Put_before(index, line) => (put_before(index, line, exp), None)
+    | Repeat_ids(index) => (repeat_ids(index, exp), None)
     | Misplace(index) => (misplace(index, exp), None)
     };
   switch (edited, otherwise) {
@@ -822,6 +955,14 @@ let show =
   | Swap(index) =>
     Printf.sprintf("definition %d swapped with the next", index)
   | Apply(index) => Printf.sprintf("application %d at another type", index)
+  | Reseal(i) => Printf.sprintf("change seal %d", i)
+  | Move_member(i) => Printf.sprintf("move member %d", i)
+  | Redirect(i) => Printf.sprintf("redirect call %d", i)
+  | Put_before(i, Use_float) =>
+    Printf.sprintf("use Float before definition %d", i)
+  | Put_before(i, Test_first) =>
+    Printf.sprintf("a test before definition %d", i)
+  | Repeat_ids(i) => Printf.sprintf("ids repeated at %d", i)
   | Misplace(index) =>
     Printf.sprintf("expression %d replaced by a literal", index);
 
@@ -830,7 +971,10 @@ let gen = (st): edit => {
   let pair = QCheck.Gen.int_range(0, 999999, st);
   let index = pair mod 1000;
   if (percent(50, st)) {
-    switch (QCheck.Gen.int_range(0, 7, st)) {
+    switch (QCheck.Gen.int_range(0, 10, st)) {
+    | 8 => Reseal(index)
+    | 9 => Move_member(index)
+    | 10 => Redirect(index)
     | 6 =>
       Break_signature(
         index,
@@ -852,6 +996,16 @@ let gen = (st): edit => {
   } else {
     let change = pick(percent(50, st) ? written_changes : part_changes, st);
     Type(index, change, pick([Any_type, Annotation, Type_argument], st));
+  };
+};
+
+let gen_placing = (st): edit => {
+  let index = QCheck.Gen.int_range(0, 999, st);
+  switch (QCheck.Gen.int_range(0, 3, st)) {
+  | 0
+  | 1 => Put_before(index, Use_float)
+  | 2 => Put_before(index, Test_first)
+  | _ => Repeat_ids(index)
   };
 };
 

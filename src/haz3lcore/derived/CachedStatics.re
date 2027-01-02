@@ -50,6 +50,13 @@ let up_to_date = (z: Zipper.t, s: t): t =>
 
 let dh_err = (error: string): DHExp.t => Var(error) |> DHExp.fresh;
 
+let too_deep: t = {
+  ...empty,
+  elaborated: dh_err("Nested too deeply"),
+};
+let is_too_deep = (statics: t): bool =>
+  phys_equal(statics.elaborated, too_deep.elaborated);
+
 /* Predicate for whether a term should be probed when ProbeAll is on.
  * Currently const true - probes all expressions / patterns */
 let should_probe = (info: Info.t): bool =>
@@ -65,6 +72,7 @@ let should_probe = (info: Info.t): bool =>
  * incremental evaluator from reusing what is around them. */
 let all_probeable_ids =
     (term: Exp.t, info_map: Statics.Map.t): Id.Map.t(unit) => {
+  let (later, finish) = Exp.pending_lines();
   let found = ref(Id.Map.empty);
   let visit = (continue, t: IdTagged.t(_)) => {
     List.iter(IdTagged.ids(t), ~f=id =>
@@ -76,13 +84,14 @@ let all_probeable_ids =
   };
   ignore(
     Exp.map_term(
-      ~f_exp=visit,
+      ~f_exp=(continue, e) => visit(later(continue), e),
       ~f_pat=visit,
       ~f_mod=visit,
       ~f_mpat=visit,
       term,
     ),
   );
+  finish();
   found^;
 };
 
@@ -341,8 +350,109 @@ let mark_dynamic_errors = (term, info_map) => {
   visit(info_map, term);
 };
 
-let init_from_term =
+let starting_context = (~is_dynamic_term) =>
+  Builtins.ctx_init(is_dynamic_term ? None : Some(Int));
+
+/* A page history keeps statics for display. It must not keep walks too.
+   A live editor presents its last completed Info map on refresh. During
+   page calculation only editors still on screen carry a walk forward,
+   including one waiting for the end of a burst of typing. */
+module Walks = {
+  let eligible = (~settings: CoreSettings.t, ~is_dynamic_term, ~ctx, ~ana) =>
+    settings.statics
+    && !is_dynamic_term
+    && Option.is_none(ctx)
+    && Option.is_none(ana);
+
+  type entry =
+    | Saved(Sort.t, Statics.cache)
+    | Absent
+    | Forgotten;
+  type table = ObjectTable.t(Statics.Map.t, entry);
+  let live: ref(table) = ref(ObjectTable.create());
+  let incoming: ref(option(table)) = ref(None);
+  let owner = ref(None);
+  let reset = () => {
+    live := ObjectTable.create();
+    incoming := None;
+    owner := None;
+  };
+  let during = (~key, calculate) => {
+    incoming :=
+      Option.some_if(Option.equal(String.equal, owner^, Some(key)), live^);
+    live := ObjectTable.create();
+    owner := Some(key);
+    Exn.protect(~finally=() => incoming := None, ~f=calculate);
+  };
+  let lookup = (table, m) =>
+    switch (ObjectTable.find(table, m)) {
+    | Some(Saved(root, walk)) => Some((root, walk))
+    | Some(Absent | Forgotten)
+    | None => None
+    };
+  let saved = (s: t) =>
+    switch (lookup(live^, s.info_map)) {
+    | Some(_) as hit => hit
+    | None => Option.bind(incoming^, ~f=lookup(_, s.info_map))
+    };
+  let forget = (s: t) =>
+    if (!Id.Map.is_empty(s.info_map)) {
+      ObjectTable.set(live^, s.info_map, Forgotten);
+      Option.iter(incoming^, ~f=table =>
+        ObjectTable.set(table, s.info_map, Forgotten)
+      );
+    };
+  let previous = (~root, s) =>
+    Option.bind(saved(s), ~f=((old, walk)) =>
+      Option.some_if(Sort.equal(root, old), walk)
+    );
+  let publish = (~root, m, cache) =>
+    if (!Id.Map.is_empty(m)) {
+      ObjectTable.set(live^, m, Saved(root, cache));
+    };
+  /* Undo or a slide change can restore the displayed answer directly.
+     Only recover its own walk, never an older version with the same ids. */
+  let restore = (~root, s: t) =>
+    switch (previous(~root, s)) {
+    | Some(_) as walk => walk
+    | None when Id.Map.is_empty(s.info_map) => None
+    | None =>
+      Statics.recalled(
+        ~probe_ids=s.probe_ids,
+        starting_context(~is_dynamic_term=false),
+        s.term,
+        s.info_map,
+      )
+    };
+  /* Remember when an active map has no walk (e.g. stitched cells or
+     evicted maps) so idle frames do not repeat Statics.recalled. */
+  let keep = (~root, s: t) =>
+    if (!Id.Map.is_empty(s.info_map)) {
+      switch (ObjectTable.find(live^, s.info_map)) {
+      | Some(Saved(_) | Absent) => ()
+      | Some(Forgotten)
+      | None =>
+        let entry =
+          switch (Option.bind(incoming^, ~f=ObjectTable.find(_, s.info_map))) {
+          | Some(Saved(old, walk)) when Sort.equal(root, old) =>
+            Saved(old, walk)
+          | Some(Absent) => Absent
+          | Some(Saved(_) | Forgotten)
+          | None =>
+            switch (restore(~root, s)) {
+            | Some(walk) => Saved(root, walk)
+            | None => Absent
+            }
+          };
+        ObjectTable.set(live^, s.info_map, entry);
+      };
+    };
+};
+
+let from_term =
     (
+      ~previous=?,
+      ~root,
       ~settings,
       ~is_dynamic_term,
       ~ctx=?,
@@ -352,12 +462,22 @@ let init_from_term =
     )
     : t => {
   let ctx_init =
-    Option.value(
-      ~default=Builtins.ctx_init(is_dynamic_term ? None : Some(Int)),
-      ctx,
-    );
+    Option.value(~default=starting_context(~is_dynamic_term), ctx);
   let (info_map, elaborated) =
-    Statics.mk(~ana?, ~probe_ids, settings, ctx_init, term);
+    switch (previous) {
+    | Some(before)
+        when Walks.eligible(~settings, ~is_dynamic_term, ~ctx, ~ana) =>
+      let previous = Walks.restore(~root, before);
+      let (m, elab, cache, _) =
+        Statics.incremental(~previous, ~probe_ids, ctx_init, term);
+      Walks.forget(before);
+      Walks.publish(~root, m, cache);
+      (m, elab);
+    | None
+    | Some(_) =>
+      Option.iter(previous, ~f=Walks.forget);
+      Statics.mk(~ana?, ~probe_ids, settings, ctx_init, term);
+    };
   let info_map =
     is_dynamic_term && settings.statics
       ? mark_dynamic_errors(term, info_map) : info_map;
@@ -389,6 +509,8 @@ let init_from_term =
     catch_up: None,
   };
 };
+
+let init_from_term = from_term(~root=Exp);
 
 /* Recompute only `targets` from the zipper's current refractors, reusing the
  * existing info_map. Used at the end of Editor.Update.calculate to pick up
@@ -457,6 +579,7 @@ let for_zipper = (~settings, z: Zipper.t, st: t): option(t) =>
 
 let init =
     (
+      ~previous=?,
       ~settings: CoreSettings.t,
       ~is_dynamic_term,
       ~stitch,
@@ -469,11 +592,20 @@ let init =
   let (make_term_result, completion) =
     MakeTerm.from_zip_for_sem_with_completion(z, ~root);
   let term = make_term_result.term |> stitch;
+  let previous =
+    if (phys_equal(term, make_term_result.term)) {
+      previous;
+    } else {
+      Option.iter(previous, ~f=Walks.forget);
+      None;
+    };
   let probe_ids = probe_ids_of_zipper(z);
 
   let st = {
     ...
-      init_from_term(
+      from_term(
+        ~root,
+        ~previous?,
         ~settings,
         ~ctx?,
         ~is_dynamic_term,
@@ -485,10 +617,8 @@ let init =
   };
   /* The agent's handoff is only valid for the ordinary, unstitched Exp
      editor. Contextual/analysis editors compute their own statics. */
-  if (!is_dynamic_term
+  if (Walks.eligible(~settings, ~is_dynamic_term, ~ctx, ~ana)
       && Sort.equal(root, Sort.Exp)
-      && Option.is_none(ctx)
-      && Option.is_none(ana)
       && phys_equal(term, make_term_result.term)) {
     remember(entry(~settings, z, st));
   };
@@ -497,6 +627,7 @@ let init =
 
 let init =
     (
+      ~previous=?,
       ~settings: CoreSettings.t,
       ~is_dynamic_term,
       ~stitch,
@@ -506,5 +637,17 @@ let init =
       z: Zipper.t,
     ) =>
   settings.statics
-    ? init(~settings, ~stitch, ~ctx?, ~is_dynamic_term, ~root, ~ana?, z)
-    : empty;
+    ? init(
+        ~previous?,
+        ~settings,
+        ~stitch,
+        ~ctx?,
+        ~is_dynamic_term,
+        ~root,
+        ~ana?,
+        z,
+      )
+    : {
+      Option.iter(previous, ~f=Walks.forget);
+      empty;
+    };

@@ -251,6 +251,8 @@ module Update = {
         { editor, statics, context_menu, _ }: Model.t,
       )
       : Model.t => {
+    let can_keep_walk =
+      CachedStatics.Walks.eligible(~settings, ~is_dynamic_term, ~ctx, ~ana);
     /* Throttle gate for full statics recompute. Bypass the debounce when probe
      * ids change, else stale info_map probe_targets let IncrEval.reuse_check
      * reuse old probes and a new probe shows ∅ until the next refresh. */
@@ -265,29 +267,37 @@ module Update = {
      * not a stale captured one. A recompute first takes the statics the agent
      * tool path OFFERED for this very program (CachedStatics.offered_for),
      * computed there for its error check — one statics pass per tool call
-     * instead of several. */
-    let do_init = (editor: Editor.t) =>
-      switch (
-        ctx == None
-        && ana == None
-        && !is_dynamic_term
-        && editor.root == Sort.Exp
-          ? CachedStatics.offered_for(~settings, editor.state.zipper) : None
-      ) {
-      | Some(st) when phys_equal(stitch(st.term), st.term) => st
-      | Some(_)
-      | None =>
-        PerfMetrics.time_statics(() =>
-          CachedStatics.init(
-            ~settings,
-            ~stitch,
-            ~ctx?,
-            ~ana?,
-            ~is_dynamic_term,
-            ~root=editor.root,
-            editor.state.zipper,
+     * instead of several. A program too deep for the stack stays as it is,
+     * without statics, and its result says why (EvalResult). */
+    let do_init = (~previous=?, editor: Editor.t) =>
+      try(
+        switch (
+          can_keep_walk && editor.root == Sort.Exp
+            ? CachedStatics.offered_for(~settings, editor.state.zipper) : None
+        ) {
+        | Some(st)
+            when
+              phys_equal(stitch(st.term), st.term)
+              && Option.is_none(st.catch_up) =>
+          Option.iter(previous, ~f=CachedStatics.Walks.forget);
+          st;
+        | Some(_)
+        | None =>
+          PerfMetrics.time_statics(() =>
+            CachedStatics.init(
+              ~previous?,
+              ~settings,
+              ~stitch,
+              ~ctx?,
+              ~ana?,
+              ~is_dynamic_term,
+              ~root=editor.root,
+              editor.state.zipper,
+            )
           )
-        )
+        }
+      ) {
+      | exn when Util.JsUtil.is_stack_overflow(exn) => CachedStatics.too_deep
       };
     let needs_refresh =
       statics_mode == StaticsMode.Force
@@ -303,22 +313,31 @@ module Update = {
        editor's source is unchanged. Implied-hole info must wait for refresh. */
     let statics =
       needs_refresh
-        ? do_init(editor)
+        ? do_init(~previous=statics, editor)
         : is_edited
             ? {
-              ...statics,
-              completion: None,
-              catch_up:
-                Some(
-                  zipper =>
-                    do_init({
-                      ...editor,
-                      state: {
-                        ...editor.state,
-                        zipper,
-                      },
-                    }),
-                ),
+              let previous = {
+                ...statics,
+                catch_up: None,
+              };
+              {
+                ...statics,
+                completion: None,
+                catch_up:
+                  Some(
+                    zipper =>
+                      do_init(
+                        ~previous,
+                        {
+                          ...editor,
+                          state: {
+                            ...editor.state,
+                            zipper,
+                          },
+                        },
+                      ),
+                  ),
+              };
             }
             : statics;
     PerfMetrics.record_statics_counts(
@@ -345,7 +364,7 @@ module Update = {
      * this fires only when calculate itself changed the probe set. */
     let statics =
       probes_differ(editor.state.zipper, statics)
-        ? do_init(editor) : statics;
+        ? do_init(~previous=statics, editor) : statics;
 
     /* refresh only statics.targets against the new refractors (cheap; rest of
      * statics stays valid) */
@@ -353,6 +372,9 @@ module Update = {
       is_dynamic_term
         ? statics
         : CachedStatics.with_targets(~settings, editor.state.zipper, statics);
+    if (can_keep_walk) {
+      CachedStatics.Walks.keep(~root=editor.root, statics);
+    };
     {
       editor,
       statics,

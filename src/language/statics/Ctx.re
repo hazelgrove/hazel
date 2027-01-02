@@ -298,6 +298,19 @@ let add_name = (~entries, entry: entry, names: names): names => {
   };
 };
 
+/* Start at the nearest known suffix, which can be a whole program
+   away. Both building the index and replacing a context's tail need the
+   intervening entries in order from oldest to newest. */
+let fold_prefix = (~known, ~empty, ~f, entries) => {
+  let rec collect = (pending, entries) =>
+    switch (known(entries), entries) {
+    | (Some(answer), _) => List.fold(pending, ~init=answer, ~f)
+    | (None, []) => List.fold(pending, ~init=empty, ~f)
+    | (None, [e, ...rest]) => collect([(entries, e), ...pending], rest)
+    };
+  collect([], entries);
+};
+
 /* The names of some entries, made when a lookup first asks for them, from those
    of all but the newest. A ctx nobody looks up in costs nothing, and those that
    extend one list share its names, for as long as it is in use.
@@ -305,15 +318,19 @@ let add_name = (~entries, entry: entry, names: names): names => {
    Outside the ctx, because a ctx is part of the key by which Statics.mk
    remembers its answers, under polymorphic compare: what depends on the lookups
    made so far must not be in it. */
-let names_of_list: PhysMemo.t(list(entry), names) = PhysMemo.create();
-let rec names_of = (entries: list(entry)): names =>
-  switch (entries) {
-  | [] => no_names
-  | [entry, ...rest] =>
-    PhysMemo.find_or_add(names_of_list, entries, ~compute=() =>
-      add_name(~entries, entry, names_of(rest))
-    )
-  };
+let names_of_list = ObjectTable.create();
+let names_of = entries =>
+  fold_prefix(
+    ~known=ObjectTable.find(names_of_list),
+    ~empty=no_names,
+    ~f=
+      (names, (entries, entry)) => {
+        let names = add_name(~entries, entry, names);
+        ObjectTable.set(names_of_list, entries, names);
+        names;
+      },
+    entries,
+  );
 let names = (ctx: t): names => names_of(ctx.entries);
 
 /* A ctx is written as its entries, without the size. */
@@ -620,22 +637,21 @@ let normal_scope = (ctx: t): list(entry) => names(ctx).normal_scope;
    costs the number of distinct prefix cells, not the sum of their lengths. */
 let retail = (~from: t, ~onto: t): (t => option(t)) => {
   let memo = PhysEntries.create(64);
-  let rec go = (entries: list(entry)): option(t) =>
-    if (phys_equal(entries, from.entries)) {
-      Some(onto);
-    } else {
-      switch (PhysEntries.find_opt(memo, entries)) {
-      | Some(r) => r
-      | None =>
-        let r =
-          switch (entries) {
-          | [] => None
-          | [e, ...rest] => Option.map(go(rest), ~f=extend(_, e))
-          };
-        PhysEntries.add(memo, entries, r);
-        r;
-      };
-    };
+  let go = entries =>
+    fold_prefix(
+      ~known=
+        entries =>
+          phys_equal(entries, from.entries)
+            ? Some(Some(onto)) : PhysEntries.find_opt(memo, entries),
+      ~empty=None,
+      ~f=
+        (ctx, (entries, e)) => {
+          let result = Option.map(ctx, ~f=extend(_, e));
+          PhysEntries.add(memo, entries, result);
+          result;
+        },
+      entries,
+    );
   ctx => Option.map(go(ctx.entries), ~f=set_use_mode(_, ctx.use_mode));
 };
 
@@ -775,6 +791,9 @@ let note_known = (notes, ctx: t): t => {
     entries: go(notes, ctx.entries),
   };
 };
+
+let shared = (a: t, b: t) =>
+  phys_equal(a.entries, b.entries) && Poly.equal(a.use_mode, b.use_mode);
 
 /* What ctx_after has in front of ctx_before. Only the sizes are looked at: that it
    extends ctx_before is for the caller to know. */

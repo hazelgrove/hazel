@@ -9,6 +9,12 @@ let poly_placement: (~leaves: int, int) => string;
 let check_poly_placement: (~leaves: int, int, Language.Exp.t) => unit;
 let graph_module: string;
 
+type functions =
+  | Inferred
+  | Written
+  | Members
+  | Signed;
+let function_chain: (~all_calls: bool=?, functions, int) => string;
 let edit_literal: int => string;
 let sum_type: int => string;
 let labeled_records: int => string;
@@ -29,3 +35,4 @@ let syntax: (Zipper.t, CachedStatics.t) => CachedSyntax.t;
 let take_work: unit => float;
 let perform: (Zipper.t, list(Action.t)) => Zipper.t;
 let function_calls: (unit => unit) => int;
+let drawing_program: (~brackets: bool, string, int) => (string, string);

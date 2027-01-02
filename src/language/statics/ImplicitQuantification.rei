@@ -84,6 +84,7 @@ let resolve_written: (Ctx.t, Typ.t) => Typ.t;
    again, which ctx tells. */
 type scope;
 let empty_scope: scope;
+let same_scope: (scope, scope) => bool;
 
 /* The scope in a definition annotated with a type that stands in ctx, and that
    in a part of it: to be asked at every expression, on the way in. */

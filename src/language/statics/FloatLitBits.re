@@ -29,6 +29,7 @@ type acc = {
   walked: int,
   seen: Id.Map.t(list((Environment.t(TermBase.exp_t), int))),
   seen_typs: lazy_t(ObjectTable.t(TermBase.typ_t, int)),
+  seen_parts: lazy_t(ObjectTable.t(Known.parts, int)),
 };
 
 type t = {
@@ -56,6 +57,28 @@ let opt = (f, acc, o) =>
   };
 
 let list = (f, acc, l) => List.fold(l, ~init=acc, ~f);
+
+/* The trace distinguishes two occurrences of a part from two copies
+   with different literals. Types and Known parts share one numbering. */
+let once = (table, visit, acc: acc, node) => {
+  let seen = Lazy.force(table);
+  switch (ObjectTable.find(seen, node)) {
+  | Some(k) => {
+      ...acc,
+      envs: [k, ...acc.envs],
+    }
+  | None =>
+    ObjectTable.set(seen, node, acc.walked);
+    visit(
+      {
+        ...acc,
+        envs: [(-1), ...acc.envs],
+        walked: acc.walked + 1,
+      },
+      node,
+    );
+  };
+};
 
 let rec exp = (acc, e: TermBase.exp_t) =>
   switch (e.term) {
@@ -177,21 +200,7 @@ and typ = (acc, t: TermBase.typ_t) =>
   if (!TermBase.holds_other_terms(t)) {
     acc;
   } else {
-    let seen_typs = Lazy.force(acc.seen_typs);
-    switch (ObjectTable.find(seen_typs, t)) {
-    | Some(k) => {
-        ...acc,
-        envs: [k, ...acc.envs],
-      }
-    | None =>
-      ObjectTable.set(seen_typs, t, acc.walked);
-      let acc = {
-        ...acc,
-        envs: [(-1), ...acc.envs],
-        walked: acc.walked + 1,
-      };
-      typ_with_terms(acc, t);
-    };
+    once(acc.seen_typs, typ_with_terms, acc, t);
   }
 and typ_with_terms = (acc, t: TermBase.typ_t) =>
   switch (t.term) {
@@ -212,8 +221,7 @@ and typ_with_terms = (acc, t: TermBase.typ_t) =>
   | ProdProjection(t, l) => label(typ(acc, t), l)
   | Path(Literal(a)) => atom(acc, a)
   | Path(This) => acc
-  | Path(Hidden({ typ: t, known, _ })) =>
-    list(typ, typ(acc, t), Known.paths(known))
+  | Path(Hidden({ typ: t, known: k, _ })) => known(typ(acc, t), k)
   | Path(Call(p, t) | Instantiate(p, t) | Narrow(p, t)) =>
     typ(typ(acc, p), t)
   | Sum(m) => list(variant, acc, m)
@@ -313,24 +321,26 @@ and type_provenance = (acc, prov: TermBase.type_provenance) =>
   | Internal => acc
   | Hole(Invalid(_) | EmptyHole) => acc
   | Hole(MultiHole(l)) => list(any, acc, l)
-  };
-
-let rec known = (acc, { at, parts }: Known.t) => {
-  let acc = Option.fold(at, ~init=acc, ~f=typ);
+  }
+and known = (acc, { at, parts }: Known.t) => {
+  let acc = opt(typ, acc, at);
+  phys_equal(parts, Nothing)
+    ? acc : once(acc.seen_parts, known_parts, acc, parts);
+}
+and known_parts = (acc, parts: Known.parts) =>
   switch (parts) {
   | Nothing => acc
   | Entries(ks) => list(known, acc, ks)
-  | Members(ks) => list(known, acc, List.map(ks, ~f=snd))
+  | Members(ks) => list((acc, (_, k)) => known(acc, k), acc, ks)
   | Result(k)
   | Elements(k) => known(acc, k)
   };
-};
 
 let ctx_entry = (acc, entry: Ctx.entry) =>
   switch (entry) {
   | TheoremEntry({ prop, _ }) => exp(acc, prop)
-  | VarEntry({ typ: t, known: k, _ }) => known(typ(acc, t), k)
-  | ConstructorEntry({ typ: t, _ }) => typ(acc, t)
+  | VarEntry({ typ: t, known: k, _ })
+  | ConstructorEntry({ typ: t, known: k, _ }) => known(typ(acc, t), k)
   | TVarEntry({ kind: Singleton(t), _ }) => typ(acc, t)
   | TVarEntry({ kind: Abstract | Called(_), _ }) => acc
   | LivelitEntry({
@@ -350,21 +360,71 @@ let ctx_entry = (acc, entry: Ctx.entry) =>
 
 let ctx = (acc, ctx: Ctx.t) => list(ctx_entry, acc, ctx.entries);
 
-let of_key = (~ana: TermBase.typ_t, ~ctx as c: Ctx.t, e: TermBase.exp_t): t => {
+let collect = (f): t => {
   let init = {
     bits: [],
     envs: [],
     walked: 0,
     seen: Id.Map.empty,
     seen_typs: lazy(ObjectTable.create()),
+    seen_parts: lazy(ObjectTable.create()),
   };
-  let { bits, envs, walked: _, seen: _, seen_typs: _ } =
-    exp(ctx(typ(init, ana), c), e);
+  let { bits, envs, walked: _, seen: _, seen_typs: _, seen_parts: _ } =
+    f(init);
   {
     bits,
     envs,
   };
 };
+
+let of_key = (~ana: TermBase.typ_t, ~ctx as c: Ctx.t, e: TermBase.exp_t): t =>
+  collect(init => exp(ctx(typ(init, ana), c), e));
+
+/* A definition needs every field, including site ids, names and Known.
+   Equality.syntactic_with_annotations ignores ids, and Poly.equal unfolds
+   a shared pair of pairs as a tree. On js_of_ocaml a data block is an array
+   including its tag. Compare each pair of blocks once, even within names
+   and hidden paths. Object.is agrees with FloatUtil.same on zeros and NaNs.
+   Opaque objects such as functions can only match themselves. */
+let same_data = (a: 'a, b: 'a): bool => {
+  Js_of_ocaml.Js.Unsafe.(
+    fun_call(
+      pure_js_expr(
+        {|
+    (function(a,b) {
+      const pending = [a,b], seen = new Map();
+      while (pending.length) {
+        const y = pending.pop(), x = pending.pop();
+        if (Object.is(x,y)) continue;
+        if (!Array.isArray(x) || !Array.isArray(y) || x.length !== y.length) return 0;
+        let matches = seen.get(x);
+        if (!matches) seen.set(x, matches = new Set());
+        if (matches.has(y)) continue;
+        matches.add(y);
+        for (let i = x.length - 1; i >= 0; --i) pending.push(x[i],y[i]);
+      }
+      return 1;
+    })|},
+      ),
+      [|inject(a), inject(b)|],
+    )
+  );
+};
+
+let same = (walk, a, b) =>
+  phys_equal(a, b)
+  || (
+    ObjectTable.on_js
+      ? same_data(a, b)
+      : Poly.equal(a, b)
+        && Poly.equal(collect(walk(_, a)), collect(walk(_, b)))
+  );
+
+let same_entry = same(ctx_entry);
+let same_type = same(typ);
+let same_pat = same(pat);
+let same_tpat = same(tpat);
+let same_exp = same(exp);
 
 let has_signed_zero = ({ bits, envs: _ }: t): bool =>
   List.exists(bits, ~f=b =>

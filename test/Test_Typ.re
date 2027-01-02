@@ -426,18 +426,20 @@ let alias_cycle_tests = {
   );
 };
 
+/* As statics binds an alias: named by its site, its definition read
+   where the earlier aliases are in scope. */
+let bind_alias = (ctx, name, id, ty) =>
+  Typ.bind_named(
+    ctx,
+    ~name=TyVar.at(name, Binder(id)),
+    IdTagged.fast_copy(id, IdTagged.FreshGrammar.TPat.var(name)),
+    Singleton(Typ.resolve_vars(ctx, ty)),
+  );
+
 /* Typ.normalize of a type whose binder is named as something in ctx. */
 let normalize_binder_tests = {
   module F = IdTagged.FreshGrammar;
-  /* As statics binds an alias: named by its site, its definition read
-     where the earlier aliases are in scope. */
-  let alias = (ctx, name, id, ty) =>
-    Typ.bind_named(
-      ctx,
-      ~name=TyVar.at(name, Binder(id)),
-      IdTagged.fast_copy(id, F.TPat.var(name)),
-      Singleton(Typ.resolve_vars(ctx, ty)),
-    );
+  let alias = bind_alias;
   let read = Typ.resolve_vars;
   (
     "Typ.normalize under binders",
@@ -4186,6 +4188,179 @@ let forgotten_tests = {
 let normalize_tests = (
   "Typ.normalize",
   IdTagged.FreshGrammar.Typ.[
+    test_case(
+      "Abstract names retain their use sites",
+      `Quick,
+      () => {
+        let ctx =
+          Typ.bind_binders(
+            Ctx.empty,
+            [IdTagged.FreshGrammar.TPat.var("a")],
+          );
+        let use = () => Typ.resolve_vars(ctx, var("a"));
+        let first = use();
+        let second = use();
+        check(
+          Alcotest.bool,
+          "distinct uses",
+          false,
+          Id.equal(Typ.rep_id(first), Typ.rep_id(second)),
+        );
+        ignore(Typ.normalize(ctx, first));
+        check(
+          Alcotest.bool,
+          "second use",
+          true,
+          Id.equal(
+            Typ.rep_id(second),
+            Typ.rep_id(Typ.normalize(ctx, second)),
+          ),
+        );
+      },
+    ),
+    /* Reducing two identity applications must keep the source site
+       of each argument, even when both arguments are Int. */
+    test_case(
+      "Equal arguments at different sites",
+      `Quick,
+      () => {
+        let identity =
+          typ_abs(TPat.temp(Var(TyVar.of_written("a"))), var("a"));
+        let a = int();
+        let b = int();
+        let ty =
+          arrow(typ_param_ap(identity, a), typ_param_ap(identity, b));
+        let site = IdTagged.rep_id;
+        check(
+          Alcotest.bool,
+          "distinct arguments",
+          false,
+          Id.equal(site(a), site(b)),
+        );
+        switch (Typ.normalize(Ctx.empty, ty).term) {
+        | Arrow(x, y) =>
+          check(Alcotest.bool, "domain", true, Id.equal(site(x), site(a)));
+          check(
+            Alcotest.bool,
+            "codomain",
+            true,
+            Id.equal(site(y), site(b)),
+          );
+        | _ => fail("expected an arrow")
+        };
+        let outer =
+          typ_abs(
+            TPat.temp(Var(TyVar.of_written("x"))),
+            list(typ_param_ap(identity, var("x"))),
+          );
+        let check_pair = (a, b) => {
+          let pair = arrow(typ_param_ap(outer, a), typ_param_ap(outer, b));
+          let wrapper =
+            typ_abs(TPat.temp(Var(TyVar.of_written("z"))), pair);
+          List.iter([pair, typ_param_ap(wrapper, bool())], ~f=ty =>
+            switch (Typ.normalize(Ctx.empty, ty).term) {
+            | Arrow({ term: List(x), _ }, { term: List(y), _ }) =>
+              check(
+                Alcotest.bool,
+                "first inner argument",
+                true,
+                Id.equal(site(x), site(a)),
+              );
+              check(
+                Alcotest.bool,
+                "second inner argument",
+                true,
+                Id.equal(site(y), site(b)),
+              );
+            | _ => fail("expected an arrow between lists")
+            }
+          );
+        };
+        check_pair(a, b);
+        /* The arguments can differ in the place of a constructor alone. */
+        check_pair(list(a), list(a));
+      },
+    ),
+    test_case(
+      "A lookup follows a rebound alias through the same path",
+      `Quick,
+      () => {
+        let site = Id.mk();
+        let b = Id.mk();
+        let member_id = Id.mk();
+        let binder = Id.mk();
+        let path = Typ.project(var("M"), ["T"]);
+        let a = var("A");
+        let scope = (base, ty) => {
+          let ctx = bind_alias(Ctx.empty, "B", b, base);
+          let (ctx, _) =
+            Typ.bind_var(
+              ctx,
+              ~name="M",
+              ~id=site,
+              ~typ=
+                cs([
+                  Sig.type_item(
+                    ~id=member_id,
+                    "T",
+                    Typ.resolve_vars(ctx, ty),
+                  ),
+                ]),
+              (),
+            );
+          bind_alias(ctx, "A", binder, path);
+        };
+        let check_head = (what, ctx, expected) =>
+          check(
+            typ,
+            what,
+            expected,
+            Typ.head(ctx, Typ.resolve_vars(ctx, a)),
+          );
+        let named = var("B");
+        let ctx = scope(int(), named);
+        check_head("first", ctx, int());
+        check_head("shadow B", bind_alias(ctx, "B", Id.mk(), bool()), int());
+        check_head("edit B", scope(bool(), named), bool());
+        check_head("edit M.T", scope(int(), bool()), bool());
+        check_head("return to the first scope", ctx, int());
+        /* A type of the same name cannot provide a path's value. */
+        let both = bind_alias(ctx, "M", Id.mk(), bool());
+        check(
+          typ,
+          "M as a type",
+          bool(),
+          Typ.head(both, Typ.resolve_vars(both, var("M"))),
+        );
+        check_head("M as a path root", both, int());
+      },
+    ),
+    test_case(
+      "An unresolved link can become a type in the next scope",
+      `Quick,
+      () => {
+        let a = Id.mk();
+        let rhs = var("B");
+        let read = before => {
+          let ctx = bind_alias(before, "A", a, rhs);
+          Typ.head(ctx, Typ.resolve_vars(ctx, var("A")));
+        };
+        check(
+          Alcotest.bool,
+          "missing B",
+          true,
+          Typ.is_unknown(read(Ctx.empty)),
+        );
+        let before = bind_alias(Ctx.empty, "B", Id.mk(), int());
+        check(typ, "insert B before A", int(), read(before));
+        check(
+          Alcotest.bool,
+          "removed B",
+          true,
+          Typ.is_unknown(read(Ctx.empty)),
+        );
+      },
+    ),
     test_case(
       "The names of a module member follow siblings and external aliases once",
       `Quick,

@@ -463,38 +463,49 @@ let map_label_inference_ctx =
   | None => Some(li)
   };
 
-let rec map_exp_ctx = (f: Ctx.t => option(Ctx.t), i: exp): option(exp) => {
+let rec map_exp_ctx =
+        (~parents=Option.some, f: Ctx.t => option(Ctx.t), i: exp)
+        : option(exp) => {
+  let* ancestors = parents(i.ancestors);
   let* ctx = f(i.ctx);
   let* typ_ctx = phys_equal(i.typ_ctx, i.ctx) ? Some(ctx) : f(i.typ_ctx);
   let+ label_inference =
-    map_label_inference_ctx(map_exp_ctx(f), i.label_inference);
+    map_label_inference_ctx(map_exp_ctx(~parents, f), i.label_inference);
   {
     ...i,
+    ancestors,
     ctx,
     typ_ctx,
     label_inference,
   };
 };
 
-let rec map_pat_ctx = (f: Ctx.t => option(Ctx.t), i: pat): option(pat) => {
+let rec map_pat_ctx =
+        (~parents=Option.some, f: Ctx.t => option(Ctx.t), i: pat)
+        : option(pat) => {
+  let* ancestors = parents(i.ancestors);
   let* ctx = f(i.ctx);
   let+ label_inference =
-    map_label_inference_ctx(map_pat_ctx(f), i.label_inference);
+    map_label_inference_ctx(map_pat_ctx(~parents, f), i.label_inference);
   {
     ...i,
+    ancestors,
     ctx,
     label_inference,
   };
 };
 
-let map_ctx = (f: Ctx.t => option(Ctx.t), info: t): option(t) => {
-  let exp = map_exp_ctx(f);
-  let pat = map_pat_ctx(f);
+let map_ctx =
+    (~parents=Option.some, f: Ctx.t => option(Ctx.t), info: t): option(t) => {
+  let exp = map_exp_ctx(~parents, f);
+  let pat = map_pat_ctx(~parents, f);
   switch (info) {
   | InfoDrv(i) =>
+    let* ancestors = parents(i.ancestors);
     let+ ctx = f(i.ctx);
     InfoDrv({
       ...i,
+      ancestors,
       ctx,
     });
   | InfoExp(i) =>
@@ -504,45 +515,59 @@ let map_ctx = (f: Ctx.t => option(Ctx.t), info: t): option(t) => {
     let+ i = pat(i);
     InfoPat(i);
   | InfoTyp(i) =>
+    let* ancestors = parents(i.ancestors);
     let+ ctx = f(i.ctx);
     InfoTyp({
       ...i,
+      ancestors,
       ctx,
     });
   | InfoTPat(i) =>
+    let* ancestors = parents(i.ancestors);
     let+ ctx = f(i.ctx);
     InfoTPat({
       ...i,
+      ancestors,
       ctx,
     });
   | InfoMod(i) =>
+    let* ancestors = parents(i.ancestors);
     let+ ctx = f(i.ctx);
     InfoMod({
       ...i,
+      ancestors,
       ctx,
     });
   | InfoSig(i) =>
+    let* ancestors = parents(i.ancestors);
     let+ ctx = f(i.ctx);
     InfoSig({
       ...i,
+      ancestors,
       ctx,
     });
   | InfoHyp(i) =>
+    let* ancestors = parents(i.ancestors);
     let+ ctx = f(i.ctx);
     InfoHyp({
       ...i,
+      ancestors,
       ctx,
     });
   | InfoMPat(i) =>
+    let* ancestors = parents(i.ancestors);
     let+ ctx = f(i.ctx);
     InfoMPat({
       ...i,
+      ancestors,
       ctx,
     });
   | InfoLabel(i) =>
+    let* ancestors = parents(i.ancestors);
     let+ ctx = f(i.ctx);
     InfoLabel({
       ...i,
+      ancestors,
       ctx,
     });
   | Secondary(i) =>
@@ -568,10 +593,17 @@ let all_ancestors_of: t => ancestors =
   | InfoLabel({ ancestors, _ }) => ancestors
   | Secondary(_) => []; //TODO
 
-let ancestors_of = (info: t): ancestors =>
-  List.filter(all_ancestors_of(info), ~f=id => !Id.is_implicit(id));
+let written = id => !Id.is_implicit(id);
 
-let parent_id_of: t => option(Id.t) = info => info |> ancestors_of |> List.hd;
+let ancestors_of = (info: t): ancestors =>
+  List.filter(all_ancestors_of(info), ~f=written);
+
+/* A warning at each let in a chain must not walk up the whole
+   chain at each step to find its immediate written parent. */
+let find_ancestor = (~f, info) =>
+  List.find(all_ancestors_of(info), ~f=id => written(id) && f(id));
+
+let parent_id_of = find_ancestor(~f=_ => true);
 
 let id_of: t => Id.t =
   fun

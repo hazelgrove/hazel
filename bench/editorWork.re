@@ -146,6 +146,48 @@ let graph_module = {|module Graph = {
 /* The scaling check uses these distinct literals to locate the edit. */
 let edit_literal = (i: int): string => string_of_int(1000 + i);
 
+/* The existing all-call chain also supplies occasional readers. In the
+   latter, one function in five calls its immediate predecessor. */
+type functions =
+  | Inferred
+  | Written
+  | Members
+  | Signed;
+let function_chain = (~all_calls=false, form, n) => {
+  let members = form == Members || form == Signed;
+  let rows = (sep, f) => String.concat(sep, List.init(n, f));
+  let annotation = " : Int -> Int";
+  let binding = i => {
+    let arg =
+      i > 0 && (all_calls || i mod 5 == 1)
+        ? Printf.sprintf("f%d(x)", i - 1) : "x";
+    Printf.sprintf(
+      "let f%d%s = fun x -> %s + %s",
+      i,
+      form == Written ? annotation : "",
+      arg,
+      edit_literal(i),
+    );
+  };
+  let result = Printf.sprintf("f%d(1)", n - 1);
+  if (members) {
+    let seal =
+      form == Signed
+        ? " : {"
+          ++ rows(";\n", i => Printf.sprintf("let f%d%s", i, annotation))
+          ++ "}"
+        : "";
+    "module M"
+    ++ seal
+    ++ " = {\n"
+    ++ rows(";\n", binding)
+    ++ "\n} in M."
+    ++ result;
+  } else {
+    rows(" in\n", binding) ++ " in\n" ++ result;
+  };
+};
+
 /* A sum type of n constructors, and a match with a rule for each. */
 let sum_type = (n: int): string =>
   "type T ="
@@ -341,4 +383,28 @@ let function_calls = (run: unit => unit): int => {
     failwith("editorWork: missing function call counts");
   };
   calls;
+};
+
+/* One numeric target per binding, shared by the action counts and
+   the browser. Include the header and final line in the size. */
+let drawing_program = (~brackets, shape, n) => {
+  let literal = i => string_of_int(10000 + i);
+  let (start, sep, tail, finish) =
+    switch (shape) {
+    | "module" => ("module M = {", ";\n", "", "} in 0")
+    | "chain" => ("let f = fun z ->", "\n", " in", "  z in 0")
+    | _ => failwith("expected module or chain")
+    };
+  let rows =
+    List.init(
+      n - 2,
+      i => {
+        let value = brackets ? "(" ++ literal(i) ++ ")" : literal(i);
+        "  let x" ++ string_of_int(i) ++ " = " ++ value ++ tail;
+      },
+    );
+  (
+    literal(n / 2),
+    start ++ "\n" ++ String.concat(sep, rows) ++ "\n" ++ finish,
+  );
 };

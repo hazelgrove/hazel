@@ -92,6 +92,8 @@ type t =
     size: int,
   };
 
+/* The very same scope, including the numeric mode. */
+let shared: (t, t) => bool;
 /* Entries are newest first. The use mode is absent after elaboration. */
 let of_entries: (~use_mode: option(Operators.mode)=?, list(entry)) => t;
 let empty: t;

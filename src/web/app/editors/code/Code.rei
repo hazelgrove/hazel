@@ -7,8 +7,11 @@ type extras = {
   attrs: list(Util.WebUtil.Attr.t),
   after: list(Virtual_dom.Vdom.Node.t),
 };
+/* Return the individual pieces. A page drawing the whole layer can
+   opt into one reusable span per measured line. */
 let view:
   (
+    ~group_lines: bool=?,
     ~classes: Util.Id.t => list(string)=?,
     ~extras: Util.Id.t => option(extras)=?,
     ~measured: Haz3lcore.Measured.t,

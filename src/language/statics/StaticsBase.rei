@@ -5,7 +5,17 @@ module Map: {
   let empty: Id.Map.t('c);
   let lookup: (Util.Id.Key.t, Id.Map.t('a)) => option('a);
   let add_info: (list(Id.t), Info.t, t) => t;
-  let add_missing_info: (list(Id.t), Info.t, t) => t;
+  /* Move a fragment into the first map. Failure at any site discards
+     the move, so the caller can check the fragment in place. */
+  let map_ctx:
+    (
+      ~parents: Info.ancestors => option(Info.ancestors)=?,
+      Ctx.t => option(Ctx.t),
+      t,
+      t
+    ) =>
+    option(t);
+  let add_missing_info: (~added: Id.t => unit=?, list(Id.t), Info.t, t) => t;
   /* Changes what is recorded of the expression with this id, at all of its ids.
      What is recorded is of the expression as written, also where a rule has put
      something around it. Without an entry, as in a pass for the type only,

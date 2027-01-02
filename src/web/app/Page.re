@@ -623,18 +623,21 @@ module Update = {
     /* Everything below is one frame for the telemetry panels. */
     PerfMetrics.time_frame(() => {
       let editors =
-        Editors.Update.calculate(
-          ~settings=
-            dynamics
-              ? model.globals.settings.core
-              : {
-                ...model.globals.settings.core,
-                dynamics: false,
-              },
-          ~autoprobe_mode=model.globals.settings.autoprobe_mode,
-          ~schedule_action=a => schedule_action(Editors(a)),
-          ~is_edited,
-          model.editors,
+        Haz3lcore.CachedStatics.Walks.during(
+          ~key=Editors.Model.editor_key(model.editors), () =>
+          Editors.Update.calculate(
+            ~settings=
+              dynamics
+                ? model.globals.settings.core
+                : {
+                  ...model.globals.settings.core,
+                  dynamics: false,
+                },
+            ~autoprobe_mode=model.globals.settings.autoprobe_mode,
+            ~schedule_action=a => schedule_action(Editors(a)),
+            ~is_edited,
+            model.editors,
+          )
         );
       /* Compute cursor info against the POST-calculate editors: some modes
          (e.g. CodeExerciseMode, DerivationExerciseMode) only resync their

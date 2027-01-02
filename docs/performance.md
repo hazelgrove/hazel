@@ -328,9 +328,10 @@ every other size (two quadruplings), keeping the exponent of the last
 doubling alone as a lower bound. Where the counts also fall from one size to
 the next by as much as they rose before, only the last doubling counts.
 A stage fails when `k` exceeds its expected exponent by more than
-`tolerance`. The default exponent is 1 for linear growth. The fixed-width probe redraw expects constant work. Even edits still
-redo statics and the syntax cache for the whole program. A stage far past
-its limit stops the family early to catch exponential growth quickly.
+`tolerance`. The default exponent is 1 for linear growth. The fixed-width
+probe redraw expects constant work. The general editor families include a
+whole statics and syntax refresh after edits. A stage far past its limit
+stops the family early to catch exponential growth quickly.
 
 Run `dune build @scaling` for all families. To see each count for particular
 families, name them on the command line.
@@ -340,6 +341,60 @@ dune build ./bench/scaling/scaling.bc.js
 node bench/scaling/run.js _build/default/bench/scaling/scaling.bc.js \
   "let chain" "nested lets"
 ```
+
+### Checking one edited definition
+
+Each key must cost at most 105% of a whole check in V8 blocks. The
+`--keys` cases insert `2`, insert `3` and delete `3` in the first and last
+definitions of `EditorWork.let_chain(500)`, a module of 400 integer
+bindings ending in `M.x399`, and four chains of 500 functions. In those
+chains every fifth function calls the preceding one. The chains use
+inferred or written types, or are members of a module with or without
+a signature. One more case makes a parameter use into a free name in
+the first body. The original all-call chain is also checked at the start.
+
+The binding count measures entries into Statics’ let binding rule.
+The two insertions in a function body or final definition must each
+check one binding and save work. In modules the outer binding of M
+counts once more. The deletion must find the completed answer in the
+bounded memo and check zero bindings. The two insertions in the first
+integer binding may still change every following scope.
+
+Run just those cases with
+
+```sh
+dune build ./bench/scaling/scaling.bc.js
+node bench/scaling/run.js _build/default/bench/scaling/scaling.bc.js --keys
+```
+
+Each engine starts in its own process. The cold check populates its own
+memos and is reported separately. Counting each following check starts after
+the editor has read the changed semantic term and includes assembly of
+the Info map and elaboration. The limit applies separately to each edit.
+`@test-perf` includes these checks.
+
+The scaling driver also switches Auto Probe from Off to All on 128 and
+512 lines of the form `let x0 = 1 in`, ending in `0`. It checks that each
+size produces at least as many probes as definitions. The second statics
+pass, including indexing the changed probes, may use at most six times as
+many blocks for four times as many definitions.
+
+### Sampling keystrokes in Chromium
+
+Build each checkout with `dune build --profile release src` so the site
+includes `index.html`. Serve each `_build/default/src/web/www` on localhost.
+With Chromium and Node's `playwright-core` available, use the new checkout's
+`bench/scaling/typing.js` and scaling bundle for both sites.
+
+```sh
+dune build bench/scaling/scaling.bc.js
+node bench/scaling/typing.js --actions _build/default/bench/scaling/scaling.bc.js \
+  "$BASE_URL" "$HEAD_URL" 1000 module chain
+```
+
+Both samples evaluate to zero. Wait for that result to settle after the paste
+before measuring the letter and Enter. A pending result can still show the
+previous value.
 
 ### When it fails
 

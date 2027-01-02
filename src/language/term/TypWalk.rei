@@ -194,5 +194,6 @@ let once: ((t => t, t) => t, t => t, t) => t;
    object: each is kept from the first on, and so stays one. */
 let once_in_term: ((t => t, t) => t, t => t, t) => t;
 
-/* [f] of [ty] and of each type in it, by [parts]. */
-let each: (t => unit, t) => unit;
+/* [f] of [ty] and of each type in it, by [parts]; with [in_names], also
+   of the names and arguments these were written by (IdTagged.names). */
+let each: (~in_names: bool=?, t => unit, t) => unit;

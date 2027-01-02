@@ -1,14 +1,7 @@
 /* `~id` overrides the new shard's id, which is otherwise the adjacent
  * monotile's or a fresh one. */
 let replace_shard:
-  (
-    ~auto_indent: bool=?,
-    ~id: Util.Id.t=?,
-    Util.Direction.t,
-    Token.t,
-    Zipper.t,
-    ~root: Sort.t
-  ) =>
+  (~id: Util.Id.t=?, Util.Direction.t, Token.t, Zipper.t, ~root: Sort.t) =>
   option(Zipper.t);
 /* Like replace_shard but without cursor position adjustment.
  * Used when caret is Inner — the token is replaced in-place
@@ -35,14 +28,14 @@ let merge_or_noop: (Zipper.t, ~root: Sort.t) => Zipper.t;
  * As it goes between the given quotes. */
 let selected_text: (string, ZipperBase.t) => string;
 let is_valid_quote_content: (string, string) => bool;
-let try_wrap_selection:
-  (~auto_indent: bool=?, string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
+let try_wrap_selection: (string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
 /* What it leaves is not settled: see Settle. With [apart] the character joins
  * no token before it and fills no hole there. Perform supplies [split_literal]
  * for a selection that becomes code. The reader itself only types keys. */
 let go:
   (
     ~auto_indent: bool=?,
+    ~auto_reindent: bool=?,
     ~apart: bool=?,
     ~split_literal: (string, Zipper.t, ~root: Sort.t) => option(Zipper.t)=?,
     string,
@@ -50,6 +43,7 @@ let go:
     ~root: Sort.t
   ) =>
   option(Zipper.t);
+/* Paste between the two surviving parts of a literal. The clipboard
+ * supplies its own indentation. */
 let insert_inside:
-  (~auto_indent: bool, Zipper.t, string, (string, string), ~root: Sort.t) =>
-  option(Zipper.t);
+  (Zipper.t, string, (string, string), ~root: Sort.t) => option(Zipper.t);

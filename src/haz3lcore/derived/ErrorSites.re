@@ -31,7 +31,10 @@ let located =
     switch (body) {
     | Some(_) as site => site
     | None =>
-      List.find(Statics.Map.ancestors_of(id, info_map), ~f=is_measured)
+      Option.bind(
+        Statics.Map.lookup(id, info_map),
+        ~f=Info.find_ancestor(~f=is_measured),
+      )
     };
   };
 };
@@ -39,8 +42,10 @@ let located =
 /* The parentheses directly around the tuple or tuple type `id`, which are
    part of its syntax as the user sees it, so are drawn as part of its mark. */
 let enclosing_parens = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
-  switch (Statics.Map.ancestors_of(id, info_map)) {
-  | [parent, ..._] =>
+  switch (
+    Option.bind(Statics.Map.lookup(id, info_map), ~f=Info.parent_id_of)
+  ) {
+  | Some(parent) =>
     switch (Statics.Map.lookup(parent, info_map)) {
     | Some(
         InfoExp({
@@ -77,7 +82,7 @@ let enclosing_parens = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
       )
     | None => None
     }
-  | [] => None
+  | None => None
   };
 
 let is_projection_label = (id: Id.t, label: Label.t): bool =>

@@ -1149,3 +1149,24 @@ let navigate_probes =
   | None => None
   };
 };
+
+/* The runtime tells an overflow by matching its message against a regular
+   expression, which can overflow in turn close to the end of the stack. Then
+   the engine's own error comes through. Exn.protect can have both, if its
+   [finally] overflowed too. */
+let rec is_stack_overflow = (exn: exn): bool =>
+  switch (exn) {
+  | Stack_overflow => true
+  /* No tail call: js_of_ocaml 6.5.0 cannot compile a loop that it inlines
+     into the handler of an exception (release build). */
+  | Exn.Finally(first, _) => List.exists([first], ~f=is_stack_overflow)
+  | Js_error.Exn(e) =>
+    let message = Js_error.message(e);
+    List.exists(
+      ["Stack overflow", "Maximum call stack", "too much recursion"],
+      ~f=substring =>
+      String.is_substring(message, ~substring)
+    );
+  /* Exceptions are an open type, and no other one is made from an overflow. */
+  | _ => false
+  };

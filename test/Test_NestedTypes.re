@@ -391,10 +391,12 @@ let labeled = (label: Label.term, ty): TupleEntry.t(Typ.t) =>
   Labeled(IdTagged.IdTag.fresh(), IdTagged.fresh(label), ty);
 
 /* `((Int, Int), (Int, Int))`, of [n] objects. */
-let doubled = (~tuple=(_, ty) => tuple([ty, ty]), n, leaf) =>
+let doubled_by = (tuple, n, leaf) =>
   List.fold(List.init(n, ~f=Fn.id), ~init=leaf, ~f=(ty, level) =>
     tuple(level, ty)
   );
+let doubled = (~tuple=(_, ty) => tuple([ty, ty]), n, leaf) =>
+  doubled_by(tuple, n, leaf);
 /* The same with labels, `(a=…, ?=…)`, where [label] gives the first one of each
    level, from the inside. */
 let doubled_labeled = (~label=_ => "a", n, leaf) =>
@@ -892,6 +894,19 @@ let compare_tags = (name, exp) => {
   Hash_set.length(expected);
 };
 
+/* A probe can recheck the last of a chain of pairs (x, x). The type
+   and what is known about the value both share the previous pair. */
+let shared_entry = (~id=Id.invalid, n, z) => {
+  let path = Test_TypWalk.t(Path(Literal(Float(z))));
+  Ctx.VarEntry({
+    id,
+    name: TyVar.of_written("x"),
+    typ: Test_TypWalk.doubled(n, Test_TypWalk.t(Atom(Float))),
+    custom_statics: None,
+    known: doubled_by((_, k) => Known.entries([k, k]), n, Known.at(path)),
+  });
+};
+
 let walks = [
   test_case(
     "every tag of the shipped programs is found",
@@ -1104,6 +1119,55 @@ let walks = [
           check(string, "alone", said(once, copied), said(once, id));
           check(string, "shared", said(once, id), said(shared, id));
         },
+      );
+    },
+  ),
+  /* Comparing equal entries takes work proportional to their shared parts. */
+  Test_TypWalk.at_once(
+    ~count=Test_TypWalk.looks,
+    ~n=6,
+    ~growth=3,
+    "shared entries are compared as graphs",
+    n => {
+      let a = shared_entry(n, 0.0);
+      let b = shared_entry(n, 0.0);
+      check(bool, "equal copies", true, FloatLitBits.same_entry(a, b));
+    },
+  ),
+  /* Neither an id nor a sign can be discarded at a shared leaf. */
+  test_case(
+    "shared entries keep sites and signed zeros",
+    `Quick,
+    () => {
+      let n = 8;
+      let entry = shared_entry(n, 0.0);
+      let differs = (name, b) =>
+        check(bool, name, false, FloatLitBits.same_entry(entry, b));
+      differs("binding site", shared_entry(~id=Id.mk(), n, 0.0));
+      differs("sign of zero", shared_entry(n, -0.0));
+      let x = Typ.temp(Atom(Int));
+      let pair = (a, b) => Typ.temp(Prod([Unlabeled(a), Unlabeled(b)]));
+      check(
+        bool,
+        "only the second copy has a new site",
+        false,
+        FloatLitBits.same_type(
+          pair(x, x),
+          pair(Typ.temp(Atom(Int)), int_ty()),
+        ),
+      );
+      let key =
+        FloatLitBits.of_key(
+          ~ctx=Ctx.of_entries([entry]),
+          ~ana=Typ.unsettled,
+          Exp.temp(EmptyHole),
+        );
+      check(int, "one literal", 1, List.length(key.bits));
+      check(
+        bool,
+        "bounded sharing trace",
+        true,
+        List.length(key.envs) <= 2 * n + 1,
       );
     },
   ),

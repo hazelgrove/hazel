@@ -41,6 +41,42 @@ The specialized generators keep inputs or relationships that these laws need.
 - `Test_Statics_Binders` draws one binder with several types, and compares the
   plain `let`, the recursive one and the `fix` that it makes.
 
+## Checking by definition
+
+After each edit, undo or redo the editor must agree with a whole check of
+the completed term. Run the `Types by definition` group. `WholeCheck`
+fixes the source ids and compares the two answers with one correspondence
+for generated ids. It forces type messages and label offers. It checks
+every Info, including its contexts and ancestors, the ordered errors and
+warnings, probe targets and the elaborated program. The comparison visits
+shared data once per pair of nodes in the JS test bundle.
+
+The histories come from `Test_EditSequence`, neighboring expressions and
+members from `EditorPrograms`, and completion edits from `Test_TypingOrder`.
+`ProgramEdits` also edits `Programs` and the hidden clients of
+`Test_ModuleNameLaws` directly, keeping sites when definitions move.
+These two laws check probe-only draws too and count only traces where
+undo changes the program. The idle-frame case checks that the next edit
+reuses an unchanged definition. The nested type cases count reads of
+shared entries. The Auto Probe work bound runs with the scaling checks.
+Evaluation and probe samples are checked on selected running examples.
+The statics law itself applies to incomplete and ill-typed inputs too.
+
+Start at `CachedStatics.from_term`. A recent program can return its
+whole answer and matching walk from the bounded memo. When undo or a
+slide change restores the Info map directly, the editor can recover the
+walk for that same map. The tests also force a miss to exercise reuse
+between definitions even on a return to an earlier program.
+
+On a miss, the live editor supplies its last completed walk.
+`Statics.exp_step` continues a chain and
+`DefinitionWalk.prepare` checks a binding before the rest, then finishes
+it once its uses are known. Module signatures, shadowing and disputes
+remain in the module rule. The next binding can reuse work when the
+input scope is shared. After a changed extension the rest uses the
+ordinary rules. There is no replay of reads across different scopes
+and no worker protocol in this check.
+
 ## Progress and preservation
 
 Every step preserves the program's type. When evaluation stops, the result
@@ -310,8 +346,16 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
 
 ## Architecture
 
+- **`test/small_stack.re`** runs long programs and segments with a small
+  fixed limit for nested calls. Use `dune build @test/test-small-stack` for
+  all of them. Full CI runs these once via `@test/test-support`. The quick
+  cases also run under `@test-quick`. To select cases
+  after building, use
+  `QCHECK_SEED=42 node --stack-size=768 -r ./test/idb_stub.js _build/default/test/small_stack.bc.js test 'Long scope'`.
+  This limit makes a call per binding visible. It says nothing about the
+  maximum nesting a particular system supports.
 - **`test/dune`** defines the library of all test modules (`hazelTests`), the test executable `haz3ltest.re`, which lists its suites, two dune aliases (`@runtest` for all tests, `@test-quick` for quick tests), and two small executables: `perf_budgets.re`, for the budgets, which the `@test-perf` alias runs together with the scaling check, and `runner_standin.re`, for the test of the runner (below). The `Makefile` targets invoke these aliases.
-- **`test/run_node.sh`** is a shared wrapper that runs the compiled JS with the correct Node.js flags (`--stack-size=8192` for deeply recursive tests, `--require idb_stub.js` for IndexedDB globals). Both dune rules and `run_tests` use this script so the flags are defined in one place. It also splits the suite between processes: `SuiteShard.re` picks each one's cases and `merge_junit.js` combines their JUnit reports. `dune build @test/test-run-node` tests the two scripts, and `SuiteRunner.re`, which holds what `haz3ltest.re` does with arguments, shards and exit statuses. It runs that on `runner_standin.re`, three cases that start in under a second, and starts `haz3ltest` once.
+- **`test/run_node.sh`** sets the stack size and loads the IndexedDB stub for `haz3ltest` and `perf_budgets`. Both the Dune rules for these executables and `run_tests` use this script. It also splits the suite between processes: `SuiteShard.re` picks each one's cases and `merge_junit.js` combines their JUnit reports. `dune build @test/test-run-node` tests the two scripts, and `SuiteRunner.re`, which holds what `haz3ltest.re` does with arguments, shards and exit statuses. It runs that on `runner_standin.re`, three cases that start in under a second, and starts `haz3ltest` once.
 - **`SuiteRunner.re`** runs Alcotest on `Language.Trampoline`. Alcotest advances to the next case inside `bind`, even when it skips a case. Calling that continuation directly in JavaScript would keep a stack frame for every earlier case. The runner always queues the continuation with `Bind`, even for a completed step. `Junit_alcotest.wrap_test` records each result for the report.
 - **`run_tests`** builds with dune, then calls `run_node.sh` directly, which allows it to forward arbitrary CLI arguments to the test runner.
 

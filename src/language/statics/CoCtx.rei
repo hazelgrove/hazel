@@ -11,6 +11,7 @@ type t = {
   has_hole: bool,
 };
 let empty: t;
+let equal: (t, t) => bool;
 let hole: t;
 let mk: (Ctx.t, Ctx.t, t) => t;
 let union: list(t) => t;

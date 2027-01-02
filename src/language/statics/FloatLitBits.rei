@@ -4,7 +4,8 @@
    size of the key as a DAG rather than as a tree.
 
    `bits` is the `FloatUtil.bits` of each float literal reached; `envs` has
-   one entry per environment node reached, recording whether it was walked
+   one entry per environment, type with terms or Known part reached,
+   recording whether it was walked
    there or had already been walked. Two keys equal under polymorphic
    compare and with equal `envs` take the same path, so they get `bits` of
    equal length that differ exactly where a float literal differs in
@@ -25,3 +26,10 @@ let of_key: (~ana: TermBase.typ_t, ~ctx: Ctx.t, TermBase.exp_t) => t;
    a literal is collected, so even zero-free keys may have different
    `bits` lists. */
 let has_signed_zero: t => bool;
+
+/* Exact annotated keys, including the sign of zero in subterms and paths. */
+let same_type: (Typ.t, Typ.t) => bool;
+let same_entry: (Ctx.entry, Ctx.entry) => bool;
+let same_pat: (Pat.t, Pat.t) => bool;
+let same_tpat: (TPat.t, TPat.t) => bool;
+let same_exp: (Exp.t, Exp.t) => bool;

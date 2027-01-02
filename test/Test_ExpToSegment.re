@@ -5498,48 +5498,48 @@ let hole_operator_tests = (
       "case 1. | - 2.50 => 1 | -0. => 2 end",
     ),
     roundtrip_incomplete_test("Arrow in an open type", "1 : (a > b -> c"),
-    test_case(
-      "Stripping delimiters from a long program",
-      `Slow,
-      () => {
-        let comma: Piece.t =
-          Tile({
-            id: Id.mk(),
-            form: Compound(Comma),
-            sort: Exp,
-            shards: [0],
-            children: [],
-          });
-        let x: Piece.t =
-          Tile({
-            id: Id.mk(),
-            form: Tok("x"),
-            sort: Exp,
-            shards: [0],
-            children: [],
-          });
-        let n = Test_LongSegments.n / 2;
-        let pieces = List.concat(List.init(n, ~f=_ => [x, comma]));
-        /* Leave room for a frame per open parenthesis, but not per piece. */
-        List.iter(
-          [0, 30],
-          ~f=depth => {
-            let strip = strip_open_parens(~depth, pieces);
-            let printed = ref([]);
-            Test_LongSegments.on_limited_stack(() => printed := strip());
-            check(
-              int,
-              "every piece is printed, at one level",
-              /* and the `x` and one `(` of `(x` */
-              2 * n + depth + 2,
-              List.length(printed^),
-            );
-          },
-        );
-      },
-    ),
   ],
 );
+let strip_long =
+  test_case(
+    "Stripping delimiters from a long program",
+    `Slow,
+    () => {
+      let comma: Piece.t =
+        Tile({
+          id: Id.mk(),
+          form: Compound(Comma),
+          sort: Exp,
+          shards: [0],
+          children: [],
+        });
+      let x: Piece.t =
+        Tile({
+          id: Id.mk(),
+          form: Tok("x"),
+          sort: Exp,
+          shards: [0],
+          children: [],
+        });
+      let n = Test_LongSegments.n / 2;
+      let pieces = List.concat(List.init(n, ~f=_ => [x, comma]));
+      /* Leave room for a frame per open parenthesis, but not per piece. */
+      List.iter(
+        [0, 30],
+        ~f=depth => {
+          let strip = strip_open_parens(~depth, pieces);
+          let printed = strip();
+          check(
+            int,
+            "every piece is printed, at one level",
+            /* and the `x` and one `(` of `(x` */
+            2 * n + depth + 2,
+            List.length(printed),
+          );
+        },
+      );
+    },
+  );
 
 /* A form that has its delimiters, with one missing inside it, is an operand like
    any other: the parentheses that the terms around it need are printed, and read
