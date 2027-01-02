@@ -303,17 +303,30 @@ let multi_survives = (save, original, z) => {
    probe at that spot, including when the probe is inside a fold. */
 let rejected_probe_is_fresh = (z: Zipper.t, parsed, index) => {
   let (_, entry) = List.nth_exn(z.refractors.manuals, index);
-  let model =
+  let wrong_version =
     switch (Sexplib.Sexp.of_string(entry.model)) {
     | List([Atom(_), payload]) =>
       Sexplib.Sexp.to_string(List([Atom("999"), payload]))
-    | _ => fail("expected a versioned probe")
+    | Atom(_)
+    | List(_) => fail("expected a versioned probe")
     };
   let set = set_model(parsed, Probe, index, z);
-  let stored = set(model);
-  let restored = stored |> Zipper.sexp_of_t |> Zipper.t_of_sexp;
-  !Zipper.equal(stored, restored)
-  && Zipper.equal(set(Refractors.mk_entry(Probe).model), restored)
+  let fresh = set(Refractors.mk_entry(Probe).model);
+  let rejected = [
+    wrong_version,
+    "(2 ((active_renderer ((no_such_renderer ()))) (drawer_mode false) (rich_off false)))",
+    "(2 ((active_renderer ((table))) (drawer_mode false) (rich_off false)))",
+    "(2 (malformed))",
+    ")",
+  ];
+  List.for_all(
+    rejected,
+    ~f=model => {
+      let stored = set(model);
+      let restored = stored |> Zipper.sexp_of_t |> Zipper.t_of_sexp;
+      !Zipper.equal(stored, restored) && Zipper.equal(fresh, restored);
+    },
+  )
   || QCheck.Test.fail_report(
        "a rejected probe should reload as a fresh probe",
      );
@@ -361,16 +374,23 @@ let tests = (
       `Quick,
       () => {
         let id = Id.mk();
-        let map = entry => Id.Map.singleton(id, entry);
+        let statics_id = Id.mk();
+        let statics = Refractors.mk_entry(Statics);
+        let map = entry =>
+          Id.Map.of_alist_exn([(id, entry), (statics_id, statics)]);
         let broken = map(Refractors.mk_entry(~model="(", Probe));
         let fresh = map(Refractors.mk_entry(Probe));
         let check_map = (label, reloaded) =>
           check(bool, label, true, Refractors.Map.equal(fresh, reloaded));
         Refractors.Map.(
-          {
-            check_map("sexp", t_of_sexp(sexp_of_t(broken)));
-            check_map("json", t_of_yojson(yojson_of_t(broken)));
-          }
+          check_map("sexp", t_of_sexp(sexp_of_t(broken)));
+          check_map("json", t_of_yojson(yojson_of_t(broken)))
+        );
+        check(
+          option(string),
+          "rejected model has no renderer",
+          None,
+          ProbeProj.renderer_of_model_string(")"),
         );
       },
     ),

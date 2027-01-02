@@ -49,7 +49,8 @@ let read_probe_model = sexp =>
     | exception (Sexplib.Conv.Of_sexp_error(_)) =>
       reject_model("Malformed probe model")
     }
-  | _ => reject_model("Unsupported probe format")
+  | Sexp.Atom(_)
+  | Sexp.List(_) => reject_model("Unsupported probe format")
   };
 
 let probe_model_of_sexp = sexp =>
@@ -335,6 +336,12 @@ let inline_rows_cap = 4;
    drawer rather than in a sample chip */
 let in_drawer = (r: packed_renderer, rows: int): bool =>
   rows > inline_rows_cap || r.drawer_only;
+
+/* Whether `r` can embed `exp` inside a sample chip (not drawer-only and
+   within `inline_rows_cap`). */
+let fits_in_chip = (r: packed_renderer, sort: Sort.t, exp: Exp.t): bool =>
+  !r.drawer_only
+  && Option.for_all(r.drawer_rows(sort, exp), ~f=n => !in_drawer(r, n));
 
 module DrawerHeight = {
   /* Cap; taller content scrolls inside `.below-wrapper`. */
@@ -781,9 +788,7 @@ let value_view =
           | Some(r)
               when
                 r.can_handle(ctx.sort, sample.value)
-                && Option.for_all(r.drawer_rows(ctx.sort, sample.value), ~f=n =>
-                     !in_drawer(r, n)
-                   ) =>
+                && fits_in_chip(r, ctx.sort, sample.value) =>
             render_rich(r, pm)
           | _ => None
           }
@@ -800,9 +805,7 @@ let value_view =
                      ctx.dynamics.samples,
                    )
               )
-              && Option.for_all(r.drawer_rows(ctx.sort, sample.value), ~f=n =>
-                   !in_drawer(r, n)
-                 )
+              && fits_in_chip(r, ctx.sort, sample.value)
             )
           ) {
           | Some(r) =>
@@ -1835,14 +1838,19 @@ let prepare_offside =
       && Option.is_none(model.active_renderer)
       && List.exists(
            ~f=
-             (sample: Sample.t) =>
+             (r: packed_renderer) =>
                List.exists(
-                 ~f=
-                   (r: packed_renderer) =>
-                     r.auto_applies(sort, sample.value),
-                 renderers,
-               ),
-           dynamics.samples,
+                 ~f=(sample: Sample.t) => r.auto_applies(sort, sample.value),
+                 dynamics.samples,
+               )
+               && List.exists(
+                    ~f=
+                      (sample: Sample.t) =>
+                        r.can_handle(sort, sample.value)
+                        && fits_in_chip(r, sort, sample.value),
+                    dynamics.samples,
+                  ),
+           renderers,
          );
     let ctx = {
       id,
