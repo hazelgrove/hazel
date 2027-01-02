@@ -85,7 +85,7 @@ type down('s, 'a) = {
 };
 type saved = {
   down: down(binding, let_binding),
-  signature_spelling: bool,
+  finished_at: Typ.t,
   uses: CoCtx.t,
   finished: let_finished,
   local: Map.t,
@@ -254,7 +254,7 @@ let same_expectation =
 let same_guide = Option.equal(FloatLitBits.same_type);
 let same_binding = (a: binding, b: binding) =>
   FloatLitBits.same_exp(a.def, b.def)
-  && FloatLitBits.same_pat(a.p, b.p)
+  /* SugaredLet.desugar takes p directly from the written pattern. */
   && FloatLitBits.same_pat(a.user_pat, b.user_pat)
   && same_expectation(a.expectation, b.expectation)
   && same_guide(a.guide, b.guide)
@@ -524,14 +524,14 @@ let prepare =
         );
       },
     );
-  let complete = (binding, uses, m) => {
+  let complete = (binding: let_binding, uses, m) => {
     /* Statics may have chosen the signature spelling at the binder.
        That choice depends on siblings outside the saved definition. */
-    let signature_spelling = !phys_equal(binding, down.binding);
+    let finished_at = binding.ty_p;
     let prior =
       switch (old, kept) {
       | (Some(s), Unchanged | Moved(_))
-          when Bool.equal(signature_spelling, s.signature_spelling) && probes_unchanged(pass, s.local) && CoCtx.equal(s.uses, uses) =>
+          when phys_equal(finished_at, s.finished_at) && probes_unchanged(pass, s.local) && CoCtx.equal(s.uses, uses) =>
         switch (kept) {
         | Unchanged => Some(s)
         | Moved(move) => move_finish(s, down, move)
@@ -546,7 +546,7 @@ let prepare =
           let (finished, local) = finish(binding, uses, down.infos);
           {
             down,
-            signature_spelling,
+            finished_at,
             uses,
             finished,
             local,

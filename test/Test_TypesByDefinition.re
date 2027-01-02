@@ -1528,6 +1528,45 @@ let distinct_positions = () => {
   );
 };
 
+/* A reused descent can return at another binder type. Compare that
+   pattern with the ordinary pattern checker at each spelling. */
+let binder_spelling = () => {
+  let written = Programs.parse("let a:Int = 1 in let b:Int = 2 in b");
+  let spellings = switch(written.term) {
+  | Let(a,_,{term:Let(b,_,_),_}) => List.map([a,b],~f=ImplicitQuantification.written_type)
+  | _ => fail("expected two annotated bindings")
+  };
+  open DefinitionWalk;
+  let ctx = WholeCheck.ctx;
+  let p = Pat.fresh(Var("x"));
+  let def = Programs.parse("1");
+  let source: binding = {p, user_pat:p, def, expectation:None, guide:None, at_binder:[]};
+  let mode: mode = {scope:ImplicitQuantification.empty_scope, ana_written:false, is_in_filter:false};
+  let probe_ids = Id.Map.empty;
+  let compute = m => {
+    let (def, def_elab, m) = Statics.uexp_to_info_map(~ctx, ~ancestors=[], def, m);
+    let b: let_binding = {p, def, def_elab, ty_p:def.syn_ty, ctx_scope:ctx,
+      modules:ModuleNames.empty, declared:[], is_rec:false, checked_at:None,
+      at_binder:[], own_ty:def.syn_ty};
+    (b,m);
+  };
+  let pattern = (ana, co_ctx, m) =>
+    Statics.upat_to_info_map(~is_synswitch=false, ~ctx, ~co_ctx, ~ancestors=[], ~ana, p, m);
+  let complete = (b: let_binding, co_ctx, m) => {
+    let (p_ana,p_elab,m) = pattern(b.ty_p,co_ctx,m);
+    ({p_ana,p_elab,def_elab:b.def_elab,marks:[],co_ctx,probe_targets:SubexpProbeTargets.empty},m);
+  };
+  let check = (previous, ty_p) => {
+    let pass = start(~previous, ~probe_ids);
+    let (b,m,done_) = prepare(~pass,~ctx,~mode,~ancestors=[],source,Statics.Map.empty,compute,complete);
+    let (f,m) = done_({...b,ty_p},CoCtx.empty,m);
+    let (expected,_,_) = pattern(ty_p,CoCtx.empty,Statics.Map.empty);
+    WholeCheck.require("binder_spelling",WholeCheck.agrees(WholeCheck.relation(written), expected, f.p_ana));
+    Some(snd(finish(~probe_ids, pass,m)));
+  };
+  ignore(List.fold(spellings, ~init=None,~f=check));
+};
+
 let tests = (
   "Types by definition",
   literal_edits
@@ -1543,6 +1582,7 @@ let tests = (
     test_case("4000 lets", `Slow, () => long(false)),
     test_case("4000 members", `Slow, () => long(true)),
     test_case("A changed finish", `Quick, uses),
+    test_case("A new spelling at the binder", `Quick, binder_spelling),
     test_case("Signed zero", `Quick, zero),
     test_case("Probe-only changes", `Quick, probe_only),
     test_case("Program entries after reuse", `Quick, warm_entries),
