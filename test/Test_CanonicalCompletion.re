@@ -2044,6 +2044,51 @@ let definition_openers = {
         },
       ),
       test_case(
+        "select and delete opener with partial binder or value restores opener",
+        `Quick,
+        () => {
+          let del_partial_binder =
+            complete_acts(
+              [Action.Paste("let xy = in"), Move(Start)]
+              @ List.init(5, ~f=_ =>
+                  Action.Select(Resize(Local(Right, ByChar)))
+                )
+              @ [Destruct(Local(Left, ByChar))],
+            );
+          let del_opener_only =
+            complete_zipper(delete_keyword_in("let", " y = in"));
+          check(
+            list(string),
+            "let xy = in deleting 'let x' offers let",
+            ["let"],
+            insertion_texts(del_partial_binder),
+          );
+          check(
+            list(string),
+            "matches opener-only deletion on let y = in",
+            insertion_texts(del_opener_only),
+            insertion_texts(del_partial_binder),
+          );
+          let del_partial_val =
+            complete_acts(
+              [Action.Paste("let = 12 in"), Move(Start)]
+              @ List.init(5, ~f=_ =>
+                  Action.Select(Resize(Local(Right, ByToken)))
+                )
+              @ [
+                Action.Select(Resize(Local(Right, ByChar))),
+                Destruct(Local(Left, ByChar)),
+              ],
+            );
+          check(
+            list(string),
+            "let = 12 in deleting 'let = 1' offers let and =",
+            ["let+="],
+            insertion_texts(del_partial_val),
+          );
+        },
+      ),
+      test_case(
         "select and delete opener together with sole binder matches fresh",
         `Quick,
         () => {

@@ -607,7 +607,16 @@ let normalize_char_selection = (z: t, ~root): t =>
         );
       };
 
-    let mk_remainder_piece = tok => typed_piece(~id=Id.mk(), tok, z, ~root);
+    /* Preserve the id of a partially selected unprobed monotile so downstream
+     * checks (such as empty-definition release) still recognize its surviving
+     * fragment as the same piece without keeping a cut token's manual probe. */
+    let monotile_id =
+      fun
+      | Some(Piece.Tile(t)) when Tile.arity(t) == 1 && !has_manual(z, t.id) =>
+        t.id
+      | Some(Tile(_) | Grout(_) | Secondary(_) | Projector(_))
+      | None => Id.mk();
+    let mk_remainder_piece = (~id, tok) => typed_piece(~id, tok, z, ~root);
     let left_str = Option.value(left_remainder, ~default="");
     let right_str = Option.value(right_remainder, ~default="");
     let is_single_piece = List.length(content) == 1;
@@ -621,19 +630,20 @@ let normalize_char_selection = (z: t, ~root): t =>
         let combined = left_str ++ right_str;
         let seam_pos = Token.length(left_str);
         let combined_len = Token.length(combined);
+        let id = monotile_id(List.hd(content));
         if (String.equal(combined, "")) {
           ([], [], Outer);
         } else if (seam_pos == 0) {
           (
             /* No left remainder: piece on right, caret before it */
             [],
-            [mk_remainder_piece(combined)],
+            [mk_remainder_piece(~id, combined)],
             Outer,
           );
         } else if (seam_pos >= combined_len) {
           (
             /* No right remainder: piece on left, caret after it */
-            [mk_remainder_piece(combined)],
+            [mk_remainder_piece(~id, combined)],
             [],
             Outer,
           );
@@ -641,7 +651,7 @@ let normalize_char_selection = (z: t, ~root): t =>
           (
             /* Seam in middle: piece on right, Inner caret at seam */
             [],
-            [mk_remainder_piece(combined)],
+            [mk_remainder_piece(~id, combined)],
             Inner(min(seam_pos - 1, combined_len - 2)),
           );
         };
@@ -649,14 +659,17 @@ let normalize_char_selection = (z: t, ~root): t =>
         /* Multi-piece: separate remainders. Callers (Destruct.go) run
          * merge_or_noop which will merge adjacent compatible tokens. */
         let left =
-          Option.to_list(left_remainder) |> List.map(~f=mk_remainder_piece);
+          Option.to_list(left_remainder)
+          |> List.map(
+               ~f=mk_remainder_piece(~id=monotile_id(List.hd(content))),
+             );
         /* The left fragment can open a form for the right one, as
            when deleting the x and first bar in casex ||. */
         let right =
           Option.to_list(right_remainder)
           |> List.map(~f=tok =>
                typed_piece(
-                 ~id=Id.mk(),
+                 ~id=monotile_id(List.last(content)),
                  tok,
                  {
                    ...z,
