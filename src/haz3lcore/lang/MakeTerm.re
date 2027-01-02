@@ -2310,6 +2310,11 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
     }
   | Post(l, tiles) as tm =>
     switch (tiles) {
+    | ([(_, (F(f), []))], []) when is_empty_tuple_form(f) =>
+      switch (l) {
+      | Typ(t) => ret(TypParamAp(t, Typ.implicit_unit_arg()))
+      | _ => ret(hole(tm))
+      }
     | ([(_, (F(Compound(ApExpTyp)), [Typ(arg)]))], []) =>
       switch (l) {
       | Typ(p) => ret(Path(Instantiate(p, typ_args(arg))))

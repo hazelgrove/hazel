@@ -159,6 +159,10 @@ let rejected = (name, txt) =>
 
 /* 2254/F164, F165: the types and binders of parameterized types. */
 let parameterized_type_sources = [
+  (
+    "unit arguments and payloads",
+    "type S = + A() + B(()) in x : (T(), T(()))",
+  ),
   ("applied parameter type", "fun x : Option(Int) -> x"),
   ("applied parameter type, two arguments", "fun x : Either(Int, Bool) -> x"),
   ("curried application", "fun x : F(Int)(Bool) -> x"),

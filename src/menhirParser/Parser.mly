@@ -652,6 +652,7 @@ typ_proj:
     | t = typ_operand { t }
     | t1 = typ_proj; DOT; t2 = typ_operand { ModuleProjection(left_typ t1, typ_proj_rhs t2) }
     | t1 = typ_proj; DOUBLE_DOT; t2 = typ_operand { ProdProjection(left_typ t1, typ_proj_rhs t2) }
+    | t = typ_proj; UNIT { TypParamAp(left_typ t, TupleType([])) }
     | t = typ_proj; OPEN_PAREN; arg = pathOrType; CLOSE_PAREN { TypParamAp(left_typ t, arg) }
     | p = typ_proj; TYP_AP_SYMBOL; a = typArgs; GREATER_THAN { PathInst(left_typ p, a) }
     (* At the close of @<...> the token >. ends the instantiation and

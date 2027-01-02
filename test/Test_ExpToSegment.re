@@ -2911,6 +2911,8 @@ else 2|}),
     /* Nullary ap is a distinct single-token postfix form, flagged by
        Id.nullary_ap_flag on the Tuple([]) arg — must not print as f(()) */
     roundtrip_test({|Application: nullary|}, {|f()|}),
+    roundtrip_test("Unit type arguments", "1 : (T(), T(()))"),
+    roundtrip_test("Unit payloads", "type S = + A() + B(()) in 1"),
     roundtrip_test({|Application: nullary in pattern|}, {|fun C() -> 1|}),
     roundtrip_test({|Application: literal unit arg|}, {|f(())|}),
     roundtrip_test({|Application: multiple args|}, {|f(x, y, z)|}),

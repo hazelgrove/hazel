@@ -898,13 +898,15 @@ module Law = {
      another sort; with a call or a body in a type not always the text does either.
      Each has an example in known_open_tests. */
 
-  let is_postfix = (piece: Any.t): bool =>
+  let is_nonempty_postfix = (piece: Any.t): bool =>
     switch (piece) {
-    | Exp({ annotation, _ })
-    | Pat({ annotation, _ })
-    | Typ({ annotation, _ })
-    | TPat({ annotation, _ }) => IdTagged.IdTag.is_hole_parens(annotation)
-    /* No other sort has parentheses. */
+    | Exp({ term: Parens(_), annotation })
+    | Pat({ term: Parens(_), annotation })
+    | Typ({ term: Parens(_), annotation })
+    | TPat({ term: Parens(_), annotation }) =>
+      IdTagged.IdTag.is_hole_parens(annotation)
+    /* Empty `()` now reads back as a type call (Form.ApEmpty), and no other
+       sort or term form carries postfix hole parentheses. */
     | _ => false
     };
 
@@ -1026,13 +1028,16 @@ module Law = {
       }
     );
 
-  /* A call in a type, in a piece that prints in parentheses, as in
-     `1 : ? el 1 : 2 () x`, which prints as `1:? el(1:2()) x`: there `()` is
-     no call, nor is the minus of `2(- 1)` a sign. */
+  /* A non-empty call in a type, in a piece that prints in parentheses, as in
+     `1 : ? el 1 : 2 (- 1) x`, which prints as `1:? el(1:2(?-1)) ⧖x` and then
+     `1:? el(1:2(? - (1))) ⧖x`: in a type's parentheses the minus is no sign.
+     Empty `()` now keeps its text via Form.ApEmpty (though `(1:2())` still
+     changes sort under `has_a_piece_in_a_type`). */
   let groups_a_call = e => {
     let has_call =
       in_a_type(e, e =>
         switch (e.term) {
+        | Ap(Forward, _, { term: Tuple([]), _ }) => false
         | Ap(Forward, _, _) => true
         /* Nothing else is a call. */
         | _ => false
@@ -1040,7 +1045,7 @@ module Law = {
       )
       || some_hole(e, (_, pieces) =>
            switch (List.last(pieces)) {
-           | Some(piece) => is_postfix(piece)
+           | Some(piece) => is_nonempty_postfix(piece)
            | None => false
            }
          );
@@ -1357,11 +1362,22 @@ let known_open_tests =
         "1:(Int, (let y = 1 in 1))",
         Law.has_a_body_in_a_type,
       ),
-      /* A type would need a form for an empty call (Form.ApEmpty). */
+      /* Types now have `Form.ApEmpty`, so `2()` stays a call and both prints
+         match, but `(1:2())` is still read as a type's parentheses, turning
+         the expression ascription `1:2()` into a type narrowing
+         (`Path.Narrow`) and `x` into a type variable. */
       (
         "1 : ? el 1 : 2 () x",
-        "1:? el(1:2⧖()) ⧖x",
-        "1:? el(1:2 ⧖()) ⧖x",
+        "1:? el(1:2()) ⧖x",
+        "1:? el(1:2()) ⧖x",
+        Law.has_a_piece_in_a_type,
+      ),
+      /* In a type's parentheses the minus of `2(- 1)` is no sign, so the text
+         itself changes on the second print. */
+      (
+        "1 : ? el 1 : 2 (- 1) x",
+        "1:? el(1:2(?-1)) ⧖x",
+        "1:? el(1:2(? - (1))) ⧖x",
         Law.groups_a_call,
       ),
       /* `%%` is an operator that Hazel lacks. */
@@ -1607,6 +1623,43 @@ let unit_parameter_spellings =
     )
   );
 
+let replace_all_ids_keeps_unit_spellings =
+  test_case(
+    "Exp.replace_all_ids keeps empty-call spellings across sorts", `Quick, () =>
+    List.iter(
+      [
+        "f()",
+        "fun C() -> 1",
+        "fun x:T() -> x",
+        "fun x:(+ A()) -> x",
+        "module M() = 1 in 1",
+      ],
+      ~f=text => {
+        let e = read(text);
+        let refreshed = Language.Exp.replace_all_ids(e);
+        check(string, text ++ " print", text, Law.show(refreshed));
+        check(bool, text ++ " equal", true, Printed.equal.exp(e, refreshed));
+        switch (e.term) {
+        | Fun({ term: Asc(p, t), _ }, body, None, _) =>
+          let d: Language.Exp.t = {
+            ...e,
+            term: Fun(p, body, Some(t), Some("f")),
+          };
+          check(string, text ++ " disguised print", text, Law.show(d));
+          check(
+            bool,
+            text ++ " disguised reads back",
+            true,
+            Law.reads_back(d),
+          );
+        /* Only function examples carry a parameter ascription to move into
+           Fun's elaborated type slot. */
+        | _ => ()
+        };
+      },
+    )
+  );
+
 let law_tells_holes_apart =
   test_case(
     "the law compares the token of a hole wherever one can stand", `Quick, () =>
@@ -1835,6 +1888,7 @@ let tests = (
     law_tells_calls_apart,
     law_tells_unit_arguments_apart,
     unit_parameter_spellings,
+    replace_all_ids_keeps_unit_spellings,
     law_tells_holes_apart,
     slot_is_no_grouped_wildcard,
     calls_in_a_label,

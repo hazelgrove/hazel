@@ -50,10 +50,12 @@ let forms = (): list((string, Typ.t)) => [
   ("arrow", arrow(int_(), bool_())),
   ("abs", t(TypAbs(tvar("a"), var("a")))),
   ("apply", t(TypParamAp(var("F"), int_()))),
+  ("apply unit", t(TypParamAp(var("F"), Typ.implicit_unit_arg()))),
   ("apply many", t(TypParamAp(var("H"), pair()))),
   ("deferred", t(TypParamAp(var("F"), deferred()))),
   ("group", pair()),
   ("sum", t(Sum([variant("A", None), variant("B", Some(int_()))]))),
+  ("unit payload", t(Sum([variant("A", Some(Typ.implicit_unit_arg()))]))),
   ("bad sum", t(Sum([ConstructorMap.BadEntry(int_())]))),
   ("void", t(Sum([]))),
   ("tuple", tuple([int_(), bool_()])),
@@ -274,7 +276,9 @@ let classification_tests = [
         Option.is_some(MatchedTyp.atom(Ctx.empty, ty))
       );
       check_holding(
-        "has a variable free", ["var", "apply", "apply many", "deferred"], ty =>
+        "has a variable free",
+        ["var", "apply", "apply unit", "apply many", "deferred"],
+        ty =>
         !List.is_empty(Typ.free_vars(ty))
       );
       check_holding(

@@ -197,6 +197,7 @@ let forms = {
               "(a = %t, `a-b` = %t)",
               "(types = %t, modules = %t)",
               "+ A(%t) + B",
+              "+ A() + B(%t)",
             ]
           | M => ["%e"]
           | _ => []

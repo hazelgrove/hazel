@@ -467,6 +467,30 @@ let type_arguments_test =
   );
 
 let region_tests = [
+  test_case("Type messages keep unit arguments and payloads", `Quick, () =>
+    check(
+      string,
+      "both spellings",
+      "A() + B(F(()))",
+      Typ.pretty_print(typ("+ A() + B(F(()))")),
+    )
+  ),
+  test_case("A unit argument shares its application tile", `Quick, () =>
+    check(
+      list(region),
+      "only the first unit is dynamic",
+      [s("(F"), d("()"), s(", F())")],
+      classify_regions(typ("(F(?), F(()))"), typ("(F(), F())")),
+    )
+  ),
+  test_case("A unit payload shares its application tile", `Quick, () =>
+    check(
+      list(region),
+      "only the second payload is dynamic",
+      [s("+ A() + B"), d("()")],
+      classify_regions(typ("+ A(()) + B(?)"), typ("+ A() + B()")),
+    )
+  ),
   test_case(
     "a sibling path has the same tokens on each print, all marked against ?",
     `Quick,

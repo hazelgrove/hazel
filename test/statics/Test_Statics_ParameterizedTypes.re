@@ -458,9 +458,30 @@ let x : IntOption = Some(3) in x
       )
     }),
     test_case(
+      "Unit arguments and payloads work in either spelling", `Quick, () =>
+      check(
+        list(testable_issue),
+        "no static errors",
+        [],
+        static_errors(
+          "type T(a) = a in type S = + A() + B(()) in let x : T() = () in (A(x) : S, B() : S)",
+        )
+        |> List.map(~f=ms => Marks([ms])),
+      )
+    ),
+    test_case(
       "non-constructor type application rejected",
       `Quick,
       () => {
+        check(
+          bool,
+          "Int() applies Int to unit",
+          true,
+          has_mark(
+            Mark.TypParamApplyNonArrowKind(TypKind.Type),
+            static_errors("1 : Int()"),
+          ),
+        );
         let marks = static_errors({|let x : Int(Bool) = ? in x|});
 
         check(

@@ -43,6 +43,17 @@ let term_of: t => term = IdTagged.term_of;
 let unwrap: t => (term, term => t) = IdTagged.unwrap;
 let rep_id: t => Id.t = IdTagged.rep_id;
 
+let implicit_unit_arg = (): t => {
+  term: Prod([]),
+  annotation: IdTagged.IdTag.mk_internal([Id.nullary_ap_flag]),
+};
+
+let is_implicit_unit_arg = (ty: t) =>
+  switch (ty.term) {
+  | Prod([]) => Id.is_nullary_ap_flag(IdTagged.ids(ty))
+  | _ => false
+  };
+
 let fresh: term => t = IdTagged.fresh;
 let fresh_atom: Atom.cls => t = cls => fresh(Atom(cls));
 let temp: term => t = term => {
@@ -186,7 +197,8 @@ let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
      the only tile that draws it, and goes on holding them. */
   let products = ref([]);
   let f_typ = (cont, node: t): t => {
-    let node' = made_distinct(node);
+    /* The shared marker of T() has no tile of its own. */
+    let node' = is_implicit_unit_arg(node) ? node : made_distinct(node);
     switch (node.term) {
     | Prod(_) =>
       let outer = products^;
@@ -7347,7 +7359,7 @@ let rec print_written = (ty: t): string =>
   | TypParamAp(t1, t2) =>
     /* A single tuple argument has its own parentheses, `T((a, b))`, and several
        arguments have none, `T(a, b)`. */
-    print_head(t1) ++ "(" ++ print_written(t2) ++ ")"
+    print_head(t1) ++ print_argument(t2)
   | TypTuple(ts) =>
     /* As in ExpToSegment, write a labeled argument bare, including
        before a call in a path has been resolved. */
@@ -7424,11 +7436,12 @@ and signature_pattern = (~print_type=print_written, pat: Pat.t) =>
   /* Only a variable declares a field. */
   | _ => "?"
   }
+and print_argument = arg =>
+  is_implicit_unit_arg(arg) ? "()" : "(" ++ print_written(arg) ++ ")"
 and ctr_pretty_print =
   fun
   | ConstructorMap.Variant(ctr, _, None) => ctr
-  | ConstructorMap.Variant(ctr, _, Some(t)) =>
-    ctr ++ "(" ++ print_written(t) ++ ")"
+  | ConstructorMap.Variant(ctr, _, Some(t)) => ctr ++ print_argument(t)
   | ConstructorMap.BadEntry(_) => "?"
 and paren_pretty_print = typ =>
   if (needs_parens(typ)) {
@@ -7825,7 +7838,9 @@ let all_ids = (ty: t): list(Id.t) => {
   let _ =
     Grammar.map_typ_annotation(
       (t: IdTagged.IdTag.t) => {
-        ids := t.ids @ ids^;
+        if (!Id.is_nullary_ap_flag(t.ids)) {
+          ids := t.ids @ ids^;
+        };
         t;
       },
       ty: t,
@@ -7872,6 +7887,17 @@ let rec diff =
         )
         : list(Id.t) => {
   let get_ids = () => all_ids(ty');
+  /* The unit in T() or + A() is drawn by the application tile itself.
+     Compare it as usual, with that tile's id for any highlight. */
+  let diff_arg = (ids, left, right) => {
+    let right =
+      switch (ids) {
+      | [id, ..._] when is_implicit_unit_arg(right) =>
+        IdTagged.fast_copy(id, right)
+      | _ => right
+      };
+    diff(~ctx?, left, right);
+  };
   let expand = name =>
     if (List.mem(expanded_aliases, name, ~equal=TyVar.equal)) {
       None;
@@ -8001,7 +8027,7 @@ let rec diff =
   | (Path(Instantiate(t1a, t1b)), Path(Instantiate(t2a, t2b)))
   | (Path(Narrow(t1a, t1b)), Path(Narrow(t2a, t2b)))
   | (TypParamAp(t1a, t1b), TypParamAp(t2a, t2b)) =>
-    diff(~ctx?, t1a, t2a) @ diff(~ctx?, t1b, t2b)
+    diff(~ctx?, t1a, t2a) @ diff_arg(IdTagged.ids(ty'), t1b, t2b)
   /* A type of another form differs as a whole. */
   | (TypParamAp(_), _) => get_ids()
   | (TypTuple(tys1), TypTuple(tys2))
@@ -8087,9 +8113,9 @@ let rec diff =
               switch (v1, v2) {
               | (
                   ConstructorMap.Variant(_, _, Some(t1)),
-                  ConstructorMap.Variant(_, _, Some(t2)),
+                  ConstructorMap.Variant(_, ann, Some(t2)),
                 ) =>
-                diff(~ctx?, t1, t2)
+                diff_arg(List.drop(ann.ids, 1), t1, t2)
               | (
                   ConstructorMap.Variant(_, _, None),
                   ConstructorMap.Variant(_, _, None),

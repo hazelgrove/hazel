@@ -1756,10 +1756,6 @@ let (parse_cases, agreement_cases, read_back_cases) =
           ],
         ),
         gives_up_on_each_test(
-          "an expression argument after a bare ascription",
-          ["x : A()", "x : A -> B()", "let x : A() = 1 in 2"],
-        ),
-        gives_up_on_each_test(
           "an operator after an ascription's binder type or leading-plus sum",
           [
             "x : poly t -> t + 1",
@@ -1919,9 +1915,14 @@ let (parse_cases, agreement_cases, read_back_cases) =
             "type t = A(Int, _) + b(Int) + (A)(Int) in 1",
           ],
         ),
-        gives_up_on_each_test(
-          "`()` after a fun parameter's bare ascription",
-          ["fun x : T() -> 1"],
+        agrees_on_each_test(
+          "unit argument after a bare ascription",
+          [
+            "x : A()",
+            "x : A -> B()",
+            "let x : A() = 1 in 2",
+            "fun x : T() -> 1",
+          ],
         ),
         menhir_maketerm_equivalent_test(
           "fun parameter applied to several arguments",

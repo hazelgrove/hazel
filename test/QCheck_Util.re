@@ -31,10 +31,44 @@ let rec strip_error_hole = (continue, e: Exp.t): Exp.t =>
   | _ => continue(e)
   };
 
+/* Menhir has one tree for T() and T(()). Give generated bare unit
+   arguments the short spelling in core, where the printer can see it.
+   A parenthesized argument still exercises the long spelling. */
+let short_unit = (arg: Typ.t) =>
+  switch (arg.term) {
+  | Prod([]) => Typ.implicit_unit_arg()
+  | _ => arg
+  };
+
+let unit_applications = (continue, ty: Typ.t): Typ.t => {
+  let ty: Typ.t = continue(ty);
+  switch (ty.term) {
+  | TypParamAp(f, arg) => {
+      ...ty,
+      term: TypParamAp(f, short_unit(arg)),
+    }
+  | Sum(entries) =>
+    let entries =
+      List.map(
+        entries,
+        ~f=
+          fun
+          | ConstructorMap.Variant(c, ann, Some(arg)) =>
+            ConstructorMap.Variant(c, ann, Some(short_unit(arg)))
+          | entry => entry,
+      );
+    {
+      ...ty,
+      term: Sum(entries),
+    };
+  | _ => ty
+  };
+};
+
 let generated_segment = (~settings, e: AST.exp): Segment.t =>
   Conversion.Exp.of_menhir_ast(e)
   |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh())
-  |> Exp.map_term(~f_exp=strip_error_hole)
+  |> Exp.map_term(~f_exp=strip_error_hole, ~f_typ=unit_applications)
   |> ExpToSegment.exp_to_segment(
        ~ctx=ExpToSegment.in_scope_everywhere,
        ~settings,
@@ -55,7 +89,8 @@ let core_exps = (menhir_arb: arbitrary(AST.exp)): arbitrary(Exp.t) =>
         |> Conversion.Exp.of_core,
     (menhir_exp: AST.exp) =>
       Conversion.Exp.of_menhir_ast(menhir_exp)
-      |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh()),
+      |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh())
+      |> Exp.map_term(~f_typ=unit_applications),
     menhir_arb,
   )
   |> set_print(show_core_exp);
@@ -140,7 +175,8 @@ let core_typs = (menhir_arb: arbitrary(AST.typ)): arbitrary(Typ.t) =>
         |> Conversion.Typ.of_core,
     (menhir_typ: AST.typ) =>
       Conversion.Typ.of_menhir_ast(menhir_typ)
-      |> Grammar.map_typ_annotation(_ => IdTagged.IdTag.fresh()),
+      |> Grammar.map_typ_annotation(_ => IdTagged.IdTag.fresh())
+      |> Typ.map_term(~f_typ=unit_applications),
     menhir_arb,
   )
   |> set_print(show_core_typ);

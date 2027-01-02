@@ -143,6 +143,7 @@ test res4 == Ok(Lam("bro", Var("bro"))) end;
 
 # A parameterized type is a type function: applying it to type #
 # arguments gives a type. Parameters are lowercase by convention. #
+# Pair() means Pair(()), and + A() means + A(()) in a sum. #
 
 # 1. Any type alias can take parameters #
 type Pair(a) = (a, a) in

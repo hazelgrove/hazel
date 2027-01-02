@@ -4985,6 +4985,10 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     };
   let mk_form = (~sort=Sort.Typ, fam, id, children) =>
     mk_form(~secondary=settings.secondary, ~sort, fam, id, children);
+  /* Both T() and + A() keep the single tile that supplied the unit. */
+  let application = (id, arg: Typ.t) =>
+    Typ.is_implicit_unit_arg(arg)
+      ? mk_form(ApEmpty, id, []) : mk_form(Ap, id, [go(arg)]);
   /* Wrap a segment with secondary from a variant annotation */
   let wrap_variant_secondary =
       (ann: ConstructorMap.variant_ann, seg: Segment.t): Segment.t =>
@@ -5018,10 +5022,9 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
           ann,
           constructor
           @ [
-            mk_form(
-              Ap,
+            application(
               Option.value_or_thunk(List.nth(ann.ids, 1), ~default=Id.mk),
-              [go(x)],
+              x,
             ),
           ],
         );
@@ -5188,9 +5191,8 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   | Path(Call(t1, t2))
   | TypParamAp(t1, t2) =>
     let id = typ |> Typ.rep_id;
-    let+ prefix = go(t1)
-    and+ t2 = go(t2);
-    wrap(typ, postfix(t1, prefix, [mk_form(Ap, id, [t2])]));
+    let+ prefix = go(t1);
+    wrap(typ, postfix(t1, prefix, [application(id, t2)]));
   | TypTuple([]) => wrap(typ, [])
   | TypTuple([t, ...ts]) =>
     /* The bare argument list of `T(a, b)`: its parens are the enclosing

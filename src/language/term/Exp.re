@@ -689,16 +689,21 @@ let rec get_num_of_functions = (e: t) =>
   };
 
 let (replace_all_ids, replace_all_ids_typ) = {
-  /* fresh ids, implicit nodes staying implicit (Id.derive_implicit);
+  /* fresh ids, implicit nodes staying implicit (Id.derive_implicit) and
+     nullary_ap_flag preserved so empty calls keep their `()` spelling;
      keep the lexeme (hole flavor, unknown-op tokens) and a type's names,
      so re-idded results still display faithfully. Secondary and
      shard provenance stay dropped: display of results is
      AutoFormat and the tile-id references are invalidated. */
   let new_id = (tag: IdTagged.IdTag.t) =>
-    switch (tag.ids) {
-    | [id, ..._] when Id.is_implicit(id) => Id.mk_implicit()
-    | [_, ..._]
-    | [] => Id.mk()
+    if (Id.is_nullary_ap_flag(tag.ids)) {
+      Id.nullary_ap_flag;
+    } else {
+      switch (tag.ids) {
+      | [id, ..._] when Id.is_implicit(id) => Id.mk_implicit()
+      | [_, ..._]
+      | [] => Id.mk()
+      };
     };
   let copy = (tag: IdTagged.IdTag.t, ids): IdTagged.IdTag.t => {
     ...IdTagged.IdTag.mk_internal(ids),
