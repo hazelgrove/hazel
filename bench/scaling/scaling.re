@@ -317,7 +317,7 @@ let with_caret_at =
     let* (id, _) =
       List.find_opt(
         ((_, shards)) => ends_there(shards),
-        Id.Map.to_alist(measured.tiles),
+        Measured.tile_positions(measured),
       );
     Move.jump_to_side_of_id(Right, zipper, id);
   };
@@ -954,10 +954,71 @@ let format_spaces = n => {
   work;
 };
 
+/* A single missing ) outside the edited definition must not make
+   each enclosing operand visit the whole path down to the digit. */
+let nested_edit = "nested edit beside a missing closer";
+let read_nested_edit = n => {
+  let program = s =>
+    "let y = " ++ String.make(n, '(') ++ s ++ String.make(n, ')') ++ " in (2";
+  let z =
+    EditorWork.perform(
+      EditorWork.zipper_of(program("1") ++ ")"),
+      [Destruct(Local(Left, ByChar))],
+    );
+  ignore(MakeTerm.from_zip_for_sem(z, ~root=Exp));
+  let measured =
+    Measured.of_segment(Zipper.zip(z), Id.Map.empty, Id.Map.empty);
+  let at = with_caret_at(point_after(~sub="1", program("1")), measured, z);
+  let edited = EditorWork.perform(at, [Insert("3")]);
+  let seg = MakeTerm.semantic_source(edited);
+  if (Printer.of_segment(~holes="", ~concave_holes="", seg) != program("13")
+      || List.length(CanonicalCompletion.for_make_term(seg).shard_records)
+      != 1) {
+    failwith("Expected the edited literal and a missing final parenthesis");
+  };
+  skip_uncounted();
+  snd(count(() => MakeTerm.from_zip_for_sem(edited, ~root=Exp)));
+};
+
+/* Once the semantic pass has supplied the separators, count only
+   projecting its suggestions back onto the written program. */
+let missing_separators = "missing member separators";
+let show_separators = n => {
+  let lines = List.init(n, i => Printf.sprintf("let a%d =\n", i));
+  let text =
+    "module M = {\n" ++ String.concat("", lines) ++ "let z = 1 } in M.z";
+  let seg = Option.get(Parser.to_segment(~root=Exp, text));
+  let read = CanonicalCompletion.for_make_term(seg);
+  skip_uncounted();
+  let (shown, work) = count(() => CanonicalCompletion.for_editor(seg));
+  let separators =
+    List.map(
+      (i: CanonicalCompletion.insertion) =>
+        List.map(
+          (d: CanonicalCompletion.delimiter_info) => d.text,
+          i.delimiters,
+        ),
+      shown.insertions,
+    );
+  if (List.length(read.shard_records) != n
+      || separators != List.init(n, _ => [";"])) {
+    failwith(Printf.sprintf("Expected %d suggested semicolons", n));
+  };
+  work;
+};
+
 let check = (~verbose: bool, name: string) => {
   let rows =
     if (name == probe) {
       probe_rows();
+    } else if (name == missing_separators) {
+      [
+        measure_row(missing_separators, Syntax, [8, 16, 32], show_separators),
+      ];
+    } else if (name == nested_edit) {
+      [
+        measure_row(nested_edit, MakeTerm, [64, 128, 256], read_nested_edit),
+      ];
     } else if (name == spaces) {
       [measure_row(spaces, Format, [1000, 2000, 4000], format_spaces)];
     } else {
@@ -1046,6 +1107,15 @@ let export_work = (~signed, n) => {
 
 let () =
   switch (List.tl(Array.to_list(Sys.argv))) {
+  | [("--typing" | "--actions") as mode, shape, n] =>
+    let (target, program) =
+      EditorWork.drawing_program(
+        ~brackets=String.equal(mode, "--actions"),
+        shape,
+        int_of_string(n),
+      );
+    print_endline(target);
+    print_string(program);
   | ["--list"] =>
     self_test();
     /* The graph module must take the batch path. Typing its characters
@@ -1102,11 +1172,15 @@ let () =
     check_read("nested module expressions", nested_members, [128, 256, 512]);
     print_endline(probe);
     print_endline(spaces);
+    print_endline(nested_edit);
+    print_endline(missing_separators);
     List.iter((f: Families.t) => print_endline(f.name), Families.all);
   | ["--verbose", name] => check(~verbose=true, name)
   | [name] => check(~verbose=false, name)
   | []
   | [_, _, ..._] =>
-    prerr_endline("usage: scaling.bc.js --list | [--verbose] FAMILY");
+    prerr_endline(
+      "usage: scaling.bc.js --list | (--typing | --actions) SHAPE LINES | [--verbose] FAMILY",
+    );
     exit(2);
   };

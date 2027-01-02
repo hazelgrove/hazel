@@ -531,7 +531,7 @@ f(1)|},
 /* === PHASE 4 TESTS: Linebreak Sensitivity ===
  *
  * Partition heuristics:
- * 1. BLANK LINE: Two consecutive linebreaks always partition (if incomplete before)
+ * 1. BLANK LINE: split unless a rule or an indented member continues below
  * 2. RELATIVE INDENT: After a linebreak, if content's indent is ≤ the incomplete
  *    tile's indent, partition there (if incomplete before)
  *
@@ -599,7 +599,7 @@ next|},
 next|},
   ),
   /* === Blank line tests (existing behavior preserved) === */
-  /* Blank line (two consecutive linebreaks) - always partitions */
+  /* A blank line ends an unfinished let. */
   test(
     ~name="let then blank line then var",
     ~input={|let x = 1
@@ -788,6 +788,96 @@ let run_completion_tests = (tests: list(completion_test)) =>
          },
        );
      });
+
+/* A blank line may separate a case from its arms or two members of an
+   open body. A line belonging to neither still ends the partition. */
+let blank_cases =
+  [
+    Test_TypingOrder.has_value(
+      ~typed=true,
+      ("case 1\n\n| 1 => 7\n| _ => 3", "7"),
+    ),
+    Test_TypingOrder.has_value(
+      ~typed=true,
+      ("case 1\n\n# note #\n| 1 => 7\n| _ => 3", "7"),
+    ),
+  ]
+  @ run_completion_tests([
+      test(
+        ~name="a comment on its own line before the only rule",
+        ~input="case 1\n#c#\n|1=>7",
+        ~expected="case 1\n#c#\n|1=>7end",
+      ),
+      test(
+        ~name="a comment just before the bar",
+        ~input="case 1\n#c# |1=>7",
+        ~expected="case 1\n#c# |1=>7end",
+      ),
+      test(
+        ~name="an empty line before the only rule",
+        ~input="case 1\n\n|1=>7",
+        ~expected="case 1\n\n|1=>7end",
+      ),
+      test(
+        ~name="suggested indentation and several empty lines between arms",
+        ~input="case 1\n  \n|1=>7\n\n\n|_=>3",
+        ~expected="case 1\n  \n|1=>7\n\n\n|_=>3end",
+      ),
+      test(
+        ~name="a dedented rule goes back to its outer case",
+        ~input="case 1\n| 1 =>\n  case 2\n\n  | 3 => 4\n\n| _ => 5",
+        ~expected="case 1\n| 1 =>\n  case 2\n\n  | 3 => 4end\n\n| _ => 5end",
+      ),
+      test(
+        ~name="the inner case starts beside its parent rule",
+        ~input="case 1\n| 1 => case 2\n  | 3 => 4\n\n| _ => 5",
+        ~expected="case 1\n| 1 => case 2\n  | 3 => 4end\n\n| _ => 5end",
+      ),
+      test(
+        ~name="the same dedent without a blank",
+        ~input="case 1\n| 1 => case 2\n  | 3 => 4\n| _ => 5",
+        ~expected="case 1\n| 1 => case 2\n  | 3 => 4end\n| _ => 5end",
+      ),
+      test(
+        ~name="the outer rule starts on a line with a comment",
+        ~input="case 1\n| 1 => case 2\n  | 3 => 4\n#c# | _ => 5",
+        ~expected="case 1\n| 1 => case 2\n  | 3 => 4end\n#c# | _ => 5end",
+      ),
+      test(
+        ~name="no outer case to take a less indented rule",
+        ~input="case 1\n  | 1 => 7\n\n| _ => 3",
+        ~expected="case 1\n  | 1 => 7\n\n| _ => 3end",
+      ),
+      test(
+        ~name="a comment before an expression does not extend the case",
+        ~input="case 1\n| _ => 1\n\n#c#\nx",
+        ~expected="case 1\n| _ => 1\nend~\n#c#\nx",
+      ),
+      test(
+        ~name="ordinary content after the blank stays outside",
+        ~input="case 1\n| _ => 1\n\nx",
+        ~expected="case 1\n| _ => 1\nend~\nx",
+      ),
+    ]);
+
+let blank_members =
+  run_completion_tests([
+    test(
+      ~name="an indented member after a blank line belongs to the open module",
+      ~input="{\n  let x = 1;\n\n  let y = 2",
+      ~expected="{\n  let x = 1;\n\n  let y = 2}",
+    ),
+    test(
+      ~name="an indented specification belongs to the open signature",
+      ~input="1 : {\n  let x : Int;\n  \n  let y : Int",
+      ~expected="1 : {\n  let x : Int;\n  \n  let y : Int}",
+    ),
+    test(
+      ~name="a line at the left edge ends the open module",
+      ~input="{ let x=1\n\n0",
+      ~expected="{ let x=1}~\n\n0",
+    ),
+  ]);
 
 /* === Phase 5 golden tests: leading, middle, wraps, interplay ===
  * These document the completion heuristics:
@@ -1113,6 +1203,18 @@ let edit_complete = (acts: list(Action.t)): string => {
 let edit_case = (~name, ~acts, ~expected) =>
   test_case(name, `Quick, () =>
     check(string_testable, name, expected, edit_complete(acts))
+  );
+
+/* A suggestion can leave an extra hole to the right of its closer.
+   The skeleton can attach that hole as the closer's left operand. */
+let suggested_closers =
+  List.map(
+    [(")", "(?)"), ("]", "[?]"), ("}", "{?}")], ~f=((closer, expected)) =>
+    edit_case(
+      ~name="opener before a suggested " ++ closer,
+      ~acts=[Buffer(Set(LLM(closer)))],
+      ~expected,
+    )
   );
 
 /* `case fun in |` leaves an orphan `|` at a sort where Rule has no row.
@@ -2529,6 +2631,9 @@ let tests: list((string, list(Alcotest.test_case(unit)))) = [
     "CanonicalCompletion: closer-severance",
     run_completion_tests(severance_tests),
   ),
+  ("CanonicalCompletion: blank lines in a case", blank_cases),
+  ("CanonicalCompletion: blank lines between members", blank_members),
+  ("CanonicalCompletion: suggested closers", suggested_closers),
   ("CanonicalCompletion: head-restoration", head_restoration_tests),
   ("CanonicalCompletion: reassociation-guards", probe_tests),
   ("CanonicalCompletion: closer-vs-separator", probe2_tests),

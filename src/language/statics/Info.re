@@ -568,10 +568,17 @@ let all_ancestors_of: t => ancestors =
   | InfoLabel({ ancestors, _ }) => ancestors
   | Secondary(_) => []; //TODO
 
-let ancestors_of = (info: t): ancestors =>
-  List.filter(all_ancestors_of(info), ~f=id => !Id.is_implicit(id));
+let written = id => !Id.is_implicit(id);
 
-let parent_id_of: t => option(Id.t) = info => info |> ancestors_of |> List.hd;
+let ancestors_of = (info: t): ancestors =>
+  List.filter(all_ancestors_of(info), ~f=written);
+
+/* A warning at each let in a chain must not walk up the whole
+   chain at each step to find its immediate written parent. */
+let find_ancestor = (~f, info) =>
+  List.find(all_ancestors_of(info), ~f=id => written(id) && f(id));
+
+let parent_id_of = find_ancestor(~f=_ => true);
 
 let id_of: t => Id.t =
   fun

@@ -341,6 +341,23 @@ node bench/scaling/run.js _build/default/bench/scaling/scaling.bc.js \
   "let chain" "nested lets"
 ```
 
+### Sampling keystrokes in Chromium
+
+Build each checkout with `dune build --profile release src` so the site
+includes `index.html`. Serve each `_build/default/src/web/www` on localhost.
+With Chromium and Node's `playwright-core` available, use the new checkout's
+`bench/scaling/typing.js` and scaling bundle for both sites.
+
+```sh
+dune build bench/scaling/scaling.bc.js
+node bench/scaling/typing.js --actions _build/default/bench/scaling/scaling.bc.js \
+  "$BASE_URL" "$HEAD_URL" 1000 module chain
+```
+
+Both samples evaluate to zero. Wait for that result to settle after the paste
+before measuring the letter and Enter. A pending result can still show the
+previous value.
+
 ### When it fails
 
 The diagnostic gives the family, stage, counts and factor for each doubling.

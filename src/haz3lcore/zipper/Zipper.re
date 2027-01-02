@@ -176,14 +176,13 @@ let settle = (~grout_id=?, ~was, ~settled=[], ~root, ~d: Direction.t, z: t): t =
      the next item. Removing the line break leaves the same hole
      but makes the two sides one item again. */
   let z =
-    switch (Ancestors.sort(root, z.relatives.ancestors)) {
-    | Mod
-    | Sig =>
+    if (Sort.has_members(Ancestors.sort(root, z.relatives.ancestors))) {
       let (l, r) = z.relatives.siblings;
       List.exists(l, ~f=Segment.item_hole)
       || List.exists(r, ~f=Segment.item_hole)
         ? remold_regrout(d, z, ~root) : z;
-    | _ => z
+    } else {
+      z;
     };
   keep_inside(z);
 };

@@ -72,61 +72,63 @@ module Shards = {
       };
 };
 
-type t = {
-  tiles: Id.Map.t(Shards.t),
-  grout: Id.Map.t(measurement),
-  secondary: Id.Map.t(measurement),
-  projectors: Id.Map.t(measurement),
+/* Each measurement fills fresh tables. Once a line is published we
+   only read its positions, including when it moves to another row.
+   Only the map of line owners needs persistent updates across edits.
+   Id.t is a sixteen-byte string. The standard table compares those
+   same bytes and avoids a hash callback on each position. */
+module Places = Stdlib.Hashtbl;
+
+type local = {
+  tiles: Places.t(Id.t, Shards.t),
+  grout: Places.t(Id.t, measurement),
+  secondary: Places.t(Id.t, measurement),
+  projectors: Places.t(Id.t, measurement),
   rows: Rows.t,
   piece_rows: list(list(Piece.t)) /* NOTE: sublists are reversed */
 };
 
-let empty = {
-  tiles: Id.Map.empty,
-  grout: Id.Map.empty,
-  secondary: Id.Map.empty,
-  projectors: Id.Map.empty,
+let empty_local = () => {
+  tiles: Places.create(1),
+  grout: Places.create(1),
+  secondary: Places.create(1),
+  projectors: Places.create(1),
   rows: Rows.empty,
   piece_rows: [],
 };
 
 let add_s = (id: Id.t, i: int, m, map) => {
-  ...map,
-  tiles:
-    map.tiles
-    |> Id.Map.change(
-         _,
-         id,
-         ~f=
-           fun
-           | None => Some([(i, m)])
-           | Some(ms) =>
-             Some(
-               [(i, m), ...ms]
-               |> List.sort(~compare=((i, _), (j, _)) => Int.compare(i, j)),
-             ),
-       ),
+  let shards =
+    switch (Places.find_opt(map.tiles, id)) {
+    | None => [(i, m)]
+    | Some(ms) =>
+      List.sort([(i, m), ...ms], ~compare=((i, _), (j, _)) =>
+        Int.compare(i, j)
+      )
+    };
+  Places.replace(map.tiles, id, shards);
+  map;
 };
 
 let add_g = (g: Grout.t, m, map) => {
-  ...map,
-  grout: map.grout |> Id.Map.set(~key=g.id, ~data=m),
+  Places.replace(map.grout, g.id, m);
+  map;
 };
 let add_w = (w: Secondary.t, m, map) => {
-  ...map,
-  secondary: map.secondary |> Id.Map.set(~key=w.id, ~data=m),
+  Places.replace(map.secondary, w.id, m);
+  map;
 };
 let add_pr = (p: Base.projector, m, map) => {
-  ...map,
-  projectors: map.projectors |> Id.Map.set(~key=p.id, ~data=m),
+  Places.replace(map.projectors, p.id, m);
+  map;
 };
-
 let add_row = (row: int, shape: Rows.shape, map) => {
   ...map,
   rows: Rows.add(row, shape, map.rows),
 };
 
-let rec add_n_rows = (origin: Point.t, shape: Rows.shape, n, map: t): t =>
+let rec add_n_rows =
+        (origin: Point.t, shape: Rows.shape, n, map: local): local =>
   switch (n) {
   | 0 => map
   | _ =>
@@ -148,6 +150,103 @@ let add_empty_piece_rows = map => {
 let rec add_n_empty_piece_rows = (n: int, map) =>
   n <= 0 ? map : add_n_empty_piece_rows(n - 1, add_empty_piece_rows(map));
 
+/* Keep a whole measurement for the ordinary pass. In a program a run
+   between two line breaks can instead own its own local measurements.
+   Moving the run changes its origin once, not every position in it. */
+type line = {
+  pieces: Segment.t,
+  local,
+  height: int,
+};
+
+type index = {
+  outside: local,
+  places: Places.t(Id.t, (int, line)),
+  owners: Id.Map.t(Id.t),
+  shapes: Id.Map.t(ProjectorCore.Shape.t),
+  drawers: Id.Map.t(int),
+};
+
+type t = {
+  index,
+  rows: Rows.t,
+  piece_rows: list(Segment.t),
+};
+
+let plain = (outside: local): t => {
+  index: {
+    outside,
+    places: Places.create(0),
+    owners: Id.Map.empty,
+    shapes: Id.Map.empty,
+    drawers: Id.Map.empty,
+  },
+  rows: outside.rows,
+  piece_rows: outside.piece_rows,
+};
+
+let empty = plain(empty_local());
+
+let placed = (id, { index, _ }) =>
+  switch (Id.Map.find(index.owners, id)) {
+  | None => (0, index.outside)
+  | Some(key) =>
+    let (start, line) = Places.find(index.places, key);
+    (start, line.local);
+  };
+
+let at = (start, m: measurement) =>
+  start == 0
+    ? m
+    : {
+      origin: {
+        ...m.origin,
+        row: start + m.origin.row,
+      },
+      last: {
+        ...m.last,
+        row: start + m.last.row,
+      },
+    };
+
+let shards_at = (start, shards) =>
+  start == 0 ? shards : List.map(shards, ~f=((i, m)) => (i, at(start, m)));
+
+let shards = (id, map) => {
+  let (start, local) = placed(id, map);
+  Option.map(Places.find_opt(local.tiles, id), ~f=shards_at(start));
+};
+/* Only callers enumerating positions need id order within each run.
+   Places.replace gives one binding per id. */
+let ordered_tiles = positions =>
+  Places.fold((id, data, acc) => [(id, data), ...acc], positions, [])
+  |> Id.Map.of_unique_keys
+  |> Option.value_exn;
+
+let tile_positions = ({ index, _ }) =>
+  Places.fold(
+    (_, (start, line), acc) =>
+      Id.Map.fold(
+        ordered_tiles(line.local.tiles), ~init=acc, ~f=(~key, ~data, acc) =>
+        [(key, shards_at(start, data)), ...acc]
+      ),
+    index.places,
+    Id.Map.to_alist(ordered_tiles(index.outside.tiles)),
+  );
+let tile_count = ({ index, _ }) =>
+  Places.fold(
+    (_, (_, line), acc) => acc + Places.length(line.local.tiles),
+    index.places,
+    Places.length(index.outside.tiles),
+  );
+let position = (id, t, select) => {
+  let (start, local) = placed(id, t);
+  Option.map(Places.find_opt(select(local), id), ~f=at(start));
+};
+
+let secondary = (id, map) => position(id, map, m => m.secondary);
+let projector = (id, map) => position(id, map, m => m.projectors);
+
 let total_rows = (map: t): int => List.length(map.piece_rows);
 
 let line_numbers = (map: t): list(option(int)) =>
@@ -159,34 +258,24 @@ let line_numbers = (map: t): list(option(int)) =>
   );
 
 let find_shards = (~msg="", t: Tile.t, map) =>
-  try(Id.Map.find_exn(map.tiles, t.id)) {
-  | _ => failwith("find_shards: " ++ msg)
-  };
+  Option.value_exn(~message="find_shards: " ++ msg, shards(t.id, map));
 let find_w = (~msg="", w: Secondary.t, map): measurement =>
-  try(Id.Map.find_exn(map.secondary, w.id)) {
-  | _ => failwith("find_w: " ++ msg)
-  };
+  Option.value_exn(~message="find_w: " ++ msg, secondary(w.id, map));
 let find_g = (~msg="", g: Grout.t, map): measurement =>
-  try(Id.Map.find_exn(map.grout, g.id)) {
-  | _ => failwith("find_g: " ++ msg)
-  };
+  Option.value_exn(
+    ~message="find_g: " ++ msg,
+    position(g.id, map, m => m.grout),
+  );
 let find_pr = (~msg="", p: Base.projector, map): measurement =>
-  try(Id.Map.find_exn(map.projectors, p.id)) {
-  | _ => failwith("find_g: " ++ msg)
-  };
-let find_pr_opt = (p: Base.projector, map): option(measurement) =>
-  Id.Map.find(map.projectors, p.id);
+  Option.value_exn(~message="find_pr: " ++ msg, projector(p.id, map));
+let find_pr_opt = (p: Base.projector, map) => projector(p.id, map);
+
 // returns the measurement spanning the whole tile
 let find_t = (t: Tile.t, map): measurement => {
   let shards = find_shards(t, map);
-  let (first, last) =
-    try({
-      let first = ListUtil.assoc_err(Tile.l_shard(t), shards, "find_t");
-      let last = ListUtil.assoc_err(Tile.r_shard(t), shards, "find_t");
-      (first, last);
-    }) {
-    | _ => failwith("find_t: inconsistent shard infor between tile and map")
-    };
+  let msg = "find_t: inconsistent shards between tile and map";
+  let first = ListUtil.assoc_err(Tile.l_shard(t), shards, msg);
+  let last = ListUtil.assoc_err(Tile.r_shard(t), shards, msg);
   {
     origin: first.origin,
     last: last.last,
@@ -202,28 +291,31 @@ let find_p = (~msg="", p: Piece.t, map): measurement =>
          p => find_pr(p, map),
        )
   ) {
+  /* Missing pieces and missing shards raise different exceptions.
+     Report both with the id of the piece the caller tried to locate. */
   | _ => failwith("find_p: " ++ msg ++ "id: " ++ Id.to_string(p |> Piece.id))
   };
 
 /* By the piece's own kind, as a projector and the syntax inside it can share
    an id */
-let is_laid_out = (p: Piece.t, map: t): bool =>
+let is_laid_out = (p: Piece.t, map: t): bool => {
+  let (_, map) = placed(Piece.id(p), map);
   Piece.get(
-    w => Id.Map.mem(map.secondary, w.id),
-    g => Id.Map.mem(map.grout, g.id),
-    t => Id.Map.mem(map.tiles, t.id),
-    p => Id.Map.mem(map.projectors, p.id),
+    w => Places.mem(map.secondary, w.id),
+    g => Places.mem(map.grout, g.id),
+    t => Places.mem(map.tiles, t.id),
+    p => Places.mem(map.projectors, p.id),
     p,
   );
-
-let find_opt_by_id = (id: Id.t, map: t): option(measurement) => {
-  switch (Id.Map.find(map.secondary, id)) {
+};
+let find_local = (id: Id.t, map: local): option(measurement) => {
+  switch (Places.find_opt(map.secondary, id)) {
   | Some(m) => Some(m)
   | None =>
-    switch (Id.Map.find(map.grout, id)) {
+    switch (Places.find_opt(map.grout, id)) {
     | Some(m) => Some(m)
     | None =>
-      switch (Id.Map.find(map.tiles, id)) {
+      switch (Places.find_opt(map.tiles, id)) {
       | Some(shards) =>
         let first =
           ListUtil.assoc_err(
@@ -241,10 +333,15 @@ let find_opt_by_id = (id: Id.t, map: t): option(measurement) => {
           origin: first.origin,
           last: last.last,
         });
-      | None => Id.Map.find(map.projectors, id)
+      | None => Places.find_opt(map.projectors, id)
       }
     }
   };
+};
+
+let find_opt_by_id = (id, t) => {
+  let (start, map) = placed(id, t);
+  Option.map(find_local(id, map), ~f=at(start));
 };
 
 let find_by_id = (id: Id.t, map: t): option(measurement) => {
@@ -264,7 +361,7 @@ type row_content_ = {
 type measure_acc = {
   seg: Segment.t, /* pieces accumulated on current row (reversed) */
   pos: Point.t,
-  map: t,
+  map: local,
   row_content: row_content_,
 };
 
@@ -333,11 +430,13 @@ module MkDeferredLinebreaks = () => {
 
 let of_segment_inner =
     (
+      ~take=?,
+      ~top_level=true,
       seg: Segment.t,
       shape_map: Id.Map.t(ProjectorCore.Shape.t),
       refractor_rows: Id.Map.t(int),
     )
-    : t => {
+    : local => {
   module DeferredLinebreaks = MkDeferredLinebreaks();
 
   let shardify = (t: Tile.t, idx: int): Tile.t => {
@@ -350,14 +449,14 @@ let of_segment_inner =
 
   /* Measure a piece, recording `shape` for each row it spans */
   let calc_with_shape =
-      (shape: Rows.shape, origin: Point.t, map: t, size: Point.t) => {
+      (shape: Rows.shape, origin: Point.t, map: local, size: Point.t) => {
     let last = Point.add(origin, size);
     let map = add_n_rows(origin, shape, size.row, map);
     (mk_measurement(origin, last), map);
   };
 
   /* Measure a piece that stays on its row; records no row shapes */
-  let calc_inline = (origin: Point.t, map: t, size: Point.t) => {
+  let calc_inline = (origin: Point.t, map: local, size: Point.t) => {
     let last = Point.add(origin, size);
     (mk_measurement(origin, last), map);
   };
@@ -530,7 +629,35 @@ let of_segment_inner =
           (~top_level: bool, acc: measure_acc, seg: Segment.t): measure_acc =>
     switch (seg) {
     | [] => add_top_level(~top_level, acc)
-    | [hd, ...tl] => go(~top_level, of_piece(acc, hd), tl)
+    | [hd, ...tl] =>
+      let acc = of_piece(acc, hd);
+      switch (take) {
+      | Some(take) when Piece.is_linebreak(hd) =>
+        after_break(~top_level, acc, tl, take)
+      | _ => go(~top_level, acc, tl)
+      };
+    }
+  and after_break = (~top_level, acc: measure_acc, seg, take) =>
+    switch (take(acc.pos.row, seg)) {
+    | None => go(~top_level, acc, seg)
+    | Some((line, rest)) =>
+      let start = acc.pos.row;
+      let map = {
+        ...acc.map,
+        rows:
+          Rows.fold(
+            (r, shape, rows) => Rows.add(start + r, shape, rows),
+            line.local.rows,
+            acc.map.rows,
+          ),
+        piece_rows: line.local.piece_rows @ acc.map.piece_rows,
+      };
+      let acc = {
+        ...acc,
+        map,
+        pos: Point.mk(~row=start + line.height, ~col=0),
+      };
+      after_break(~top_level, acc, rest, take);
     }
   and of_piece = (acc: measure_acc, p: Piece.t): measure_acc =>
     switch (p) {
@@ -558,10 +685,239 @@ let of_segment_inner =
   let initial_acc = {
     seg: [],
     pos: Point.zero,
-    map: empty,
+    map: empty_local(),
     row_content: empty_row_content_,
   };
-  go(~top_level=true, initial_acc, seg).map;
+  go(~top_level, initial_acc, seg).map;
+};
+
+/* A real line break consumes the deferred rows and resets both the
+   column and the content bounds. The following pieces up to and
+   including the next such break can be measured at (0,0). Enter
+   multi-line children instead of making the enclosing module one run. */
+let between_breaks = seg => {
+  let rec loop = (rev, rest) =>
+    switch (rest) {
+    | [] => None
+    | [p, ...tail] when Piece.is_linebreak(p) =>
+      Some((List.rev_append(rev, [p]), tail))
+    | [Piece.Tile(t), ..._]
+        when
+          List.exists(
+            t.children,
+            ~f=Segment.exists_deep(~f=Piece.is_linebreak),
+          ) =>
+      None
+    | [p, ...tail] => loop([p, ...rev], tail)
+    };
+  loop([], seg);
+};
+
+let rec past = (line, seg) =>
+  switch (line, seg) {
+  | ([], _) => Some(seg)
+  | ([a, ...line], [b, ...seg])
+      when Segment.shared_piece(a, b) || Poly.equal(a, b) =>
+    past(line, seg)
+  | _ => None
+  };
+
+/* Match the complete run, even in a secondary display that uses the
+   program measurement to show only a fragment. */
+let line_at = (seg, { index, _ }) =>
+  switch (seg) {
+  | [] => None
+  | [p, ..._] =>
+    Option.bind(Places.find_opt(index.places, Piece.id(p)), ~f=((_, line)) =>
+      Option.map(past(line.pieces, seg), ~f=tail => (line, tail))
+    )
+  };
+let pieces = line => line.pieces;
+
+/* A read-only view can pass different shapes from the editor. */
+let for_display = ({ index, _ }, shapes, drawers) =>
+  Places.length(index.places) > 0
+  && (
+    phys_equal(shapes, index.shapes)
+    || Id.Map.equal(Poly.equal, shapes, index.shapes)
+  )
+  && (
+    phys_equal(drawers, index.drawers)
+    || Id.Map.equal(Int.equal, drawers, index.drawers)
+  );
+
+let each_key = (positions, f) =>
+  if (Places.length(positions) > 0) {
+    Places.iter((id, _) => f(id), positions);
+  };
+
+let each_id = (local: local, f) => {
+  each_key(local.tiles, f);
+  each_key(local.grout, f);
+  each_key(local.secondary, f);
+  each_key(local.projectors, f);
+};
+
+let all_keys = (positions, f) =>
+  Places.fold((id, _, ok) => ok && f(id), positions, true);
+
+let unchanged = (before, after, keys) =>
+  phys_equal(before, after)
+  || all_keys(keys, key =>
+       Poly.equal(Id.Map.find(before, key), Id.Map.find(after, key))
+     );
+
+exception Shared_id;
+
+/* Losing a bracket can change the form of every following let while
+   leaving the same ids on each line. The positions are new. The index
+   from id to line need only change where the membership did. */
+let same_ids = (a: local, b: local) => {
+  let same = (x, y) =>
+    Places.length(x) == Places.length(y) && all_keys(x, Places.mem(y));
+  same(a.tiles, b.tiles)
+  && same(a.secondary, b.secondary)
+  && same(a.projectors, b.projectors)
+  && same(a.grout, b.grout);
+};
+
+let index_lines = (old, places, retained, added) => {
+  let owners = ref(old.owners);
+  let drop = line =>
+    each_id(line.local, id => owners := Id.Map.remove(owners^, id));
+  /* Release all former owners before installing any new ones: a piece
+     can move from one edited line to another in either direction. */
+  let changed =
+    if (retained == 0 || retained == Places.length(old.places)) {
+      added;
+    } else {
+      Places.iter(
+        (key, (_, line)) =>
+          if (!Places.mem(places, key)) {
+            drop(line);
+          },
+        old.places,
+      );
+      List.filter(added, ~f=((key, line)) =>
+        switch (Places.find_opt(old.places, key)) {
+        | None => true
+        | Some((_, was)) when same_ids(was.local, line.local) => false
+        | Some((_, was)) =>
+          drop(was);
+          true;
+        }
+      );
+    };
+  let install = add =>
+    List.iter(changed, ~f=((key, line)) =>
+      each_id(line.local, id => add(id, key))
+    );
+  if (retained == 0) {
+    /* With no surviving row there is no old index to share. Build
+       the new one once, rejecting shared ids as on an update. */
+    let fresh = ref([]);
+    install((id, key) => fresh := [(id, key), ...fresh^]);
+    switch (Id.Map.of_unique_keys(fresh^)) {
+    | Some(index) => index
+    | None => raise(Shared_id)
+    };
+  } else {
+    install((id, key) =>
+      switch (Id.Map.add(owners^, ~key=id, ~data=key)) {
+      | `Ok(index) => owners := index
+      | `Duplicate => raise(Shared_id)
+      }
+    );
+    owners^;
+  };
+};
+
+/* One origin per measured run. Keep the owning run for each id, so
+   scrolling a suffix down by a row does not reindex its pieces. */
+let program = (~previous, seg, shapes, drawers) => {
+  let old = previous.index;
+  let places = Places.create(32);
+  let added = ref([]);
+  let retained = ref(0);
+  let line = (key, seg) =>
+    switch (line_at(seg, previous)) {
+    | Some((found, _)) as existing
+        when
+          unchanged(old.shapes, shapes, found.local.projectors)
+          && unchanged(old.drawers, drawers, found.local.tiles) =>
+      incr(retained);
+      existing;
+    | _ =>
+      Option.map(
+        between_breaks(seg),
+        ~f=((pieces, rest)) => {
+          let local =
+            of_segment_inner(~top_level=false, pieces, shapes, drawers);
+          let line = {
+            pieces,
+            local,
+            height: List.length(local.piece_rows),
+          };
+          added := [(key, line), ...added^];
+          (line, rest);
+        },
+      )
+    };
+  let take = (row, seg) =>
+    switch (seg) {
+    | [] => None
+    | [p, ..._] =>
+      let key = Piece.id(p);
+      Option.map(
+        line(key, seg),
+        ~f=((line, rest)) => {
+          if (Places.mem(places, key)) {
+            raise(Shared_id);
+          };
+          Places.add(places, key, (row, line));
+          (line, rest);
+        },
+      );
+    };
+  try({
+    let outside = of_segment_inner(~take, seg, shapes, drawers);
+    let owners = index_lines(old, places, retained^, added^);
+    /* A few saved lines in a nested definition can leave most ids
+       outside. In a chain of definitions the opposite is true. In
+       either case, look up only the smaller side of each pair. */
+    let disjoint = positions =>
+      if (Places.length(positions) < Id.Map.length(owners)) {
+        each_key(positions, id =>
+          if (Id.Map.mem(owners, id)) {
+            raise(Shared_id);
+          }
+        );
+      } else {
+        Id.Map.iter_keys(owners, ~f=id =>
+          if (Places.mem(positions, id)) {
+            raise(Shared_id);
+          }
+        );
+      };
+    disjoint(outside.tiles);
+    disjoint(outside.grout);
+    disjoint(outside.secondary);
+    disjoint(outside.projectors);
+    {
+      index: {
+        outside,
+        owners,
+        places,
+        shapes,
+        drawers,
+      },
+      rows: outside.rows,
+      piece_rows: outside.piece_rows,
+    };
+  }) {
+  /* Shards of one id in different runs need the one ordered shard map. */
+  | Shared_id => plain(of_segment_inner(seg, shapes, drawers))
+  };
 };
 
 /* Separate LRU caches so small, high-churn callers (ProbeProj sample
@@ -582,7 +938,7 @@ let of_segment_memo =
     ~hashable=Core.Hashtbl.Hashable.poly,
     ~cache_size_bound=small_cache_bound,
     ((seg, shape_map, refractor_rows)) =>
-    of_segment_inner(seg, shape_map, refractor_rows)
+    plain(of_segment_inner(seg, shape_map, refractor_rows))
   );
 
 /* Dedicated small bound for whole-program measurements (CachedSyntax):
@@ -590,6 +946,9 @@ let of_segment_memo =
    without retaining large maps indefinitely, and is isolated from
    small-caller churn above. */
 let program_cache_bound = 16;
+
+/* Each editor supplies its own last layout to build a missing entry.
+   It is a hint, never part of the key or retained in the cache. */
 
 /* Give each component its own hash budget so shape or refractor changes on
    the same segment still separate. */
@@ -601,8 +960,7 @@ let of_program_memo =
           hash((hash(seg), hash(shape_map), hash(refractor_rows)))
         ),
     ~bound=program_cache_bound,
-    ((seg, shape_map, refractor_rows)) =>
-      of_segment_inner(seg, shape_map, refractor_rows),
+    _ => ref(None),
   );
 
 let of_segment =
@@ -618,12 +976,21 @@ let of_segment =
 
 let of_program_segment =
     (
+      ~previous=empty,
       seg: Segment.t,
       shape_map: Id.Map.t(ProjectorCore.Shape.t),
       refractor_rows: Id.Map.t(int),
     )
-    : t =>
-  of_program_memo((seg, shape_map, refractor_rows));
+    : t => {
+  let slot = of_program_memo((seg, shape_map, refractor_rows));
+  switch (slot^) {
+  | Some(m) => m
+  | None =>
+    let m = program(~previous, seg, shape_map, refractor_rows);
+    slot := Some(m);
+    m;
+  };
+};
 
 /* Width in characters of row at measurement.origin */
 let start_row_width = (measurement: measurement, measured: t): int =>

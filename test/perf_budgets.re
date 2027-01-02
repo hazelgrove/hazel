@@ -2,4 +2,10 @@
    haz3ltest, so that everyday test runs do not wait for them
    (docs/performance.md). */
 
-Alcotest.run("Performance budgets", [Test_PerfBudgets.tests]);
+switch (Array.to_list(Sys.get_argv())) {
+| [_, "--decorated", shape, n] =>
+  DrawingWork.decorated(shape, Int.of_string(n))
+| [_, "--actions", shape, n] => DrawingWork.measure(shape, Int.of_string(n))
+| [_, "--keys", shape, n] => MemberWork.measure(shape, Int.of_string(n))
+| _ => Alcotest.run("Performance budgets", [Test_PerfBudgets.tests])
+};
