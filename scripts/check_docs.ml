@@ -467,11 +467,18 @@ let iter_markdown ?(prose_block = fun _ -> ()) ?(code_span = fun _ _ -> ())
   List.iteri
     (fun idx line ->
       let lineno = idx + 1 in
-      (* Extra quote markers inside an example belong to its content. *)
+      (* Extra quote markers inside an example belong to its content.
+         A pending block can also have opened a comment on an earlier line. *)
       let limit =
         if Option.is_some !fence || !in_comment then !depth else max_int
       in
-      let level, text = unquote limit 0 line in
+      let level, text =
+        let l, t = unquote limit 0 line in
+        if l > !depth && !pending <> [] then (
+          flush ();
+          if !in_comment then unquote !depth 0 line else (l, t))
+        else (l, t)
+      in
       if level <> !depth then (
         flush ();
         depth := level;

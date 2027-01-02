@@ -306,6 +306,11 @@ Code and comments can contain examples. Quoted prose and list text still count.
   README.md:28: broken link `j` (`j` does not exist)
   Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
   [1]
+  $ printf '%s\n' '<!--' '> [x](quoted-in-comment)' '-->' '' '[after-comment](k)' > README.md
+  $ ./check_docs.exe .
+  README.md:5: broken link `k` (`k` does not exist)
+  Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
+  [1]
   $ mv README.bak README.md
 
 The first Mermaid block is the library diagram. Longer fences can
