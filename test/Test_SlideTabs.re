@@ -2264,7 +2264,7 @@ module TwoTabLifecycle = {
                 | None => None
                 };
               switch (allowed_from(0), allowed_from(1)) {
-              | (Some((w, idx)), _)
+              | (Some((w, idx)), None | Some(_))
               | (None, Some((w, idx))) =>
                 if (idx != expected_idx || w != owner) {
                   shared_gen := shared_gen^ + 1;
