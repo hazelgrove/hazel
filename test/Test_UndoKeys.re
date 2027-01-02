@@ -255,6 +255,100 @@ let text_area = () => {
   );
 };
 
+let color_text_and_event_helpers = () => {
+  /* Null event target returns false for from_probe. */
+  let null_evt: Js.t(Js_of_ocaml.Dom_html.keyboardEvent) =
+    Js.Unsafe.obj([|("target", Js.Unsafe.inject(Js.null))|]);
+  check(
+    bool,
+    "null target is not in probe",
+    false,
+    JsUtil.from_probe(null_evt),
+  );
+  /* run_in_color_text dispatches execCommand only when activeElement matches .cp-text. */
+  let commands = ref([]);
+  let mk_doc = active =>
+    Js.Unsafe.obj([|
+      ("activeElement", active),
+      (
+        "execCommand",
+        Js.Unsafe.inject(
+          Js.wrap_callback(cmd => {
+            commands := commands^ @ [Js.to_string(cmd)];
+            Js._true;
+          }),
+        ),
+      ),
+    |]);
+  let mk_el = matches_cp =>
+    Js.Unsafe.inject(
+      Js.some(
+        Js.Unsafe.obj([|
+          (
+            "matches",
+            Js.Unsafe.inject(
+              Js.wrap_callback(sel =>
+                Js.bool(
+                  matches_cp && String.equal(Js.to_string(sel), ".cp-text"),
+                )
+              ),
+            ),
+          ),
+          ("closest", Js.Unsafe.inject(Js.wrap_callback(_ => Js.null))),
+        |]),
+      ),
+    );
+  Test_BrowserCheck.with_global(
+    "document",
+    Some(mk_doc(Js.Unsafe.inject(Js.null))),
+    () => {
+      check(
+        bool,
+        "null activeElement",
+        false,
+        JsUtil.run_in_color_text("undo"),
+      );
+      check(
+        bool,
+        "null activeElement has no focused probe",
+        true,
+        Option.is_none(JsUtil.focused_probe_id()),
+      );
+    },
+  );
+  Test_BrowserCheck.with_global(
+    "document",
+    Some(mk_doc(mk_el(false))),
+    () => {
+      check(
+        bool,
+        "non-.cp-text activeElement",
+        false,
+        JsUtil.run_in_color_text("undo"),
+      );
+      check(
+        bool,
+        "non-probe activeElement has no focused probe",
+        true,
+        Option.is_none(JsUtil.focused_probe_id()),
+      );
+    },
+  );
+  Test_BrowserCheck.with_global(
+    "document",
+    Some(mk_doc(mk_el(true))),
+    () => {
+      check(
+        bool,
+        ".cp-text activeElement runs command",
+        true,
+        JsUtil.run_in_color_text("undo"),
+      );
+      check(list(string), "execCommand called", ["undo"], commands^);
+    },
+  );
+};
+
 let tests = [
   (
     "UndoKeys",
@@ -263,6 +357,11 @@ let tests = [
       test_case("in a projector's text or a dropdown", `Quick, in_text),
       test_case("hotkeys-js hears those", `Quick, hotkeys_hear),
       test_case("the keys a text area keeps", `Quick, text_area),
+      test_case(
+        "color text undo and probe focus helpers",
+        `Quick,
+        color_text_and_event_helpers,
+      ),
     ],
   ),
 ];

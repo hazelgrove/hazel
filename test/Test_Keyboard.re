@@ -1183,10 +1183,183 @@ let field_keys = () =>
     );
   });
 
+let name_of_code_and_key_helpers = () => {
+  open Js_of_ocaml;
+  let check_code = (code, expected) =>
+    check(option(string), code, expected, Key.name_of_code(code));
+  check_code("KeyF", Some("f"));
+  check_code("Digit7", Some("7"));
+  check_code("Minus", Some("-"));
+  check_code("Equal", Some("="));
+  check_code("BracketLeft", Some("["));
+  check_code("BracketRight", Some("]"));
+  check_code("Backslash", Some("\\"));
+  check_code("Semicolon", Some(";"));
+  check_code("Quote", Some("'"));
+  check_code("Backquote", Some("`"));
+  check_code("Comma", Some(","));
+  check_code("Period", Some("."));
+  check_code("Slash", Some("/"));
+  check_code("Space", Some("space"));
+  check_code("Enter", None);
+  let missing_key_evt: Js.t(Js_of_ocaml.Dom_html.keyboardEvent) =
+    Js.Unsafe.obj([|
+      ("ctrlKey", Js.Unsafe.inject(Js._false)),
+      ("shiftKey", Js.Unsafe.inject(Js._false)),
+      ("altKey", Js.Unsafe.inject(Js._false)),
+      ("metaKey", Js.Unsafe.inject(Js._false)),
+    |]);
+  check(
+    bool,
+    "missing key becomes Unidentified",
+    true,
+    Poly.equal(Key.mk(KeyDown, missing_key_evt).key, Key.D("Unidentified")),
+  );
+  let up: Key.t = {
+    key: U("ArrowLeft"),
+    code: "ArrowLeft",
+    sys: PC,
+    shift: Up,
+    meta: Up,
+    ctrl: Up,
+    alt: Down,
+  };
+  check(
+    bool,
+    "KeyUp is not browser history",
+    false,
+    Key.browser_history(up),
+  );
+  let pc_meta: Key.t = {
+    ...up,
+    key: D("ArrowLeft"),
+    meta: Down,
+  };
+  check(
+    bool,
+    "PC Meta+Alt+ArrowLeft is not browser history",
+    false,
+    Key.browser_history(pc_meta),
+  );
+  let pc_ctrl: Key.t = {
+    ...up,
+    key: D("A"),
+    ctrl: Down,
+    alt: Up,
+    shift: Down,
+  };
+  check(
+    bool,
+    "PC Ctrl+Shift maps to [Meta, Shift]",
+    true,
+    List.equal(
+      Key.equal_modifier,
+      Key.mods(pc_ctrl),
+      [Key.Meta, Key.Shift],
+    ),
+  );
+  check(
+    bool,
+    "PC Alt+a is not browser history",
+    false,
+    Key.browser_history({
+      ...up,
+      key: D("A"),
+    }),
+  );
+  check(
+    bool,
+    "types_character on Mac Option+a",
+    true,
+    Key.types_character({
+      ...up,
+      key: D("a"),
+      sys: Mac,
+      alt: Down,
+    }),
+  );
+  check(
+    bool,
+    "types_character on PC Alt+a is false",
+    false,
+    Key.types_character({
+      ...up,
+      key: D("a"),
+      sys: PC,
+      alt: Down,
+    }),
+  );
+  check(
+    bool,
+    "types_character on KeyUp is false",
+    false,
+    Key.types_character(up),
+  );
+  check(
+    bool,
+    "types_character on Ctrl+a is false",
+    false,
+    Key.types_character(pc_ctrl),
+  );
+  /* Special key labels in BuiltinsADT.Shortcut.label_of_chord. */
+  List.iter(
+    [
+      "left",
+      "right",
+      "up",
+      "down",
+      "tab",
+      "space",
+      "enter",
+      "escape",
+      "backspace",
+    ],
+    ~f=k =>
+    check(
+      bool,
+      "label_of_chord " ++ k,
+      true,
+      String.length(A.S.label_of_chord(k)) > 0,
+    )
+  );
+  let seen = ref([]);
+  let el =
+    Virtual_dom.Vdom.Node.div(
+      ~attrs=[
+        Key.listener(~f=k =>
+          Ui_effect.of_sync_fun(() => seen := [k.key, ...seen^], ())
+        ),
+      ],
+      [],
+    )
+    |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn;
+  let trigger = event_name =>
+    Virtual_dom_test_helpers.Node_helpers.trigger(
+      el,
+      ~event_name,
+      ~extra_fields=[
+        ("key", Js.Unsafe.inject(Js.string("a"))),
+        ("code", Js.Unsafe.inject(Js.string("KeyA"))),
+        ("ctrlKey", Js.Unsafe.inject(Js._false)),
+        ("shiftKey", Js.Unsafe.inject(Js._false)),
+        ("altKey", Js.Unsafe.inject(Js._false)),
+        ("metaKey", Js.Unsafe.inject(Js._false)),
+      ],
+    );
+  trigger("onkeydown");
+  trigger("onkeyup");
+  check(int, "listener handles keydown and keyup", 2, List.length(seen^));
+};
+
 let tests = [
   (
     "Keyboard.Keys",
     [
+      test_case(
+        "Key.name_of_code, chord, and listener cover all key codes and events",
+        `Quick,
+        name_of_code_and_key_helpers,
+      ),
       test_case(
         "saved navigation key runs only Undo",
         `Quick,
