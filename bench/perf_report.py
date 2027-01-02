@@ -163,7 +163,9 @@ def measure_blocks(js, scratch, side, timeout, eval_bench=None, families=None):
         blocks.update({name: int(n) for name, n in counts.items()})
         heap.update(data.get("heap", {}))
     if not blocks:
-        reason = f"{', '.join(measured)}: missing or invalid block counts"
+        who = (", ".join(measured) if 1 <= len(measured) <= 3
+               else f"{len(measured)} benchmarks")
+        reason = f"{who}: missing or invalid block counts"
         if skipped:
             name = next(iter(skipped))
             reason += f" ({name}: {skipped[name]})"

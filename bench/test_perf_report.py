@@ -331,6 +331,22 @@ class BlockFailure(unittest.TestCase):
                         self.assertEqual(run["failure"]["kind"], "invalid")
                         self.assertIn("f: ", run["failure"]["last_line"])
 
+    def test_all_skipped_default_benchmarks_keep_error_in_rendered_line(self):
+        data = {
+            "blocks": {},
+            "skipped": {"rich/cold": 'Failure("boom")'},
+            "editor_programs": [
+                "let100", "let500", "labeled-records",
+                "module", "sum-type", "nested-functions",
+            ],
+        }
+        with mock.patch.object(pr, "run_json", return_value=(data, None)):
+            run = pr.measure_blocks("a.js", "scratch", "head", 1, eval_bench="e.hz")
+        self.assertEqual(run["status"], "failed")
+        rendered = pr.fmt_last_line(run["failure"])
+        self.assertIn("missing or invalid block counts", rendered)
+        self.assertIn('rich/cold: Failure("boom")', rendered)
+
     def test_absent_family_leaves_the_others_comparable(self):
         absent = {"blocks": {}, "skipped": {}}
         added = {"blocks": {"type-name/read": 20}}
