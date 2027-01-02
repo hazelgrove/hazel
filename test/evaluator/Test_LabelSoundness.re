@@ -855,16 +855,20 @@ let type_near =
   ]);
 };
 
-let pattern_near = (es: list((string, string))): Gen.t(string) => {
-  let* es = weighted([(3, es), (1, List.rev(es))]);
+let pattern_near =
+    (~matching=false, es: list((string, string))): Gen.t(string) => {
+  let* es =
+    matching
+      ? Gen.shuffle_list(es) : weighted([(3, es), (1, List.rev(es))]);
   let* ls =
     Gen.flatten_list(
-      List.map(
-        es,
-        ~f=((l, _)) => {
+      List.map(es, ~f=((l, _)) =>
+        if (matching) {
+          pick([l, ""]);
+        } else {
           let* l' = label;
           weighted([(3, l), (2, ""), (2, l')]);
-        },
+        }
       ),
     );
   Gen.return(
@@ -2463,6 +2467,70 @@ let labels_once = (~plain=true, n: int): Gen.t(list(string)) =>
     Gen.shuffle_list((plain ? ["", "", "", ""] : []) @ ["x=", "y=", "z="]),
   );
 
+/* The pattern names any subset of the body's fields, in any order.
+   Distinct values make a permutation of unnamed fields visible too. */
+let tuple_fix = {
+  let* n = Gen.int_range(2, 4);
+  let* labels = labels_once(n);
+  let es = List.mapi(labels, ~f=(i, l) => (l, Int.to_string(i)));
+  let* pat = pattern_near(~matching=true, es);
+  let* nested = Gen.bool;
+  let wrap = s => nested ? "(" ++ s ++ ", _)" : s;
+  let tuple = written(es);
+  let body = nested ? "(" ++ tuple ++ ", true)" : tuple;
+  let* body =
+    weighted([
+      (4, body),
+      (1, "let v = " ++ body ++ " in v"),
+      (1, "if true then " ++ body ++ " else " ++ body),
+    ]);
+  Gen.return((wrap(pat), body));
+};
+
+/* Require a checkable program and a value, so two errors cannot agree. */
+let checked_value = src => {
+  let exp = parse_exp(src);
+  let (map, elab) = statics(exp);
+  let ty = synthesized_type(~normalize=true, map, exp) |> Option.value_exn;
+  let v = evaluate(elab);
+  if (has_errors(map) || !has_type(v, ty)) {
+    QCheck.Test.fail_reportf(
+      "fix order: expected a value of %s in %s",
+      Typ.pretty_print(ty),
+      src,
+    );
+  };
+  (Typ.pretty_print(ty), v);
+};
+
+let check_fix_result = (expected, src) =>
+  switch (result(src)) {
+  | None => QCheck.Test.fail_reportf("fix order: errors in %s", src)
+  | Some(v) =>
+    Exp.fast_equal(expected, v)
+    || QCheck.Test.fail_reportf(
+         "fix order: %s gives %s, expected %s",
+         src,
+         show(v),
+         show(expected),
+       )
+  };
+
+/* A fix gives its body's value in order, with either inferred type,
+   with ? and with no annotation. */
+let fix_preserves_order = ((pat, body)) => {
+  let (ty, expected) = checked_value(body);
+  let fix = Printf.sprintf("fix %s -> %s", pat, body);
+  let (fixed, v) = checked_value(fix);
+  let check = check_fix_result(expected);
+  Exp.fast_equal(expected, v)
+  && check(Printf.sprintf("let x : %s = %s in x", ty, fix))
+  && check(Printf.sprintf("let x : %s = %s in x", fixed, fix))
+  && check("let x : ? = " ++ fix ++ " in x")
+  && check("let x = " ++ fix ++ " in x")
+  && check(Printf.sprintf("fix %s -> (%s : ?)", pat, body));
+};
+
 /* A let asks for a label left open by the type of its value, either
    at top level or inside a nested tuple. The value may have that label
    in the same place, elsewhere or nowhere. */
@@ -3660,6 +3728,15 @@ let asking_for_labels = {
 let tests = (
   "LabelSoundness",
   List.concat([
+    QuickAndSlow.law(
+      ~quick=6,
+      ~count=500,
+      "A fix preserves tuple order with its inferred type, ? or no annotation",
+      QCheck.make(tuple_fix, ~print=((pat, body)) =>
+        "fix " ++ pat ++ " -> " ++ body
+      ),
+      fix_preserves_order,
+    ),
     law(
       "A program without marks gives a value of its type or shows why not",
       ~count=400,

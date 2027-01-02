@@ -430,6 +430,75 @@ let rec ascribes_all_variables = (p: Pat.t): bool =>
   | Ap(_, p) => ascribes_all_variables(p)
   };
 
+/* Whether a fixpoint's body can supply tuple field order for `p`. */
+let rec orders_by_body = (p: Pat.t): bool =>
+  switch (p.term) {
+  | Parens(p)
+  | Projector(_, p) => orders_by_body(p)
+  | Tuple(_)
+  | ListLit(_)
+  | Cons(_) => true
+  | Asc(_)
+  | Ap(_)
+  | Var(_)
+  | Wild
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Atom(_)
+  | LabelLit(_)
+  | Qualified(_)
+  | Constructor(_)
+  | TypeParams(_) => false
+  };
+
+/* The order a fixpoint's body gives its tuple pattern. Only the pattern's
+   tuples need places, and only the labels of the body determine them.
+   Leave the types of the entries to the context and the binder. */
+let rec tuple_order = (ctx, p: Pat.t, ty: Typ.t): Typ.t => {
+  let unknown = Unknown(Internal) |> Typ.temp;
+  switch (p.term) {
+  | Parens(p)
+  | Projector(_, p) => tuple_order(ctx, p, ty)
+  | Tuple(ps) =>
+    switch (MatchedTyp.prod_strict(ctx, ps, TupleEntry.term_claim, ty)) {
+    | (ps, Some(fields)) =>
+      Prod(
+        List.map2_exn(fields, ps, ~f=(field, p) =>
+          TupleEntry.map(tuple_order(ctx, TupleEntry.value(p)), field)
+        ),
+      )
+      |> Typ.temp
+    | (_, None) => unknown
+    }
+  | ListLit(ps) =>
+    let elem = MatchedTyp.list_tolerant(ctx, ty);
+    let orders = List.map(ps, ~f=p => tuple_order(ctx, p, elem));
+    List(
+      Typ.meet_all(~empty=unknown, ctx, orders)
+      |> Option.value(~default=unknown),
+    )
+    |> Typ.temp;
+  | Cons(hd, tl) =>
+    let elem = tuple_order(ctx, hd, MatchedTyp.list_tolerant(ctx, ty));
+    fixed_typ(ctx, List(elem) |> Typ.temp, tuple_order(ctx, tl, ty));
+  /* An ascription orders its own pattern; a constructor synthesizes its sum,
+     not its payload's fields; no other pattern holds a tuple. */
+  | Asc(_)
+  | Ap(_)
+  | Var(_)
+  | Wild
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Atom(_)
+  | LabelLit(_)
+  | Qualified(_)
+  | Constructor(_)
+  | TypeParams(_) => unknown
+  };
+};
+
 /* The parts of `e` that its type does not depend on, so that a pass for the
    type alone leaves them out. This is the one place that says so: a rule goes
    to its parts as ever, and its `go` does nothing at these.
@@ -4558,16 +4627,35 @@ and uexp_to_info_map_core =
         m,
       );
     | FixF(p, e, env) =>
-      let (p', p_elab, m_pat) =
-        go_pat(~is_synswitch=false, ~co_ctx=CoCtx.empty, ~ana, p, m);
-      /* The body is checked against ana refined by the outermost types written
-         on the binder: a label marked on the binder does not change it. Where a
-         written type conflicts with ana, it is marked there, and the body
-         need not be marked again for it. */
-      let body_ana = refined_by_binder(p'.ctx, m_pat, ana, p_elab);
-      let (e', e_elab, m) = go(~ctx=p'.ctx, ~ana=body_ana, e, m);
-      let (p'', p_elab, m) =
-        go_pat(~is_synswitch=false, ~co_ctx=e'.co_ctx, ~ana, p, m);
+      /* Match a tuple pattern in the body's order, as in a let. Probe
+         with the recursive names in scope before the pattern's labels
+         can give the body an order of their own. */
+      let (order, probe) =
+        if (orders_by_body(p)
+            && holds_of_definitions(ctx, ~holds=Typ.has_unknown, ana)) {
+          let inner = binder_info(~ana, p).ctx;
+          let (body, elab, _) =
+            go(~ctx=inner, ~ana, ~only_type=true, e, Map.empty);
+          let order = tuple_order(inner, p, body.elab_syn_ty);
+          (fixed_typ(ctx, ana, order), Some((body, elab)));
+        } else {
+          (ana, None);
+        };
+      let pattern = (co_ctx, m) =>
+        go_pat(~is_synswitch=false, ~co_ctx, ~ana=order, p, m);
+      let (p', p_elab, m_pat) = pattern(CoCtx.empty, m);
+      /* Only unmarked labels and the outermost written types refine
+         the expectation. */
+      let body_ana = refined_by_binder(p'.ctx, m_pat, order, p_elab);
+      /* The type of the fix is now known. In a type-only pass use the
+         probe once so nested fixpoints do not multiply passes. */
+      let (e', e_elab, m) =
+        switch (probe) {
+        | Some((body, elab)) when only_type => (body, elab, m)
+        | Some(_)
+        | None => go(~ctx=p'.ctx, ~ana=body_ana, e, m)
+        };
+      let (p'', p_elab, m) = pattern(e'.co_ctx, m);
       /* A later binder can mention an earlier module. Both the type
          embedded on the fixpoint and the one exported to the enclosing
          expression must be readable outside the binder. */

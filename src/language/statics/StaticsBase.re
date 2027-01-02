@@ -1163,8 +1163,19 @@ let rec refined_by_binder =
     | None => ana
     }
   | (Tuple(ps), Unknown(_)) =>
+    /* Neither the context nor the body has given these names a place.
+       A cast in pattern order would permute a value hidden behind `?`,
+       unless there is only one entry, where a single label lifts it.
+       Check the size, leaving the names and their types on the pattern. */
     let open_entry = Grammar.Unlabeled(unknown);
-    Prod(List.map(ps, ~f=entry(~is_guess=false, open_entry))) |> Typ.temp;
+    let fields =
+      List.length(ps) > 1
+      && List.exists(ps, ~f=p =>
+           Option.is_some(TupleEntry.known_label_name(p))
+         )
+        ? List.map(ps, ~f=_ => open_entry)
+        : List.map(ps, ~f=entry(~is_guess=false, open_entry));
+    Prod(fields) |> Typ.temp;
   | (Tuple(ps), Prod(tys)) =>
     /* Which entry of a tuple of the wrong size stands where is a guess, and
        so is the place of one whose label has no place there. */

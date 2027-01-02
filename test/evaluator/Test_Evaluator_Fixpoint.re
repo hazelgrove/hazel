@@ -365,6 +365,34 @@ let tests = (
       )
     ),
     runs(
+      "a name out of order and a recursive call by position",
+      "(1, 2, 2)",
+      {|let x = fix (p, a=q) ->
+          (a=fun n -> if n == 0 then 1 else p(n-1), b=fun n -> 2)
+        in (fst(x)(0), fst(x)(1), snd(x)(1))|},
+    ),
+    runs(
+      "a labeled tuple inside a list",
+      "[(a=1, b=2)]",
+      "fix [(p, a=q)] -> [(a=1, b=2)]",
+    ),
+    runs(
+      "a labeled tuple inside a cons",
+      "[(a=1, b=2)]",
+      "fix (p, a=q)::tl -> [(a=1, b=2)]",
+    ),
+    runs("a single labeled entry lifting a value", "(a=1)", "fix (a=x) -> 1"),
+    runs(
+      "a single labeled entry lifting a value inside a tuple",
+      "((a=1), 2)",
+      "fix ((a=x), y) -> (1, 2)",
+    ),
+    runs(
+      "a single labeled entry lifting a value inside a list",
+      "[(a=1)]",
+      "fix [(a=x)] -> [1]",
+    ),
+    runs(
       "names in another order than the whole",
       "1",
       "case (fix ((y=f, x=g) : (x=?, y=?)) : ? -> (y=1, x=true)) | (p, q) => p end",
