@@ -43,8 +43,9 @@ on:
       full-runs-on:
         description: >
           The same for the parts of Full tests on the first attempt of a run
-          started by hand or by Mergemageddon. On dev they always run on
-          ubuntu-24.04-arm, which keeps the hosted fallback switch cache warm.
+          started by hand or by Mergemageddon. Those that a push to dev starts
+          always run on ubuntu-24.04-arm, which keeps the hosted fallback switch
+          cache warm.
         type: string
         default: '["ubuntu-24.04-arm"]'
     secrets:
