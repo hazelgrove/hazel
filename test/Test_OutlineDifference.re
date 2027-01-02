@@ -93,7 +93,134 @@ let mismatch = edit => {
   && names_the_edit(edit, view)
   && folds_the_rest(edit, view);
 };
+
+let whole_node_mismatch_location = () => {
+  open Alcotest;
+  let int = Typ.fresh(Atom(Int));
+  let bool = Typ.fresh(Atom(Bool));
+  let arrow = Typ.fresh(Arrow(int, bool));
+  let loc = (~expected, ~actual) =>
+    Haz3lcore.OutlineDifference.compare(~ctx=Ctx.empty, ~expected, ~actual)
+    |> Haz3lcore.OutlineDifference.location;
+  check(string, "arrow vs atom", "", loc(~expected=arrow, ~actual=int));
+  check(
+    string,
+    "sig vs atom",
+    "",
+    loc(
+      ~expected=Typ.fresh(Sig(Open([Sig.val_item("a", int)]))),
+      ~actual=int,
+    ),
+  );
+  check(
+    string,
+    "member with arrow vs atom",
+    "f",
+    loc(
+      ~expected=
+        Typ.fresh(
+          Sig(Open([Sig.val_item("f", arrow), Sig.val_item("x", int)])),
+        ),
+      ~actual=
+        Typ.fresh(
+          Sig(Open([Sig.val_item("f", int), Sig.val_item("x", int)])),
+        ),
+    ),
+  );
+  check(
+    string,
+    "missing arrow member",
+    "a",
+    loc(
+      ~expected=
+        Typ.fresh(
+          Sig(Open([Sig.val_item("a", arrow), Sig.val_item("b", int)])),
+        ),
+      ~actual=Typ.fresh(Sig(Open([Sig.val_item("b", int)]))),
+    ),
+  );
+  let variant = name =>
+    ConstructorMap.Variant(
+      name,
+      ConstructorMap.mk_variant_ann(~ids=[Id.mk()], ()),
+      None,
+    );
+  check(
+    string,
+    "sum with extra variant on actual",
+    "B",
+    loc(
+      ~expected=Typ.fresh(Sum([variant("A")])),
+      ~actual=Typ.fresh(Sum([variant("A"), variant("B")])),
+    ),
+  );
+};
+
+let renamed_tuple_label_keeps_body = () => {
+  open Alcotest;
+  let int_ty = Typ.fresh(Atom(Int));
+  let bool_ty = Typ.fresh(Atom(Bool));
+  let body =
+    Typ.fresh(
+      Sig(Open([Sig.val_item("x", int_ty), Sig.val_item("y", bool_ty)])),
+    );
+  let expected =
+    Typ.fresh(
+      Prod([
+        TupleEntry.labeled("a", body),
+        TupleEntry.labeled("c", int_ty),
+      ]),
+    );
+  let actual =
+    Typ.fresh(
+      Prod([
+        TupleEntry.labeled("b", body),
+        TupleEntry.labeled("c", int_ty),
+      ]),
+    );
+  let pair =
+    Haz3lcore.OutlineDifference.compare(~ctx=Ctx.empty, ~expected, ~actual);
+  check(
+    string,
+    "location names renamed label",
+    "a",
+    Haz3lcore.OutlineDifference.location(pair),
+  );
+  check(int, "only agreeing entry c counts", 1, pair.agree);
+  let rendered =
+    Web.TypeComparisonView.draw(
+      ~place=Panel("label-test", 72, 10),
+      ~globals=Test_ContextInspector.globals,
+      ~ctx=Ctx.empty,
+      ~expected,
+      ~actual,
+      () =>
+      []
+    )
+    |> List.hd_exn
+    |> H.unsafe_convert_exn
+    |> Test_ContextInspector.text;
+  check(
+    bool,
+    "keeps inner signature member x",
+    true,
+    String.is_substring(rendered, ~substring="let x"),
+  );
+};
+
 let tests = (
   "OutlineDifference",
-  QuickAndSlow.law(~quick=2, ~count=40, "mismatch", examples, mismatch),
+  Alcotest.[
+    test_case(
+      "whole-node mismatch location",
+      `Quick,
+      whole_node_mismatch_location,
+    ),
+    test_case(
+      "renamed tuple label keeps body",
+      `Quick,
+      renamed_tuple_label_keeps_body,
+    ),
+  ]
+  @ QuickAndSlow.law(~quick=2, ~count=40, "mismatch", examples, mismatch),
 );
