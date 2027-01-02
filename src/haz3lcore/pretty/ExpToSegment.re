@@ -51,8 +51,9 @@ module Settings = {
     show_unknown_as_hole: bool,
     /* Emit recorded surface spellings of literals/labels (007, 1e3, `a`).
        On for code display and roundtripping; off for result views, where
-       values print canonically (evaluation copies drop lexemes anyway,
-       so keeping them would render results inconsistently). Hole and
+       values print canonically (a computed value has no lexeme, so
+       using the ones that copied values keep would render results
+       inconsistently). Hole and
        unknown-operator lexemes are always emitted. */
     use_literal_lexemes: bool,
     /* Emit lexeme-less EmptyHole as an explicit "?" TILE instead of Grout —
@@ -6890,22 +6891,13 @@ and piece_with_operand_holes = (p: Piece.t): Piece.t =>
   | Secondary(_) => p
   };
 
-/* No id may stand twice in a displayed segment. Segment.reassemble (run by
-   PrettySegment.format during drawer layout, and by editor init on result
-   views) groups tile pieces BY ID, and duplicated complete tiles make it die
-   with "Tile.reassemble: out-of-order shards [0,1,2,0,1,2,...]" — the study
-   tile-shard crash ("Exception during Calculate"; see
-   test/Test_ShardCrashRepro.re and the study's bug dossier). Decorations and
-   the cursor look up holes and projectors by id, too.
-
-   Printed VALUES can legitimately embed the same source subterm more than
-   once (shared substructure in captured probe samples, stale worker
-   results displayed against a newer program, adoption/absorption paths, a
-   recursive function shown inside itself — cf. the pad_ids HACK note above,
-   which only de-dupes ids WITHIN one term's id list, not across sibling
-   subterms). The printer is not the place to enforce evaluator invariants:
-   after printing, freshen every piece whose id was already emitted, keeping
-   the FIRST occurrence's id so sample→source linking and marks still work.
+/* No id may stand twice in a displayed segment. Reassembly groups the pieces
+   of a tile by id, and decorations and the cursor look up holes and projectors
+   by id, too. A single evaluation of `let x = [1] in ^^probe((x,x))` already
+   shares ids between the two copies in the sample, and a recursive function
+   can be shown inside itself: every copy needs ids of its own even when the
+   answer is current. So freshen every piece whose id was already emitted, and
+   keep the first occurrence's id for links to source and for marks.
 
    Two things may share an id. A logical tile can be split across pieces with
    distinct shard indices: only a repeated (id, shard) is a repeat. And a
