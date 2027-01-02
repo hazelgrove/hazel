@@ -440,17 +440,46 @@ module RenameLaw = {
       ) => t1
     };
 
+  let align_typ_ctor = (~old_name, ~new_name, ty: Typ.t): Typ.t =>
+    Typ.map_term(
+      ~f_typ=
+        (continue, t) =>
+          switch (t.term) {
+          | Sum(variants) =>
+            continue({
+              ...t,
+              term:
+                Sum(
+                  List.map(
+                    variants,
+                    ~f=
+                      fun
+                      | ConstructorMap.Variant(c, ann, payload)
+                          when String.equal(c, old_name) =>
+                        ConstructorMap.Variant(new_name, ann, payload)
+                      | (ConstructorMap.Variant(_) | BadEntry(_)) as v => v,
+                  ),
+                ),
+            })
+          /* Only Sum variants carry constructor names inside TypAp arguments. */
+          | _ => continue(t)
+          },
+      ty,
+    );
+
   let rec align_pat =
           (~member=false, ~old_name, ~new_name, p1: Pat.t, p2: Pat.t): Pat.t => {
     let go = align_pat(~member, ~old_name, ~new_name);
     let (term1, rewrap) = Pat.unwrap(p1);
     switch (term1, Pat.term_of(p2)) {
+    | (Parens(a), _) => go(a, p2)
+    | (_, Parens(b)) => go(p1, b)
+    | (Asc(a, _), _) => go(a, p2)
+    | (_, Asc(b, _)) => go(p1, b)
     | (Var(a), Var(b)) when member =>
       Var(align_name(~old_name, ~new_name, a, b)) |> rewrap
     | (Constructor(a, t), Constructor(b, _)) =>
       Constructor(align_name(~old_name, ~new_name, a, b), t) |> rewrap
-    | (Asc(a, t), Asc(b, _)) => Asc(go(a, b), t) |> rewrap
-    | (Parens(a), Parens(b)) => Parens(go(a, b)) |> rewrap
     | (Projector(d, a), Projector(_, b)) =>
       Projector(d, go(a, b)) |> rewrap
     | (Tuple(as_), Tuple(bs)) when List.length(as_) == List.length(bs) =>
@@ -472,9 +501,7 @@ module RenameLaw = {
       )
       |> rewrap
     | (
-        Var(_) | Constructor(_) | Asc(_) | Parens(_) | Projector(_) | Tuple(_) |
-        ListLit(_) |
-        Cons(_) |
+        Var(_) | Constructor(_) | Projector(_) | Tuple(_) | ListLit(_) | Cons(_) |
         Ap(_) |
         Qualified(_) |
         Wild |
@@ -574,6 +601,10 @@ module RenameLaw = {
     let go_pat = align_pat(~old_name, ~new_name);
     let (term1, rewrap) = Exp.unwrap(e1);
     switch (term1, Exp.term_of(e2)) {
+    | (Parens(a), _) => go(a, e2)
+    | (_, Parens(b)) => go(e1, b)
+    | (Asc(a, _), _) => go(a, e2)
+    | (_, Asc(b, _)) => go(e1, b)
     | (Module(is1), Module(is2)) when List.length(is1) == List.length(is2) =>
       Module(List.map2_exn(is1, is2, ~f=align_mod(~old_name, ~new_name)))
       |> rewrap
@@ -591,8 +622,6 @@ module RenameLaw = {
       Cons(go(a1, b1), go(a2, b2), t) |> rewrap
     | (ListConcat(a1, a2, t), ListConcat(b1, b2, _)) =>
       ListConcat(go(a1, b1), go(a2, b2), t) |> rewrap
-    | (Asc(a, t), Asc(b, _)) => Asc(go(a, b), t) |> rewrap
-    | (Parens(a), Parens(b)) => Parens(go(a, b)) |> rewrap
     | (Projector(d, a), Projector(_, b)) =>
       Projector(d, go(a, b)) |> rewrap
     | (Dot(a, l1), Dot(b, l2)) =>
@@ -607,7 +636,9 @@ module RenameLaw = {
       FixF(go_pat(p1, p2), go(a, b), env) |> rewrap
     | (Ap(d, a1, a2), Ap(_, b1, b2)) =>
       Ap(d, go(a1, b1), go(a2, b2)) |> rewrap
-    | (TypAp(a, t), TypAp(b, _)) => TypAp(go(a, b), t) |> rewrap
+    | (TypAp(a, t1), TypAp(b, t2)) =>
+      let t1' = align_typ_ctor(~old_name, ~new_name, t1);
+      TypAp(go(a, b), Equality.semantic.typ(t1', t2) ? t1' : t1) |> rewrap;
     | (DeferredAp(a, as_), DeferredAp(b, bs))
         when List.length(as_) == List.length(bs) =>
       DeferredAp(
@@ -651,8 +682,7 @@ module RenameLaw = {
     | (Filter(f, a), Filter(_, b)) => Filter(f, go(a, b)) |> rewrap
     | (Closure(env, a), Closure(_, b)) => Closure(env, go(a, b)) |> rewrap
     | (
-        Module(_) | Tuple(_) | ListLit(_) | Cons(_) | ListConcat(_) | Asc(_) |
-        Parens(_) |
+        Module(_) | Tuple(_) | ListLit(_) | Cons(_) | ListConcat(_) |
         Projector(_) |
         Dot(_) |
         Constructor(_) |
@@ -706,11 +736,26 @@ module RenameLaw = {
     ).
       exp;
 
+  /* Type-alias wrappers inside unevaluated closure bodies have no runtime
+     effect (just like ascriptions) and substitution may insert them when a
+     renamed constructor shares a name with a type in scope. */
+  let strip_tyalias = {
+    let rec peel = (e: Exp.t) =>
+      switch (e.term) {
+      | TyAlias(_, _, body) => peel(body)
+      /* Every other form is preserved while peeling TyAlias wrappers. */
+      | _ => e
+      };
+    Exp.map_term(~f_exp=(continue, e) => continue(peel(e)));
+  };
+
   /* Renaming a binder preserves the evaluated value, with the renamed member
      taking its new name in the value. */
   let same_value =
       (~old_name: string, ~new_name: string, before: Exp.t, after: Exp.t)
       : bool => {
+    let before = strip_tyalias(before);
+    let after = strip_tyalias(after);
     let aligned = align_exp(~old_name, ~new_name, before, after);
     value_eq(
       TyVar_Util.exp_as_written(aligned),
@@ -718,25 +763,69 @@ module RenameLaw = {
     );
   };
 
+  let is_member_binder =
+      (info_map: Statics.Map.t, id: Id.t, info: Info.t): bool => {
+    let rec climb =
+      fun
+      | [] => None
+      | [anc, ...rest] =>
+        switch (Statics.Map.lookup(anc, info_map)) {
+        | Some(InfoPat(_) | InfoMPat(_) | InfoTPat(_)) => climb(rest)
+        | Some(InfoMod(mi)) => Some(`Mod(mi))
+        | Some(InfoSig(si)) => Some(`Sig(si))
+        | Some(
+            InfoDrv(_) | InfoExp(_) | InfoTyp(_) | InfoHyp(_) | InfoLabel(_) |
+            Secondary(_),
+          )
+        | None => None
+        };
+    switch (climb(Info.ancestors_of(info))) {
+    | Some(`Sig({ user_term, _ })) =>
+      switch (user_term.term) {
+      | SigType(tp, _) =>
+        Option.exists(TPat.alias_head(tp), ~f=((_, head, _)) =>
+          Id.equal(TPat.rep_id(head), id)
+        )
+      | SigLet(_)
+      | SigModule(_) =>
+        Option.exists(Sig.declared_value(user_term), ~f=((_, bid)) =>
+          Id.equal(bid, id)
+        )
+      | SigHole(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_) => false
+      }
+    | Some(`Mod({ user_term, _ })) =>
+      switch (user_term.term) {
+      | ModType(tp, _) =>
+        Option.exists(TPat.alias_head(tp), ~f=((_, head, _)) =>
+          Id.equal(TPat.rep_id(head), id)
+        )
+      | ModLet(_)
+      | ModRenamed(_)
+      | ModuleMod(_) =>
+        Option.exists(Mod.binder(user_term), ~f=pat =>
+          List.exists(Pat.bindings(pat), ~f=(b: Binding.t) =>
+            Id.equal(b.id, id)
+          )
+        )
+      | ModVal(_)
+      | ModExp(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_) => false
+      }
+    | None => false
+    };
+  };
+
   let binders_of = (info_map: Statics.Map.t): list((Id.t, string, bool)) =>
     Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
       if (!Id.equal(id, Info.id_of(info))) {
         acc;
       } else {
-        let is_member =
-          List.exists(Info.ancestors_of(info), ~f=anc =>
-            switch (Statics.Map.lookup(anc, info_map)) {
-            | Some(InfoMod(_) | InfoSig(_)) => true
-            | Some(
-                InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) |
-                InfoHyp(_) |
-                InfoMPat(_) |
-                InfoLabel(_) |
-                Secondary(_),
-              )
-            | None => false
-            }
-          );
+        let is_member = is_member_binder(info_map, id, info);
         switch (info) {
         | InfoPat({ user_term: { term: Var(x), _ }, _ })
         | InfoMPat({ user_term: { term: Var(x), _ }, _ }) => [
@@ -800,11 +889,14 @@ module RenameLaw = {
     |> Zipper.unzip;
 
   let member_renamed =
-    QuickAndSlow.aim(~minimum=1, "renamed a module or signature member");
+    QuickAndSlow.aim(~minimum=10, "renamed a module member");
   let member_refused =
-    QuickAndSlow.aim(~minimum=1, "refused an unsound member rename");
+    QuickAndSlow.aim(
+      ~minimum=10,
+      "refused a signature or escaping member rename",
+    );
   let plain_renamed =
-    QuickAndSlow.aim(~minimum=1, "renamed an ordinary binder");
+    QuickAndSlow.aim(~minimum=10, "renamed an ordinary binder");
 
   type draw = {
     source: string,
@@ -1221,31 +1313,31 @@ let tests = (
         );
       },
     ),
-    /* F14: renaming a signature item or module member must keep the
-       program's meaning across all related structures. */
-    refuses(
+    /* F14: the four programs of the finding, refused under the member rule. */
+    refuses_mentioning(
       ~name="F14/1: signature item renamed to existing member of body",
+      ~substring="signature { let x:Int }",
       "module M : { let x : Int } = { let x = 1; let y = 2 } in M.¦x",
       "y",
     ),
-    renames(
-      ~name="F14/1: signature item renamed to fresh name renames body too",
+    refuses_mentioning(
+      ~name="F14/1: signature item renamed to fresh name is also refused",
+      ~substring="signature { let x:Int }",
       "module M : { let x : Int } = { let x = 1; let y = 2 } in M.¦x",
       "z",
-      "module M : { let z : Int } = { let z = 1; let y = 2 } in M.¦z",
     ),
-    refuses(
+    refuses_mentioning(
       ~name=
         "F14/2: parameter signature item renamed to existing member of arg",
+      ~substring="signature { let x:Int }",
       "let f : { let x : Int } -> Int = fun m -> m.¦x in f({ let x = 1; let y = 2 })",
       "y",
     ),
-    renames(
-      ~name=
-        "F14/2: parameter signature item renamed to fresh name renames arg too",
+    refuses_mentioning(
+      ~name="F14/2: parameter signature item renamed to fresh name is refused",
+      ~substring="signature { let x:Int }",
       "let f : { let x : Int } -> Int = fun m -> m.¦x in f({ let x = 1; let y = 2 })",
       "z",
-      "let f : { let z : Int } -> Int = fun m -> m.¦z in f({ let z = 1; let y = 2 })",
     ),
     refuses(
       ~name=
@@ -1253,184 +1345,205 @@ let tests = (
       "let f : { let x : Int } -> Int = fun m -> m.x in module M = { let x = 1; let ¦y = 2 } in f(M)",
       "x",
     ),
-    renames(
-      ~name="F14/3: extra module member renamed to fresh name",
+    refuses(
+      ~name="F14/3: member of module passed to function is refused",
       "let f : { let x : Int } -> Int = fun m -> m.x in module M = { let x = 1; let ¦y = 2 } in f(M)",
       "z",
-      "let f : { let x : Int } -> Int = fun m -> m.x in module M = { let x = 1; let ¦z = 2 } in f(M)",
     ),
-    refuses(
+    refuses_mentioning(
       ~name=
         "F14/4: signature type member renamed to existing type member of body",
+      ~substring="signature { type T = Int }",
       "module M : { type T = Int } = { type T = Int; type U = Int } in let a : M.¦T = 1 in a",
       "U",
     ),
-    renames(
-      ~name=
-        "F14/4: signature type member renamed to fresh name renames body too",
+    refuses_mentioning(
+      ~name="F14/4: signature type member renamed to fresh name is refused",
+      ~substring="signature { type T = Int }",
       "module M : { type T = Int } = { type T = Int; type U = Int } in let a : M.¦T = 1 in a",
       "V",
-      "module M : { type V = Int } = { type V = Int; type U = Int } in let a : M.¦V = 1 in a",
     ),
-    /* Unsigned module used only through M.x keeps working. */
+    /* Clause 1: signature items are refused and name the signature. */
+    refuses_mentioning(
+      ~name="named signature item at projection names signature alias",
+      ~substring="signature S",
+      "type S = { let x : Int } in module M : S = { let x = 1; let y = 2 } in M.¦x",
+      "z",
+    ),
+    refuses_mentioning(
+      ~name="named signature item at declaration names signature alias",
+      ~substring="signature S",
+      "type S = { let ¦x : Int } in 0",
+      "z",
+    ),
+    refuses_mentioning(
+      ~name="signature type item at declaration names inline signature",
+      ~substring="signature { type T = Int }",
+      "module M : { type ¦T = Int } = { type T = Int } in 0",
+      "U",
+    ),
+    refuses_mentioning(
+      ~name="signature module item names signature",
+      ~substring="signature {",
+      "module M : { module N : { let x : Int } } = { module N = { let x = 1 } } in M.¦N.x",
+      "P",
+    ),
+    refuses_mentioning(
+      ~name="parameterized signature type item at projection names signature",
+      ~substring="signature {",
+      "module M : { type T(a); let x : T(Int) } = { type T(a) = [a]; let x : T(Int) = [1] } in let a : M.¦T(Int) = M.x in a",
+      "V",
+    ),
+    /* Clause 2: unsigned module used only through projections keeps working. */
     renames(
-      ~name="unsigned module member used through M.x and alias",
+      ~name="unsigned module member renamed from definition",
+      "module M = { let ¦x = 1; let y = 2 } in M.x",
+      "z",
+      "module M = { let ¦z = 1; let y = 2 } in M.z",
+    ),
+    renames(
+      ~name="unsigned module member renamed from projection",
+      "module M = { let x = 1; let y = 2 } in M.¦x",
+      "z",
+      "module M = { let z = 1; let y = 2 } in M.¦z",
+    ),
+    renames(
+      ~name="unsigned let-bound module member used only through projections",
+      "let m = { let ¦x = 1; let y = 2 } in m.x",
+      "z",
+      "let m = { let ¦z = 1; let y = 2 } in m.z",
+    ),
+    renames(
+      ~name="unsigned module type member used only through M.T",
+      "module M = { type ¦T = Int; let x : T = 1 } in let a : M.T = M.x in a",
+      "U",
+      "module M = { type ¦U = Int; let x : U = 1 } in let a : M.U = M.x in a",
+    ),
+    renames(
+      ~name="unsigned submodule member renamed through O.I.x",
+      "module O = { module ¦I = { let x = 1 } } in O.I.x",
+      "J",
+      "module O = { module ¦J = { let x = 1 } } in O.J.x",
+    ),
+    renames(
+      ~name="member of nested unsigned submodule renamed through O.I.x",
+      "module O = { module I = { let ¦x = 1 } } in O.I.x",
+      "z",
+      "module O = { module I = { let ¦z = 1 } } in O.I.z",
+    ),
+    /* Clause 2 refusals: written signature or non-projection use. */
+    refuses(
+      ~name="body member of module with written signature is refused",
+      "module M : { let x : Int } = { let ¦x = 1; let y = 2 } in M.x",
+      "z",
+    ),
+    refuses(
+      ~name=
+        "body member of let-bound module with written signature is refused",
+      "let m : { let x : Int } = { let ¦x = 1; let y = 2 } in m.x",
+      "z",
+    ),
+    refuses(
+      ~name="member of aliased module is refused",
       "module M = { let ¦x = 1; let y = 2 } in module N = M in M.x + N.x",
       "z",
-      "module M = { let ¦z = 1; let y = 2 } in module N = M in M.z + N.z",
     ),
+    refuses(
+      ~name="member of module returned whole is refused",
+      "module M = { let ¦x = 1; let y = 2 } in M",
+      "z",
+    ),
+    refuses(
+      ~name="member of module used in conditional branch is refused",
+      "module M1 = { let ¦x = 1 } in module M2 = { let x = 2 } in let m = if true then M1 else M2 in m.x",
+      "z",
+    ),
+    refuses(
+      ~name="member of nested submodule passed to function is refused",
+      "module O = { module I = { let ¦x = 1 } } in let f : { let x : Int } -> Int = fun m -> m.x in f(O.I)",
+      "z",
+    ),
+    refuses(
+      ~name="member of unnamed module passed to function is refused",
+      "let f = fun (m : ?) -> m.x in f({ let ¦x = 1; let y = 2 })",
+      "z",
+    ),
+    /* Clause 3: collision with existing member of same module, or shadowing. */
     refuses(
       ~name="unsigned module member renamed to existing sibling",
       "module M = { let ¦x = 1; let y = 2 } in M.x",
       "y",
     ),
-    /* Transitive relations: multiple callers, aliases, nested modules,
-       higher-order functions, branches, pattern ascriptions, abstract types. */
     refuses(
-      ~name="signature shared by two arguments collides with second argument",
-      "let f : { let x : Int } -> Int = fun m -> m.¦x in f({ let x = 1; let y = 2 }) + f({ let x = 3; let w = 4 })",
-      "w",
-    ),
-    renames(
-      ~name="signature shared by two arguments renames both",
-      "let f : { let x : Int } -> Int = fun m -> m.¦x in f({ let x = 1; let y = 2 }) + f({ let x = 3; let w = 4 })",
-      "z",
-      "let f : { let z : Int } -> Int = fun m -> m.¦z in f({ let z = 1; let y = 2 }) + f({ let z = 3; let w = 4 })",
+      ~name="unsigned module type member renamed to existing sibling",
+      "module M = { type ¦T = Int; type U = Int } in let a : M.T = 1 in a",
+      "U",
     ),
     refuses(
-      ~name="signature alias and module alias collide with body member",
-      "type S = { let x : Int } in module M = { let x = 1; let y = 2 } in module N : S = M in N.¦x",
+      ~name="unnamed directly projected module member collides with sibling",
+      "({ let ¦x = 1; let y = 2 }).x",
       "y",
-    ),
-    renames(
-      ~name="signature alias and module alias rename together",
-      "type S = { let x : Int } in module M = { let x = 1; let y = 2 } in module N : S = M in N.¦x",
-      "z",
-      "type S = { let z : Int } in module M = { let z = 1; let y = 2 } in module N : S = M in N.¦z",
-    ),
-    refuses(
-      ~name="nested module with local signature collides with body member",
-      "module O : { module I : { let x : Int } } = { module I : { let x : Int; let y : Int } = { let x = 1; let y = 2 } } in O.I.¦x",
-      "y",
-    ),
-    renames(
-      ~name="nested module with local signature renames all three",
-      "module O : { module I : { let x : Int } } = { module I : { let x : Int; let y : Int } = { let x = 1; let y = 2 } } in O.I.¦x",
-      "z",
-      "module O : { module I : { let z : Int } } = { module I : { let z : Int; let y : Int } = { let z = 1; let y = 2 } } in O.I.¦z",
-    ),
-    refuses(
-      ~name="higher-order signature collides with argument",
-      "let apply : ({ let x : Int } -> Int) -> Int = fun g -> g({ let x = 1; let y = 2 }) in apply(fun (m : { let x : Int }) -> m.¦x)",
-      "y",
-    ),
-    renames(
-      ~name="higher-order signature renames all related structures",
-      "let apply : ({ let x : Int } -> Int) -> Int = fun g -> g({ let x = 1; let y = 2 }) in apply(fun (m : { let x : Int }) -> m.¦x)",
-      "z",
-      "let apply : ({ let z : Int } -> Int) -> Int = fun g -> g({ let z = 1; let y = 2 }) in apply(fun (m : { let z : Int }) -> m.¦z)",
-    ),
-    renames(
-      ~name="conditional branches of modules rename together",
-      "module M1 = { let x = 1 } in module M2 = { let x = 2 } in let m = if true then M1 else M2 in m.¦x",
-      "z",
-      "module M1 = { let z = 1 } in module M2 = { let z = 2 } in let m = if true then M1 else M2 in m.¦z",
-    ),
-    refuses(
-      ~name="case pattern ascription collides with scrutinee member",
-      "module M = { let x = 1; let y = 2 } in case M | m : { let x : Int } => m.¦x end",
-      "y",
-    ),
-    renames(
-      ~name="abstract type member renames signature and body",
-      "module M : { type T; let x : T } = { type T = Int; let x : T = 1 } in let a : M.¦T = M.x in a",
-      "V",
-      "module M : { type V; let x : V } = { type V = Int; let x : V = 1 } in let a : M.¦V = M.x in a",
-    ),
-    renames(
-      ~name="parameterized abstract type member renames signature and body",
-      "module M : { type T(a); let x : T(Int) } = { type T(a) = [a]; let x : T(Int) = [1] } in let a : M.¦T(Int) = M.x in a",
-      "V",
-      "module M : { type V(a); let x : V(Int) } = { type V(a) = [a]; let x : V(Int) = [1] } in let a : M.¦V(Int) = M.x in a",
-    ),
-    renames(
-      ~name="submodule member renames signature and body",
-      "module M : { module N : { let x : Int } } = { module N = { let x = 1 } } in M.¦N.x",
-      "P",
-      "module M : { module P : { let x : Int } } = { module P = { let x = 1 } } in M.¦P.x",
     ),
     refuses(
       ~name="shadowed earlier module item refused",
-      "module M = { let ¦x = 1; let x = 2 } in M",
+      "module M = { let ¦x = 1; let x = 2 } in M.x",
       "z",
     ),
     refuses(
       ~name="shadowing later module item refused",
-      "module M = { let x = 1; let ¦x = 2 } in M",
+      "module M = { let x = 1; let ¦x = 2 } in M.x",
       "z",
     ),
-    /* Uncertain sets: refuse and name the signature the member belongs to. */
-    refuses_mentioning(
-      ~name="named signature through ? names the signature",
-      ~substring="signature S",
-      "type S = { let x : Int } in module M = { let x = 1; let y = 2 } in let d : ? = M in let m : S = d in m.¦x",
+    /* Clause 4: unnamed modules and non-member bindings work as before. */
+    renames(
+      ~name="unnamed directly projected module member",
+      "({ let ¦x = 1; let y = 2 }).x",
       "z",
+      "({ let ¦z = 1; let y = 2 }).z",
     ),
-    refuses_mentioning(
-      ~name="inline signature through ? names the signature",
-      ~substring="signature {",
-      "module M = { let x = 1; let y = 2 } in let d : ? = M in let m : { let x : Int } = d in m.¦x",
+    renames(
+      ~name="top-level unnamed module member",
+      "{ let ¦x = 1; let y = x + 1 }",
       "z",
+      "{ let ¦z = 1; let y = z + 1 }",
     ),
-    refuses_mentioning(
-      ~name="module escaping into ? names its signature",
-      ~substring="signature {",
-      "module M = { let ¦x = 1; let y = 2 } in let d : ? = M in d",
-      "z",
+    renames(
+      ~name="function parameter inside signed module is not a member",
+      "module M : { let f : Int -> Int } = { let f(¦a) = a + 1 } in M.f(1)",
+      "b",
+      "module M : { let f : Int -> Int } = { let f(¦b) = b + 1 } in M.f(1)",
     ),
-    refuses_mentioning(
-      ~name="module passed to unannotated parameter names its signature",
-      ~substring="signature {",
-      "let f = fun m -> m.x in f({ let ¦x = 1; let y = 2 })",
-      "z",
+    renames(
+      ~name="local let inside module item is not a member",
+      "let f : { let x : Int } -> Int = fun m -> m.x in module M = { let x = (let ¦a = 1 in a) } in f(M)",
+      "b",
+      "let f : { let x : Int } -> Int = fun m -> m.x in module M = { let x = (let ¦b = 1 in b) } in f(M)",
     ),
-    refuses_mentioning(
-      ~name="unannotated function coerced to signature names its signature",
-      ~substring="signature {",
-      "let f = fun m -> m.x in let g : { let x : Int } -> Int = f in g({ let ¦x = 1; let y = 2 })",
-      "z",
+    renames(
+      ~name="type parameter of module type item is not a member",
+      "module M : { type T(a) = [a] } = { type T(¦a) = [a] } in 0",
+      "b",
+      "module M : { type T(a) = [a] } = { type T(¦b) = [b] } in 0",
     ),
-    refuses_mentioning(
-      ~name="signature with hole item names the signature",
-      ~substring="signature {",
-      "module M : { let x : Int; ? } = { let x = 1; let y = 2 } in M.¦x",
-      "z",
-    ),
-    refuses_mentioning(
-      ~name="module with hole item names its signature",
-      ~substring="signature {",
-      "module M = { let ¦x = 1; ? } in M.x",
-      "z",
-    ),
-    /* Stitched exercise cell: renaming a signature item used by a hidden test
-       with a wider module must be refused. */
+    /* Stitched exercise cell: renaming a member of a module that hidden tests
+       pass to a function (not just project) must be refused. */
     test_case(
-      "exercise hidden test passes wider module to renamed signature",
+      "exercise hidden test passes module to function",
       `Quick,
       () => {
         open Web;
         let model =
           exercise(
-            ~prelude="¦0",
-            ~impl="let f : { let x : Int } -> Int = fun m -> m.¦x in 0",
+            ~prelude="let f = fun (m : ?) -> m.x in ¦0",
+            ~impl="let m = { let ¦x = 1; let y = 2 } in m.y",
             ~student="¦0",
-            ~hidden="f({ let x = 1; let y = 2 })¦",
+            ~hidden="f(m)¦",
           );
         switch (
           CodeExerciseMode.Update.update(
             ~settings=Settings.Model.init,
             ~schedule_action=(),
-            Editor(YourImpl, MainEditor(Perform(Rename("y")))),
+            Editor(YourImpl, MainEditor(Perform(Rename("z")))),
             model,
           )
         ) {
