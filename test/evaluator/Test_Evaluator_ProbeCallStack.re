@@ -16,7 +16,7 @@ open Poly;
  * - A probed function application should have the same call_stack as before entering the function
  */
 
-/* Helper to get all samples from evaluated code with probes */
+/* Helper to get all samples with statics from evaluated code with probes */
 let samples_with_statics = (code: string) => {
   let (_term, elaborated, info_map, targets) = parse_with_probes(code);
   let (_, state) =
@@ -28,8 +28,6 @@ let samples_with_statics = (code: string) => {
   let probes = EvaluatorState.get_probes(state);
   (info_map, Id.Map.to_alist(probes) |> List.concat_map(~f=snd));
 };
-
-let get_all_samples = code => snd(samples_with_statics(code));
 
 /* Show call stack for debugging */
 let show_call_stack = (cs: CallStack.t): string =>
