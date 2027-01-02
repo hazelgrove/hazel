@@ -8,7 +8,7 @@
 
 (library
  (name hazelTests)
- (modules :standard \ haz3ltest perf_budgets runner_standin)
+ (modules :standard \ haz3ltest perf_budgets runner_standin cli_page)
  (flags
   (:standard -open Core))
  (libraries
@@ -31,8 +31,8 @@
 ; (docs/performance.md). runner_standin is for test_run_node.js.
 
 (executables
- (names haz3ltest perf_budgets runner_standin)
- (modules haz3ltest perf_budgets runner_standin)
+ (names haz3ltest perf_budgets runner_standin cli_page)
+ (modules haz3ltest perf_budgets runner_standin cli_page)
  (flags
   (:standard -open Core -open HazelTests))
  (libraries core hazelTests)
@@ -198,7 +198,8 @@
     %{exe:../scripts/check_test_linkage.exe}
     haz3ltest
     perf_budgets
-    runner_standin))))
+    runner_standin
+    cli_page))))
 
 (alias
  (name test-linkage)
@@ -211,6 +212,19 @@
   ../src/CLI/cli.bc.js
   ../src/CLI/polyfill.js
   %{bin:node}
+  (env_var NODE_OPTIONS)))
+
+; Starting a command per example belongs only to the full suite.
+
+(cram
+ (applies_to test_cli)
+ (deps
+  cli_page.bc.js
+  idb_stub.js
+  ../src/CLI/cli.bc.js
+  ../src/CLI/polyfill.js
+  %{bin:node}
+  (env_var QCHECK_SEED)
   (env_var NODE_OPTIONS)))
 
 ; The checks beside haz3ltest. The full CI matrix runs these on just one
@@ -227,7 +241,8 @@
  (name test-support)
  (deps
   (alias test-support-quick)
-  (alias test_cli_lines)))
+  (alias test_cli_lines)
+  (alias test_cli)))
 
 (alias
  (name test-quick)
