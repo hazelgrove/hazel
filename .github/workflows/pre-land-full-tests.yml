@@ -1,6 +1,8 @@
 # Manually dispatched pre-land full test suite (used by Mergemageddon's
 # merge.preLandWorkflows before merging a PR into dev). Runs `Full tests` and
 # `Browser tests` (Static checks and Fast checks already ran on the PR push).
+# Mergemageddon looks only at the check `Full tests`: a red `Browser tests` does
+# not hold a landing, it is there to be read.
 name: Pre-land full tests
 
 on:
