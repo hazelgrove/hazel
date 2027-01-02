@@ -149,6 +149,10 @@ let mentioned_vars_in_parts: Known.parts => list(TyVar.t);
    Its first use, which determines its place, can be inside one. */
 let first_uses: list(t) => list((TyVar.t, t));
 
+/* Free variables in type positions, including those that occur only inside
+   signatures. */
+let free_type_vars: t => list(TyVar.t);
+
 /* What was found of each object, on one way through a type. Nothing is kept
    for the first few, as most types are small.
 

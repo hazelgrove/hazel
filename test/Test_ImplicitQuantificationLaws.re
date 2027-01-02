@@ -1915,18 +1915,80 @@ let is_unbound = (ctx: Ctx.t, x: TyVar.t): bool =>
     );
 
 /* What the reader takes the rest of a type for whose `poly` is left out: with the
-   names that nothing binds quantified in the order in which the text has them.
-   No variable of the program in it has a tag, so each is read by its name. */
+   names that nothing binds quantified in the order in which the text has them,
+   and any remaining unbound name inside a signature's `let` line quantified on
+   that line. No variable of the program in it has a tag, so each is read by its
+   name. */
 let read_as = (ctx: Ctx.t, ~left_out: list(TyVar.t), body: Typ.t): Typ.t => {
+  let poly_of = (vars: list(TyVar.t), ty: Typ.t): Typ.t =>
+    switch (List.map(vars, ~f=x => TPat.temp(Var(x)))) {
+    | [] => ty
+    | [tp] => Poly(tp, ty) |> Typ.temp
+    | [_, _, ..._] as tps => Poly(Tuple(tps) |> TPat.temp, ty) |> Typ.temp
+    };
+  let rec quantify_sigs = (bound: list(TyVar.t), ty: Typ.t): Typ.t => {
+    let map_item = (item: Sig.t): Sig.t =>
+      switch (item.term) {
+      | SigLet(_) =>
+        Sig.map_typ(
+          item_ty => {
+            let line_vars =
+              List.filter(Typ.free_vars(~types_only=true, item_ty), ~f=x =>
+                !List.mem(bound, x, ~equal=TyVar.equal) && is_unbound(ctx, x)
+              );
+            poly_of(line_vars, quantify_sigs(line_vars @ bound, item_ty));
+          },
+          item,
+        )
+      | SigType(_)
+      | SigModule(_)
+      | SigHole(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_) => Sig.map_typ(quantify_sigs(bound), item)
+      };
+    switch (ty.term) {
+    | Poly(tp, _)
+    | Rec(tp, _)
+    | TypAbs(tp, _) =>
+      TypWalk.map_parts(quantify_sigs(TPat.tyvars_of(tp) @ bound), ty)
+    | Sig(Closed(items)) => {
+        ...ty,
+        term: Sig(Closed(ClosedSig.map(map_item, items))),
+      }
+    | Sig(Open(items)) => {
+        ...ty,
+        term: Sig(Open(List.map(items, ~f=map_item))),
+      }
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Label(_)
+    | Deferral
+    | TypeMember(_)
+    | Var(_)
+    | Parens(_)
+    | Projector(_)
+    | List(_)
+    | ProdProjection(_)
+    | Path(_)
+    | TypParamAp(_)
+    | ProdExtension(_)
+    | Arrow(_)
+    | TypTuple(_)
+    | Prod(_)
+    | Sum(_) => TypWalk.map_parts(quantify_sigs(bound), ty)
+    };
+  };
   let found =
     List.filter(Typ.free_vars(~types_only=true, body), ~f=x =>
       List.mem(left_out, x, ~equal=TyVar.equal) || is_unbound(ctx, x)
     );
-  switch (List.map(found, ~f=x => TPat.temp(Var(x)))) {
-  | [] => body
-  | [tp] => Poly(tp, body) |> Typ.temp
-  | [_, _, ..._] as tps => Poly(Tuple(tps) |> TPat.temp, body) |> Typ.temp
-  };
+  /* Only variables not meant to be bound by the omitted outer `poly` can be
+     quantified on an inner signature line; leaving [left_out] in [bound]
+     ensures the law still catches an omitted outer binder whose only use is
+     inside a signature. */
+  poly_of(found, quantify_sigs(found @ left_out, body));
 };
 
 /* A type as a message has it (as does the inspector, by the same two functions),

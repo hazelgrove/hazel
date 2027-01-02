@@ -1269,7 +1269,8 @@ let shown_type = (~of_constructor=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
   |> Option.value_map(~default=ty, ~f=snd);
 
 /* Of an implicit `poly` with the binders [tp]. */
-let reads_the_same_without_poly = (ctx: Ctx.t, tp: TPat.t, body: Typ.t): bool =>
+let reads_the_same_without_poly = (ctx: Ctx.t, tp: TPat.t, body: Typ.t): bool => {
+  let names = TPat.tyvars_of(tp);
   !ConstructorStaticsHelpers.is_poly(Typ.strip_wrappers(body))
   /* Read without the `poly`, the names that nothing binds are quantified. */
   && List.equal(
@@ -1277,8 +1278,19 @@ let reads_the_same_without_poly = (ctx: Ctx.t, tp: TPat.t, body: Typ.t): bool =>
        List.filter(Typ.free_vars(~types_only=true, body), ~f=x =>
          is_free(ctx, TyVar.written(x))
        ),
-       TPat.tyvars_of(tp),
-     );
+       names,
+     )
+  /* A variable of an implicit `typfun` inside a signature also has no name in
+     [ctx] and would be quantified by its line when read back. */
+  && (
+    !Typ.knows_a_module(body)
+    || !
+         List.exists(TypWalk.free_type_vars(body), ~f=x =>
+           is_free(ctx, TyVar.written(x))
+           && !List.mem(names, x, ~equal=TyVar.equal)
+         )
+  );
+};
 
 let to_read_back = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
   /* What a type is displayed as decides what is outermost in it. */

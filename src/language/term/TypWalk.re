@@ -532,6 +532,8 @@ let first_uses = tys => {
     List.filter(uses, ~f=((x, _)) => Hash_set.mem(outer, x));
   };
 };
+let free_type_vars = (ty: t): list(TyVar.t) =>
+  List.map(type_uses([ty]), ~f=fst);
 let unbound = (~bound: list(TyVar.t), free: list(TyVar.t)): list(TyVar.t) =>
   List.is_empty(bound)
     ? free
