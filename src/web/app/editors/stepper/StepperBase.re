@@ -614,11 +614,27 @@ and Stepper: {
          ~print="get_validity called before calculate on stepper",
        );
 
+  /* A refused algebra step keeps its continuation for the next edit.
+     The continuation has no current goal, so only persistence sees it. */
+  let refused = (kind: step_kind_model) =>
+    switch (kind) {
+    | AlgebriteStep({ next_exp: Calculated(None), _ }) => true
+    | AlgebriteStep(_)
+    | SingleStep(_)
+    | AxiomStep(_)
+    | MissingStep(_)
+    | InductionStep(_)
+    | ForallStep(_) => false
+    };
+
+  let active_next = (step: step_model) =>
+    refused(step.step_kind) ? None : step.next_step;
+
   let rec update =
           (~settings, action: step_action, model: step_model)
           : Updated.t(step_model) => {
     Updated.(
-      switch (action, model.step_kind, model.next_step) {
+      switch (action, model.step_kind, active_next(model)) {
       | (EditorAction(ea), _, _) =>
         switch (model.editor) {
         | Calc.Pending => model |> raise_invalid_action
@@ -641,6 +657,7 @@ and Stepper: {
         {
           ...model,
           step_kind: MissingStep(MissingStep.Model.init),
+          next_step: None,
         }
         |> return
       | (StepForward(idx), MissingStep(ms), _) =>
@@ -792,7 +809,7 @@ and Stepper: {
         let (next_step, last_expr, next_validity) =
           calculate(~settings, ~exp=next_expr, ~ctx, ~ana, next_step);
         (Some(next_step), last_expr, next_validity);
-      | None => (None, expr, inner_validity)
+      | None => (refused(step_kind) ? next_step : None, expr, inner_validity)
       };
 
     let proof_validity =
@@ -853,7 +870,7 @@ and Stepper: {
           (~inject, ~focus: step_focus, model: step_model)
           : Cursor.cursor(step_action) => {
     Cursor.(
-      switch (focus, model.step_kind, model.next_step) {
+      switch (focus, model.step_kind, active_next(model)) {
       | (StepKindFocus(sk), skm, _) =>
         let+ ci =
           StepKind.get_cursor_info(
@@ -901,6 +918,7 @@ and Stepper: {
     let showing_history = globals.settings.core.evaluation.stepper_history;
     let this_step_shown =
       is_last_step
+      || refused(model.step_kind)
       || showing_history
       && (!is_skipped_step || showing_skiped_steps);
     let current_step =
@@ -1040,20 +1058,34 @@ and Stepper: {
             },
           );
         let justification =
-          StepKind.view_justification(
-            ~globals: Globals.t,
-            ~take_focus=f => take_focus(StepKindFocus(f)),
-            ~hide_stepper,
-            ~inject=a => inject(StepKindAction(a)),
-            ~is_toplevel,
-            ~focus=
-              switch (focus) {
-              | Some(StepKindFocus(sk)) => Some(sk)
-              | _ => None
-              },
-            ~undo,
-            model.step_kind,
-          );
+          if (refused(model.step_kind)) {
+            WebUtil.div_c(
+              "stepper-controls",
+              [
+                WebUtil.Node.text("Algebra cannot verify this step"),
+                Widgets.button(
+                  Icons.trash,
+                  _ => inject(RemoveStep),
+                  ~tooltip="Remove step",
+                ),
+              ],
+            );
+          } else {
+            StepKind.view_justification(
+              ~globals: Globals.t,
+              ~take_focus=f => take_focus(StepKindFocus(f)),
+              ~hide_stepper,
+              ~inject=a => inject(StepKindAction(a)),
+              ~is_toplevel,
+              ~focus=
+                switch (focus) {
+                | Some(StepKindFocus(sk)) => Some(sk)
+                | _ => None
+                },
+              ~undo,
+              model.step_kind,
+            );
+          };
         let step_content =
           StepKind.view_content(
             ~globals,
@@ -1109,7 +1141,7 @@ and Stepper: {
                 Some(inject(RemoveStep));
               },
           ),
-        model.next_step,
+        active_next(model),
       )
       |> Option.value(~default=[]);
     current_step @ next_step;
