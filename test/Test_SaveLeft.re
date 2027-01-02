@@ -1592,6 +1592,160 @@ let undo_delete =
     );
   });
 
+/* Queued retries (server backoff and empty-response retry) stay live until
+   History takes their action from the queue, whether on the original slide
+   or discarded elsewhere. */
+module RetryUndoLaw = {
+  type kind =
+    | ServerError
+    | EmptyReply;
+
+  type leave =
+    | NextSlide
+    | OtherMode;
+
+  let kind_gen = QCheck.Gen.oneof_list([ServerError, EmptyReply]);
+  let leave_gen = QCheck.Gen.oneof_list([NextSlide, OtherMode]);
+
+  let cases =
+    QCheck.make(
+      ~print=
+        ((kind, leave, undo_before, extra_bounce)) =>
+          Printf.sprintf(
+            "(%s, %s, undo_before=%b, bounce=%b)",
+            switch (kind) {
+            | ServerError => "ServerError"
+            | EmptyReply => "EmptyReply"
+            },
+            switch (leave) {
+            | NextSlide => "AddSlide"
+            | OtherMode => "SwitchMode"
+            },
+            undo_before,
+            extra_bounce,
+          ),
+      QCheck.Gen.(quad(kind_gen, leave_gen, bool, bool)),
+    );
+
+  /* Queue one retry from an in-flight request on Scratch slide 1. */
+  let queue_retry = (kind: kind) => {
+    module J = Js_of_ocaml.Js;
+    let seq = AgentFlight.fresh();
+    let start = open_in(Scratch) |> busy(~seq);
+    let id = conversation(start).chat_system.current;
+    let queue = Queue.create();
+    let waiting =
+      switch (kind) {
+      | ServerError =>
+        let callback = ref(() => ());
+        let timer =
+          J.Unsafe.inject(
+            J.wrap_callback((f, _) => {
+              callback := (() => J.Unsafe.fun_call(f, [||]));
+              0;
+            }),
+          );
+        let m =
+          FakePage.with_props(FakePage.window, [("setTimeout", timer)], () =>
+            run(
+              ~schedule_action=Queue.enqueue(queue),
+              start,
+              agent_action(RetryApiError(id, 0, seq)),
+            )
+          );
+        callback^();
+        m;
+      | EmptyReply =>
+        let empty = Test_AgentControlFlow.mk_reply(~content="", []);
+        run(
+          ~schedule_action=Queue.enqueue(queue),
+          start,
+          agent_action(HandleLLMResponse(empty, id, seq, 1)),
+        );
+      };
+    (waiting, id, seq, Queue.dequeue_exn(queue));
+  };
+
+  /* Undo before the queued retry leaves the queue preserves the pending retry. */
+  let pending_retry_survives_undo = (~id, ~seq, restored: History.Model.t) =>
+    if (!
+          Option.equal(
+            Util.Id.equal,
+            Some(id),
+            conversation(restored).awaiting_response,
+          )) {
+      QCheck.Test.fail_report(
+        "pending_retry_survives_undo: awaiting_response was cleared early",
+      );
+    } else if (!AgentFlight.live(seq)) {
+      QCheck.Test.fail_report(
+        "pending_retry_survives_undo: queued retry flight was retired early",
+      );
+    };
+
+  /* Delivering a queued retry on the restored slide consumes and retires it. */
+  let delivered_retry_retires_flight = (~seq, delivered: History.Model.t) =>
+    if (AgentFlight.live(seq)) {
+      QCheck.Test.fail_report(
+        "delivered_retry_retires_flight: flight remained live after delivery",
+      );
+    } else if (AgentSend.busy_for_send(conversation(delivered))) {
+      QCheck.Test.fail_report(
+        "delivered_retry_retires_flight: chat stayed busy after unconfigured retry",
+      );
+    };
+
+  /* A retry discarded on another slide or mode retires its flight so Undo
+     restores an idle chat instead of waiting forever. */
+  let discarded_retry_leaves_restored_chat_idle =
+      (~seq, restored: History.Model.t) =>
+    if (AgentFlight.live(seq)) {
+      QCheck.Test.fail_report(
+        "discarded_retry_leaves_restored_chat_idle: discarded retry stayed live",
+      );
+    } else if (AgentSend.busy_for_send(conversation(restored))) {
+      QCheck.Test.fail_report(
+        "discarded_retry_leaves_restored_chat_idle: restored chat stayed busy after discarded retry",
+      );
+    };
+
+  let holds = ((kind, leave, undo_before, extra_bounce)) => {
+    with_clean_store(
+      () => {
+        let (waiting, id, seq, queued_action) = queue_retry(kind);
+        let leave_action: Page.Update.t =
+          switch (leave) {
+          | NextSlide => Editors(Scratch(AddSlide))
+          | OtherMode => switch_mode(Documentation)
+          };
+        let away = run(waiting, leave_action);
+        let away = extra_bounce ? run_all(away, [undo, redo]) : away;
+        if (undo_before) {
+          let restored = run(away, undo);
+          pending_retry_survives_undo(~id, ~seq, restored);
+          let delivered = run(restored, queued_action);
+          delivered_retry_retires_flight(~seq, delivered);
+        } else {
+          let after_discard = run(away, queued_action);
+          let restored = run(after_discard, undo);
+          discarded_retry_leaves_restored_chat_idle(~seq, restored);
+        };
+      },
+      (),
+    );
+    true;
+  };
+
+  let tests =
+    QuickAndSlow.law(
+      ~quick=16,
+      ~count=80,
+      "Undo preserves queued retries until taken or discarded",
+      cases,
+      holds,
+    );
+};
+
 let tests = (
   "SaveLeft",
   [
@@ -1745,5 +1899,6 @@ let tests = (
     quick("the mode menu shows the mode after undo", mode_menu_follows_undo),
   ]
   @ Law.tests
-  @ ConversationLaw.tests,
+  @ ConversationLaw.tests
+  @ RetryUndoLaw.tests,
 );
