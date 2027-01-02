@@ -2816,6 +2816,7 @@ let definition_has_content = (before_rev: t, t: Tile.t, after: t): bool => {
   let belongs_to_binder = (u: Tile.t): bool => {
     let right = snd(Tile.nibs(u)).sort;
     Sort.equal(u.sort, binder_sort)
+    || Sort.equal(u.sort, Any)
     || Sort.equal(right, Typ)
     || Sort.equal(right, Drv(Typ))
     || Sort.equal(right, Label);

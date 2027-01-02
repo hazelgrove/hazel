@@ -1753,20 +1753,25 @@ let delete_keyword = (keyword, rest) => [
   Destruct(Local(Right, ByToken)),
 ];
 
-let delete_next_keyword = (keyword: string, z: Zipper.t): Zipper.t => {
+let seek_keyword = (keyword: string, z: Zipper.t): Zipper.t => {
   let rec seek = (z: Zipper.t) =>
     switch (snd(z.relatives.siblings)) {
     | [Piece.Tile(t), ..._]
         when
           Tile.is_definition_form(t)
           && Tile.has_end(Left, t)
-          && String.equal(Tile.token(t, 0), keyword) =>
-      Test_Editing.perform(z, [Action.Destruct(Local(Right, ByToken))])
+          && String.equal(Tile.token(t, 0), keyword) => z
     | _ =>
       seek(Test_Editing.perform(z, [Action.Move(Local(Right, ByToken))]))
     };
   seek(z);
 };
+
+let delete_next_keyword = (keyword: string, z: Zipper.t): Zipper.t =>
+  Test_Editing.perform(
+    seek_keyword(keyword, z),
+    [Action.Destruct(Local(Right, ByToken))],
+  );
 
 let complete_zipper = (z: Zipper.t) =>
   z
@@ -2249,6 +2254,155 @@ let definition_openers = {
         },
       ),
       test_case(
+        "partial boundary cut classifies surviving post-edit text",
+        `Quick,
+        () => {
+          let cut_prefix = (src, n_chars) =>
+            Test_Editing.perform(
+              Zipper.init(),
+              [Action.Paste(src), Move(Start)]
+              @ List.init(n_chars, ~f=_ =>
+                  Action.Select(Resize(Local(Right, ByChar)))
+                )
+              @ [Destruct(Local(Left, ByChar))],
+            );
+          /* Cutting a hole token (?a) down to an identifier (a) offers the
+             definition opener, including when ?a carried a manual probe. */
+          check(
+            list(string),
+            "let ?a = in deleting 5 chars offers let",
+            ["let"],
+            insertion_texts(complete_zipper(cut_prefix("let ?a = in", 5))),
+          );
+          check(
+            list(string),
+            "let = ?a in deleting 'let = ?' offers let and =",
+            ["let+="],
+            insertion_texts(complete_zipper(cut_prefix("let = ?a in", 8))),
+          );
+          check(
+            list(string),
+            "let = ??? in deleting 'let =' offers let and =",
+            ["let+="],
+            insertion_texts(complete_zipper(cut_prefix("let = ??? in", 6))),
+          );
+          let del_probed_hole =
+            Test_Editing.perform(
+              Zipper.init(),
+              [
+                Action.Paste("let ?a = in"),
+                Move(Start),
+                Move(Local(Right, ByToken)),
+                Move(Local(Right, ByToken)),
+                Probe(ToggleManual),
+                Move(Start),
+              ]
+              @ List.init(5, ~f=_ =>
+                  Action.Select(Resize(Local(Right, ByChar)))
+                )
+              @ [Destruct(Local(Left, ByChar))],
+            );
+          check(
+            list(string),
+            "probed let ?a = in deleting 'let ?' offers let",
+            ["let"],
+            insertion_texts(complete_zipper(del_probed_hole)),
+          );
+          check(
+            bool,
+            "probed ?a remainder a does not inherit the manual probe",
+            false,
+            List.exists(
+              Segment.ids(Zipper.unselect_and_zip(del_probed_hole)),
+              ~f=Zipper.has_manual(del_probed_hole),
+            ),
+          );
+          /* Cutting an occupied token down to 'in', '=', '??', or '?' leaves
+             no content and matches typing the remaining text fresh. */
+          List.iter(
+            [
+              ("let xin = in", 5, "in = in"),
+              ("let = xin in", 8, "in in"),
+              ("let = == in", 9, "= in"),
+              ("let = != in", 9, "= in"),
+              ("let = <= in", 9, "= in"),
+              ("let = >= in", 9, "= in"),
+              ("let = ??? in", 8, "?? in"),
+              ("let = ??? in", 9, "? in"),
+            ],
+            ~f=((src, n_chars, fresh_src)) => {
+              let deleted = complete_zipper(cut_prefix(src, n_chars));
+              let fresh =
+                complete_acts(Test_Editing.string_to_ltr_actions(fresh_src));
+              check(
+                list(string),
+                src ++ " -> offers nothing",
+                [],
+                insertion_texts(deleted),
+              );
+              check(
+                list(string),
+                src ++ " -> same insertions as fresh " ++ fresh_src,
+                insertion_texts(fresh),
+                insertion_texts(deleted),
+              );
+              check(
+                string_testable,
+                src ++ " -> same sorts outside folds as fresh " ++ fresh_src,
+                sorts_outside_folds(fresh.completed_seg),
+                sorts_outside_folds(deleted.completed_seg),
+              );
+            },
+          );
+        },
+      ),
+      test_case(
+        "deleting opener then last operand in a second edit releases definition (F15)",
+        `Quick,
+        () => {
+          let check_two_step = (src, prefix_moves, del_rest) => {
+            let z1 =
+              Test_Editing.perform(
+                Zipper.init(),
+                [Action.Paste(src), Move(Start)],
+              )
+              |> delete_next_keyword("let");
+            let z2 = Test_Editing.perform(z1, prefix_moves @ del_rest);
+            check(
+              list(string),
+              src ++ " -> offers nothing after second edit",
+              [],
+              insertion_texts(complete_zipper(z2)),
+            );
+          };
+          check_two_step(
+            "let x = in",
+            [Action.Move(Local(Right, ByChar))],
+            [Action.Destruct(Local(Right, ByToken))],
+          );
+          check_two_step(
+            "let = 1 in",
+            [
+              Action.Move(Local(Right, ByToken)),
+              Move(Local(Right, ByToken)),
+              Move(Local(Right, ByToken)),
+              Move(Local(Right, ByToken)),
+            ],
+            [Action.Destruct(Local(Right, ByToken))],
+          );
+          check_two_step(
+            "let = in x",
+            [Action.Move(End)],
+            [Action.Destruct(Local(Left, ByToken))],
+          );
+          check_two_step(
+            "a, let x = in",
+            [Action.Move(Local(Right, ByChar))],
+            [Action.Destruct(Local(Right, ByToken))],
+          );
+        },
+      ),
+      test_case(
         "select and delete opener together with sole binder matches fresh",
         `Quick,
         () => {
@@ -2567,89 +2721,94 @@ let definition_openers = {
           )
         )
       );
+  /* Shared definition-program generators for both opener laws. */
+  let kw_gen = QCheck.Gen.oneof_list(["let", "type", "module", "theorem"]);
+  let exp_ctx_gen =
+    QCheck.Gen.oneof_list([
+      ("", ""),
+      ("1 + ", ""),
+      ("1 - ", ""),
+      ("1, ", ""),
+      ("a, ", ""),
+      ("1 :: ", ""),
+      ("(a = ", ")"),
+      ("fun x -> ", ""),
+      ("if a then ", ""),
+      ("if a then 1 else ", ""),
+      ("case x | 1 => ", " | 2 => 2 end"),
+      ("", "; 1"),
+      ("{ ", "; let y = 1 }"),
+    ]);
+  let drv_ctx_gen =
+    QCheck.Gen.oneof_list([
+      ("of_prop ", " end"),
+      ("of_jdmt ", " => Int end"),
+    ]);
+  let empty_slot =
+    QCheck.Gen.oneof_list(["", " ", " ? ", " #c# ", " ^^fold(?) "]);
+  let drv_empty_slot = QCheck.Gen.oneof_list(["", " ", " ? ", " #c# "]);
+  let occupied_slot = (kw, slot_idx) =>
+    switch (kw, slot_idx) {
+    | ("type", 0) => QCheck.Gen.oneof_list([" T ", " T(a) ", " T, ? "])
+    | ("type", 1) =>
+      QCheck.Gen.oneof_list([
+        " Int ",
+        " ? -> ? ",
+        " rec ? -> ? ",
+        " poly ? -> ? ",
+        " rec t -> ? ",
+        " poly t -> ? ",
+      ])
+    | ("module", 0) => QCheck.Gen.oneof_list([" M ", " M : ? "])
+    | ("let", 0) =>
+      QCheck.Gen.oneof_list([
+        " x ",
+        " x : ? ",
+        " x : Int -> ? ",
+        " (a = ?) ",
+        " a, ",
+        " 1 :: ",
+        " ?() ",
+        " ^^fold(1) ",
+      ])
+    | (_, 0) => QCheck.Gen.return(" x ")
+    | (_, 1) =>
+      QCheck.Gen.oneof_list([
+        " 1 ",
+        " fun ? -> ? ",
+        " fun x -> ? ",
+        " if ? then ? else ? ",
+        " if a then ? else ? ",
+        " ?() ",
+        " ?(?) ",
+        " ?@<?> ",
+        " ? + ? ",
+        " ! ? ",
+        " ^^fold(?; 1) ",
+        " ^^fold(fun ? -> ?) ",
+        " let a = 1 in ? ",
+      ])
+    | (_, _) =>
+      QCheck.Gen.oneof_list([
+        " x ",
+        " fun ? -> ? ",
+        " ? + ? ",
+        " ^^fold(1) ",
+        " let a = 1 in a ",
+      ])
+    };
+  let drv_occupied_slot = slot_idx =>
+    switch (slot_idx) {
+    | 0 => QCheck.Gen.oneof_list([" x ", " x : Int -> ? ", " ?() "])
+    | 1 => QCheck.Gen.oneof_list([" 1 ", " fun ? -> ? ", " ? + ? ", " ?() "])
+    | _ => QCheck.Gen.oneof_list([" x ", " fun ? -> ? ", " ? + ? "])
+    };
   /* Property: deleting the opener of an empty definition matches typing
      the remaining text fresh (insertions, visible text, and tile sorts
      outside folds), while deleting the opener of an occupied definition
      still offers that keyword. */
   let def_case_gen = {
     open QCheck.Gen;
-    let kw_gen = oneof_list(["let", "type", "module", "theorem"]);
-    let exp_ctx_gen =
-      oneof_list([
-        ("", ""),
-        ("1 + ", ""),
-        ("1 - ", ""),
-        ("1, ", ""),
-        ("a, ", ""),
-        ("1 :: ", ""),
-        ("(a = ", ")"),
-        ("fun x -> ", ""),
-        ("if a then ", ""),
-        ("if a then 1 else ", ""),
-        ("case x | 1 => ", " | 2 => 2 end"),
-        ("", "; 1"),
-        ("{ ", "; let y = 1 }"),
-      ]);
-    let drv_ctx_gen =
-      oneof_list([("of_prop ", " end"), ("of_jdmt ", " => Int end")]);
-    let empty_slot = oneof_list(["", " ", " ? ", " #c# ", " ^^fold(?) "]);
-    let drv_empty_slot = oneof_list(["", " ", " ? ", " #c# "]);
-    let occupied_slot = (kw, slot_idx) =>
-      switch (kw, slot_idx) {
-      | ("type", 0) => oneof_list([" T ", " T(a) ", " T, ? "])
-      | ("type", 1) =>
-        oneof_list([
-          " Int ",
-          " ? -> ? ",
-          " rec ? -> ? ",
-          " poly ? -> ? ",
-          " rec t -> ? ",
-          " poly t -> ? ",
-        ])
-      | ("module", 0) => oneof_list([" M ", " M : ? "])
-      | ("let", 0) =>
-        oneof_list([
-          " x ",
-          " x : ? ",
-          " x : Int -> ? ",
-          " (a = ?) ",
-          " a, ",
-          " 1 :: ",
-          " ?() ",
-          " ^^fold(1) ",
-        ])
-      | (_, 0) => return(" x ")
-      | (_, 1) =>
-        oneof_list([
-          " 1 ",
-          " fun ? -> ? ",
-          " fun x -> ? ",
-          " if ? then ? else ? ",
-          " if a then ? else ? ",
-          " ?() ",
-          " ?(?) ",
-          " ?@<?> ",
-          " ? + ? ",
-          " ! ? ",
-          " ^^fold(?; 1) ",
-          " ^^fold(fun ? -> ?) ",
-          " let a = 1 in ? ",
-        ])
-      | (_, _) =>
-        oneof_list([
-          " x ",
-          " fun ? -> ? ",
-          " ? + ? ",
-          " ^^fold(1) ",
-          " let a = 1 in a ",
-        ])
-      };
-    let drv_occupied_slot = slot_idx =>
-      switch (slot_idx) {
-      | 0 => oneof_list([" x ", " x : Int -> ? ", " ?() "])
-      | 1 => oneof_list([" 1 ", " fun ? -> ? ", " ? + ? ", " ?() "])
-      | _ => oneof_list([" x ", " fun ? -> ? ", " ? + ? "])
-      };
     let* in_drv = oneof_list([false, false, false, true]);
     let* occupied = bool;
     if (in_drv) {
@@ -2791,7 +2950,151 @@ let definition_openers = {
       def_case_arb,
       definition_opener_law,
     );
-  per_keyword @ targeted @ property_tests;
+  /* Law: cutting a definition's opening keyword together with a following
+     span offers the same completions as deleting the keyword first and
+     then deleting the rest in a second edit, provided Step 1 kept the
+     definition (excludes initially empty cases like `let ?a = in` cut by
+     `let ?`, where Step 1 already releases `=`/`in`) and the binder is
+     not a trailing Exp-compatible infix operator (`let a, = in`,
+     `let 1 :: = in`, `type T, ? = in`, whose binder sort is overwritten
+     by Step 1's settle). */
+  let cut_case_gen = {
+    open QCheck.Gen;
+    let cut_tokens =
+      oneof_list([
+        " xin ",
+        " xy ",
+        " 12 ",
+        " == ",
+        " != ",
+        " <= ",
+        " >= ",
+        " ??? ",
+        " \"ab\" ",
+      ]);
+    let cut_hole = oneof_list([" ?? ", " ?a "]);
+    let cut_empty = oneof([drv_empty_slot, cut_hole]);
+    let cut_binder = kw =>
+      switch (kw) {
+      | "type" => oneof([oneof_list([" T ", " T(a) "]), cut_tokens])
+      | "module" => oneof([occupied_slot("module", 0), cut_tokens])
+      | _ =>
+        oneof([
+          oneof_list([" x ", " x : ? ", " x : Int -> ? ", " (a = ?) "]),
+          cut_tokens,
+        ])
+      };
+    let cut_val = kw =>
+      oneof([
+        kw == "type"
+          ? oneof_list([" Int ", " ? -> ? "])
+          : oneof_list([" 1 ", " ? + ? ", " fun x -> ? "]),
+        cut_tokens,
+      ]);
+    let cut_body =
+      oneof([oneof_list([" x ", " 1 ", " ? + ? "]), cut_tokens]);
+    let* in_drv = oneof_list([false, false, false, true]);
+    let* (prefix, suffix) = in_drv ? drv_ctx_gen : exp_ctx_gen;
+    let* kw = in_drv ? return("let") : kw_gen;
+    let* has_eq = oneof_list([true, true, true, false]);
+    let* occupied_idx = has_eq ? int_bound(2) : oneof_list([0, 2]);
+    let* b =
+      occupied_idx == 0
+        ? cut_binder(kw) : oneof([cut_empty, cut_binder(kw)]);
+    let* v =
+      !has_eq
+        ? return("")
+        : occupied_idx == 1 ? cut_val(kw) : oneof([cut_empty, cut_val(kw)]);
+    let* body = occupied_idx == 2 ? cut_body : oneof([cut_empty, cut_body]);
+    let def_rest =
+      has_eq
+        ? b ++ "=" ++ v ++ "in" ++ body
+        : (String.equal(b, "") ? " " : b) ++ "in" ++ body;
+    let* extra_chars = int_bound(String.length(def_rest));
+    return((prefix, kw, def_rest ++ suffix, extra_chars));
+  };
+  let cut_case_arb =
+    QCheck.make(
+      ~print=
+        ((prefix, kw, rest, extra)) =>
+          Printf.sprintf("%s[%s]%s (extra=%d)", prefix, kw, rest, extra),
+      cut_case_gen,
+    );
+  /* Select [n] visible (non-grout) characters to the right, then delete. */
+  let select_visible_and_delete = (n: int, z: Zipper.t): Zipper.t =>
+    if (n <= 0) {
+      z;
+    } else {
+      let selected_len = (z: Zipper.t) =>
+        Printer.of_segment(~holes="", ~concave_holes="", z.selection.content)
+        |> Zipper.trim_selected_text(z)
+        |> String.length;
+      let rec grow = (z: Zipper.t, fuel: int) =>
+        if (fuel <= 0 || selected_len(z) >= n) {
+          z;
+        } else {
+          let z' =
+            Test_Editing.perform(
+              z,
+              [Action.Select(Resize(Local(Right, ByChar)))],
+            );
+          phys_equal(z', z) ? z : grow(z', fuel - 1);
+        };
+      Test_Editing.perform(
+        grow(z, n * 3 + 4),
+        [Destruct(Local(Left, ByChar))],
+      );
+    };
+  let offers_keyword = (kw: string, r: CanonicalCompletion.completion_result) =>
+    List.exists(r.insertions, ~f=(i: CanonicalCompletion.insertion) =>
+      List.exists(i.delimiters, ~f=(d: CanonicalCompletion.delimiter_info) =>
+        String.equal(d.text, kw)
+      )
+    );
+  /* Cutting the opener and [extra] following visible characters in one edit
+     offers the same completions as deleting the opener first and then
+     deleting those [extra] characters in a second edit. */
+  let one_step_matches_two_step = ((prefix, kw, rest, extra)) => {
+    let start =
+      Test_Editing.perform(
+        Zipper.init(),
+        [Action.Paste(prefix ++ kw ++ rest), Move(Start)],
+      )
+      |> seek_keyword(kw);
+    let after_kw =
+      Test_Editing.perform(
+        start,
+        [Action.Destruct(Local(Right, ByToken))],
+      );
+    QCheck.assume(offers_keyword(kw, complete_zipper(after_kw)));
+    let one_step =
+      select_visible_and_delete(String.length(kw) + extra, start)
+      |> complete_zipper;
+    let two_step =
+      select_visible_and_delete(extra, after_kw) |> complete_zipper;
+    let ins1 = insertion_texts(one_step);
+    let ins2 = insertion_texts(two_step);
+    let ok = List.equal(String.equal, ins1, ins2);
+    if (!ok) {
+      QCheck.Test.fail_reportf(
+        "one_step_matches_two_step:\none_step ins=[%s] seg=%S\ntwo_step ins=[%s] seg=%S",
+        String.concat(~sep=",", ins1),
+        print_seg(one_step.completed_seg),
+        String.concat(~sep=",", ins2),
+        print_seg(two_step.completed_seg),
+      );
+    };
+    ok;
+  };
+  let two_step_property_tests =
+    QuickAndSlow.law(
+      ~quick=10,
+      ~count=300,
+      "one-step vs two-step definition cut",
+      cut_case_arb,
+      one_step_matches_two_step,
+    );
+  per_keyword @ targeted @ property_tests @ two_step_property_tests;
 };
 
 let ordering_tests = [
