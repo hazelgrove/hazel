@@ -64,6 +64,7 @@ let horizontal_delta =
     (~vp_left: float, ~vp_right: float, ~el_left: float, ~el_right: float)
     : float =>
   JsUtil.reveal_delta(
+    WithMargin,
     ~viewport=(vp_left, vp_right),
     ~element=(el_left, el_right),
   );
