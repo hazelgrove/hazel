@@ -210,6 +210,10 @@ let error_response = exn =>
   | Language.EvaluatorError.Exception(reason) =>
     print_endline("EvaluatorError:" ++ Language.EvaluatorError.show(reason));
     Error(Language.ProgramResult.EvaulatorError(reason));
+  | exn when Util.JsUtil.is_stack_overflow(exn) =>
+    Error(Language.ProgramResult.NestedTooDeeply(Evaluation))
+  /* Exceptions form an open type. Every unexpected exception must
+     still answer the request so the page stops waiting. */
   | exn =>
     print_endline("EXN:" ++ Exn.to_string(exn));
     Error(Language.ProgramResult.UnknownException(Exn.to_string(exn)));

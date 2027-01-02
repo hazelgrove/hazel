@@ -415,8 +415,10 @@ let numbered_arms = arms =>
 /* Statics without the check for unresolved types, which is worth its time once
    for a program: for laws that draw from the programs of another, and for tests
    of the time that statics takes. */
-let statics_unchecked = (term): Statics.Map.t =>
-  fst(Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term));
+let statics_unchecked = (~ana=?, term): Statics.Map.t =>
+  fst(
+    Statics.mk(~ana?, CoreSettings.on, Builtins.ctx_init(Some(Int)), term),
+  );
 
 /* Statics gives the same map for a term it is asked about again, whose types
    are then not gone through again. */
@@ -745,7 +747,18 @@ let open_signatures_of = (term: Exp.t): list(string) => {
       term,
     );
   let found = ref([]);
+  /* The same immutable type occurs in many contexts. Reuse a clean
+     result, but report every place where an open signature occurs. */
+  let closed = ObjectTable.create();
   let rec check = (where: string, ty: Language.Typ.t) =>
+    if (Option.is_none(ObjectTable.find(closed, ty))) {
+      let before = found^;
+      visit(where, ty);
+      if (phys_equal(before, found^)) {
+        ObjectTable.set(closed, ty, ());
+      };
+    }
+  and visit = (where, ty) =>
     ignore(
       Language.Typ.map_term(
         ~f_typ=

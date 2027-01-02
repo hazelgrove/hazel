@@ -10,8 +10,58 @@ let incomplete_ids = (seg: Segment.t): Id.Map.t(unit) =>
        ~init=Id.Map.empty,
      );
 
+let snapshot_seg = (~enabled: bool, seg: Segment.t): option(Id.Map.t(unit)) =>
+  enabled ? Some(incomplete_ids(seg)) : None;
+
 let snapshot = (~enabled: bool, z: Zipper.t): option(Id.Map.t(unit)) =>
   enabled ? Some(incomplete_ids(Zipper.unselect_and_zip(z))) : None;
+
+/* Last linebreak (textual order) within a segment, deep */
+let rec last_lb_in_seg = (seg: Segment.t): option(Id.t) =>
+  List.fold_left(
+    ~f=
+      (acc, p: Piece.t) =>
+        switch (p) {
+        | Secondary(w) when Secondary.is_linebreak(w) => Some(w.id)
+        | Tile(t) =>
+          switch (
+            List.fold_left(
+              ~f=
+                (a, ch) =>
+                  switch (last_lb_in_seg(ch)) {
+                  | Some(id) => Some(id)
+                  | None => a
+                  },
+              ~init=None,
+              t.children,
+            )
+          ) {
+          | Some(id) => Some(id)
+          | None => acc
+          }
+        | Secondary(_)
+        | Grout(_)
+        | Projector(_) => acc
+        },
+    ~init=None,
+    seg,
+  );
+
+/* Linebreak governing the caret's line: nearest textually-preceding
+   linebreak (current level, then ancestor left segments outward);
+   None = the buffer's first line. */
+let governing_lb = (z: Zipper.t): option(Id.t) =>
+  switch (last_lb_in_seg(fst(z.relatives.siblings))) {
+  | Some(id) => Some(id)
+  | None =>
+    List.find_map(
+      z.relatives.ancestors, ~f=((anc, sibs): Ancestors.generation) =>
+      switch (List.find_map(List.rev(fst(anc.children)), ~f=last_lb_in_seg)) {
+      | Some(_) as lb => lb
+      | None => last_lb_in_seg(fst(sibs))
+      }
+    )
+  };
 
 /* First linebreak (textual order, descending into children) and the
  * count of space pieces following it at its own level */
@@ -102,12 +152,14 @@ let keep_inner_caret = (~before: Zipper.t, z: Zipper.t): Zipper.t => {
 
 /* Re-indenting moves rows: carry each multiline comment's continuation
    rows along with the row its `#` is on (Indentation.follow_comments) */
-let follow_comments = (~before: Zipper.t, z: Zipper.t): Zipper.t => {
-  let cols = Indentation.comment_columns(Zipper.unselect_and_zip(before));
+let follow_comments_seg =
+    (~shift=?, ~before_seg: Segment.t, z: Zipper.t): Zipper.t => {
+  let cols = Indentation.comment_columns(before_seg);
   let texts =
     Id.Map.is_empty(cols)
       ? Id.Map.empty
       : Indentation.realigned_comments(
+          ~shift?,
           ~before=cols,
           Zipper.unselect_and_zip(z),
         );
@@ -115,6 +167,53 @@ let follow_comments = (~before: Zipper.t, z: Zipper.t): Zipper.t => {
     ? z
     : ZipperBase.MapSegment.go(Indentation.set_comment_texts(texts), z)
       |> keep_inner_caret(~before=z);
+};
+
+let follow_comments = (~before: Zipper.t, z: Zipper.t): Zipper.t =>
+  follow_comments_seg(~before_seg=Zipper.unselect_and_zip(before), z);
+
+/* Undo a clamped shift only if the same comment is moving back and
+   its contents have not been edited in the meantime. Keep clamped
+   entries for comments that did not move on this edit, so an unrelated
+   delimiter edit elsewhere does not drop them. */
+let follow_auto_comments = (~before_seg, z: Zipper.t) => {
+  /* A paste can clamp many comments at once. Index the saved rows once
+     for the whole edit, and only if a comment actually moves. */
+  let clamped =
+    lazy(
+      Hashtbl.create_with_key_exn(
+        (module Id.Key),
+        ~get_key=((id, _, _)) => id,
+        z.clamped_comments,
+      )
+    );
+  let shift = (id, delta, text) => {
+    let move = Token.shift_continuation_rows;
+    let saved = Lazy.force(clamped);
+    let prev = Hashtbl.find_and_remove(saved, id);
+    if (delta < 0) {
+      let shifted = move(delta, text);
+      if (!String.equal(move(- delta, shifted), text)) {
+        Hashtbl.set(saved, ~key=id, ~data=(id, delta, text));
+      };
+      shifted;
+    } else {
+      switch (prev) {
+      | Some((_, d, original))
+          when d == - delta && String.equal(move(d, original), text) => original
+      | Some(_)
+      | None => move(delta, text)
+      };
+    };
+  };
+  let z = follow_comments_seg(~shift, ~before_seg, z);
+  switch (Lazy.peek(clamped)) {
+  | None => z
+  | Some(saved) => {
+      ...z,
+      clamped_comments: Hashtbl.data(saved),
+    }
+  };
 };
 
 /* Per newly-completed tile, a plan per child:
@@ -141,7 +240,12 @@ let plan_tile = (~root, full: Segment.t, t: Tile.t): list(child_plan) =>
            Fix;
          } else {
            let canonical =
-             Indentation.level_of(~root, ~target_id=lb_id, full);
+             Indentation.level_of(
+               ~root,
+               ~local=false,
+               ~target_id=lb_id,
+               full,
+             );
            let delta = canonical - current;
            if (delta == 0) {
              Leave;
@@ -224,13 +328,16 @@ let all_piece_ids = (seg: Segment.t): Id.Map.t(unit) =>
 let snapshot_pieces = (~enabled: bool, z: Zipper.t): option(Id.Map.t(unit)) =>
   enabled ? Some(all_piece_ids(Zipper.unselect_and_zip(z))) : None;
 
-let set_lb_indents = (targets: Id.Map.t(int), seg: Segment.t): Segment.t =>
-  Segment.map_indents(seg, ~f=(w, spaces) =>
+/* map_indents already descends into children. Apply it once per outer
+   segment, including the children held apart by the caret. */
+let set_lb_indents = (targets: Id.Map.t(int), z: Zipper.t): Zipper.t => {
+  let resize = (w: Secondary.t, spaces) =>
     switch (Id.Map.find(targets, w.id)) {
     | None => spaces
     | Some(n) => resize_run(n, spaces)
-    }
-  );
+    };
+  ZipperBase.map_segments(Segment.map_indents(~f=resize), z);
+};
 
 /* Pasted text holds its comments' continuation rows in the clipboard's
    frame, where the first pasted row starts at column 0: a new comment
@@ -287,20 +394,24 @@ let go_region =
           };
       List.is_empty(targets)
         ? z
-        : ZipperBase.MapSegment.go(
-            set_lb_indents(targets |> Id.Map.of_list),
-            z,
-          )
-          |> follow_comments(~before=z);
+        : set_lb_indents(Id.Map.of_list(targets), z)
+          |> follow_auto_comments(~before_seg=full);
     };
   };
 
-let go =
-    (~root=Sort.Exp, ~before: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
+/* Callers follow comments once, after any leading delimiter moves too. */
+let go_with_seg =
+    (
+      ~root,
+      ~before: option(Id.Map.t(unit)),
+      ~full: Segment.t,
+      ~levels: Lazy.t(Id.Map.t(int)),
+      z: Zipper.t,
+    )
+    : Zipper.t =>
   switch (before) {
   | None => z
   | Some(before) =>
-    let full = Zipper.unselect_and_zip(z);
     let after = incomplete_ids(full);
     let completed =
       Id.Map.filteri(before, ~f=(~key as id, ~data as _) =>
@@ -324,10 +435,22 @@ let go =
                ? Some((t.id, child_plans)) : None;
            })
         |> Id.Map.of_list;
-      let indent_map = lazy(Indentation.level_map(~root, full));
-      Id.Map.is_empty(plans)
-        ? z
-        : ZipperBase.MapSegment.go(apply_plans(~indent_map, plans), z)
-          |> follow_comments(~before=z);
+      if (Id.Map.is_empty(plans)) {
+        z;
+      } else {
+        ZipperBase.MapSegment.go(apply_plans(~indent_map=levels, plans), z);
+      };
     };
+  };
+
+let go =
+    (~root=Sort.Exp, ~before: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
+  switch (before) {
+  | None => z
+  | Some(_) =>
+    let full = Zipper.unselect_and_zip(z);
+    let levels = lazy(Indentation.level_map(~root, full));
+    let updated = go_with_seg(~root, ~before, ~full, ~levels, z);
+    phys_equal(updated, z)
+      ? z : follow_auto_comments(~before_seg=full, updated);
   };

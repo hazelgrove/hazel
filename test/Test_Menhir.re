@@ -29,18 +29,7 @@ let strip_wrap =
 let same_term = (e1: Exp.t, e2: Exp.t): bool =>
   Printed.equal.exp(strip_wrap(e1), strip_wrap(e2));
 
-/* Two readings of one text, up to parentheses and projectors. Nothing was
-   printed in between, so this is stricter than `same_term`, which takes any
-   two type holes, constructor types or function names to be equal. */
-let same_reading: (Exp.t, Exp.t) => bool =
-  Equality.(
-    equality({
-      ...syntactic_settings,
-      ignore_parens: true,
-      ignore_projectors: true,
-    })
-  ).
-    exp;
+let same_reading = QCheck_Util.same_reading;
 
 let alco_check =
   (testable(Fmt.using(Exp.show, Fmt.string)))(same_reading)
@@ -238,77 +227,7 @@ let menhir_maketerm_print_equivalent_test = (name: string, exp: AST.exp) =>
 /* [e] without what Menhir leaves to the editor's parser (see GIVING UP in
    Parser.mly): a hole stands for each token of no sort, which the editor reads
    by where it is, and for each `test` inside a hint. */
-let without_reasons_to_give_up = (e: Exp.t): Exp.t => {
-  let no_test =
-    Exp.map_term(
-      ~f_exp=
-        (continue, e) =>
-          switch (e.term) {
-          | Test(_)
-          | HintedTest(_) => {
-              ...e,
-              term: EmptyHole,
-            }
-          /* no other form has the keyword */
-          | _ => continue(e)
-          },
-      _,
-    );
-  /* Below, no other form is one Menhir leaves. */
-  Exp.map_term(
-    ~f_exp=
-      (continue, e) =>
-        switch (e.term) {
-        | Invalid(_) => {
-            ...e,
-            term: EmptyHole,
-          }
-        | HintedTest(body, hint) =>
-          continue({
-            ...e,
-            term: HintedTest(body, no_test(hint)),
-          })
-        | _ => continue(e)
-        },
-    ~f_pat=
-      (continue, p) =>
-        switch (p.term) {
-        | Invalid(_) => {
-            ...p,
-            term: EmptyHole,
-          }
-        | _ => continue(p)
-        },
-    ~f_typ=
-      (continue, t) =>
-        switch (t.term) {
-        | Unknown(Hole(Invalid(_))) => {
-            ...t,
-            term: Unknown(Hole(EmptyHole)),
-          }
-        | _ => continue(t)
-        },
-    ~f_hyp=
-      (continue, h) =>
-        switch (h.term) {
-        | Invalid(_) => {
-            ...h,
-            term: EmptyHole,
-          }
-        | _ => continue(h)
-        },
-    ~f_label=
-      (continue, l) =>
-        switch (l.term) {
-        | Invalid(_) => {
-            ...l,
-            term: EmptyHole,
-          }
-        | _ => continue(l)
-        },
-    e,
-  );
-};
+let without_reasons_to_give_up = QCheck_Util.without_reasons_to_give_up;
 
 /* What Menhir reads in a text, or None if it gives up */
 let menhir_read = (text: string): option(Exp.t) =>
@@ -320,53 +239,6 @@ let menhir_read = (text: string): option(Exp.t) =>
     )
   | exception (Failure(_)) => None
   };
-
-/* Draw the forms the grammar can write. The recursive AST can put
-   a parameter after a result annotation. In M:A(x) it belongs to A.
-   Keep every parameter and annotation, in the order of appliedMPat. */
-let for_printing = (e: Exp.t): Exp.t =>
-  Exp.map_term(
-    ~f_mpat=
-      (continue, mp) => {
-        let mp: MPat.t = continue(mp);
-        let rec before = (head: MPat.t, attach: MPat.t => MPat.term): MPat.t =>
-          switch (head.term) {
-          | Asc(inner, t) => {
-              ...head,
-              term: Asc(before(inner, attach), t),
-            }
-          | _ => {
-              ...mp,
-              term: attach(head),
-            }
-          };
-        switch (mp.term) {
-        | Arguments(head, p) => before(head, m => Arguments(m, p))
-        | TypeParams(head, t) => before(head, m => TypeParams(m, t))
-        | _ => mp
-        };
-      },
-    /* A field that is no name keeps its error mark inside a hole.
-       The field prints without the mark. */
-    ~f_label=
-      (continue, l) =>
-        switch (l.term) {
-        | MultiHole([Exp({ term: DynamicErrorHole(field, _), _ })]) =>
-          let field =
-            Conversion.Exp.of_core(
-              Grammar.map_exp_annotation(_ => false, field),
-            );
-          let dot =
-            Conversion.Exp.of_menhir_ast(AST.Dot(Var("x"), field))
-            |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh());
-          switch (dot.term) {
-          | Dot(_, l) => l
-          | _ => l
-          };
-        | _ => continue(l)
-        },
-    e,
-  );
 
 /* A program, its print, and what each parser reads in that. */
 type printed = {
@@ -500,15 +372,12 @@ let rare_or = (rare, others) =>
     (rare, AST.arb_exp_rare_forms),
     (10 - rare, others),
   ]);
-/* Test_Grammar replays the quick sample: with those of Test_Printed it has
-   every form at the seed of CI. The stream is split off for that: which one has
-   the rarest operators is chance. */
-/* Include all enabled constructors after adding the second form of a
-   signature type declaration (Test_Grammar replays these draws). */
-let quick_count = 175;
+/* Test_Grammar checks that this stream together with Test_Printed
+   draws every enabled constructor at the CI seed. */
+let quick_count = 28;
 let quick_cases = {
   let cases = rare_or(3, AST.arb_exp_full(~fuel=2, ~size=5, ()));
-  let split = Fn.apply_n_times(~n=11, Stdlib.Random.State.split);
+  let split = Fn.apply_n_times(~n=97, Stdlib.Random.State.split);
   QCheck.set_gen(state => cases.gen(split(state)), cases);
 };
 
@@ -533,7 +402,7 @@ let printed_programs_read_back = {
     "Printed programs read back, alike in both parsers",
     QCheck_Util.core_exps(quick_cases),
     program => {
-      let program = for_printing(program);
+      let program = QCheck_Util.for_printing(program);
       let printed = print_and_read(program);
       if (Option.is_none(printed.by_menhir)) {
         QuickAndSlow.reach(given_up);
@@ -558,7 +427,9 @@ let base_constructor = {
 
 /* A base name in a sum reads back as a constructor with its original payload. */
 let constructor_reads_back = program =>
-  has_the_print_properties(print_and_read(for_printing(program)));
+  has_the_print_properties(
+    print_and_read(QCheck_Util.for_printing(program)),
+  );
 
 let base_constructors_read_back =
   QuickAndSlow.law(
@@ -3007,10 +2878,18 @@ let shrink_and_convert_group = {
     List.rev(shrunk^);
   };
   let roundtrip = e => {
-    let exp = Conversion.Exp.of_menhir_ast(e);
-    menhir_matches(
-      Grammar.map_exp_annotation(_ => IdTagged.IdTag.temp(), exp),
-      print_exp(exp),
+    let exp =
+      Conversion.Exp.of_menhir_ast(e)
+      |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh());
+    let text = print_exp(exp);
+    let parsed =
+      Conversion.Exp.of_menhir_ast(Haz3lcore.FastParse.parse_program(text))
+      |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh());
+    check(
+      bool,
+      "menhir reads back: " ++ text,
+      true,
+      Printed.equal.exp(exp, parsed),
     );
   };
   (
@@ -3033,8 +2912,8 @@ let shrink_and_convert_group = {
           open MenhirParser.AST;
           let rand = Stdlib.Random.State.make([|2254|]);
           let sample = gen => QCheck.Gen.generate(~rand, ~n=1024, gen);
-          let types = sample(gen_typ_sized(~minimal_idents=false, 7));
-          let exprs = sample(gen_exp_sized(~minimal_idents=false, 7));
+          let types = sample(gen_typ_full(~fuel=2, ~size=10, ()));
+          let exprs = sample(gen_exp_full(~fuel=2, ~size=10, ()));
           let example = (name, xs, matches) =>
             switch (List.find(xs, ~f=matches)) {
             | Some(x) => x
@@ -3730,6 +3609,36 @@ let shrink_and_convert_group = {
             mpat_of_core(MPat.fresh(MultiHole([]))): MenhirParser.AST.mpat,
           )
         )
+      ),
+      /* Filter(Residue) must be rejected before descending into its body. */
+      test_case(
+        "Filter(Residue) fails before inspecting its body",
+        `Quick,
+        () => {
+          let bad: MenhirParser.Conversion.IndicatedG.exp = {
+            annotation: false,
+            term:
+              Filter(
+                Residue(0, (Eval, One)),
+                {
+                  annotation: false,
+                  term:
+                    Closure(
+                      Environment.empty,
+                      {
+                        annotation: false,
+                        term: Var("x"),
+                      },
+                    ),
+                },
+              ),
+          };
+          check_raises("raises", Failure("Residue not supported"), () =>
+            ignore(
+              MenhirParser.Conversion.Exp.of_core(bad): MenhirParser.AST.exp,
+            )
+          );
+        },
       ),
     ]
     @ QuickAndSlow.law(

@@ -487,24 +487,26 @@ module PlainTests = {
     );
   };
 
-  let does_not_crash = (~name, ~count, ~parts=?, exps) =>
-    QuickAndSlow.law(
-      ~count,
-      ~parts?,
-      name,
-      exps,
-      exp => {
-        let _ = dhexp_of_uexp(exp);
-        true;
-      },
-    );
-
   /* Elaborates without raising. */
   let elaborates = (message: string, expression: string) =>
     test_case(message, `Quick, () =>
       ignore(dhexp_of_uexp(parse_exp(expression)))
     );
+  /* Outside an application, a deferral needs the same implicit type
+     abstraction as the empty hole it becomes. */
+  let stray_deferral_is_a_hole = prefix => {
+    let elaborate = token =>
+      parse_exp(prefix ++ token ++ " in undefined") |> dhexp_of_uexp;
+    check(dhexp_typ, prefix, elaborate("?"), elaborate("_"));
+  };
+
   let examples = [
+    test_case("Implicit type abstraction around a stray deferral", `Quick, () =>
+      List.iter(
+        ["let _:x = ", "let f : poly a -> a = "],
+        ~f=stray_deferral_is_a_hole,
+      )
+    ),
     test_case(
       "Let alignment preserves written unknown labels",
       `Quick,
@@ -598,6 +600,24 @@ module PlainTests = {
         ),
         dhexp_of_uexp(parse_exp("fix (f : Int -> Int) -> fun n -> f(n)")),
       )
+    ),
+    test_case(
+      "An arrow alias gives one fixpoint with an uncast function body",
+      `Quick,
+      () => {
+        let source = "type F = Int -> Int in let f : F = fun n -> if n == 0 then 0 else f(n - 1) in f(10)";
+        let count = ref(0);
+        Test_Statics_Prelude.iter_exp(
+          e =>
+            switch (e.term) {
+            | FixF(_, { term: Fun(_), _ }, _) => incr(count)
+            | FixF(_) => fail("expected a function directly under fix")
+            | _ => ()
+            },
+          dhexp_of_uexp(parse_exp(source)),
+        );
+        check(int, "fixpoints", 1, count^);
+      },
     ),
     test_case("Inconsistent let ascription", `Quick, () =>
       alco_check(
@@ -1255,24 +1275,17 @@ in 1|},
       "A quoted label in a refutable let pattern elaborates",
       "let (`a`, true) = (x, x) in x",
     ),
+    elaborates(
+      "A quoted label binds the fixpoint scrutinized by an empty case",
+      "case fix `a` -> () end",
+    ),
+    elaborates(
+      "A quoted let pattern inside a case branch elaborates",
+      "case (()) | _ => [(let `a` = x in x)] end",
+    ),
   ];
 
-  /* Both generators: the full one has every form, and arb_exp makes much
-     larger terms, with labels that meet the variables and one another. */
-  let tests =
-    examples
-    @ does_not_crash(
-        ~name="Elaboration does not crash",
-        ~count=10000,
-        QCheck_Util.arb_exp(~minimal_idents=true, 50),
-      )
-    @ does_not_crash(
-        ~name="Elaboration does not crash on any form",
-        ~count=1000,
-        /* Building this generator takes longer than drawing the cases. */
-        ~parts=1,
-        QCheck_Util.arb_exp_full(),
-      );
+  let tests = examples;
 };
 module MenhirElaborationTests = {
   //dhexp = expected
@@ -1907,8 +1920,9 @@ module RuntimeSafeElaboration = {
     };
   };
 
-  /* Replace names throughout the drawn term and also use one in a branch
-     opposite an unknown value. Even a draw with no type in it needs a cast. */
+  /* Check each drawn term as it is, directly ascribed to an alias, and in a
+     branch opposite an unknown value so even a draw with no type in it needs
+     a cast. */
   let no_alias_in_any_elaboration = {
     module T = IdTagged.FreshGrammar.Typ;
     module TP = IdTagged.FreshGrammar.TPat;
@@ -1975,6 +1989,15 @@ module RuntimeSafeElaboration = {
         e,
       );
     };
+    let ascription_type = variant =>
+      switch (variant) {
+      | `Builtin => T.var("Ord")
+      | `User => T.var("Number")
+      | `Recursive => T.var("Rec")
+      | `Module => alias_path("T")
+      | `Abstract => signature()
+      | `Functor => functor_type()
+      };
     let branch = (variant, operand) => {
       let other =
         switch (variant) {
@@ -2012,24 +2035,6 @@ module RuntimeSafeElaboration = {
           ),
         ),
       );
-    let slow_exp_arb = () => {
-      let full = QCheck_Util.arb_exp_full(~loose_rules=true, ());
-      let sized = QCheck_Util.arb_exp(~minimal_idents=true, 30);
-      let progs =
-        Programs.arb({
-          ...Programs.running,
-          shadows: true,
-          size: 2,
-        });
-      QCheck.make(
-        ~print=QCheck_Util.show_core_exp,
-        QCheck.Gen.oneof_weighted([
-          (2, full.gen),
-          (2, sized.gen),
-          (1, progs.gen),
-        ]),
-      );
-    };
     let aim = name => QuickAndSlow.aim(~minimum=40, "branches with " ++ name);
     let inserted =
       QuickAndSlow.aim(~minimum=500, "branches with an inserted cast");
@@ -2043,20 +2048,23 @@ module RuntimeSafeElaboration = {
     ];
     let case_arb = (exp_arb: QCheck.arbitrary(Exp.t)) =>
       QCheck.make(
-        ~print=((_, _, _, e)) => QCheck_Util.show_core_exp(e),
+        ~print=((_, _, _, _, _, e)) => QCheck_Util.show_core_exp(e),
         QCheck.Gen.(
           pair(oneof_list(variants), exp_arb.gen)
           |> map((((variant, aim), e)) => {
-               let operand = E.asc(with_aliases(variant, e), T.empty_hole());
+               let aliased = with_aliases(variant, e);
+               let ascribed =
+                 wrap_program(E.asc(aliased, ascription_type(variant)));
+               let operand = E.asc(aliased, T.empty_hole());
                let body = branch(variant, operand);
-               (aim, operand, body, wrap_program(body));
+               (aim, e, ascribed, operand, body, wrap_program(body));
              })
         ),
       );
-    let quick_cases =
-      case_arb(QCheck_Util.arb_exp(~minimal_idents=true, 20));
+    let quick_cases = case_arb(Programs.arb_for_elaboration(~quick=true));
     let slow_cases =
-      QuickAndSlow.is_quick_run ? quick_cases : case_arb(slow_exp_arb());
+      QuickAndSlow.is_quick_run
+        ? quick_cases : case_arb(Programs.arb_for_elaboration(~quick=false));
     QuickAndSlow.law(
       ~quick=6,
       /* Keep the same slow draws when tuning the quick budget. */
@@ -2066,7 +2074,9 @@ module RuntimeSafeElaboration = {
       ~aims=[inserted, ...List.map(variants, ~f=snd)],
       "Elaborated types are closed and branch casts have the result type",
       quick_cases,
-      ((aim, operand, body, program)) => {
+      ((aim, raw, ascribed, operand, body, program)) => {
+        elaboration_has_no_unresolved_type_names(dhexp_of_uexp(raw));
+        elaboration_has_no_unresolved_type_names(dhexp_of_uexp(ascribed));
         let (info, elab) = statics_of(program);
         elaboration_has_no_unresolved_type_names(elab);
         branch_cast_has_result_type(info, body, operand, elab);
@@ -2209,6 +2219,10 @@ module RuntimeSafeElaboration = {
     names_no_alias(
       "a functor over a signature with a hidden type",
       "type S = { type U; let opt : Option(U) } in module F(X : S) : S = X in (F : S -> S)",
+    ),
+    names_no_alias(
+      "a fixpoint of a function",
+      "type T = Int -> Int in (fix (f : T) -> fun x -> x)(1)",
     ),
   ];
 

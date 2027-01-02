@@ -17,7 +17,13 @@ let insert_indentation_spaces =
     (~root, ~new_member, ~linebreak_id: Id.t, z: t): t => {
   let seg = Zipper.unselect_and_zip(z);
   let indent_level =
-    Indentation.level_of(~root, ~new_member, ~target_id=linebreak_id, seg);
+    Indentation.level_of(
+      ~root,
+      ~local=true,
+      ~new_member,
+      ~target_id=linebreak_id,
+      seg,
+    );
   let spaces = Indentation.make_indent_spaces(indent_level);
   if (List.is_empty(spaces)) {
     z;

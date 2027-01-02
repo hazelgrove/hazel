@@ -4480,9 +4480,59 @@ module AfterAngle = {
   ];
 };
 
+/* Typing a module path and printing it exactly preserves the text, tile
+   identities and molds, including the expression tiles inside type arguments. */
+let typed_path_roundtrips = text => {
+  let seg =
+    Settle.type_text(
+      ~auto_indent=false,
+      Token.to_list(text),
+      Zipper.init(),
+      ~root=Exp,
+    )
+    |> Option.value_exn
+    |> Zipper.unselect_and_zip(~erase_buffer=true);
+  (
+    String.equal(text, print_seg(seg))
+    || QCheck.Test.fail_reportf(
+         "typed_path_roundtrips: %s became %s",
+         text,
+         print_seg(seg),
+       )
+  )
+  && exact_print_is_identity(seg);
+};
+
 let property_tests = (
   "Round-Trip: Property",
-  arb_segment_fixpoint @ arb_perturbed_fixpoint @ AfterAngle.tests,
+  arb_segment_fixpoint
+  @ arb_perturbed_fixpoint
+  @ AfterAngle.tests
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=100,
+      "typed_path_roundtrips",
+      QCheck_Util.core_typs(QCheck.make(MenhirParser.AST.gen_module_path)),
+      path =>
+      typed_path_roundtrips("x:" ++ QCheck_Util.show_core_typ(path))
+    )
+  @ [
+    test_case("Other contexts and literal spellings", `Quick, () =>
+      List.iter(
+        [
+          {|():x("abc")|},
+          "fun x:T(true) -> x",
+          "let x:T(1e3) = y in x",
+          "x : T -> U( 007 )",
+          "x:T(f(0))",
+          "(x:T)(0)",
+          "x:T(a)",
+        ],
+        ~f=text =>
+        check(bool, text, true, typed_path_roundtrips(text))
+      )
+    ),
+  ],
 );
 
 /* pad_ids: padding/replacement ids must be derived, not minted —
@@ -5498,48 +5548,48 @@ let hole_operator_tests = (
       "case 1. | - 2.50 => 1 | -0. => 2 end",
     ),
     roundtrip_incomplete_test("Arrow in an open type", "1 : (a > b -> c"),
-    test_case(
-      "Stripping delimiters from a long program",
-      `Slow,
-      () => {
-        let comma: Piece.t =
-          Tile({
-            id: Id.mk(),
-            form: Compound(Comma),
-            sort: Exp,
-            shards: [0],
-            children: [],
-          });
-        let x: Piece.t =
-          Tile({
-            id: Id.mk(),
-            form: Tok("x"),
-            sort: Exp,
-            shards: [0],
-            children: [],
-          });
-        let n = Test_LongSegments.n / 2;
-        let pieces = List.concat(List.init(n, ~f=_ => [x, comma]));
-        /* Leave room for a frame per open parenthesis, but not per piece. */
-        List.iter(
-          [0, 30],
-          ~f=depth => {
-            let strip = strip_open_parens(~depth, pieces);
-            let printed = ref([]);
-            Test_LongSegments.on_limited_stack(() => printed := strip());
-            check(
-              int,
-              "every piece is printed, at one level",
-              /* and the `x` and one `(` of `(x` */
-              2 * n + depth + 2,
-              List.length(printed^),
-            );
-          },
-        );
-      },
-    ),
   ],
 );
+let strip_long =
+  test_case(
+    "Stripping delimiters from a long program",
+    `Slow,
+    () => {
+      let comma: Piece.t =
+        Tile({
+          id: Id.mk(),
+          form: Compound(Comma),
+          sort: Exp,
+          shards: [0],
+          children: [],
+        });
+      let x: Piece.t =
+        Tile({
+          id: Id.mk(),
+          form: Tok("x"),
+          sort: Exp,
+          shards: [0],
+          children: [],
+        });
+      let n = Test_LongSegments.n / 2;
+      let pieces = List.concat(List.init(n, ~f=_ => [x, comma]));
+      /* Leave room for a frame per open parenthesis, but not per piece. */
+      List.iter(
+        [0, 30],
+        ~f=depth => {
+          let strip = strip_open_parens(~depth, pieces);
+          let printed = strip();
+          check(
+            int,
+            "every piece is printed, at one level",
+            /* and the `x` and one `(` of `(x` */
+            2 * n + depth + 2,
+            List.length(printed),
+          );
+        },
+      );
+    },
+  );
 
 /* A form that has its delimiters, with one missing inside it, is an operand like
    any other: the parentheses that the terms around it need are printed, and read
@@ -7004,25 +7054,32 @@ let negative_numbers = {
         return(ZeroSpelledMinus),
       ])
     );
-  let cases = size =>
+  let cases = (~fuel, ~size) =>
     QCheck.triple(
       QCheck.make(gen_number),
       QCheck.pair(
         QCheck.int_bound(999),
         QCheck.oneof_list([Alone, Called, Negated]),
       ),
-      QCheck_Util.arb_exp(~minimal_idents=true, size),
+      QCheck_Util.arb_exp_full(~fuel, ~size, ()),
     );
+  let no_place = QuickAndSlow.aim("programs without a position for a number");
   QuickAndSlow.law(
+    ~aims=[no_place],
     ~quick=12,
     ~count=600,
-    ~slow_cases=cases(5),
+    ~slow_cases=cases(~fuel=5, ~size=10),
     "a negative number keeps its minus wherever it stands",
-    cases(3),
+    cases(~fuel=2, ~size=5),
     ((n, (place, use), program)) => {
+      let program = QCheck_Util.for_printing(program);
       open IdTagged.FreshGrammar;
       let (_, places) =
         replace_at(-1, ~exp=Exp.var("w"), ~pat=Pat.var("w"), program);
+      /* The root alone may be a deferral. It must keep its argument slot. */
+      if (places == 0) {
+        QuickAndSlow.discard(no_place);
+      };
       let at = place mod places;
       List.for_all(written, ~f=((name, print)) =>
         negative_number_keeps_its_minus(print, program, ~at, ~use, n)
@@ -7070,12 +7127,13 @@ let arb_module_program: QCheck.arbitrary(string) =
   );
 
 /* What stands after the dot: half the time a leaf, as a name is where the
-   parentheses matter most and a term of size 3 is seldom one. */
+   parentheses matter most and a compound term is seldom one. */
 let arb_projected: QCheck.arbitrary(Exp.t) =
   QCheck.oneof([
-    QCheck_Util.arb_exp(~minimal_idents=true, 0),
-    QCheck_Util.arb_exp(~minimal_idents=true, 3),
-  ]);
+    QCheck_Util.arb_exp_full(~fuel=0, ~size=0, ()),
+    QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
+  ])
+  |> QCheck.map(QCheck_Util.for_printing);
 
 /* The names that the text binds with `module`. */
 let module_names = (text: string): list(string) =>

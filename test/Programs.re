@@ -1821,6 +1821,16 @@ let gen_types = (options: options, st): (scope, list(string)) => {
 let written_out = definitions =>
   String.concat(List.map(definitions, ~f=d => d ++ " in\n"));
 
+let mutual_recursion = (~binder="(e, o)", calls: int) =>
+  Printf.sprintf(
+    {|let %s = (
+  fun n -> if n == 0 then true else o(n - 1),
+  fun n -> if n == 0 then false else e(n - 1)) in
+e(%d)|},
+    binder,
+    calls,
+  );
+
 /* Exercise a member read as the result of the program. A suspended
    match can otherwise be hidden behind an unused binding. */
 let gen_member_read = st => {
@@ -3046,17 +3056,8 @@ let hidden_law = (~quick, ~count, ~parts=?, name, holds) => {
   );
 };
 
-let has = (is_one: Exp.term => bool, exp: Exp.t): bool => {
-  let found = ref(false);
-  let f_exp = (continue, e: Exp.t) => {
-    if (is_one(e.term)) {
-      found := true;
-    };
-    continue(e);
-  };
-  ignore(Exp.map_term(~f_exp, exp));
-  found^;
-};
+let has = (is_one: Exp.term => bool, exp: Exp.t): bool =>
+  Option.is_some(Exp.find_subterm(~f=e => is_one(e.term), exp));
 let has_quotation =
   has(
     fun
@@ -3232,3 +3233,31 @@ let show =
 
 let arb = (options: options): QCheck.arbitrary(Exp.t) =>
   QCheck.make(~print=show, ~shrink, QCheck.Gen.map(parse, gen(options)));
+
+/* Combine loose rules, repeated names and running programs with shadowing. */
+let arb_for_elaboration = (~quick) => {
+  let repeated_names = size =>
+    QCheck_Util.with_minimal_names(
+      QCheck_Util.arb_exp_full(~size, ~fuel=2, ()),
+    );
+  if (quick) {
+    repeated_names(20);
+  } else {
+    let full = QCheck_Util.arb_exp_full(~loose_rules=true, ());
+    let sized = repeated_names(30);
+    let progs =
+      arb({
+        ...running,
+        shadows: true,
+        size: 2,
+      });
+    QCheck.make(
+      ~print=QCheck_Util.show_core_exp,
+      QCheck.Gen.oneof_weighted([
+        (2, full.gen),
+        (2, sized.gen),
+        (1, progs.gen),
+      ]),
+    );
+  };
+};

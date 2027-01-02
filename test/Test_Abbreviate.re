@@ -2312,7 +2312,7 @@ let samples = atom => {
       1,
       QCheck.map(
         (t): Any.t => Typ(t),
-        QCheck_Util.arb_typ(~minimal_idents=true, 10),
+        QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ()),
       ),
     ),
   ]);
@@ -2450,6 +2450,7 @@ let with_holes = (kept: Any.t): Any.t =>
       (k, e) =>
         switch (e.term) {
         | Var(s)
+        | Invalid(s)
         | Atom(String(s)) when marked(s) => Exp.fresh(EmptyHole)
         | Var(s) when Token.is_float(s) =>
           Exp.fresh(Atom(Float(float_of_string(s))))
@@ -2463,6 +2464,7 @@ let with_holes = (kept: Any.t): Any.t =>
       (k, p) =>
         switch (p.term) {
         | Var(s)
+        | Invalid(s)
         | Atom(String(s)) when marked(s) => Pat.fresh(EmptyHole)
         | Var(s) when Token.is_float(s) =>
           Pat.fresh(Atom(Float(float_of_string(s))))

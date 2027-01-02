@@ -76,6 +76,8 @@ let running: options;
    it shows one of the results, chosen at random. */
 let gen: (~one_result: bool=?, options) => QCheck.Gen.t(string);
 let parse: string => Exp.t;
+/* Alternating parity functions e and o, starting with e at the given depth. */
+let mutual_recursion: (~binder: string=?, int) => string;
 /* Read a member equal to 7 by its label, by let or by case. */
 let gen_member_read: QCheck.Gen.t(string);
 
@@ -152,6 +154,9 @@ let hidden_law:
 
 /* Read, printed over several lines, and shrunk */
 let arb: options => QCheck.arbitrary(Exp.t);
+
+/* Also draw arbitrary syntax, including ill-typed expressions and loose rules. */
+let arb_for_elaboration: (~quick: bool) => QCheck.arbitrary(Exp.t);
 
 /* A type and two expressions of it, after `types`, which declares sums and
    aliases, some of them in a module: mostly the type, or a part of it, is named

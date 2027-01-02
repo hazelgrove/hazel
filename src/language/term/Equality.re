@@ -289,35 +289,30 @@ let equality_with =
   let differently_called = (same: (Typ.t, Typ.t) => bool, t1: Typ.t, t2) =>
     compare_annotations && !same_names(same, t1, t2);
 
-  let rec exp =
-          (
-            alphas_exp: Alphas.t(string),
-            alphas_typ: Alphas.t(TyVar.t),
-            e1: Exp.t,
-            e2: Exp.t,
-          )
-          : bool =>
+  /* As for module suffixes, each pair on the way to the last comparison
+     has its answer. A nested operand starts its own list of pairs. */
+  let rec exp = (alphas_exp, alphas_typ, e1, e2) => {
+    let pending = ref([]);
+    let equal = compare(pending, alphas_exp, alphas_typ, e1, e2);
+    List.iter(pending^, ~f=((answers, e2)) =>
+      ignore(note(answers, e2, equal))
+    );
+    equal;
+  }
+  and compare = (pending, alphas_exp, alphas_typ, e1, e2) =>
     switch (memory) {
-    | None => exp_forms(alphas_exp, alphas_typ, e1, e2)
+    | None => exp_forms(pending, alphas_exp, alphas_typ, e1, e2)
+    | Some(_) when phys_equal(e1, e2) => true
     | Some({ exps, _ }) =>
-      phys_equal(e1, e2)
-      || {
-        let answers = answers_for(exps, e1);
-        switch (recall(answers, e2)) {
-        | Some(answer) => answer
-        | None =>
-          note(answers, e2, exp_forms(alphas_exp, alphas_typ, e1, e2))
-        };
-      }
+      let answers = answers_for(exps, e1);
+      switch (recall(answers, e2)) {
+      | Some(answer) => answer
+      | None =>
+        pending := [(answers, e2), ...pending^];
+        exp_forms(pending, alphas_exp, alphas_typ, e1, e2);
+      };
     }
-  and exp_forms =
-      (
-        alphas_exp: Alphas.t(string),
-        alphas_typ: Alphas.t(TyVar.t),
-        e1: Exp.t,
-        e2: Exp.t,
-      )
-      : bool => {
+  and exp_forms = (pending, alphas_exp, alphas_typ, e1: Exp.t, e2: Exp.t) => {
     let exp' = exp(alphas_exp, alphas_typ);
     let pat' = pat(alphas_exp, alphas_typ);
     let typ' = typ(alphas_exp, alphas_typ);
@@ -338,16 +333,26 @@ let equality_with =
           evaluation && !Id.equal(IdTagged.rep_id(e1), IdTagged.rep_id(e2)) =>
       false
     // Wrappers when ignored: unwrap. These cases must come first.
-    | (DynamicErrorHole(x, _), _) when ignore_dynamic_errors => exp'(x, e2)
-    | (_, DynamicErrorHole(x, _)) when ignore_dynamic_errors => exp'(e1, x)
-    | (Parens(x), _) when ignore_parens => exp'(x, e2)
-    | (_, Parens(x)) when ignore_parens => exp'(e1, x)
-    | (Projector(_, x), _) when ignore_projectors => exp'(x, e2)
-    | (_, Projector(_, x)) when ignore_projectors => exp'(e1, x)
-    | (Asc(x, _), _) when ignore_ascriptions => exp'(x, e2)
-    | (_, Asc(x, _)) when ignore_ascriptions => exp'(e1, x)
-    | (Filter(_, x), _) when ignore_filters => exp'(x, e2)
-    | (_, Filter(_, x)) when ignore_filters => exp'(e1, x)
+    | (DynamicErrorHole(x, _), _) when ignore_dynamic_errors =>
+      compare(pending, alphas_exp, alphas_typ, x, e2)
+    | (_, DynamicErrorHole(x, _)) when ignore_dynamic_errors =>
+      compare(pending, alphas_exp, alphas_typ, e1, x)
+    | (Parens(x), _) when ignore_parens =>
+      compare(pending, alphas_exp, alphas_typ, x, e2)
+    | (_, Parens(x)) when ignore_parens =>
+      compare(pending, alphas_exp, alphas_typ, e1, x)
+    | (Projector(_, x), _) when ignore_projectors =>
+      compare(pending, alphas_exp, alphas_typ, x, e2)
+    | (_, Projector(_, x)) when ignore_projectors =>
+      compare(pending, alphas_exp, alphas_typ, e1, x)
+    | (Asc(x, _), _) when ignore_ascriptions =>
+      compare(pending, alphas_exp, alphas_typ, x, e2)
+    | (_, Asc(x, _)) when ignore_ascriptions =>
+      compare(pending, alphas_exp, alphas_typ, e1, x)
+    | (Filter(_, x), _) when ignore_filters =>
+      compare(pending, alphas_exp, alphas_typ, x, e2)
+    | (_, Filter(_, x)) when ignore_filters =>
+      compare(pending, alphas_exp, alphas_typ, e1, x)
 
     // Expression Wildcards:
     | (Constructor("$v", _), _) when Option.is_some(use_expr_wildcards) =>
@@ -422,16 +427,21 @@ let equality_with =
 
     // Wrappers otherwise: compare.
     | (DynamicErrorHole(x, err1), DynamicErrorHole(y, err2)) =>
-      InvalidOperationError.equal(err1, err2) && exp'(x, y)
+      InvalidOperationError.equal(err1, err2)
+      && compare(pending, alphas_exp, alphas_typ, x, y)
     | (DynamicErrorHole(_), _) => false
-    | (Parens(x), Parens(y)) => exp'(x, y)
+    | (Parens(x), Parens(y)) =>
+      compare(pending, alphas_exp, alphas_typ, x, y)
     | (Parens(_), _) => false
     | (Projector(d1, x), Projector(d2, y)) =>
-      Grammar.equal_projector_data(d1, d2) && exp'(x, y)
+      Grammar.equal_projector_data(d1, d2)
+      && compare(pending, alphas_exp, alphas_typ, x, y)
     | (Projector(_), _) => false
-    | (Asc(x, t1), Asc(y, t2)) => typ'(t1, t2) && exp'(x, y)
+    | (Asc(x, t1), Asc(y, t2)) =>
+      typ'(t1, t2) && compare(pending, alphas_exp, alphas_typ, x, y)
     | (Asc(_), _) => false
-    | (Filter(f1, x), Filter(f2, y)) => filter'(f1, f2) && exp'(x, y)
+    | (Filter(f1, x), Filter(f2, y)) =>
+      filter'(f1, f2) && compare(pending, alphas_exp, alphas_typ, x, y)
     | (Filter(_), _) => false
 
     // Forms with expression binders
@@ -474,14 +484,20 @@ let equality_with =
       switch (pat'(p1, p2)) {
       | Some(alphas_exp') =>
         exp(alphas_exp, alphas_typ, e1, e3)
-        && exp(Alphas.combine(alphas_exp', alphas_exp), alphas_typ, e2, e4)
+        && compare(
+             pending,
+             Alphas.combine(alphas_exp', alphas_exp),
+             alphas_typ,
+             e2,
+             e4,
+           )
       | None => false
       };
     | (Let(_, _, _), _) => false
     | (Theorem(h1, e1, e2), Theorem(h2, e3, e4)) =>
       hyp(alphas_exp, alphas_typ, h1, h2)
       && exp(alphas_exp, alphas_typ, e1, e3)
-      && exp(alphas_exp, alphas_typ, e2, e4)
+      && compare(pending, alphas_exp, alphas_typ, e2, e4)
     | (Theorem(_, _, _), _) => false
 
     // Forms with type binders
@@ -505,7 +521,13 @@ let equality_with =
         )
       ) {
       | Some(alphas_typ') =>
-        exp(alphas_exp, Alphas.combine(alphas_typ', alphas_typ), e1, e2)
+        compare(
+          pending,
+          alphas_exp,
+          Alphas.combine(alphas_typ', alphas_typ),
+          e1,
+          e2,
+        )
       | None => false
       }
     | (TyAlias(_, _, _), _) => false
@@ -568,7 +590,8 @@ let equality_with =
         when List.length(xs1) == List.length(xs2) =>
       List.equal(exp', xs1, xs2) && (ignore_list_types || typ'(t1, t2))
     | (ListLit(_), _) => false
-    | (Use(t1, e1), Use(t2, e2)) => typ'(t1, t2) && exp'(e1, e2)
+    | (Use(t1, e1), Use(t2, e2)) =>
+      typ'(t1, t2) && compare(pending, alphas_exp, alphas_typ, e1, e2)
     | (Use(_, _), _) => false
     | (Ap(d1, e11, e12), Ap(d2, e21, e22)) =>
       d1 == d2 && exp'(e11, e21) && exp'(e12, e22)
@@ -583,7 +606,8 @@ let equality_with =
     | (If(e11, e12, e13), If(e21, e22, e23)) =>
       exp'(e11, e21) && exp'(e12, e22) && exp'(e13, e23)
     | (If(_, _, _), _) => false
-    | (Seq(e1, e2), Seq(e3, e4)) => exp'(e1, e3) && exp'(e2, e4)
+    | (Seq(e1, e2), Seq(e3, e4)) =>
+      exp'(e1, e3) && compare(pending, alphas_exp, alphas_typ, e2, e4)
     | (Seq(_, _), _) => false
     | (Test(e1), Test(e2)) => exp'(e1, e2)
     | (Test(_), _) => false
@@ -649,7 +673,8 @@ let equality_with =
       ) {
       | Some(alphas_exp') =>
         exp'(def1, def2)
-        && exp(
+        && compare(
+             pending,
              Alphas.combine(alphas_exp', alphas_exp),
              alphas_typ,
              body1,
@@ -1022,11 +1047,13 @@ let equality_with =
       pat'(p, q)
     | (TypeParams(_), _) => None
     | (Ap(p1, p2), Ap(p3, p4)) =>
-      open OptUtil.Syntax;
-      let* alphas1 = pat'(p1, p3);
-      let* alphas2 = pat'(p2, p4);
-      /* Arg binders shadow head binders, so `x(x)` ≈ `x(x')` in the body. */
-      Some(Alphas.combine(alphas2, alphas1));
+      /* The head names a constructor and binds nothing (Pat.bindings), so
+         two heads are equal by name; only the argument's binders may be
+         renamed. */
+      Option.is_some(
+        pat_with(~exp_alpha=false, ~equal_to, alphas_exp, alphas_typ, p1, p3),
+      )
+        ? pat'(p2, p4) : None
     | (Ap(_, _), _) => None
     };
   }

@@ -42,21 +42,29 @@ let testable_as_shown =
   );
 
 /* As the laws compare */
-let check_runs = (~on_compared=?, ~require_comparison, ~may_diverge, runs) =>
+let check_runs =
+    (~on_limit=?, ~on_compared=?, ~require_comparison, ~may_diverge, runs) =>
   Test_Evaluator_Properties.check_incremental_runs(
     ~step_limit=100_000,
     ~same=Alcotest.equal(testable_as_shown),
     ~msg="Incremental eval and fresh eval agree",
     ~require_comparison,
     ~may_diverge,
+    ~on_limit?,
     ~on_compared?,
     runs,
   );
 
-let edit_law = (~quick, ~count, ~require_comparison, programs, name) => {
-  let compared = QuickAndSlow.aim("compared at least one edit or replay");
+let edit_law =
+    (~quick, ~count, ~slow_programs=?, ~require_comparison, programs, name) => {
+  let limited = QuickAndSlow.aim("runs stopped at the step limit");
+  let compared =
+    QuickAndSlow.aim(
+      ~minimum=count * 9 / 10,
+      "compared at least one edit or replay",
+    );
   let changed = QuickAndSlow.aim(~minimum=10, "edited");
-  let reused = QuickAndSlow.aim(~minimum=1, "reused a result");
+  let reused = QuickAndSlow.aim(~minimum=count / 10, "reused a result");
   /* Arbitrary expressions need not elaborate, let alone exercise these. */
   let aim = QuickAndSlow.aim(~minimum=require_comparison ? 1 : 0);
   let left_out = aim("with a quantifier left out");
@@ -64,21 +72,7 @@ let edit_law = (~quick, ~count, ~require_comparison, programs, name) => {
   let tested = aim("compared a test");
   let hinted = aim("compared one with a hint");
   let repeated = aim("compared one that ran more than once");
-  QuickAndSlow.law(
-    ~quick,
-    ~count,
-    ~aims=[
-      compared,
-      changed,
-      reused,
-      left_out,
-      no_rules,
-      tested,
-      hinted,
-      repeated,
-    ],
-    "Incremental eval agrees with fresh eval after each of a few edits: "
-    ++ name,
+  let cases = programs =>
     QCheck.(
       triple(
         programs,
@@ -106,7 +100,25 @@ let edit_law = (~quick, ~count, ~require_comparison, programs, name) => {
            ProgramEdits.show_probing(before),
            ProgramEdits.show_probing(after),
          )
-       ),
+       );
+  QuickAndSlow.law(
+    ~quick,
+    ~count,
+    ~slow_cases=?Option.map(slow_programs, ~f=cases),
+    ~aims=[
+      limited,
+      compared,
+      changed,
+      reused,
+      left_out,
+      no_rules,
+      tested,
+      hinted,
+      repeated,
+    ],
+    "Incremental eval agrees with fresh eval after each of a few edits: "
+    ++ name,
+    cases(programs),
     ((exp, edits, (before, after))) => {
       let edited =
         List.folding_map(
@@ -127,6 +139,7 @@ let edit_law = (~quick, ~count, ~require_comparison, programs, name) => {
         states := [(edited, exp, elab, state), ...states^];
       };
       check_runs(
+        ~on_limit=() => QuickAndSlow.reach(limited),
         ~on_compared,
         ~require_comparison,
         ~may_diverge=true,
@@ -456,10 +469,9 @@ let test_ascribed_fixpoint = () => {
   );
 };
 
-/* The written value stays put. Its type changes the cast inside the
-   inserted tuple or the fixpoint around it. Check results and samples
-   after the edit and again after undoing it. */
-let test_edit_lift = () => {
+/* The written value stays put. Check results and samples after editing
+   the type around it and again after undoing the edit. */
+let test_edit_cast = () => {
   let probes: Test_Evaluator_Prelude.probes = {
     all: true,
     own: [],
@@ -475,10 +487,16 @@ let test_edit_lift = () => {
       [(probes, exp), (probes, edited), (probes, exp)],
     );
   };
+  /* The outer cast replaces the type at the inner cast's id without
+     an ascription step there. */
+  edit("(1 : ?) : (%s)", "Float -> Int", "Float -> ?");
+  /* A lift changes the cast inside the tuple or the enclosing fixpoint. */
   edit("type T = + C((a=%s)) in C(fun n -> n)", "?", "? -> Int");
   edit("let f : (a=%s) -> Int = ? in f(fun n -> n)", "? -> ?", "? -> Int");
   edit("let f : %s = fun n -> f in f", "(b=?)", "(a=(b=?))");
   edit("let f : %s = typfun t -> f in f", "(b=?)", "(a=(b=?))");
+  /* The body of a module binding needs the new cast on reuse. */
+  edit("(module ? = ? in ()):%s", "Int", "Bool");
 };
 
 /* Even the test itself can be the value of a field. The report
@@ -556,8 +574,9 @@ let tests = (
   @ edit_law(
       ~quick=10,
       ~count=2000,
+      ~slow_programs=QCheck_Util.arb_exp_full(),
       ~require_comparison=false,
-      QCheck_Util.arb_exp(~minimal_idents=true, 30),
+      QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
       "any expressions",
     )
   @ [
@@ -609,9 +628,9 @@ let tests = (
       test_ascribed_fixpoint,
     ),
     Alcotest.test_case(
-      "Editing the type that gives a value a label",
+      "Editing a cast pushed through parentheses or a lift",
       `Quick,
-      test_edit_lift,
+      test_edit_cast,
     ),
     Alcotest.test_case(
       "The reports of a test that a type gives a label",

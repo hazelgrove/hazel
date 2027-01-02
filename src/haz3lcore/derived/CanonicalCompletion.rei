@@ -45,6 +45,7 @@ let partition_segment:
     ~use_indent_heuristic: bool=?,
     ~absorb_empty_lines: bool=?,
     ~first: int=?,
+    ~ignore_indent: Util.Id.t => bool=?,
     Segment.t
   ) =>
   list((Segment.t, list(Tile.t)));
