@@ -418,6 +418,58 @@ let multiline_abstract_and_sum_highlights = () => {
     true,
     List.mem(actual_marks, "Extra", ~equal=String.equal),
   );
+
+  /* Tuple payload in a multiline sum variant keeps marks without double parens. */
+  let tuple_sum_view =
+    Web.TypeComparisonView.draw(
+      ~place=Panel("sum-tuple-payload", 24, 12),
+      ~globals=Test_ContextInspector.globals,
+      ~ctx=Ctx.empty,
+      ~expected=
+        Typ.fresh(
+          Sum([
+            variant(
+              ~payload=
+                Typ.fresh(Prod([Unlabeled(int_ty), Unlabeled(bool_ty)])),
+              "Pair",
+            ),
+            variant(~payload=int_ty, "SecondVariant"),
+          ]),
+        ),
+      ~actual=
+        Typ.fresh(
+          Sum([
+            variant(
+              ~payload=
+                Typ.fresh(
+                  Prod([
+                    Unlabeled(str_ty),
+                    Unlabeled(Typ.fresh(Atom(Float))),
+                  ]),
+                ),
+              "Pair",
+            ),
+            variant(~payload=bool_ty, "SecondVariant"),
+          ]),
+        ),
+      () =>
+      []
+    )
+    |> List.hd_exn
+    |> H.unsafe_convert_exn;
+  let tuple_sum_text = Test_ContextInspector.text(tuple_sum_view);
+  check(
+    bool,
+    "multiline sum tuple payload does not double-parenthesize",
+    false,
+    String.is_substring(tuple_sum_text, ~substring="Pair(("),
+  );
+  check(
+    list(string),
+    "multiline sum tuple payload still marks differing parts",
+    ["Int", "Bool", "Int", "String", "Float", "Bool"],
+    texts(tuple_sum_view, ".mismatch-part"),
+  );
 };
 
 let poly_wrapper_descends_to_differing_member = () => {

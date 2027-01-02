@@ -16,6 +16,9 @@ type node('source);
 /* The caller can attach the original item for its ordinary, linked
    one-line view. A truncated row never carries that item. */
 let from: ('source, node('source)) => node('source);
+/* Preserve a node's printed segment on a one-line row (for example, to keep
+   tile ids for mismatch marks without re-parenthesizing an enclosed tuple). */
+let with_segment: (Lazy.t(Segment.t), node('source)) => node('source);
 let leaf:
   (
     ~reveal: bool=?,

@@ -40,12 +40,13 @@ let child_key = (key, i) =>
    for the tail nor asks a printer about its members. */
 type node('source) = {
   origin: option('source),
+  segment: option(Lazy.t(Segment.t)),
   reveal: bool,
   inline: int => option(string),
   shape: shape('source),
 }
 and shape('source) =
-  | Leaf(option(Lazy.t(Segment.t)), int => Segment.t)
+  | Leaf(int => Segment.t)
   | Group(group('source))
 and group('source) = {
   /* An alias is a reference. Never infer a request to follow it from the
@@ -62,11 +63,16 @@ let from = (value, n) => {
   ...n,
   origin: Some(value),
 };
+let with_segment = (seg, n) => {
+  ...n,
+  segment: Some(seg),
+};
 let leaf = (~reveal=false, ~segment=?, ~inline, pretty) => {
   reveal,
   origin: None,
+  segment,
   inline,
-  shape: Leaf(segment, pretty),
+  shape: Leaf(pretty),
 };
 let group_by =
     (
@@ -81,6 +87,7 @@ let group_by =
       items,
     ) => {
   origin: None,
+  segment: None,
   reveal,
   inline,
   shape:
@@ -264,13 +271,17 @@ let layout = (~width, ~rows, ~folds, root) => {
     | Group(g) =>
       let brief = () => g.opener ++ ellipsis ++ g.closer;
       switch (Poly.(choice == Some(false)) ? None : flat(n, room)) {
-      | Some(s) => row(Text(s, n.origin))
+      | Some(s) =>
+        switch (n.segment) {
+        | Some(seg) => row(Segment(Lazy.force(seg)))
+        | None => row(Text(s, n.origin))
+        }
       | None => row(Summary(key, brief()))
       };
-    | Leaf(segment, pretty) =>
+    | Leaf(pretty) =>
       switch (flat(n, room)) {
       | Some(s) =>
-        switch (segment) {
+        switch (n.segment) {
         | Some(seg) => row(Segment(Lazy.force(seg)))
         | None => row(Text(s, n.origin))
         }

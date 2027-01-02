@@ -257,7 +257,9 @@ let rec make =
         );
       }
     };
-  already_paren && !compare ? node : from((ctx, ty), node);
+  already_paren
+    ? compare ? with_segment(lazy(print(ty)), node) : node
+    : from((ctx, ty), node);
 };
 let make = (~compare=false, ~reveal=Id.Set.empty, ~settings, ~ctx, ty) =>
   from(
