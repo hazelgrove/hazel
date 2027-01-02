@@ -489,7 +489,6 @@ let runaway = (row: row): bool =>
     last_doubling(row),
   );
 
-
 let rec climb = (family: Families.t, n: int, rows: list(row)): list(row) =>
   if (n > family.largest || List.exists(runaway, rows)) {
     rows;
@@ -1018,8 +1017,7 @@ let paste_rows = () =>
         [64, 128, 256],
         n => {
           let rec left = (k, z) =>
-            k == 0
-              ? z : left(k - 1, Option.get(Move.by_char(Left, z)));
+            k == 0 ? z : left(k - 1, Option.get(Move.by_char(Left, z)));
           let z =
             left(
               String.length(after),

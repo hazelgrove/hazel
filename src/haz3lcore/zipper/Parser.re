@@ -35,13 +35,12 @@ let set_segment_cache = (seg: option(Segment.t), str: string): unit =>
   };
 
 /* Would splicing [text] at the caret merge with a neighboring token
-   (e.g. pasting `+2` right after `x1`), as if typed there? Shared by the
-   segment-cache paste, the FastParse paste gate and the splice-paste gate. A whole-piece
-   selection is replaced by the paste, so its own edge tokens are not
-   neighbors. A char-level selection (an edge inside a token) cannot be
-   spliced over at all — replacing its pieces would drop their unselected
-   characters — so it counts as a merge; Perform's Paste splits such a
-   selection off (normalize_char_selection) before any path runs. */
+   (e.g. pasting `+2` right after `x1`), as if typed there? Used by
+   stands_alone. A whole-piece selection is replaced by the paste, so its own
+   edge tokens are not neighbors. A char-level selection (an edge inside a
+   token) cannot be spliced over at all — replacing its pieces would drop their
+   unselected characters — so it counts as a merge; Perform's Paste splits such
+   a selection off (normalize_char_selection) before any path runs. */
 let boundary_merges = (text: string, z: Zipper.t): bool => {
   switch (Token.to_list(text)) {
   | _ when Zipper.has_char_selection(z) => true
@@ -211,19 +210,17 @@ let starts_trigger = cs =>
    existing closed one of the same kind: pasting `"b"` next to `"a"` must open
    `"b"`, not swallow or skip over the quote. */
 let starts_same_literal = (z: Zipper.t, cs: list(string)): bool =>
-  z.caret == Outer
-  && (
-    switch (cs) {
-    | [c, ..._] =>
-      Option.exists(Zipper.neighbor_token(Left, z), ~f=t =>
-        Token.closing_stringlit_or_comment(c, t)
-      )
-      || Option.exists(Zipper.neighbor_token(Right, z), ~f=t =>
-           Token.closing_stringlit_or_comment(c, t)
-         )
-    | [] => false
-    }
-  );
+  switch (cs) {
+  | [("\"" | "#" | "`") as c, ..._] when z.caret == Outer =>
+    Option.exists(Zipper.neighbor_token(Left, z), ~f=t =>
+      Token.closing_stringlit_or_comment(c, t)
+    )
+    || Option.exists(Zipper.neighbor_token(Right, z), ~f=t =>
+         Token.closing_stringlit_or_comment(c, t)
+       )
+  | []
+  | [_, ..._] => false
+  };
 
 /* Whether the first of `cs`, after `last`, is typed apart from what is before */
 let is_apart = (~loading, ~last, z: Zipper.t, cs) =>
@@ -1159,7 +1156,9 @@ let stands_alone =
         );
       };
     let at_caret =
-      switch (Zipper.generalized_neighbor(Right, Zipper.destroy_selection(z))) {
+      switch (
+        Zipper.generalized_neighbor(Right, Zipper.destroy_selection(z))
+      ) {
       | Some(Tile(t)) when Tile.is_multidelimiter(t) =>
         Piece.token_of(Tile(t))
         |> Option.filter(~f=w => !Token.is_closing_bracket(w))
@@ -1184,7 +1183,9 @@ let stands_alone =
       && Tile.has_label(t, ["|"])
       || in_module
       && (
-        Tile.has_label(t, [";"]) && t.sort == Exp || Tile.has_label(t, ["in"])
+        Tile.has_label(t, [";"])
+        && t.sort == Exp
+        || Tile.has_label(t, ["in"])
       );
     let has_read_otherwise =
       Segment.exists_deep(
@@ -1207,7 +1208,9 @@ let stands_alone =
     switch (read(~place, text, ~root=Exp)) {
     | None => Error("it cannot be read by itself")
     | Some((seg, _)) when merges_right_at_hole_or_end(seg, z) =>
-      Error("a token before a hole or its end joins with a token to its right")
+      Error(
+        "a token before a hole or its end joins with a token to its right",
+      )
     | Some((seg, _))
         when right_probed_joins_trigger(z) && has_projector(seg) =>
       Error("a trigger interacts with a probe to the right of the caret")

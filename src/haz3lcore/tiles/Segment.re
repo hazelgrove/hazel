@@ -2243,7 +2243,13 @@ let reopen_forms =
                    case closes. */
                 || keep_forms(t)
                 && Tile.is_multidelimiter(t)
-                && !(Tile.has_label_of(t, Rule) && List.length(t.shards) == 1)
+                && (
+                  switch (t.shards) {
+                  | [_] => !Tile.has_label_of(t, Rule)
+                  | []
+                  | [_, _, ..._] => true
+                  }
+                )
                 && !opens_one(place, t)
                 /* In a signature a declaration opens on its own.
                    The equals sign of the former definition is still

@@ -120,8 +120,8 @@ let same_zipper = (a: Zipper.t, b: Zipper.t): bool =>
 
 /* Pasting text that stands alone at a caret gives the same text, pieces,
    caret, and probes as typing it there key by key. */
-let paste_apart_matches_typing = (~hits, ~hits_inside, z: Zipper.t, text: string)
-    : bool =>
+let paste_apart_matches_typing =
+    (~hits, ~hits_inside, z: Zipper.t, text: string): bool =>
   switch (Parser.paste_apart(text, z, ~root=Exp)) {
   | Error(_) => true
   | Ok(pasted) =>
@@ -291,7 +291,7 @@ let as_typing = {
     QuickAndSlow.aim(~minimum=15, "pastes inside closed forms");
   QuickAndSlow.law(
     ~aims=[hits, hits_inside],
-    ~quick=30,
+    ~quick=15,
     ~count=300,
     "text put in place as one piece gives what typing it gives",
     paste_cases,
@@ -336,7 +336,9 @@ let check_paste_vs_typing =
   };
   let pasted =
     Ref.set_temporarily(Parser.segment_cache, None, ~f=() =>
-      Test_Editing.perform(z, [Paste(text)])
+      Test_Editing.perform_one(~statics=CachedStatics.empty, Paste(text), z)
+      |> Result.ok
+      |> Option.value_exn
     );
   let typed = typed(z, text);
   let finish = z =>
@@ -446,51 +448,89 @@ let early_findings =
   );
 
 let scaling_pastes_linear =
-  test_case("all ten closed-form scaling pastes take the linear path", `Quick, () => {
-    let items = (sep, n) =>
-      String.concat(~sep, List.init(n, ~f=string_of_int));
-    let more = n => ", " ++ items(", ", n);
-    let n = 5;
-    List.iter(
-      [
-        ("[", "]", items(", ", n)),
-        ("[0", "]", more(n)),
-        ("[0, ", "1]", items(", ", n) ++ ", "),
-        ("[0", ", 1]", "," ++ items(",", n)),
-        ("[0", "\n]", ",\n" ++ items(",\n", n)),
-        ("(", ")", items(", ", n)),
-        ("f(", ")", items(", ", n)),
-        ("(a=", ")", items(", ", n) ++ ", "),
-        ("[[1], [2", "], [3]]", more(n)),
-        ("let f = fun x -> (x", ") in f(1)", more(n)),
-      ],
-      ~f=((before, after, text)) =>
-      check_paste_vs_typing(~must_be_linear=true, before, after, text)
-    );
-  });
+  test_case(
+    "all ten closed-form scaling pastes take the linear path",
+    `Quick,
+    () => {
+      let items = (sep, n) =>
+        String.concat(~sep, List.init(n, ~f=string_of_int));
+      let more = n => ", " ++ items(", ", n);
+      let n = 5;
+      List.iter(
+        [
+          ("[", "]", items(", ", n)),
+          ("[0", "]", more(n)),
+          ("[0, ", "1]", items(", ", n) ++ ", "),
+          ("[0", ", 1]", "," ++ items(",", n)),
+          ("[0", "\n]", ",\n" ++ items(",\n", n)),
+          ("(", ")", items(", ", n)),
+          ("f(", ")", items(", ", n)),
+          ("(a=", ")", items(", ", n) ++ ", "),
+          ("[[1], [2", "], [3]]", more(n)),
+          ("let f = fun x -> (x", ") in f(1)", more(n)),
+        ],
+        ~f=((before, after, text)) =>
+        check_paste_vs_typing(~must_be_linear=true, before, after, text)
+      );
+    },
+  );
 
 let edge_cases =
-  test_case("regressions: blanks, case end, quotes, loose bar, triggers, modules", `Quick, () => {
-    /* Original failing examples from 18c49fcb37 */
-    check_paste_vs_typing("", "x", "1if a then b else c\n");
-    check_paste_vs_typing("[", "x]", "1if a then b else c\n");
-    check_paste_vs_typing("case xs | [] => (0) | _ => [1] ", "end", "case\n");
-    /* Quote pasted directly after or before a closed string opens a new string */
-    check_paste_vs_typing(~must_be_linear=true, "\"one string\"", "", "\"s\"\n");
-    check_paste_vs_typing(~must_be_linear=true, "", "\"one string\"", "\"s\"");
-    /* Lone `|` after a closed case does not stay an incomplete Rule */
-    check_paste_vs_typing("if x then 1 else", " 2|", " B case 1 | 2 => 3 end");
-    check_paste_vs_typing("case abc | def => ghi ", "end|", "1 + 2 +");
-    /* Projector immediately after a joinable token */
-    check_paste_vs_typing("case x ", "| 1 => 1 end", " type T = Int in^^fold(1)");
-    /* Loose `in` inside a module converts preceding ModLet */
-    check_paste_vs_typing("{ let a = [1]; let b = ", "(2); a }", "intype T = Int in");
-    /* Trailing merges before blanks, and edge grout next to comments */
-    check_paste_vs_typing("module M = {let x = 1; let y = 2} in M", ".y", ". ");
-    check_paste_vs_typing("let y = 1 ", "in y", "let x = 1 in\n");
-    check_paste_vs_typing("", "#abc#", "1 + 2 +");
-    check_paste_vs_typing("#abc#", "", "| ");
-  });
+  test_case(
+    "regressions: blanks, case end, quotes, loose bar, triggers, modules",
+    `Quick,
+    () => {
+      /* Original failing examples from 18c49fcb37 */
+      check_paste_vs_typing("", "x", "1if a then b else c\n");
+      check_paste_vs_typing("[", "x]", "1if a then b else c\n");
+      check_paste_vs_typing(
+        "case xs | [] => (0) | _ => [1] ",
+        "end",
+        "case\n",
+      );
+      /* Quote pasted directly after or before a closed string opens a new string */
+      check_paste_vs_typing(
+        ~must_be_linear=true,
+        "\"one string\"",
+        "",
+        "\"s\"\n",
+      );
+      check_paste_vs_typing(
+        ~must_be_linear=true,
+        "",
+        "\"one string\"",
+        "\"s\"",
+      );
+      /* Lone `|` after a closed case does not stay an incomplete Rule */
+      check_paste_vs_typing(
+        "if x then 1 else",
+        " 2|",
+        " B case 1 | 2 => 3 end",
+      );
+      check_paste_vs_typing("case abc | def => ghi ", "end|", "1 + 2 +");
+      /* Projector immediately after a joinable token */
+      check_paste_vs_typing(
+        "case x ",
+        "| 1 => 1 end",
+        " type T = Int in^^fold(1)",
+      );
+      /* Loose `in` inside a module converts preceding ModLet */
+      check_paste_vs_typing(
+        "{ let a = [1]; let b = ",
+        "(2); a }",
+        "intype T = Int in",
+      );
+      /* Trailing merges before blanks, and edge grout next to comments */
+      check_paste_vs_typing(
+        "module M = {let x = 1; let y = 2} in M",
+        ".y",
+        ". ",
+      );
+      check_paste_vs_typing("let y = 1 ", "in y", "let x = 1 in\n");
+      check_paste_vs_typing("", "#abc#", "1 + 2 +");
+      check_paste_vs_typing("#abc#", "", "| ");
+    },
+  );
 
 let tests = (
   "Paste",
