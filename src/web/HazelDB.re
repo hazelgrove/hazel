@@ -55,11 +55,16 @@ let store_names = (db: db): list(string) => {
   );
 };
 
+let blocked_message = "Hazel was updated, and can't open your saved work while an older version is open. Close Hazel's other tabs, and this one will go on by itself.";
+let outdated_message = "A newer version of Hazel has opened in this browser, so this tab can no longer load or save your work. Reload the page to go on.";
+
+/* Every save opens the database, so say it only the first time. */
+let told_outdated = ref(false);
+
 let with_db = (f): unit => {
-  let error = _: unit => print_endline("ERROR: HazelDB.open");
   /* Bump the database version with ExportFormat.version so upgrading starts
      a fresh action log store while preserving the kv store of saved work. */
-  let upgrade = (db: db, _e: db_upgrade): unit => {
+  let upgrade = (db: db): unit => {
     List.iter(store_names(db), ~f=name =>
       if (!String.equal(name, kv_table) && !String.equal(name, log_table)) {
         db##deleteObjectStore(Js_of_ocaml.Js.string(name));
@@ -72,7 +77,37 @@ let with_db = (f): unit => {
       ignore(IDBStore.create(db, log_table));
     };
   };
-  openDB(~upgrade, ~error, ~version=db_version, db_name, db => f(db));
+  let on = handler =>
+    Ezjs_min.AOpt.def(Js_of_ocaml.Js.wrap_callback(_ => handler()));
+  /* Not Ezjs_idb.openDB, which has no handler for a blocked upgrade. */
+  let factory: Js_of_ocaml.Js.t(Types.iDBFactory(Ezjs_min.js_string)) =
+    Js_of_ocaml.Js.Unsafe.global##.indexedDB;
+  let request =
+    factory##_open(
+      Js_of_ocaml.Js.string(db_name),
+      Ezjs_min.AOpt.def(db_version),
+    );
+  request##.onupgradeneeded := on(() => upgrade(request##.result));
+  /* Another tab holds a connection to the older version. The browser opens
+     the database once that tab is closed. */
+  request##.onblocked := on(() => ExportFormat.alert(blocked_message));
+  request##.onerror :=
+    on(() => {
+      print_endline("ERROR: HazelDB.open");
+      let name = Js_of_ocaml.Js.Unsafe.coerce(request)##.error##.name;
+      if (String.equal(Js_of_ocaml.Js.to_string(name), "VersionError")
+          && ! told_outdated^) {
+        told_outdated := true;
+        ExportFormat.alert(outdated_message);
+      };
+    });
+  request##.onsuccess :=
+    on(() => {
+      let db = request##.result;
+      /* A connection left open would block the next version's upgrade in
+         another tab. Closing waits for the transactions that f began. */
+      Fun.protect(() => f(db), ~finally=() => db##close);
+    });
 };
 
 /* === In-memory cache (private) === */
