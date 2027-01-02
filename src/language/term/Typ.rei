@@ -204,6 +204,12 @@ let nameless: t => t;
    part matters: those of each number. */
 let visits_by_depth: (unit, int) => TypWalk.visits(t);
 
+/* Whether [ty] has a signature hole item or an unsettled label. */
+let has_hole_site: t => bool;
+
+/* Whether a tuple in this type has an unsettled label. */
+let has_label_hole: t => bool;
+
 /* Whether a signature in it has a hole item, which could declare anything. */
 let has_hole_item: t => bool;
 
@@ -830,7 +836,7 @@ let recursive_def: (TPat.t, t) => alias_def;
    the making of their meet was, which there is no use without ([meet]).
    With [labels_known] it is not yes while it is not known whether the labels of
    two tuples fit, as a label hole could be filled so that they do not: a hole
-   that is written at one place of both is one hole (TupleEntry.line_up_all,
+   at the same source site on both sides is one hole (TupleEntry.line_up_all,
    `shared_holes`), and a hole of a signature fits only a copy of that one. */
 let compare: (~labels_known: bool=?, Ctx.t, t, t) => Compare.answer;
 
@@ -875,11 +881,14 @@ let meet:
    instance. The definition keeps its own abstract sibling references. */
 let refine_member: (Ctx.t, t, t) => t;
 
+/* Whether a checked payload type needs a signature or unknown-module guard. */
+let needs_payload_guard: (~from: t, t, t) => bool;
+
 /* A checked payload type with the requested signature restored at
    each signature hole. Other parts keep their refinements. */
 let guarded_payload: (Ctx.t, t, t) => option(t);
 
-/* As TypHash.hash, distinguishing signature holes by site as a cast does. */
+/* As TypHash.hash, distinguishing signature and label holes by site as a cast does. */
 let hash_for_cast: t => option(TypHash.t);
 
 /* Each `?` that asks for synthesis made one that is not known */
