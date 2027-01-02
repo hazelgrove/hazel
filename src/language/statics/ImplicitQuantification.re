@@ -1411,24 +1411,13 @@ let strip_exp = (e: Exp.t): Exp.t =>
    outside the let that would quantify its header. */
 let as_written = (~ctx, ~show_ascriptions, ~show_implicit_quantifiers, any) =>
   if (show_implicit_quantifiers) {
-    WrittenNames.apart(
-      ~ctx,
-      ~same_type=Typ.equal_up_to_aliases(ctx),
-      ~functions=Exp.get_num_of_functions,
-      any,
-    );
+    WrittenNames.apart(~ctx, ~functions=Exp.get_num_of_functions, any);
   } else {
     let needed = ObjectTable.create();
     let keep = (~exposed, p) =>
       if ((!exposed || show_ascriptions) && is_implicit_tpat(p)) {
         ObjectTable.set(needed, p, ());
       };
-    WrittenNames.apart(
-      ~ctx,
-      ~same_type=Typ.equal_up_to_aliases(ctx),
-      ~functions=Exp.get_num_of_functions,
-      ~keep,
-      any,
-    )
+    WrittenNames.apart(~ctx, ~functions=Exp.get_num_of_functions, ~keep, any)
     |> strip_any(~keep=p => Option.is_some(ObjectTable.find(needed, p)));
   };

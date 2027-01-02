@@ -242,6 +242,61 @@ let constructor_names = () => {
     m ++ "let v=M.C(1) in " ++ n ++ "(v,M.C(true))",
     "(C(1), M.C(true))",
   );
+  /* Issue #4212: specialized constructors of parameterized sums with
+     compound payloads, multiple parameters, aliases, parens, currying,
+     and local module declarations. */
+  constructor_result(
+    "type Opt(a) = + No + So(a, Int) in let x : Opt(Int) = No in x",
+    "No",
+  );
+  constructor_result(
+    "type Opt(a) = + No + So(a, Int) in let x : Opt(Int) = So(3, 4) in x",
+    "So(3, 4)",
+  );
+  constructor_result(
+    "type P(a, b) = + Two(a, b) in (Two(1, true) : P(Int, Bool))",
+    "Two(1, true)",
+  );
+  constructor_result(
+    "type P(a, b) = + Two(a, b) in let f : Int -> P(Int, Int) = fun x -> Two(x, x) in f(2)",
+    "Two(2, 2)",
+  );
+  constructor_result(
+    "type Opt(a) = + No + So([a]) in let x : Opt(Int) = So([3]) in x",
+    "So([3])",
+  );
+  constructor_result(
+    "type Opt(a) = (+ No + So(a, Int)) in let x : Opt(Int) = So(3, 4) in x",
+    "So(3, 4)",
+  );
+  constructor_result(
+    "type P = abs a -> abs b -> + Two(a, b) in let x : P(Int)(Bool) = Two(1, true) in x",
+    "Two(1, true)",
+  );
+  constructor_result(
+    "type P = abs a -> abs b -> + Two(a, b) in let f : poly a, b -> (a, b) -> P(a)(b) = Two in f",
+    "Two",
+  );
+  constructor_result(
+    "{ type P = abs a -> abs b -> + Two(a, b); let f : poly a, b -> (a, b) -> P(a)(b) = Two }",
+    "{ type P = abs a -> abs b -> (+ Two(a, b)); let f = Two }",
+  );
+  constructor_result(
+    "type P = abs a -> abs b -> + Two(a, b) in let f : poly b -> (Int, b) -> P(Int)(b) = Two in f",
+    "Two",
+  );
+  constructor_result(
+    "type Box(a) = (a, Int) in type Opt(a) = + No + So(Box(a)) in let x : Opt(Int) = No in x",
+    "No",
+  );
+  constructor_result(
+    "{ type Opt(a) = + No + So(a, Int); let x : Opt(Int) = No }",
+    "{ type Opt = abs a -> (No + So(a, Int)); let x = No }",
+  );
+  constructor_result(
+    "{ type P(a, b) = + Two(a, b); let f = Two }",
+    "{ type P = abs a, b -> (+ Two(a, b)); let f = Two }",
+  );
 };
 
 let constructor_collisions = () => {
@@ -271,6 +326,18 @@ let constructor_collisions = () => {
   constructor_result(
     "((type T=+ C(Int) in C(1)),(type T=+ C(Bool) in C(true)))",
     both,
+  );
+  constructor_result(
+    "type B(a, b) = + No + Two(a, b) in let x : B(Int, Bool) = No in type A(a) = + No + Two(a, a) in x",
+    "type t = No + Two(Int, Bool) in No",
+  );
+  constructor_result(
+    "type A = + No + C(poly b -> (b, b)) in let x : A = No in type F(a) = + No + C(poly b -> (a, b)) in x",
+    "type t = No + C(poly b -> (b, b)) in No",
+  );
+  constructor_result(
+    "type P = abs a -> abs b -> + Two(a, b) in let f : poly a, b -> (a, b) -> P(a)(b) = Two in type Q = abs a -> abs b -> + Two(b, a) in f",
+    "type t = abs a, b -> (+ Two(a, b)) in Two",
   );
 };
 
@@ -569,6 +636,358 @@ module IncrementalSetting = {
     );
 };
 
+/* Constructor printing at a program's result.
+
+   THE PROPERTIES
+
+   no_added_type_declaration: when every constructor name is declared once,
+   printing a result introduces no type declaration.
+
+   same_value_when_put_back: putting the printed result in place of the
+   program's last expression type-checks and evaluates to the same value.
+
+   keeps_type_declaration: when a bare constructor name would read back as
+   another sum or value, its printed result keeps a type declaration.
+
+   same_sum_when_put_back: putting a shadowed constructor's print back in
+   place of the last expression preserves both its value and its sum type.
+
+   Programs come from Programs.gen (without quotations, implicit quantifiers,
+   or shadowing, size 2); we skip programs whose evaluation exceeds 20,000
+   steps. */
+module ConstructorPrinting = {
+  open Haz3lcore;
+  open Language;
+
+  let print_settings: ExpToSegment.Settings.t = {
+    ...ExpToSegment.Settings.of_core(~inline=false, CoreSettings.on),
+    fold_fn_bodies: `NoFold,
+    fold_case_clauses: false,
+    project_tables: false,
+    show_ascriptions: true,
+    hide_fixpoints: false,
+    show_implicit_quantifiers: false,
+  };
+
+  let count_ty_aliases = (e: Exp.t): int => {
+    let n = ref(0);
+    let _ =
+      Exp.map_term(
+        ~f_exp=
+          (go, e) => {
+            switch (e.term) {
+            | TyAlias(_) => incr(n)
+            /* Only TyAlias introduces an inline type declaration. */
+            | _ => ()
+            };
+            go(e);
+          },
+        e,
+      );
+    n^;
+  };
+
+  let rec replace_last_exp = (program: Exp.t, replacement: Exp.t): Exp.t => {
+    let (term, wrap) = Exp.unwrap(program);
+    switch (term) {
+    | Let(p, d, body) =>
+      Let(p, d, replace_last_exp(body, replacement)) |> wrap
+    | ModuleExp(mp, d, body) =>
+      ModuleExp(mp, d, replace_last_exp(body, replacement)) |> wrap
+    | TyAlias(tp, d, body) =>
+      TyAlias(tp, d, replace_last_exp(body, replacement)) |> wrap
+    | Theorem(h, d, body) =>
+      Theorem(h, d, replace_last_exp(body, replacement)) |> wrap
+    | Use(t, body) => Use(t, replace_last_exp(body, replacement)) |> wrap
+    | Seq(e1, body) => Seq(e1, replace_last_exp(body, replacement)) |> wrap
+    /* Any other form is the program's final expression (mirrors result_context). */
+    | _ => replacement
+    };
+  };
+
+  let eval_term = (exp: Exp.t) => {
+    let (info, elab) = StandaloneProgram.statics_and_elab(exp);
+    switch (
+      Evaluator.evaluate_and_limit(
+        ~step_limit=20_000,
+        ~env=Builtins.env_init,
+        ~eval_info=StandaloneProgram.eval_info(info),
+        elab,
+      )
+    ) {
+    | LimitedCompleted((result, _)) => Some((info, result))
+    | StepLimitExceeded => None
+    };
+  };
+
+  let print_in = (ctx: Ctx.t, result: Exp.t): (string, Exp.t) => {
+    let text =
+      ExpToSegment.exp_to_segment(~ctx, ~settings=print_settings, result)
+      |> CutTypes.to_copy
+      |> Printer.of_segment(~holes="?");
+    (text, Programs.parse(text));
+  };
+
+  /* When every constructor name is declared once, printing a result
+     introduces no type declaration. */
+  let no_added_type_declaration =
+      (~program, ~text, evaluated: Exp.t, printed: Exp.t): unit =>
+    if (count_ty_aliases(printed) > count_ty_aliases(evaluated)) {
+      QCheck.Test.fail_reportf(
+        "no_added_type_declaration failed\nProgram:\n%s\nPrinted:\n%s",
+        program,
+        text,
+      );
+    };
+
+  /* Putting the printed result in place of the program's last expression
+     type-checks and evaluates to the same value. */
+  let same_value_when_put_back =
+      (~ctx, ~src, ~text, program: Exp.t, evaluated: Exp.t, printed: Exp.t)
+      : unit => {
+    let replaced = replace_last_exp(program, printed);
+    switch (eval_term(replaced)) {
+    | None =>
+      QCheck.Test.fail_reportf(
+        "same_value_when_put_back: re-evaluation timed out\nProgram:\n%s\nPrinted:\n%s",
+        src,
+        text,
+      )
+    | Some((info', result')) =>
+      switch (ErrorPrint.all(info')) {
+      | [_, ..._] as errors =>
+        QCheck.Test.fail_reportf(
+          "same_value_when_put_back: static errors after putting print back\nProgram:\n%s\nPrinted:\n%s\nErrors:\n%s",
+          src,
+          text,
+          String.concat(~sep="\n", errors),
+        )
+      | [] =>
+        let dyn_equal =
+          switch (DHExp.poly_equal(evaluated, result')) {
+          | Some(eq) => eq
+          | None => true
+          };
+        let (text', printed') = print_in(ctx, result');
+        if (!dyn_equal
+            || !Equality.ignoring_ascriptions.exp(printed, printed')) {
+          QCheck.Test.fail_reportf(
+            "same_value_when_put_back failed\nProgram:\n%s\nPrinted:\n%s\nRe-evaluated:\n%s",
+            src,
+            text,
+            text',
+          );
+        };
+      }
+    };
+  };
+
+  /* When a bare constructor name would read back as another sum or value,
+     its printed result keeps a type declaration. */
+  let keeps_type_declaration = (~src, ~text, printed: Exp.t): unit =>
+    if (count_ty_aliases(printed) == 0) {
+      QCheck.Test.fail_reportf(
+        "keeps_type_declaration failed\nProgram:\n%s\nPrinted:\n%s",
+        src,
+        text,
+      );
+    };
+
+  /* Putting a shadowed constructor's print back in place of the last
+     expression preserves both its value and its sum type. */
+  let same_sum_when_put_back =
+      (~src, ~text, program: Exp.t, evaluated: Exp.t, printed: Exp.t): unit => {
+    let replaced = replace_last_exp(program, printed);
+    switch (eval_term(replaced)) {
+    | None =>
+      QCheck.Test.fail_reportf(
+        "same_sum_when_put_back: re-evaluation timed out\nProgram:\n%s\nPrinted:\n%s",
+        src,
+        text,
+      )
+    | Some((info', result')) =>
+      switch (ErrorPrint.all(info')) {
+      | [_, ..._] as errors =>
+        QCheck.Test.fail_reportf(
+          "same_sum_when_put_back: static errors\nProgram:\n%s\nPrinted:\n%s\nErrors:\n%s",
+          src,
+          text,
+          String.concat(~sep="\n", errors),
+        )
+      | [] =>
+        if (!
+              Equality.semantic.exp(
+                Substitution.in_exp(Environment.empty, evaluated),
+                Substitution.in_exp(Environment.empty, result'),
+              )) {
+          QCheck.Test.fail_reportf(
+            "same_sum_when_put_back failed\nProgram:\n%s\nPrinted:\n%s",
+            src,
+            text,
+          );
+        }
+      }
+    };
+  };
+
+  let gen_unique = st => {
+    let unknowns = Programs.percent(25, st);
+    Programs.gen(
+      {
+        ...Programs.running,
+        quotations: false,
+        quantifiers: false,
+        unknowns,
+        size: 2,
+      },
+      st,
+    );
+  };
+
+  /* Pairs of sums sharing a constructor name where bare C cannot denote the
+     first sum in the second's scope. */
+  let gen_shadowed = {
+    open QCheck.Gen;
+    let base =
+      oneof_list([("Int", "1"), ("Bool", "true"), ("String", "\"s\"")]);
+    let* (t1, v1) = base;
+    let* (t2, _) =
+      oneof_list(
+        List.filter(
+          [("Int", "1"), ("Bool", "true"), ("String", "\"s\"")],
+          ~f=((t, _)) =>
+          !String.equal(t, t1)
+        ),
+      );
+    oneof_list([
+      Printf.sprintf(
+        "type S1 = + C(%s) in let x : S1 = C(%s) in type S2 = + C(%s) in x",
+        t1,
+        v1,
+        t2,
+      ),
+      Printf.sprintf(
+        "type S1(a) = + No + So(a, %s) in let x : S1(%s) = No in type S2(a) = + No + So(a, %s) in x",
+        t1,
+        t1,
+        t2,
+      ),
+      Printf.sprintf(
+        "type S1(a) = + No + So(a) in let x : S1(%s) = So(%s) in type S2(a) = + No + So([a]) in x",
+        t1,
+        v1,
+      ),
+      Printf.sprintf(
+        "type S1(a, b) = + No + Two(a, b) in let x : S1(%s, %s) = No in type S2(a) = + No + Two(a, a) in x",
+        t1,
+        t2,
+      ),
+      Printf.sprintf(
+        "type S1(a) = + No + So(a, %s) in let x : S1(%s) = No in type S2(a) = + No + So(a, ?) in x",
+        t1,
+        t2,
+      ),
+      "type S1 = + C(poly b -> (b, b)) in let x : S1 = C(typfun b -> (?, ?)) in type S2(a) = + C(poly b -> (a, b)) in x",
+      "type S1(a) = + No + So(a) in let f = So in type S2(a) = + No + So([a]) in f",
+      Printf.sprintf(
+        "type S1(a) = + No + So(a, %s) in let x : S1(%s) = No in module No = { let v = 1 } in x",
+        t1,
+        t1,
+      ),
+      Printf.sprintf(
+        "type R1(a) = + E + F(a, R1(a)) in let x : R1(%s) = E in type R2(a) = + E + F([a], R2(a)) in x",
+        t1,
+      ),
+    ]);
+  };
+
+  let has_ctor = (names: list(string), e: Exp.t): bool =>
+    Programs.has(
+      fun
+      | Constructor(c, _) => List.mem(names, c, ~equal=String.equal)
+      /* Only Constructor carries a constructor name. */
+      | _ => false,
+      e,
+    );
+
+  let unique_law = {
+    let one_param =
+      QuickAndSlow.aim(
+        ~minimum=1,
+        "one-parameter non-recursive constructor in result",
+      );
+    let two_param =
+      QuickAndSlow.aim(
+        ~minimum=1,
+        "two-parameter non-recursive constructor in result",
+      );
+    let rec_param =
+      QuickAndSlow.aim(
+        ~minimum=1,
+        "recursive parameterized constructor in result",
+      );
+    let has_case = QuickAndSlow.aim(~minimum=1, "case expression");
+    QuickAndSlow.law(
+      ~quick=2,
+      ~count=200,
+      ~aims=[one_param, two_param, rec_param, has_case],
+      "Unique constructors print without type declarations and evaluate the same when put back",
+      QCheck.make(~print=Fn.id, gen_unique),
+      src => {
+        if (String.is_substring(src, ~substring="case ")) {
+          QuickAndSlow.reach(has_case);
+        };
+        let program = Programs.parse(src);
+        switch (eval_term(program)) {
+        | None => true
+        | Some((info, evaluated)) =>
+          if (has_ctor(["D0", "D1", "D2"], evaluated)) {
+            QuickAndSlow.reach(one_param);
+          };
+          if (has_ctor(["G0", "G1"], evaluated)) {
+            QuickAndSlow.reach(two_param);
+          };
+          if (has_ctor(["E", "F"], evaluated)) {
+            QuickAndSlow.reach(rec_param);
+          };
+          let ctx = ExpToSegment.result_context(program, info);
+          let (text, printed) = print_in(ctx, evaluated);
+          no_added_type_declaration(~program=src, ~text, evaluated, printed);
+          same_value_when_put_back(
+            ~ctx,
+            ~src,
+            ~text,
+            program,
+            evaluated,
+            printed,
+          );
+          true;
+        };
+      },
+    );
+  };
+
+  let shadowed_law =
+    QuickAndSlow.law(
+      ~quick=6,
+      ~count=80,
+      "Shadowed constructors keep a type declaration and read back as the same sum",
+      QCheck.make(~print=Fn.id, gen_shadowed),
+      src => {
+        let program = Programs.parse(src);
+        switch (eval_term(program)) {
+        | None => true
+        | Some((info, evaluated)) =>
+          let ctx = ExpToSegment.result_context(program, info);
+          let (text, printed) = print_in(ctx, evaluated);
+          keeps_type_declaration(~src, ~text, printed);
+          same_sum_when_put_back(~src, ~text, program, evaluated, printed);
+          true;
+        };
+      },
+    );
+};
+
 let tests = (
   "EvalResult",
   [
@@ -670,5 +1089,7 @@ let tests = (
       test_superseded_evaluation,
     ),
   ]
-  @ IncrementalSetting.law,
+  @ IncrementalSetting.law
+  @ ConstructorPrinting.unique_law
+  @ ConstructorPrinting.shadowed_law,
 );
