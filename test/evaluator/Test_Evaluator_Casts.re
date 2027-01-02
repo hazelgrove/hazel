@@ -6,7 +6,7 @@
      makes up, such as that of two branches, says no more than the program.
    - if not, a cast has failed, or what comes out is of the last type. So a cast
      is neither dropped nor judged against another type.
-   - a constructor in what comes out keeps all that the types on its way say,
+   - a constructor or list in what comes out keeps all that the types on its way say,
      and not only the last: a `?` on the way takes nothing back.
 
    Types and what fits them are those of Test_Statics_TypeEquality, which knows
@@ -112,19 +112,42 @@ let rec value_of = (~defs, ~fuel=6, ty: typ, rs): option(value) => {
   };
 };
 
-/* Whether [v] is of type [ty]. A function's type is looked at where it is
-   called, and not here. */
-let rec fits = (~defs, v: value, ty: typ): bool =>
+let compatible = (~defs, left, right) =>
+  switch (
+    reference(
+      ~limit=300,
+      {
+        defs,
+        left,
+        right,
+      },
+    )
+  ) {
+  | Same => true
+  | Differ
+  | Not_found => false
+  };
+
+/* The generated functions return constant values. These can give a
+   list a more precise type than the written one. Check them on the
+   way in. In the outcome functions are opaque until called. */
+let rec fits = (~defs, ~source=false, ~in_list=false, v: value, ty: typ): bool => {
+  let part = fits(~defs, ~source, ~in_list);
   switch (v, unroll(defs, ty)) {
   | (_, Hole)
   | (Int(_), Int)
-  | (Bool(_), Bool)
-  | (Fun(_), Arrow(_)) => true
-  | (List(vs), List(ty)) => List.for_all(vs, ~f=fits(~defs, _, ty))
+  | (Bool(_), Bool) => true
+  | (Fun(left, body), Arrow(right, result)) =>
+    !source
+    || !in_list
+    || compatible(~defs, left, right)
+    && part(body, result)
+  | (List(vs), List(ty)) =>
+    List.for_all(vs, ~f=fits(~defs, ~source, ~in_list=true, _, ty))
   | (Tuple(vs), Tuple(tys)) =>
     List.length(vs) == List.length(tys)
     && List.for_all2_exn(vs, tys, ~f=((name, v), (label, ty)) =>
-         fits(~defs, v, ty)
+         part(v, ty)
          && (
            switch (label, name) {
            | (Name(l), Some(name)) => String.equal(l, name)
@@ -140,14 +163,14 @@ let rec fits = (~defs, v: value, ty: typ): bool =>
   | (Constructor(c, payload), Sum(entries)) =>
     switch (List.Assoc.find(entries, c, ~equal=String.equal), payload) {
     | (Some(None), None) => true
-    | (Some(Some(ty)), Some(v)) => fits(~defs, v, ty)
+    | (Some(Some(ty)), Some(v)) => part(v, ty)
     | (Some(Some(_)), None)
     | (Some(None), Some(_))
     | (None, _) => false
     }
   | (Constructor(c, payload), Open(entries)) =>
     switch (List.Assoc.find(entries, c, ~equal=String.equal), payload) {
-    | (Some(Some(ty)), Some(v)) => fits(~defs, v, ty)
+    | (Some(Some(ty)), Some(v)) => part(v, ty)
     | (Some(Some(_)), None)
     | (Some(None), Some(_)) => false
     /* It can be one of those not said. */
@@ -157,6 +180,7 @@ let rec fits = (~defs, v: value, ty: typ): bool =>
   /* A value of any other form than its type's. */
   | _ => false
   };
+};
 
 type step =
   /* `let y : T = x` */
@@ -269,7 +293,7 @@ let type_of_step =
   | Rebuilt(ty)
   | Rebuilt_from_unknown(ty) => ty;
 
-/* The types that a constructor in the last value has been given: those since it
+/* The types that a constructor or list in the last value has been given: those since it
    was written. With them, those that make up the type statics has for it. */
 let given_types = (p: program): list(typ) => {
   let (given, _) =
@@ -511,13 +535,13 @@ let rec same_value = (v1: value, v2: value): bool =>
   | _ => Poly.equal(v1, v2)
   };
 
-/* The type each constructor in a value keeps says at least what the value's
+/* The type each constructor or list in a value keeps says at least what the value's
    type [ty] says of it. */
 let rec keeps_type = (e: Exp.t, ty: Typ.t): bool => {
-  let precise = kept => is_meet(Ctx.empty, kept, ty, kept);
+  let precise = (kept, ty) => is_meet(Ctx.empty, kept, ty, kept);
   switch (e.term, Typ.term_of(Typ.head(Ctx.empty, ty))) {
   | (Parens(e), _) => keeps_type(e, ty)
-  | (Constructor(_, Some(Some(kept))), _) => precise(kept)
+  | (Constructor(_, Some(Some(kept))), _) => precise(kept, ty)
   | (
       Ap(
         _,
@@ -529,7 +553,7 @@ let rec keeps_type = (e: Exp.t, ty: Typ.t): bool => {
       ),
       Sum(entries),
     ) =>
-    precise(kept)
+    precise(kept, ty)
     && (
       switch (ConstructorMap.get_entry(c, entries)) {
       | Some(Some(ty)) => keeps_type(e, ty)
@@ -537,7 +561,8 @@ let rec keeps_type = (e: Exp.t, ty: Typ.t): bool => {
       | None => ConstructorMap.has_bad_entry(entries)
       }
     )
-  | (ListLit((es, _)), List(ty)) => List.for_all(es, ~f=keeps_type(_, ty))
+  | (ListLit((es, kept)), List(ty)) =>
+    precise(kept, ty) && List.for_all(es, ~f=keeps_type(_, ty))
   | (Tuple(es), Prod(tys)) =>
     List.length(es) == List.length(tys)
     && List.for_all2_exn(es, tys, ~f=(e, ty) =>
@@ -604,23 +629,10 @@ let holds = (p: program): bool => {
     !two_types
     && !List.exists(types, ~f=has_label_hole)
     && !List.exists(p.defs, ~f=d => has_label_hole(d.body))
-    && List.for_all(types, ~f=fits(~defs=p.defs, p.value))
+    && List.for_all(types, ~f=fits(~defs=p.defs, ~source=true, p.value))
     && List.for_all(
          List.cartesian_product(types, types), ~f=((left, right)) =>
-         switch (
-           reference(
-             ~limit=300,
-             {
-               defs: p.defs,
-               left,
-               right,
-             },
-           )
-         ) {
-         | Same => true
-         | Differ
-         | Not_found => false
-         }
+         compatible(~defs=p.defs, left, right)
        );
   switch (outcome_of(result)) {
   | None => QCheck.Test.fail_reportf("no value: %s", shown())
@@ -632,7 +644,10 @@ let holds = (p: program): bool => {
   | Some(Value(v)) when !fits(~defs=p.defs, v, last_type(p)) =>
     QCheck.Test.fail_reportf("not of the last type: %s", shown())
   | Some(Value(_)) when !List.for_all(given_types(p), ~f=keeps) =>
-    QCheck.Test.fail_reportf("a constructor lost the type: %s", shown())
+    QCheck.Test.fail_reportf(
+      "a constructor or list lost the type: %s",
+      shown(),
+    )
   | Some(Value(_)) => true
   };
 };
@@ -679,21 +694,71 @@ let program = (rs): option(program) => {
      );
 };
 
+/* Two recursive definitions with `?` in different places, joined by the branches. */
+let joined_branches = {
+  let both = "type T(a) = + N + C((a, ?)) + D(T(a)) in type U(a) = + N + C((?, a)) + D(U(a)) in ";
+  let pair: value =
+    Constructor("C", Some(Tuple([(None, Bool(true)), (None, Int(9))])));
+  List.map(
+    [
+      (
+        "a constructor beside a value of another definition",
+        both
+        ++ "let z : T(Bool) = C((true, 9)) in let x = if true then C((true, 9)) else z in x",
+      ),
+      (
+        "values of two definitions",
+        both
+        ++ "let z : T(Bool) = C((true, 9)) in let w : U(Int) = C((true, 9)) in if true then w else z",
+      ),
+      (
+        "with more parameters, in another order",
+        "type T(a, b) = + N + C((a, ?)) + D(T(a, b)) in type U(b, a) = + N + C((?, b)) + D(U(b, a)) in let z : T(Bool, String) = C((true, 9)) in let w : U(Int, String) = C((true, 9)) in if true then w else z",
+      ),
+    ],
+    ~f=((name, src)) =>
+    Alcotest.test_case(
+      "branches of two recursive definitions: " ++ name,
+      `Quick,
+      () => {
+        let (info_map, elab) =
+          StandaloneProgram.statics_and_elab(AtOnce.exp(src));
+        Alcotest.(check(list(string)))(
+          "no static error",
+          [],
+          Haz3lcore.ErrorPrint.all(info_map),
+        );
+        let result = Test_Evaluator_Prelude.evaluate(elab);
+        Alcotest.(check(bool))(
+          Test_Evaluator_Prelude.printed_with_ascriptions(result),
+          true,
+          switch (outcome_of(result)) {
+          | Some(Value(v)) => same_value(v, pair)
+          | Some(Failed)
+          | None => false
+          },
+        );
+      },
+    )
+  );
+};
+
 let tests = (
   "Evaluator.Casts",
-  QuickAndSlow.law(
-    ~quick=8,
-    ~count=3000,
-    "a value cast from type to type",
-    QCheck.make(
-      program,
-      ~print=
-        fun
-        | None => "no program"
-        | Some(p) => print_program(p),
+  joined_branches
+  @ QuickAndSlow.law(
+      ~quick=8,
+      ~count=3000,
+      "a value cast from type to type",
+      QCheck.make(
+        program,
+        ~print=
+          fun
+          | None => "no program"
+          | Some(p) => print_program(p),
+      ),
+      fun
+      | None => QCheck.assume_fail()
+      | Some(p) => holds(p),
     ),
-    fun
-    | None => QCheck.assume_fail()
-    | Some(p) => holds(p),
-  ),
 );

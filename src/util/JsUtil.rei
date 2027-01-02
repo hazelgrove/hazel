@@ -56,14 +56,17 @@ module CodeScroll: {
   let scroll_by:
     (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), float) => unit;
 };
-/** How far to scroll on either axis to place an element inside a
-    viewport with up to 10% at each end. If the element cannot fit,
-    show its start. Repeating the request leaves the scroll alone. */
+type reveal =
+  | Minimal
+  | WithMargin;
+/** Scroll just enough to show the element. WithMargin reserves up to
+    10% at each end. If the element cannot fit, show its start. */
 let reveal_delta:
-  (~viewport: (float, float), ~element: (float, float)) => float;
+  (reveal, ~viewport: (float, float), ~element: (float, float)) => float;
 let caret_in_view: unit => bool;
 let connected: Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) => bool;
-let scroll_cursor_into_view_if_needed: unit => unit;
+let scroll_cursor_into_view_if_needed:
+  (~row_height: float, reveal, unit) => unit;
 let by_class:
   (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), string) =>
   Js_of_ocaml.Js.t(Js_of_ocaml.Dom.nodeList(Js_of_ocaml.Dom_html.element));
@@ -91,8 +94,10 @@ let sync_at_bottom_class:
   Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.event) => unit;
 /** `delay(ms, f)` runs `f` after `ms` milliseconds. */
 let delay: (float, unit => unit) => unit;
-/** Compensate for changes in the sample bar's height. */
+/** Watch the sample bar's size for scroll compensation and breadcrumbs. */
 let setup_focus_bar_scroll_compensation: unit => unit;
+/** Available width at the last layout, including when the bar has no height. */
+let focus_bar_width: unit => int;
 let set_local_storage: (string, string) => unit;
 let get_local_storage: string => option(string);
 let on_window_blur: (unit => unit) => unit;
@@ -109,6 +114,7 @@ let watch_font:
 let on_page_leave: (unit => unit) => unit;
 module QueryParams: {
   let get_param: string => option(string);
+  let remove_params: list(string) => unit;
   /* `None` removes the param */
   let set_param: (string, option(string)) => unit;
 };

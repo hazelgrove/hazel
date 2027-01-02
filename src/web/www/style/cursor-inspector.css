@@ -392,6 +392,16 @@
   color: var(--ci-status-error-text);
 }
 
+/* Keep the count in view when the preceding diagnostic is too wide. */
+#cursor-inspector > .status:has(+ .hidden-errors) {
+  min-width: 0;
+  overflow: hidden;
+}
+
+#cursor-inspector > .hidden-errors {
+  flex-shrink: 0;
+}
+
 #cursor-inspector .status.warning {
   color: var(--ci-status-warning-text);
 }

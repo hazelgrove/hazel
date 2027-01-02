@@ -73,9 +73,9 @@ let reads_as_typed =
 };
 
 /* The code as a file or a paste has it: regrouted as a whole. */
-let as_pasted = z =>
+let as_pasted = (z: Zipper.t) =>
   Zipper.unselect_and_zip(~erase_buffer=true, z)
-  |> Segment.regrout(Nib.Shape.(concave(), concave()));
+  |> Zipper.regrout_segment(z.refractors);
 
 /* The pieces that a pasted text is read in, joined, are the program that typing
    it gives. */
@@ -388,7 +388,16 @@ let blank_counts = QCheck.int_range(32, 64);
 let minus_with_blanks = n => [("-", String.make(n, ' '))];
 
 let probe_argument =
-  QCheck.Gen.oneof_list(["2", "a + b", "a +", "f(x)", "let x in a", "a, b"]);
+  QCheck.Gen.oneof_list([
+    "2",
+    "a + b",
+    "a +",
+    "f(x)",
+    "let x in a",
+    "a, b",
+    "",
+    "^^statics(a)",
+  ]);
 
 /* A trigger touching the word before it can lose its first caret to it. */
 let touching_trigger =
@@ -437,7 +446,7 @@ let unwrapped_reads_as_file = ((quote, text, forward, suffix)) => {
   let complete_probe =
     String.is_substring(text, ~substring="^^probe(")
     && String.is_suffix(text, ~suffix=")");
-  (!complete_probe || Test_TypingOrder.edited_probe_is_live(after))
+  (!complete_probe || Test_TypingOrder.pins_are_live(1, after))
   && Sexp.equal(unwrapped_state(loaded), unwrapped_state(after))
   || QCheck.Test.fail_reportf(
        "unwrapped_reads_as_file: loaded %S, edited %S (%d probes)",
@@ -499,6 +508,8 @@ let arb_tokens_with = (~often) => {
     "#c#",
     "#c##d#",
     "^^probe(",
+    "^^probe()x",
+    "^^probe()^^probe()",
     "^^probe(a +)",
     "^^probe(- a )",
     "^^fold(",
@@ -1042,7 +1053,7 @@ let tests = (
         Alcotest.(check(bool))(
           "live probe",
           true,
-          Test_TypingOrder.edited_probe_is_live(load("1^^probe(2)")),
+          Test_TypingOrder.pins_are_live(1, load("1^^probe(2)")),
         );
         Alcotest.(check(bool))(
           "folded operand",

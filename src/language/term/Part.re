@@ -298,7 +298,8 @@ and form = (scope, ty: Typ.t): form => {
     switch (path(scope, owner), Label.name(label)) {
     | (Some(p), Some(name)) => Member(p, name)
     | (Some(_), None) => Unknown(Hole(EmptyHole))
-    | (None, _) => Project(here(owner), Label.name(label))
+    /* Only `..` projects from a type. Statics marks `.` here (TypDotOnType). */
+    | (None, _) => Unknown(Internal)
     }
   | TypeMember({ root: ValueRoot(_), _ })
   | Path(
