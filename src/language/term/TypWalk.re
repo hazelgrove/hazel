@@ -475,7 +475,8 @@ let free_vars_by =
             | None => (free(domain), free(result))
             | Some((x, _, input)) => (
                 free(input),
-                without([x], free(result)),
+                /* A named domain binds a value path, not a type variable. */
+                types_only ? free(result) : without([x], free(result)),
               )
             };
           switch (xs, ys) {

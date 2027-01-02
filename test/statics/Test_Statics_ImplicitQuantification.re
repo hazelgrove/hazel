@@ -2641,5 +2641,17 @@ let y : O.I.T = ? in y|},
         );
       },
     ),
+    test_case(
+      "a named arrow parameter does not shadow an implicitly quantified type variable",
+      `Quick,
+      () => {
+      List.iter(
+        [
+          "let f : (a : Int) -> a -> a = fun _ -> fun y -> y in f@<Bool>(1)(true)",
+          "let f : (a : { type T; let x : T }) -> (a.T, a -> a) = fun m -> (m.x, fun y -> y) in f",
+        ],
+        ~f=no_errors,
+      )
+    }),
   ],
 );
