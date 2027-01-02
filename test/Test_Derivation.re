@@ -1331,11 +1331,7 @@ let test_scratch_drv_refresh_statics = () => {
       ~settings,
       ~is_documentation=false,
       ~schedule_action=_ => (),
-      DrvAction(
-        MapEditor(
-          Web.DerivationExercise.switch_rule(~pos=goal, ~rule=Some(Truth_I)),
-        ),
-      ),
+      DrvAction(MapEditor(SwitchRule(goal, Some(Truth_I)))),
       scratch,
     ).
       model;
