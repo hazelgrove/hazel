@@ -189,6 +189,8 @@ let class_of: t => string;
 let cls_of: t => Cls.t;
 let is_type_variable: (typ, TyVar.t) => bool;
 let is_type_parameter: tpat => bool;
+let builtin_function_type:
+  (~ctx: Ctx.t, ~syn_ty: Typ.t, Exp.term) => option(Typ.t);
 let cls_label: t => string;
 let any_of: t => option(Any.t);
 let ctx_of: t => Ctx.t;
