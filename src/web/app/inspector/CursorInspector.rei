@@ -62,8 +62,3 @@ let mpat_view:
 let view:
   (~globals: Globals.t, Cursor.cursor(Editors.Update.t)) =>
   Virtual_dom.Vdom.Node.t;
-
-/** The info the bar describes: the implied hole's when quiver is on, else
-    the cursor's. Exported for Test_ImpliedHole. */
-let info_for_view:
-  (~quiver: bool, Cursor.cursor('action)) => option(Language.Info.t);
