@@ -157,6 +157,27 @@ let next_keys = (z: Zipper.t, cs: list(string)) => {
   };
 };
 
+/* A quoted run reaching EOF without its delimiter would carry the
+   editor's automatic closing quote past every following line. When
+   recovering a file, type that quote before the first newline instead.
+   A real closing quote, even on another line, ends the run before EOF. */
+let file_keys = (z: Zipper.t, cs) =>
+  switch (next_keys(z, cs)) {
+  | (_, []) as run =>
+    switch (z.caret, Zipper.neighbor_token(Right, z)) {
+    | (Inner(_), Some(t)) when Token.is_string_or_comment(t) =>
+      switch (List.split_while(cs, ~f=c => !String.equal(c, "\n"))) {
+      | (_, []) => run
+      | (before, lines) =>
+        let quote = snd(Token.delims(t));
+        List.is_empty(before)
+          ? ([quote], lines) : (before, [quote, ...lines]);
+      }
+    | (Outer | Inner(_), None | Some(_)) => run
+    }
+  | run => run
+  };
+
 /* Whether the key typed last ended an operand that the next one would go on
    with, or be taken for the end of. A `)` did if it is gone from the left of the
    caret, with the `^^probe` that it completed: the `in` of `^^probe(1)in` is no
@@ -198,6 +219,7 @@ let is_apart = (~loading, ~last, z: Zipper.t, cs) =>
    left. */
 let type_keys =
     (
+      ~keys_of_run,
       ~loading,
       ~name: string,
       ~root,
@@ -205,7 +227,7 @@ let type_keys =
       z: Zipper.t,
       cs: list(string),
     ) => {
-  let (keys, rest) = next_keys(z, cs);
+  let (keys, rest) = keys_of_run(z, cs);
   let z =
     try(
       Settle.type_text(
@@ -622,6 +644,7 @@ let is_blank = c =>
    newest first so each offset refers to the zipper that made the cut. */
 let read =
     (
+      ~keys_of_run=next_keys,
       ~last="",
       ~loading=false,
       ~name,
@@ -636,7 +659,7 @@ let read =
     | _ when !within_budget() => Error(Budget_exceeded)
     | [] => Ok((settled, put_back(z, cuts)))
     | [_, ..._] =>
-      switch (type_keys(~loading, ~name, ~root, ~last, z, cs)) {
+      switch (type_keys(~keys_of_run, ~loading, ~name, ~root, ~last, z, cs)) {
       | None => Error(Typing_failed)
       | Some((next, keys, rest)) =>
         /* Let the ordinary insertion decide which delimiter this is. If
@@ -709,6 +732,7 @@ let restore = ((settled, z: Zipper.t)) =>
    settled code before, if some of it is gone from `zipper_init`. */
 let to_zipper =
     (
+      ~recover_quotes=false,
       ~root,
       ~loading=false,
       ~was: option(Zipper.t)=?,
@@ -722,6 +746,7 @@ let to_zipper =
       Settle.step(~was, zipper_init, ~root)
     );
   read(
+    ~keys_of_run=recover_quotes ? file_keys : next_keys,
     ~last?,
     ~loading,
     ~name="to_zipper",
