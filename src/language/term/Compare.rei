@@ -39,6 +39,12 @@ let types:
 let paths:
   (~branching: Id.t=?, Ctx.t, TermBase.Typ.t, TermBase.Typ.t) => answer;
 
+/* Whether [candidate] equals [family] (up to flattening curried parameter
+   groups in order), or (when [family] is a type function and [candidate] is
+   not) equals [family] applied to some type arguments, with each parameter
+   matched consistently to a single type free of local binders. */
+let is_instance: (Ctx.t, ~family: TermBase.Typ.t, TermBase.Typ.t) => bool;
+
 /* The one form of the question whether two types are consistent: two have the
    same if they are the same but for how their variables are called. Those of
    this question, in one order. */
