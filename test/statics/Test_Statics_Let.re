@@ -353,6 +353,7 @@ let gen_labeled = (size: int): QCheck.Gen.t(string) => {
           sp("(a=%s : %s, b=%s : %s)", x, t, y, u),
           sp("(%s, %s) : (%s, %s)", x, y, t, u),
           sp("[%s : %s]", x, t),
+          sp("%s :: [(_ : %s)]", x, t),
           sp("%s(%s : %s)", x, y, t),
           sp("%s(%s : %s) : %s", x, y, t, u),
           "_",

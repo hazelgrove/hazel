@@ -37,6 +37,33 @@ let tests = (
     test_case("List cons passes type inside", `Quick, () => {
       parse_and_evaluate_test({|[1, "hello" : Int]|}, {|1 :: ["hello"]|})
     }),
+    test_case(
+      "Cons pattern with head-bound module after variable casts at binder",
+      `Quick,
+      () =>
+      parse_and_evaluate_test(
+        "[true : Int, 1]",
+        {|case ([(true, { type T = Int }), (2, { type T = Int })] : ?) | (x, (m : { type T = Int })) :: [((_ : m.T), _)] => [x, 1] | _ => [0] end|},
+      )
+    ),
+    test_case(
+      "Cons pattern with tail-bound module casts head variable at binder",
+      `Quick,
+      () =>
+      parse_and_evaluate_test(
+        "[true : Int, 1]",
+        {|case ([({ type T = Int }, true), ({ type T = Int }, 2)] : ?) | (a, b) :: [((m : { type T = Int }), (_ : m.T))] => [b, 1] | _ => [0] end|},
+      )
+    ),
+    test_case(
+      "Cons pattern with shadowed module resolves inner type member",
+      `Quick,
+      () =>
+      parse_and_evaluate_test(
+        "[1 : Bool, true]",
+        {|let m = { type T = Int } in case ([(1, { type T = Bool }), (false, { type T = Bool })] : ?) | (x, (m : { type T = Bool })) :: [((_ : m.T), _)] => [x, true] | _ => [false] end|},
+      )
+    ),
   ],
 );
 

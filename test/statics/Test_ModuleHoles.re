@@ -444,6 +444,26 @@ let says =
       Errors(["v: Expecting type m.T but got inconsistent type Y~.T"]),
     ),
     row(
+      "the same list, split before an empty one",
+      s0
+      ++ "case (if true then "
+      ++ hides("X", hides("Y", "(X, [Y.x])"))
+      ++ " else "
+      ++ hides("X", "(X, [])")
+      ++ ") | (m, v :: []) => m.read(v) | _ => 0 end",
+      Errors(["v: Expecting type m.T but got inconsistent type Y~.T"]),
+    ),
+    row(
+      "the same list, split before any other",
+      s0
+      ++ "case (if true then "
+      ++ hides("X", hides("Y", "(X, [Y.x])"))
+      ++ " else "
+      ++ hides("X", "(X, [])")
+      ++ ") | (m, v :: _) => m.read(v) | _ => 0 end",
+      Errors(["v: Expecting type m.T but got inconsistent type Y~.T"]),
+    ),
+    row(
       "a list of the module that is beside it, and an empty one",
       s0
       ++ "case (if true then "
