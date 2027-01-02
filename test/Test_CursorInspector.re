@@ -3846,5 +3846,182 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "import cursor inspector and error paths",
+      `Quick,
+      () => {
+        let render = info =>
+          view_of(~inject_global=_ => Ui_effect.Ignore, info) |> H.inner_text;
+        let check_sub = (label, expected, actual) =>
+          check(
+            bool,
+            label ++ ": " ++ actual,
+            true,
+            String.is_substring(actual, ~substring=expected),
+          );
+        /* Missing member list on expression import and module-item import */
+        check_sub(
+          "exp import missing list",
+          "List the names to import, as in import M.(a, b) in …",
+          find(
+            infos("module M = {} in import M in 0"),
+            ~f=
+              fun
+              | InfoExp({ cls: Exp(Import), _ }) => true
+              | _ => false,
+          )
+          |> render,
+        );
+        check_sub(
+          "mod import missing list",
+          "List the names to import, as in import M.(a, b)",
+          find(
+            infos("module M = {} in module N = { import M } in N"),
+            ~f=
+              fun
+              | InfoMod({ cls: Mod(ModImport), _ }) => true
+              | _ => false,
+          )
+          |> render,
+        );
+        /* Non-module receiver */
+        check_sub(
+          "non-module receiver",
+          "Expected a module to import from.",
+          find(
+            infos("let m = 1 in import m.(x) in x"),
+            ~f=
+              fun
+              | InfoExp({ user_term: { term: Var("m"), _ }, _ }) => true
+              | _ => false,
+          )
+          |> render,
+        );
+        /* Already-marked non-module receiver gets no redundant ImportError */
+        let marked_recv = infos("import case 1 | 2 => 1 end.(x) in x");
+        check(
+          bool,
+          "already-marked receiver suppresses redundant ImportError",
+          false,
+          List.exists(
+            marked_recv,
+            ~f=
+              fun
+              | InfoExp({ marks, _ }) =>
+                List.exists(
+                  marks,
+                  ~f=
+                    fun
+                    | Mark.ImportError(_) => true
+                    | _ => false,
+                )
+              | _ => false,
+          ),
+        );
+        /* Member list label and ModImport ok view */
+        check_sub(
+          "many label ok view",
+          "Member names",
+          find(
+            infos("module M = { let x = 1 } in import M.(x) in x"),
+            ~f=
+              fun
+              | InfoLabel({ user_term: { term: Many(_), _ }, _ }) => true
+              | _ => false,
+          )
+          |> render,
+        );
+        let mod_import_ok =
+          find(
+            infos(
+              "module M = { let x = 1 } in module N = { import M.(x) } in N",
+            ),
+            ~f=
+              fun
+              | InfoMod({ cls: Mod(ModImport), _ }) => true
+              | _ => false,
+          )
+          |> render;
+        check(
+          bool,
+          "ok mod import renders without error",
+          false,
+          String.is_substring(mod_import_ok, ~substring="List the names"),
+        );
+        /* Non-path type and constructor imports */
+        check_sub(
+          "non-path type import",
+          "A type member needs a module path. Give the module a name first.",
+          find(
+            infos("import { type T = Int }.(T) in 0"),
+            ~f=
+              fun
+              | InfoLabel({ user_term: { term: Label("T"), _ }, _ }) => true
+              | _ => false,
+          )
+          |> render,
+        );
+        check_sub(
+          "non-path constructor import",
+          "A constructor needs a module path. Give the module a name first.",
+          find(
+            infos("import { type T = + A(Int) }.(A) in 0"),
+            ~f=
+              fun
+              | InfoLabel({ user_term: { term: Label("A"), _ }, _ }) => true
+              | _ => false,
+          )
+          |> render,
+        );
+        /* Quoted label that is not a valid identifier */
+        check_sub(
+          "quoted non-identifier import label",
+          "Invalid label",
+          find(
+            infos("module M = { let x = 1 } in import M.(`a b`) in 0"),
+            ~f=
+              fun
+              | InfoLabel({ user_term: { term: Label("a b"), _ }, _ }) =>
+                true
+              | _ => false,
+          )
+          |> render,
+        );
+        /* Multi-label projection in type position */
+        let mk_label = (term: Label.term): Label.t =>
+          IdTagged.mk_internal([Id.mk()], term);
+        let many_proj_exp =
+          Exp.fresh(
+            Asc(
+              Exp.fresh(EmptyHole),
+              Typ.fresh(
+                ProdProjection(
+                  parse_typ("(a=Int)"),
+                  mk_label(
+                    Many([mk_label(Label("a")), mk_label(Label("b"))]),
+                  ),
+                ),
+              ),
+            ),
+          );
+        check_sub(
+          "prod projection many label in type",
+          "the label is not a single name",
+          find(
+            term_infos(many_proj_exp),
+            ~f=
+              fun
+              | InfoTyp({
+                  user_term:
+                    { term: ProdProjection(_, { term: Many(_), _ }), _ },
+                  _,
+                }) =>
+                true
+              | _ => false,
+          )
+          |> render,
+        );
+      },
+    ),
   ],
 );
