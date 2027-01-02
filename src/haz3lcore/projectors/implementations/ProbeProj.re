@@ -1630,7 +1630,7 @@ let nav_bar_view = (ctx: probe_ctx, ~num_total, ~show_arrows: bool) => {
           ]);
         }),
         /* The browser would focus this probe's editor */
-        Attr.on_mousedown_js_of_ocaml(_ => Effect.Prevent_default),
+        WebUtil.keep_focus,
       ],
       [
         title(

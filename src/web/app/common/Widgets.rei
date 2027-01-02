@@ -9,6 +9,7 @@ let button:
   Virtual_dom.Vdom.Node.t;
 let button_named:
   (
+    ~attrs: list(Virtual_dom.Vdom.Attr.t)=?,
     ~tooltip: string=?,
     Virtual_dom.Vdom.Node.t,
     Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.mouseEvent) =>

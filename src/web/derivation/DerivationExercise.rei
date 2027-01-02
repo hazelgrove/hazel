@@ -40,6 +40,9 @@ type pos =
 let root_of_pos: pos => Haz3lcore.Sort.t;
 let zipper_of_code: (string, ~root: Haz3lcore.Sort.t) => Haz3lcore.Zipper.t;
 let init: (~root: Haz3lcore.Sort.t) => Haz3lcore.Editor.Model.t;
+let pos_after_add_premise: (~pos: pos, ~index: int) => pos;
+let pos_after_del_premise: (p('a), ~pos: pos) => pos;
+let pos_after_pop_premise: (~pos: pos) => pos;
 let add_premise:
   (p(Haz3lcore.Editor.Model.t), ~pos: pos, ~index: int) =>
   p(Haz3lcore.Editor.Model.t);
