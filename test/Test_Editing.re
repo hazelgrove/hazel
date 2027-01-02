@@ -1225,7 +1225,7 @@ let insertion_tests = [
 
 /* Removing a whole operand leaves its ID on a hole at exactly that
    position, with the caret on the same side as the deletion key. */
-let replacement_in_place = ((before, operand, after, offset)) => {
+let replacement_in_place = ((before, operand, after)) => {
   let check_key = (operand, d, chunk, pos) => {
     let (l, r) = Token.split_nth(operand, pos);
     let start = before ++ l ++ caret_char ++ r ++ after;
@@ -1241,8 +1241,11 @@ let replacement_in_place = ((before, operand, after, offset)) => {
       List.equal(Id.equal, ids(z), ids(result)),
     );
   };
-  check_key(operand, Right, ByToken, offset);
-  check_key(operand, Left, ByToken, offset);
+  check_key(operand, Right, ByToken, 0);
+  check_key(operand, Left, ByToken, String.length(operand));
+  check_key("1.23", Left, ByToken, 1);
+  check_key("()", Right, ByToken, 1);
+  check_key("()", Left, ByToken, 1);
   check_key("1", Right, ByChar, 0);
   check_key("1", Left, ByChar, 1);
   true;
@@ -1268,14 +1271,14 @@ let replacement_law = {
     let name =
       oneof_list(["total", "v" ++ Int.to_string(int_bound(9999, rs))], rs);
     let suffix = String.equal(r, ")") && bool(rs) ? r : gap() ++ r;
-    (l ++ gap(), name, suffix, int_range(1, String.length(name) - 1, rs));
+    (l ++ gap(), name, suffix);
   };
   QuickAndSlow.law(
     ~quick=3,
     ~count=200,
     "A replacement hole occupies the deleted operand's place and inherits its ID",
     QCheck.make(
-      ~print=((l, x, r, i)) => Printf.sprintf("%S %s %S at %d", l, x, r, i),
+      ~print=((l, x, r)) => Printf.sprintf("%S %s %S", l, x, r),
       draws,
     ),
     replacement_in_place,
@@ -9045,6 +9048,202 @@ let has_fold = (z: Zipper.t): bool =>
     Zipper.unselect_and_zip(z),
   );
 
+/* Keep the byte offset separate. A literal ¦ can occur anywhere, and
+   the printed spelling of a projector can exceed its display width. */
+let text_and_caret = (z: Zipper.t) => {
+  if (!Selection.is_empty(z.selection)) {
+    fail("unexpected selection");
+  };
+  let (left, right) =
+    Segment.split_tokens(
+      Relatives.tokens_before(z.relatives),
+      Zipper.zip(z),
+    );
+  let print = Printer.of_segment(~holes="", ~concave_holes="");
+  let (l, r) = (print(left), print(right));
+  let inner =
+    switch (z.caret) {
+    | Outer => 0
+    | Inner(i) =>
+      let token = Option.value_exn(Zipper.caret_token(z));
+      String.length(fst(Unicode.split_nth(token, i + 1)));
+    };
+  (l ++ r, String.length(l) + inner);
+};
+
+let marked = ((text, offset)) =>
+  String.prefix(text, offset)
+  ++ caret_char
+  ++ String.drop_prefix(text, offset);
+let text_at_caret = z => marked(text_and_caret(z));
+
+let word_deletion_tests = {
+  /* Walk past any implicit holes without counting them as text. */
+  let at = init => {
+    let (text, _) = split_one_caret(init);
+    let rec find = z =>
+      if (String.equal(text_at_caret(z), init)) {
+        z;
+      } else {
+        Move.by_char(Right, z) |> Option.value_exn |> find;
+      };
+    find(Move.to_start(parse_text(text)));
+  };
+  let word = (d, init, goal) =>
+    test_case(
+      init ++ " to " ++ goal,
+      `Quick,
+      () => {
+        let z = at(init);
+        check(
+          string,
+          "after",
+          goal,
+          text_at_caret(perform(z, [Destruct(Local(d, ByToken))])),
+        );
+      },
+    );
+  /* Regrouting keeps the caret next to the remainder, so a hole
+     may sit across a space from where typing the whole program puts it. */
+  let pieces = z =>
+    Zipper.zip(z)
+    |> Segment.map_deep(List.filter(~f=p => !Piece.is_grout(p)));
+  let reads_as = (d, init, goal) =>
+    test_case(
+      init ++ " reads as " ++ goal,
+      `Quick,
+      () => {
+        let z = perform(at(init), [Destruct(Local(d, ByToken))]);
+        let typed = perform(Zipper.init(), string_to_ltr_actions(goal));
+        check(
+          EditingPrelude.segment,
+          "same tokens and forms",
+          pieces(typed),
+          pieces(z),
+        );
+      },
+    );
+  let continues = (d, init, char, goal) =>
+    test_case(
+      init ++ " then type " ++ char,
+      `Quick,
+      () => {
+        let z =
+          perform(at(init), [Destruct(Local(d, ByToken)), Insert(char)]);
+        check(
+          list(string),
+          "continued typing",
+          tokens_of(parse_text(goal)),
+          tokens_of(z),
+        );
+      },
+    );
+  [
+    probe_survives(
+      "Probe on the previous number stays on that number",
+      ~start="12¦ + 345",
+      ~edit=mv_r(4) @ [Destruct(Local(Left, ByToken))],
+      ~expected="⟦12⟧ + 45",
+    ),
+    probe_survives(
+      "Probe stays on the shortened number",
+      ~start="123¦",
+      ~edit=mv_l(1) @ [Destruct(Local(Left, ByToken))],
+      ~expected="⟦3⟧",
+    ),
+    probe_survives(
+      "Probe stays on a shortened string",
+      ~start={|"one two"¦|},
+      ~edit=mv_l(2) @ [Destruct(Local(Right, ByToken))],
+      ~expected={|⟦"one tw"⟧|},
+    ),
+    word(Left, "x+a¦bc", "x+¦bc"),
+    word(Left, "x a¦bc", "x ¦bc"),
+    word(Right, "x+a¦bc", "x+a¦"),
+    word(Left, {|"one tw¦o!"|}, {|"one ¦o!"|}),
+    word(Right, "x #two wo¦rds here# + 1", "x #two wo¦ here# + 1"),
+    word(Left, {|"hé él¦an!"|}, {|"hé ¦an!"|}),
+    word(Left, {|"AA♥️lov¦e"|}, {|"¦e"|}),
+    word(Right, "#A¦A♥️love#", "#A¦#"),
+    word(Left, {|"hello, world!¦"|}, {|"hello, world¦"|}),
+    word(Right, {|"hello¦, world"|}, {|"hello¦ world"|}),
+    word(Right, {|"a¦Ⓐ b"|}, {|"a¦ b"|}),
+    word(Left, "`a?! ¦b`", "`a¦b`"),
+    word(Left, "#foo\n  ¦bar#", "#foo\n¦bar#"),
+    word(Right, "#foo¦\n  bar#", "#foo¦bar#"),
+    word(Left, "#foo¦\nbar#", "#¦\nbar#"),
+    word(Left, "#foo ¦bar#", "#¦bar#"),
+    word(Right, "#foo¦ bar#", "#foo¦bar#"),
+    word(Right, "#foo¦  bar#", "#foo¦bar#"),
+    word(Left, "#foo  ¦bar#", "#foo¦bar#"),
+    word(Left, "#foo\n ¦bar#", "#foo\n¦bar#"),
+    word(Left, "#foo\n¦bar#", "#foo¦bar#"),
+    word(Left, "#foo\n\n¦bar#", "#foo\n¦bar#"),
+    word(Right, "#foo¦\n\nbar#", "#foo¦\nbar#"),
+    word(Right, "`a¦_b.c`", "`a¦.c`"),
+    reads_as(Left, "test 1 e¦nd", "test 1 nd"),
+    reads_as(Right, "test 1 en¦d", "test 1 en"),
+    reads_as(Left, "test 1 x¦end", "test 1 end"),
+    reads_as(Right, "test 1 end¦x", "test 1 end"),
+    reads_as(Right, "let x = 1 in¦ner x", "let x = 1 in x"),
+    /* A bare bracket, >> and .23 fail Form.is_potential_token.
+       The word key removes the whole tile, as at its outer edge. */
+    word(Left, "1 =¦>> 2", "1 ¦ 2"),
+    word(Left, "1¦.23", "¦"),
+    word(Left, "x+1¦.23", "x+¦"),
+    word(Left, "let a =1¦.2 in a", "let a =¦ in a"),
+    word(Left, "fun x ->1¦.2", "fun x ->¦"),
+    word(Left, "case x | 1 =>1¦.2 end", "case x | 1 =>¦ end"),
+    word(Left, "(a=1¦.2)", "(a=¦)"),
+    word(Left, "1 :1¦.2", "1 :¦"),
+    word(Left, "{ 1¦.let x = 1 }", "{ ¦ x = 1 }"),
+    word(Left, "1 : 1¦.poly a -> a", "1 : ¦ a -> a"),
+    word(Right, "1.2¦34", "1.2¦"),
+    continues(Left, "x+1¦.23", "0", "x+0"),
+    probe_survives(
+      "Two cuts keep a valid float and its probe",
+      ~start="let a =11.23¦ in a",
+      ~edit=
+        mv_l(4)
+        @ [Destruct(Local(Left, ByToken))]
+        @ mv_r(3)
+        @ [Destruct(Local(Right, ByToken))],
+      ~expected="let a =⟦1.2⟧ in a",
+    ),
+    test_case(
+      "re-reading >> after an open type application leaves the caret before both",
+      `Quick,
+      () => {
+        let z =
+          perform(
+            at("f@<Int =¦>>>"),
+            [
+              Select(Resize(Local(Left, ByChar))),
+              Destruct(Local(Left, ByChar)),
+              Move(Local(Right, ByChar)),
+            ],
+          );
+        check(string, "before", "f@<Int >¦>>", text_at_caret(z));
+        check(
+          string,
+          "after",
+          "f@<Int ¦>>",
+          text_at_caret(perform(z, [Destruct(Local(Left, ByToken))])),
+        );
+      },
+    ),
+    continues(Right, "f¦un x -> x", "u", "fu x -> x"),
+    continues(Right, "l¦et x = 1 in x", "e", "le x = 1 in x"),
+    word(Left, "(¦)", "¦"),
+    word(Right, "(¦)", "¦"),
+    word(Left, "[¦]", "¦"),
+    word(Right, "[¦]", "¦"),
+    word(Left, "{¦}", "¦"),
+    word(Right, "{¦}", "¦"),
+    reads_as(Right, "1 >=¦. 2", "1 >= 2"),
+  ];
+};
+
 let fold_tests = [
   /* A projector stands for a whole term, and a header has no body for
      the `in` to take. */
@@ -9143,16 +9342,14 @@ let fold_tests = [
           ),
         ),
       );
-      /* The caret is in &&. Removing that token leaves an operator
-         hole (printed as a space) between the intact fold and u. */
+      /* The caret is inside &&. Backspace by word must stop before the
+         fold, just as backspace by character does here. */
       check(
         string,
-        "by word, both ampersands go and the fold stays closed",
-        "^^fold(t) u",
-        Printer.of_segment(
-          Zipper.unselect_and_zip(
-            perform(folded, mv_l(2) @ [Destruct(Local(Left, ByToken))]),
-          ),
+        "by word, the fold stays closed and the first & is gone",
+        "^^fold(t)¦&u",
+        text_at_caret(
+          perform(folded, mv_l(2) @ [Destruct(Local(Left, ByToken))]),
         ),
       );
     },
@@ -9251,6 +9448,7 @@ let hole_parens_tests = {
 
 let tests = [
   ("Editing.TokenSplitting", token_splitting_tests),
+  ("Editing.WordDeletion", word_deletion_tests),
   ("Editing.Fold", fold_tests),
   ("Editing.PendingDelim", pending_delim_tests),
   ("Editing.DelimPrefixClass", delim_prefix_class_tests),

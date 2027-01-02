@@ -1012,9 +1012,10 @@ let settle =
     let d: Direction.t =
       switch (a, was.caret, was.selection.content) {
       /* Deleting from inside to the edge leaves the rest of the token
-         behind the key. Put a new hole on the side just deleted. */
-      | (Destruct(Local(d, ByChar | BySmart)), Inner(_), [])
-          when z.caret == Outer => d
+         behind the key. Put a new hole on the side just deleted.
+         A whole token offers its ID to the hole and uses the usual side. */
+      | (Destruct(Local(d, _)), Inner(_), [])
+          when z.caret == Outer && grout_id == None => d
       /* Deleting a selection works like Cut in either direction. */
       | (Destruct(Local(Right, _)), _, [])
       | (Insert(_), Inner(_), []) => Left
