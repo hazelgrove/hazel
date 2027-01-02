@@ -327,6 +327,19 @@ let with_caret_at =
   };
 };
 
+let model_for_edit = (~settings, cached, syntax, zipper) => {
+  let model: Editor.Model.t = {
+    root: Exp,
+    state: {
+      zipper,
+      col_target: None,
+    },
+    pending_edit: false,
+    syntax,
+  };
+  calculate(~settings, ~is_edited=false, cached, model);
+};
+
 /* The work of each stage on the family's program of size n, or of statics
    alone (`statics_only`). */
 let measure_editor = (family: Families.t, n: int): list((stage, float)) => {
@@ -386,16 +399,8 @@ let measure_editor = (family: Families.t, n: int): list((stage, float)) => {
         count(() => EditorWork.syntax(zipper, cached));
 
       let caret = point_after(~sub=family.edit_after(n), text);
-      let model: Editor.Model.t = {
-        root: Exp,
-        state: {
-          zipper: with_caret_at(caret, syntax_cache.measured, zipper),
-          col_target: None,
-        },
-        pending_edit: false,
-        syntax: syntax_cache,
-      };
-      let model = calculate(~settings, ~is_edited=false, cached, model);
+      let at = with_caret_at(caret, syntax_cache.measured, zipper);
+      let model = model_for_edit(~settings, cached, syntax_cache, at);
       skip_uncounted();
       let (edited, edit) =
         count(() => {
@@ -646,6 +651,83 @@ let caret_work = n => {
   let seg = Zipper.unselect_and_zip(moved);
   skip_uncounted();
   snd(count(() => make(moved, seg)));
+};
+
+let probe_inputs = n => {
+  let text =
+    String.concat(
+      "",
+      List.init(n, i => Printf.sprintf("let x%d = %d in\n", i, 1000 + i)),
+    )
+    ++ "x0";
+  let base = EditorWork.zipper_of(text);
+  let measured =
+    Measured.of_segment(Zipper.zip(base), Id.Map.empty, Id.Map.empty);
+  let after = sub => with_caret_at(point_after(~sub, text), measured, base);
+  let left_id = z =>
+    Piece.id(Option.get(Zipper.generalized_neighbor(Left, z)));
+  let plain = after(string_of_int(1000 + n / 2));
+  let value = Zipper.add_manual(left_id(after("1001")), Probe, plain);
+  let missing =
+    Option.get(Zipper.delete(Util.Direction.Left, after("1000")))
+    |> Zipper.regrout(Util.Direction.Right);
+  let hole =
+    List.find(
+      (g: Grout.t) => g.shape == Convex,
+      Segment.holes(Zipper.zip(missing)),
+    );
+  let edited =
+    Option.get(Move.jump_to_side_of_id(Right, missing, left_id(plain)));
+  (plain, value, Zipper.add_manual(hole.id, Probe, edited));
+};
+
+let regrout_work = z => {
+  skip_uncounted();
+  snd(count(() => ignore(Zipper.regrout(Util.Direction.Right, z))));
+};
+
+let report_probe_work = n => {
+  let (plain, value, hole) = probe_inputs(n);
+  let settings = EditorWork.settings;
+  List.iter(
+    ((label, zipper)) => {
+      let regrout = regrout_work(zipper);
+      let cached =
+        EditorWork.statics(~settings, ~is_dynamic_term=false, zipper);
+      let syntax = EditorWork.syntax(zipper, cached);
+      let model = model_for_edit(~settings, cached, syntax, zipper);
+      skip_uncounted();
+      let (_, insert) =
+        count(() => update(~settings, Insert("1"), cached, model));
+      Printf.printf(
+        "%d %s regrout=%.0f insert=%.0f\n%!",
+        n,
+        label,
+        regrout,
+        insert,
+      );
+    },
+    [("plain", plain), ("value", value), ("hole", hole)],
+  );
+};
+
+/* One manual probe must not add another walk over the zipper. */
+let check_probed_regrout = () => {
+  let n = 128;
+  let (z_plain, z_val_probe, with_hole) = probe_inputs(n);
+  let plain = regrout_work(z_plain);
+  let val_probe = regrout_work(z_val_probe);
+  let hole_probe = regrout_work(with_hole);
+  if (val_probe > 1.10 *. plain || hole_probe > 1.10 *. plain) {
+    Printf.eprintf(
+      "Probed regrout: plain=%.0f, 1 value probe=%.0f, 1 hole probe=%.0f blocks (%d bindings)\n",
+      plain,
+      val_probe,
+      hole_probe,
+      n,
+    );
+    exit(1);
+  };
 };
 
 /* A proof step saves the place of x and uses it to find x again. Neither
@@ -1046,6 +1128,7 @@ let export_work = (~signed, n) => {
 
 let () =
   switch (List.tl(Array.to_list(Sys.argv))) {
+  | ["--probe-work", n] => report_probe_work(int_of_string(n))
   | ["--list"] =>
     self_test();
     /* The graph module must take the batch path. Typing its characters
@@ -1065,6 +1148,7 @@ let () =
       );
       exit(1);
     };
+    check_probed_regrout();
     check_constant("Caret move: MakeTerm", caret_work);
     check_clicks(~sep=", ", "single-line list");
     check_clicks(~sep=",\n", "list with one number per line");
@@ -1107,6 +1191,8 @@ let () =
   | [name] => check(~verbose=false, name)
   | []
   | [_, _, ..._] =>
-    prerr_endline("usage: scaling.bc.js --list | [--verbose] FAMILY");
+    prerr_endline(
+      "usage: scaling.bc.js --list | --probe-work N | [--verbose] FAMILY",
+    );
     exit(2);
   };

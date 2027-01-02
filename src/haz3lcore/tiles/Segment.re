@@ -1573,6 +1573,7 @@ module Trim = {
       let (wss, gs) as merged = merge(trim);
       switch (gs) {
       | [] => cons_g(Grout.mk_fits_shape(l), merged)
+      | [g] when Grout.fits_shape(g, l) => merged
       /* Two shapes that don't fit are alike, and one shape of grout fits
          between them. One edit can turn both, as when two operands beside
          each other become delimiters: the operator hole between them must
@@ -1622,37 +1623,39 @@ let shared = (seg: t, made: t): t =>
   )
     ? seg : made;
 
-let rec regrout = (~deep=true, (l, r), seg) => {
-  let (trim, r, tl) = regrout_affix(~deep, Direction.Right, seg, r);
+let rec regrout = (~deep=true, ~protect=_ => false, (l, r), seg) => {
+  let (trim, r, tl) =
+    regrout_affix(~deep, ~protect, Direction.Right, seg, r);
   let trim = Trim.regrout((l, r), trim);
   shared(seg, Trim.to_seg(trim) @ tl);
 }
 and regrout_affix =
-    (~deep=true, d: Direction.t, affix: t, r: Nib.Shape.t)
+    (~deep=true, ~protect, d: Direction.t, affix: t, r: Nib.Shape.t)
     : (Trim.t, Nib.Shape.t, t) => {
+  let place = (p, shapes, trim, r, tl) => {
+    let (l', r') = d == Left ? Tuple2.swap(shapes) : shapes;
+    let trim = Trim.regrout((r', r), trim);
+    (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);
+  };
   let (trim, s, affix) =
     fold_right(
       (p: Piece.t, (trim, r, tl)) => {
         switch (p) {
         | Secondary(w) => (Trim.cons_w(w, trim), r, tl)
+        | Grout(g) when Grout.is_protected_operand(~protect, g) =>
+          place(p, Grout.shapes(g), trim, r, tl)
         | Grout(g) => (Trim.(merge(cons_g(g, trim))), r, tl)
-        | Projector(pr) =>
-          let (l', r') =
-            ProjectorCore.shapes(pr) |> (d == Left ? Tuple2.swap : Fn.id);
-          let trim = Trim.regrout((r', r), trim);
-          (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);
+        | Projector(pr) => place(p, ProjectorCore.shapes(pr), trim, r, tl)
         | Tile(t) =>
           let made =
             deep
               ? Tile.map_children(
-                  regrout(Nib.Shape.(concave(), concave())),
+                  regrout(~protect, Nib.Shape.(concave(), concave())),
                   t,
                 )
               : t;
           let p = phys_equal(t, made) ? p : Piece.Tile(made);
-          let (l', r') = Tile.shapes(t) |> (d == Left ? Tuple2.swap : Fn.id);
-          let trim = Trim.regrout((r', r), trim);
-          (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);
+          place(p, Tile.shapes(t), trim, r, tl);
         }
       },
       (d == Left ? List.rev : Fn.id)(affix),
@@ -1668,8 +1671,11 @@ let split_by_matching = (id: Id.t): (t => Aba.t(t, Tile.t)) =>
     | p => Either.First(p),
   );
 
-let inner_regrout = (children: list(t)): list(t) =>
-  List.map(~f=regrout((Nib.Shape.concave(), Nib.Shape.concave())), children);
+let inner_regrout = (~protect, children: list(t)): list(t) =>
+  List.map(
+    ~f=regrout(~protect, (Nib.Shape.concave(), Nib.Shape.concave())),
+    children,
+  );
 
 /* Put the parts of each form together. What is newly inside one keeps the molds
    and holes that it had outside, until `settle` and `regrout`. */
