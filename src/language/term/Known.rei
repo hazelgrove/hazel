@@ -15,6 +15,7 @@ type parts = Grammar.known_parts(IdTagged.IdTag.t);
 
 let nothing: t;
 let is_nothing: t => bool;
+let equal: (~typ: (typ, typ) => bool, t, t) => bool;
 let at: typ => t;
 
 /* RULE (the page on holes, §1). `•`: which thing it is depends on a hole. As a path it

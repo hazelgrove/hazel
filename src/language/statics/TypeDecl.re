@@ -474,7 +474,8 @@ let reader = (~read, ~prepare, lines, deps, ~paths, ~record): reader => {
   let next = (ctx, i) => {
     let through =
       List.concat_map(paths[i], ~f=(v: Ctx.var_entry) =>
-        List.filter_map(Typ.free_vars(v.typ), ~f=Ctx.TyVarMap.find(by_site))
+        List.concat_map([v.typ, ...Known.paths(v.known)], ~f=Typ.free_vars)
+        |> List.filter_map(~f=Ctx.TyVarMap.find(by_site))
       );
     List.filter(deps[i] @ through, ~f=j =>
       Option.is_none(Ctx.lookup_tvar(ctx, lines[j].name))
@@ -618,7 +619,9 @@ let with_lines = (~read, ~prepare=(ctx, _, _) => ctx, ctx, defs, f) => {
       let changed = ref(false);
       let record = (i, values) => {
         let same = (p: Ctx.var_entry, v: Ctx.var_entry) =>
-          TyVar.equal(p.name, v.name) && Typ.equal(p.typ, v.typ);
+          TyVar.equal(p.name, v.name)
+          && Typ.equal(p.typ, v.typ)
+          && Known.equal(~typ=Typ.equal, p.known, v.known);
         if (!List.equal(same, paths[i], values)) {
           paths[i] = values;
           changed := true;

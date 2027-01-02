@@ -1174,6 +1174,10 @@ let tests = (
       "A module path creates no cycle through a type with that name",
       "module T = {type X=Int} in {type A=T.X; type nonrec T=A}",
     ),
+    Test_Statics_Modules.no_marks_test(
+      "A forward alias retries when a path's module identity arrives later",
+      "module r = { type S = Int } in module M = { type Want = D; module p : { type T; let mk : T; let read : T -> Bool } = { type T = Bool; let mk = true; let read = fun b -> !b }; type A = B; let x : A = p.mk; module r = { type S = () }; let f = fun (_ : Want) -> p; let q = f(); type B = q.T; type D = r.S; let result = p.read(x) } in M.result",
+    ),
   ]
   @ QuickAndSlow.law(
       ~quick=2,
