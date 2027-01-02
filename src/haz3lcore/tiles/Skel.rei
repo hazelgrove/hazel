@@ -10,5 +10,6 @@ exception Input_contains_secondary;
 exception Nonconvex_segment;
 [@deriving show({ with_path: false })]
 type ip = (int, Piece.t);
+let shapes: (~sort: Sort.t, Piece.t) => (Nib.Shape.t, Nib.Shape.t);
 let mk: (~sort: Sort.t=?, list(ip)) => t;
 let range: t => (int, int);

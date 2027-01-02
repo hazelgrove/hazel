@@ -110,6 +110,7 @@ let rescan: t => t;
 let set_free:
   (
     ~was: t,
+    ~root: Sort.t,
     ~is_probed: Util.Id.t => bool,
     ~opened: list(Util.Id.t),
     t,

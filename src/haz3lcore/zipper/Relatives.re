@@ -147,7 +147,7 @@ let set_free =
     : option(t) => {
   let freed = ref(false);
   let set_free = (~opened, seg, sort) => {
-    let seg' = Segment.set_free(~was, ~is_probed, ~opened, seg, sort);
+    let seg' = Segment.set_free(~was, ~root, ~is_probed, ~opened, seg, sort);
     if (!phys_equal(seg, seg')) {
       freed := true;
     };

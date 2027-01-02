@@ -2774,6 +2774,37 @@ let rec find_ctx = (seg: t, id: Id.t): option((t, int, Piece.t)) => {
   go(0, seg);
 };
 
+/* Deep search like [find_ctx], tracking the enclosing segment's sort through
+   [Tile.sorted_children] so callers get the sort [Skel.mk] uses there. */
+let rec find_ctx_in =
+        (sort: Sort.t, seg: t, id: Id.t): option((Sort.t, t, int, Piece.t)) => {
+  let rec go = (i, ps: t): option((Sort.t, t, int, Piece.t)) =>
+    switch (ps) {
+    | [] => None
+    | [p, ...rest] =>
+      TypingWork.add(1);
+      if (Id.equal(Piece.id(p), id)) {
+        Some((sort, seg, i, p));
+      } else {
+        let deeper =
+          switch ((p: Piece.t)) {
+          | Tile(t) =>
+            List.find_map(Tile.sorted_children(t), ~f=((ch_sort, ch)) =>
+              find_ctx_in(ch_sort, ch, id)
+            )
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => None
+          };
+        switch (deeper) {
+        | Some(r) => Some(r)
+        | None => go(i + 1, rest)
+        };
+      };
+    };
+  go(0, seg);
+};
+
 /* Whether a definition tile as it stood before the edit held only blanks,
    comments, and unprobed holes in its children and body up to the end of
    the definition (a fold is judged by what it holds). */
@@ -2808,12 +2839,10 @@ let definition_is_empty =
   let rec body_is_empty =
     fun
     | [] => true
-    | [Piece.Grout({ shape: Concave, _ }), ..._]
-        when Sort.equal(sort, Mod) || Sort.equal(sort, Sig) =>
-      true
-    | [p, ...rest] =>
-      switch (Piece.shapes(p)) {
-      | Some((Concave(prec), _))
+    | [Piece.Secondary(_), ...rest] => body_is_empty(rest)
+    | [(Tile(_) | Grout(_) | Projector(_)) as p, ...rest] =>
+      switch (Skel.shapes(~sort, p)) {
+      | (Concave(prec), _)
           when
             !
               Precedence.right_takes_operand(
@@ -2821,8 +2850,7 @@ let definition_is_empty =
                 ~right=prec,
               ) =>
         true
-      | Some((Concave(_) | Convex, _))
-      | None => is_empty_piece(p) && body_is_empty(rest)
+      | (Concave(_) | Convex, _) => is_empty_piece(p) && body_is_empty(rest)
       };
   !is_probed(orig.id)
   && List.for_all(orig.children, ~f=List.for_all(~f=is_empty_piece))
@@ -2862,6 +2890,7 @@ let release_all_shards = (sort: Sort.t, t: Tile.t): t =>
 let set_free =
     (
       ~was: t,
+      ~root: Sort.t,
       ~is_probed: Id.t => bool,
       ~opened: list(Id.t),
       seg: t,
@@ -2870,24 +2899,26 @@ let set_free =
     : t => {
   let is_lost = (opened, t: Tile.t) =>
     !Tile.has_end(Left, t) && !List.mem(opened, t.id, ~equal=Id.equal);
-  let empty_definition_lost_opener = (sort: Sort.t, t: Tile.t): bool =>
+  let empty_definition_lost_opener = (t: Tile.t): bool =>
     Tile.is_definition_form(t)
-    && Option.exists(find_ctx(was, t.id), ~f=((enclosing, _, _))
+    && Option.exists(
+         find_ctx_in(root, was, t.id),
+         ~f=((enclosing_sort, enclosing, _, _))
          /* Selection zipping can leave a tile's shards adjacent rather than
             merged, so reassemble its level and search again in case an
             enclosing form absorbed [t] into one of its children. */
          =>
-           switch (find_ctx(reassemble(enclosing), t.id)) {
-           | Some((enclosing', idx, Tile(orig)))
+           switch (find_ctx_in(enclosing_sort, reassemble(enclosing), t.id)) {
+           | Some((enclosing_sort', enclosing', idx, Tile(orig)))
                when Tile.has_end(Left, orig) =>
              definition_is_empty(
                ~is_probed,
-               ~sort,
+               ~sort=enclosing_sort',
                orig,
                List.drop(enclosing', idx + 1),
              )
            | None
-           | Some((_, _, Tile(_) | Grout(_) | Secondary(_) | Projector(_))) =>
+           | Some((_, _, _, Tile(_) | Grout(_) | Secondary(_) | Projector(_))) =>
              false
            }
          );
@@ -2896,7 +2927,7 @@ let set_free =
     switch (seg) {
     | [] => List.rev(acc)
     | [Tile(t), ...tl]
-        when is_lost(opened, t) && empty_definition_lost_opener(sort, t) =>
+        when is_lost(opened, t) && empty_definition_lost_opener(t) =>
       freed := true;
       go(opened, sort, acc, release_all_shards(sort, t) @ tl);
     | [Tile(t), ...tl] when is_lost(opened, t) =>

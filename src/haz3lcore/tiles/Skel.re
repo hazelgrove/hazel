@@ -187,6 +187,8 @@ module Stacks = {
   let finish = (~sort: Sort.t, stacks) => push_output(~sort, stacks);
 };
 
+let shapes = Stacks.shapes;
+
 let mk = (~sort=Sort.Exp, seg: list(ip)): t => {
   let stacks =
     seg
