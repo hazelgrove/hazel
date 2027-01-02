@@ -491,6 +491,61 @@ let sum_bad_entry_and_large_operands = () => {
   );
 };
 
+/* Places where the outline prints a part of a type apart from the rest:
+   operands, those too large to print in one piece too, payloads, and the
+   patterns and holes of a signature. */
+let places: list(Typ.t => Typ.t) = {
+  let int_ = () => Typ.fresh(Atom(Int));
+  let arrow = (a, b) => Typ.fresh(Arrow(a, b));
+  let sum = vs => Typ.fresh(Sum(vs));
+  let variant = (name, t) =>
+    ConstructorMap.Variant(name, ConstructorMap.empty_variant_ann, Some(t));
+  let large = t =>
+    Typ.fresh(
+      Prod(List.init(17, ~f=i => Grammar.Unlabeled(i == 0 ? t : int_()))),
+    );
+  let poly = t =>
+    Typ.fresh(Poly(TPat.fresh(Var(TyVar.of_written("a"))), t));
+  let signature = t =>
+    Typ.map_term(
+      ~f_sig=(_, item) => Sig.map_typ(_ => t, item),
+      read("{ let (x : Int); let y : Int; ? }"),
+    );
+  let operands = t => [
+    arrow(arrow(t, int_()), t),
+    arrow(sum([variant("A", t)]), t),
+    sum([BadEntry(arrow(t, int_())), variant("A", t)]),
+    sum([
+      variant("A", arrow(t, int_())),
+      BadEntry(sum([variant("B", t)])),
+    ]),
+    Typ.fresh(Prod([Unlabeled(poly(t)), Unlabeled(t)])),
+  ];
+  let count = List.length(operands(int_()));
+  let nth = (i, t) => List.nth_exn(operands(t), i);
+  [Fn.id, signature, t => signature(arrow(t, t))]
+  @ List.init(count, ~f=nth)
+  @ List.init(count, ~f=(i, t) => nth(i, large(t)));
+};
+let in_some_place =
+  QCheck.map(
+    ~rev=t => (0, t),
+    ((i, t)) => List.nth_exn(places, i, t),
+    QCheck.pair(
+      QCheck.int_bound(List.length(places) - 1),
+      QCheck_Util.arb_typ_full(~size=5, ~fuel=2, ()),
+    ),
+  );
+let in_every_place = () =>
+  List.iter(places, ~f=place =>
+    check(
+      bool,
+      "a function",
+      true,
+      outline_reads_back(place(read("Int -> Bool"))),
+    )
+  );
+
 let uncovered_outline_paths = () => {
   module H = Virtual_dom_test_helpers.Node_helpers;
   module Js = Js_of_ocaml.Js;
@@ -811,6 +866,7 @@ let folded_function = () => {
 let tests = (
   "OutlineType",
   [
+    test_case("in_every_place", `Quick, in_every_place),
     test_case("names_on_rows", `Quick, names_on_rows),
     test_case("folded_function", `Quick, folded_function),
     test_case("uncovered_outline_paths", `Quick, uncovered_outline_paths),
@@ -837,7 +893,7 @@ let tests = (
       ~quick=10,
       ~count=200,
       "outline_reads_back",
-      QCheck_Util.arb_typ_full(~size=5, ~fuel=2, ()),
+      in_some_place,
       outline_reads_back,
     ),
 );

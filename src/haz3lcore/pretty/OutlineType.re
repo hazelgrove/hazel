@@ -6,15 +6,23 @@ open ValueOutline;
 
 let text = Printer.of_segment(~holes="?");
 let slot = Typ.temp(Var(TyVar.of_written("…")));
-let prefix = (~settings, item) => {
-  let named = Sig.map_typ(_ => slot, item);
-  TypToSegment.named_to_segment(~settings, Typ.fresh(Sig(Open([named]))))
-  |> text
-  |> String.chop_prefix_if_exists(~prefix="{")
-  |> String.chop_suffix_if_exists(~suffix="}")
-  |> String.strip
-  |> String.chop_suffix(~suffix="…");
+/* An entry of a signature as it prints between the braces. */
+let item_to_segment = (~settings, item) => {
+  let whole =
+    TypToSegment.named_to_segment(~settings, Typ.fresh(Sig(Open([item]))));
+  let inside =
+    switch (whole) {
+    | [Tile({ children: [inside], _ })] => inside
+    /* A signature with an entry is one tile, so there is nothing else. */
+    | _ => whole
+    };
+  inside |> Segment.trim_secondary(Left) |> Segment.trim_secondary(Right);
 };
+let prefix = (~settings, item) =>
+  Sig.map_typ(_ => slot, item)
+  |> item_to_segment(~settings)
+  |> text
+  |> String.chop_suffix(~suffix="…");
 
 /* Ask the parenthesizer about just the exposed operator. A shared
    argument can be far larger than the visible rows. Tuples already have
@@ -85,9 +93,7 @@ let rec make = (~settings, ~ctx, ty: Typ.t) => {
   let entry = (ctx, item: Sig.t) => {
     let whole = () => (
       "",
-      fragment(
-        lazy(ExpToSegment.any_to_segment(~settings, ~ctx, Sig(item))),
-      ),
+      fragment(lazy(item_to_segment(~settings, item))),
     );
     switch (Sig.typ_of_item(item)) {
     | Some(t) when !Sig.has_unknown_type(item) =>

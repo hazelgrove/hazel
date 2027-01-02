@@ -372,7 +372,7 @@ let tests = (
     ),
   ]
   @ QuickAndSlow.law(
-      ~quick=3,
+      ~quick=6,
       ~count=120,
       "reopening_restores_the_rows",
       QCheck.make(
