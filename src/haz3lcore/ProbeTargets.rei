@@ -22,3 +22,31 @@ let ids_from_term:
   list(Language.Id.t);
 let sort_ids_lexically:
   (~syntax: CachedSyntax.t, list(Language.Id.t)) => list(Language.Id.t);
+
+let static_callee_body_id:
+  (Language.Statics.Map.t, Language.Info.t) => option(Language.Id.t);
+let function_sugar_param_anchors:
+  (Language.Statics.Map.t, Language.Id.t) => list(Language.Id.t);
+
+type step_target = {
+  body_id: Language.Id.t,
+  param_anchors: list(Language.Id.t),
+  jump_target: Language.Id.t,
+  body_target: Language.Id.t,
+};
+let step_target:
+  (
+    ~measured: Measured.t,
+    ~info_map: Language.Statics.Map.t,
+    Language.Id.t,
+    option(Language.Id.t)
+  ) =>
+  option(step_target);
+let can_step_into:
+  (
+    ~measured: Measured.t,
+    ~info_map: Language.Statics.Map.t,
+    Language.Id.t,
+    option(Language.Id.t)
+  ) =>
+  bool;

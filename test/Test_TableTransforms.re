@@ -597,6 +597,7 @@ let mk_info = (elaborated: option(Exp.t)): ProjectorBase.info => {
   id: Id.invalid,
   syntax: [],
   statics: None,
+  can_step_into: _ => false,
   dynamics: None,
   elaborated,
   utility: ProjectorInfo.utility_shown,

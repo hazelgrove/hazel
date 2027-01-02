@@ -71,6 +71,8 @@ let mk_data =
        let info =
          /* as the shapes were computed */
          ProjectorInfo.mk_info(
+           ~can_step_into=
+             ProbeTargets.can_step_into(~measured, ~info_map=statics, id),
            ~show_implicit_quantifiers=syntax.shape_show_implicit_quantifiers,
            p,
            ~sample_focus,

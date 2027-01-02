@@ -52,45 +52,33 @@ let capture = (z: Zipper.t, data: Sample.Capture.t, id): Zipper.t => {
         }),
       indicated_call:
         Option.is_some(id) ? id : z.refractors.sample_focus.indicated_call,
-      call_stack:
-        switch (id) {
-        | Some(ap_id) =>
-          /* Perspective extension: see CallStack.extend. Index stays at
-             the original depth, so this frame appears "below" (ghosted).
-             When the extended view is a suffix of the current sightline
-             (we're stepping up an existing chain), preserve the full
-             sightline so below-focus frames aren't lost — symmetric
-             with the None branch below. */
-          let extended = CallStack.extend(ap_id, data.call_stack);
-          List.is_suffix(
-            sample_focus.call_stack,
-            ~suffix=extended,
-            ~equal=CallStack.equal_frame,
-          )
-            ? sample_focus.call_stack : extended;
-        | None =>
-          /* When data.call_stack is a suffix of the current sightline,
-             preserve below-focus frames from the old call_stack but
-             refresh the overlapping suffix with data's frames. Samples
-             always carry real fn_def_ids (from RecordStackFrame via
-             the closure), whereas the Some(ap_id) branch above can
-             seed synthetic frames with fn_def_id=None. This refresh
-             ensures consumers reading fn_def_id off sample_focus.call_stack
-             see accurate values the moment the user walks into a sample
-             that would overlap a previously-seeded synthetic frame. */
-          if (List.is_suffix(
+      call_stack: {
+        let stack =
+          switch (id) {
+          | Some(ap_id) => [
+              CallStack.frame_at(ap_id, data.frame),
+              ...data.call_stack,
+            ]
+          | None => data.call_stack
+          };
+        /* Keep deeper frames when stepping back up. Refresh the suffix
+           with this sample's recordings, but never replace an existing
+           frame with an id-only preview of the same call. */
+        if (!
+              List.is_suffix(
                 sample_focus.call_stack,
-                ~suffix=data.call_stack,
+                ~suffix=stack,
                 ~equal=CallStack.equal_frame,
               )) {
-            let prefix_len =
-              List.length(sample_focus.call_stack)
-              - List.length(data.call_stack);
-            List.take(sample_focus.call_stack, prefix_len) @ data.call_stack;
-          } else {
-            data.call_stack;
-          }
-        },
+          stack;
+        } else if (Option.is_some(id) && Option.is_none(data.frame)) {
+          sample_focus.call_stack;
+        } else {
+          let prefix_len =
+            List.length(sample_focus.call_stack) - List.length(stack);
+          List.take(sample_focus.call_stack, prefix_len) @ stack;
+        };
+      },
       index: List.length(data.call_stack) - 1,
       step_range: Some((data.step_start, data.step_end)),
     }

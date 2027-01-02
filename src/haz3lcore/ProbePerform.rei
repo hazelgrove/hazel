@@ -44,8 +44,6 @@ let add_multi:
   ) =>
   Zipper.t;
 let is_definition_form: (Language.Id.t, Language.Statics.Map.t) => bool;
-let function_sugar_param_anchors:
-  (Language.Statics.Map.t, Language.Id.t) => list(Language.Id.t);
 let can_statics: (Language.Id.t, Language.Statics.Map.t) => bool;
 let toggle_statics:
   (~syntax: CachedSyntax.t, Language.Id.t, Language.Statics.Map.t, Zipper.t) =>
