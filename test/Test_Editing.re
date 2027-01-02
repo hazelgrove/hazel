@@ -5434,7 +5434,52 @@ let sel_r = (n: int): list(Action.t) =>
 let sel_l = (n: int): list(Action.t) =>
   List.init(n, ~f=_ => Action.Select(Resize(Local(Left, ByChar))));
 
+/* A proper, nonempty part of a name expands to the name first.
+   Only the next Cmd+D can select the enclosing sum. */
+let expand_name = (word, suffix, z, expected, steps) => {
+  let expand = z => perform(z, [Select(Term(Current))]);
+  let part = perform(z, steps);
+  check(string, "initial selection", expected, copied_text(part));
+  let whole = expand(part);
+  let marked = "§" ++ word ++ "¦" ++ suffix;
+  check(string, "enclosing name", marked, printer(whole));
+  check(string, "copied name", word, copied_text(whole));
+  if (!String.is_empty(suffix)) {
+    check(
+      string,
+      "enclosing sum",
+      word ++ suffix,
+      copied_text(expand(whole)),
+    );
+  };
+};
+
+/* Enumerate both orientations, including cuts at both ends of a name. */
+let partial_names = (word, suffix) => {
+  let z = parse_with_caret("¦" ++ word ++ suffix);
+  let n = String.length(word);
+  for (i in 0 to n - 1) {
+    for (j in i + 1 to n) {
+      if (i > 0 || j < n) {
+        let expected = String.sub(word, ~pos=i, ~len=j - i);
+        let check = expand_name(word, suffix, z, expected);
+        check(mv_r(i) @ sel_r(j - i));
+        check(mv_r(j) @ sel_l(j - i));
+      };
+    };
+  };
+};
+
 let char_selection_tests = [
+  test_case(
+    "Cmd+D expands a partial name before its parent",
+    `Quick,
+    () => {
+      partial_names("ab", "");
+      partial_names("ab", "+1");
+      partial_names("abc", "+1");
+    },
+  ),
   test_case(
     "Word, line and document selection start inside a token",
     `Quick,

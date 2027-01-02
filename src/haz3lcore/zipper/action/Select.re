@@ -813,7 +813,7 @@ let select_enclosing_term =
         );
       let sel_matches =
         Option.exists(root_sel, ~f=(z': Zipper.t) =>
-          z'.selection.content == sel
+          !Zipper.has_char_selection(z) && z'.selection.content == sel
         );
       if (sel_matches) {
         let* info = Id.Map.find(info_map, root_id);
