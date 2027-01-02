@@ -452,29 +452,43 @@ let is_potential_token = (t: Token.t): bool =>
 /* What symbols and words that touch come apart into, typed from left to right:
  * `=>>` is one token, `+++` is `++` `+`, and `||-1` is `||` `-` `1`. Typed in
  * another order, Settle cuts them like this too. */
-let tokens_of_run = (run: string): list(Token.t) =>
+let tokens_of_run = (run: string): list(Token.t) => {
+  let step = (tokens, char) =>
+    switch (tokens) {
+    /* The opening bracket of a type application stays whole even
+       when its first character had joined the preceding operator. */
+    | [last, ...before]
+        when
+          String.equal(char, "<")
+          && String.length(last) > 1
+          && String.is_suffix(last, ~suffix="@") => [
+        "@<",
+        String.drop_suffix(last, 1),
+        ...before,
+      ]
+    | [last, ...before] when is_potential_token(Token.append(last, char)) => [
+        Token.append(last, char),
+        ...before,
+      ]
+    | _ => [char, ...tokens]
+    };
   Token.to_list(run)
-  |> List.fold(~init=[], ~f=(tokens, char) =>
-       switch (tokens) {
-       /* The opening bracket of a type application stays whole even
-          when its first character had joined the preceding operator. */
-       | [last, ...before]
-           when
-             String.equal(char, "<")
-             && String.length(last) > 1
-             && String.is_suffix(last, ~suffix="@") => [
-           "@<",
-           String.drop_suffix(last, 1),
-           ...before,
-         ]
-       | [last, ...before] when is_potential_token(Token.append(last, char)) => [
-           Token.append(last, char),
-           ...before,
-         ]
-       | _ => [char, ...tokens]
-       }
-     )
+  |> List.fold(~init=[], ~f=(tokens, char)
+       /* Keep a bare quote separate from trailing combining marks, matching
+          Settle.type_text and Parser.bare_quote (Token.quote_of_cluster). */
+       =>
+         if (String.length(char) > 1
+             && Option.is_some(Token.quote_of_cluster(char))) {
+           step(
+             step(tokens, String.prefix(char, 1)),
+             String.drop_prefix(char, 1),
+           );
+         } else {
+           step(tokens, char);
+         }
+       )
   |> List.rev;
+};
 
 /* Text exposed by cutting a comment can contain any number of tokens.
    Keep the same quoted texts whole as the file reader does. */

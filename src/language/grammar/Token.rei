@@ -68,8 +68,13 @@ let realign_offset: (~before: t, ~after: t, int) => int;
    ASCII delimiters without changing UTF-8 bytes; hashes in strings or
    quoted labels must not open comments. */
 let trim_leading_code_whitespace: t => t;
-/* [Some c] when a grapheme cluster begins with literal delimiter [c] and
-   is not a wide emoji cluster such as `#️⃣`. */
+/* [Some c] when a grapheme cluster begins with a quote delimiter (double
+   quote or backtick), whatever trailing marks follow it. */
+let quote_of_cluster: string => option(char);
+let has_quote: string => bool;
+/* [Some c] when the typing parser splits a leading ASCII delimiter [c] from
+   trailing marks. Quotes always split; `#` splits except in wide emoji
+   clusters such as `#️⃣`. */
 let delimiter_of_cluster: string => option(char);
 /* [before] and [after] are the surviving sides of a literal containing the
    paste, so strings stay verbatim across comments and nested blocks. */

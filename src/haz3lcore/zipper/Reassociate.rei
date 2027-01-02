@@ -36,6 +36,7 @@ let go:
     ~join: bool,
     ~root: Sort.t,
     ~writes_hash: bool=?,
+    ~writes_quote: bool=?,
     ~d: Util.Direction.t=?,
     t
   ) =>

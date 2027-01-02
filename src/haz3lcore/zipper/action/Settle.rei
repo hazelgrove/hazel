@@ -12,6 +12,7 @@
 let go:
   (
     ~writes_hash: bool=?,
+    ~writes_quote: bool=?,
     ~was: Zipper.t,
     ~settled: Segment.t=?,
     ~d: Util.Direction.t=?,

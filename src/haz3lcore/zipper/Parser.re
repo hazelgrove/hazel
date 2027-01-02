@@ -121,9 +121,13 @@ let keys_of = text => {
 };
 
 /* Whether the key ends the string or quoted label [t]. A grapheme cluster
-   can hold the quote with combining marks. */
+   can hold the quote with combining marks (Token.quote_of_cluster). */
 let ends_quoted = (t, key) =>
-  String.contains(key, Token.is_string(t) ? '"' : '`');
+  Option.equal(
+    Char.equal,
+    Token.quote_of_cluster(key),
+    Some(Token.is_string(t) ? '"' : '`'),
+  );
 
 /* Until the first close, a paste continues the comment, string or quoted
    label at the caret. Starting the lexer in code would treat that close as an
@@ -246,20 +250,12 @@ let is_apart = (~loading, ~last, z: Zipper.t, cs) =>
 
 /* Only a typed quote supplies its own mate. Keep an unmatched quote
    in a file or paste as written, with the following code still live. */
-let bare_quote = (~following="", ~root, z, key, rest) => {
-  let delim =
-    Token.is_quote_delim(key)
-      ? Some(key.[0])
-      : String.length(key) > 1 && Token.length(key) == 1
-          ? Token.delimiter_of_cluster(key)
-            |> Option.filter(~f=c =>
-                 Char.equal(c, '"') || Char.equal(c, '`')
-               )
-          : None;
-  switch (delim) {
+let bare_quote = (~following="", ~root, z, key, rest) =>
+  switch (Token.quote_of_cluster(key)) {
   | Some(q)
       when
-        !Zipper.within_string_or_label(z)
+        Token.length(key) == 1
+        && !Zipper.within_string_or_label(z)
         && Option.is_none(Zipper.in_comment(z))
         && !List.exists(rest, ~f=s => String.contains(s, q))
         && !String.contains(following, q) =>
@@ -276,7 +272,6 @@ let bare_quote = (~following="", ~root, z, key, rest) => {
   | Some(_)
   | None => None
   };
-};
 
 /* Type the first of `cs`, after `last`, without auto_indent, so that the input
    is reproduced faithfully, with no spaces added. Also what was typed and what is
@@ -907,22 +902,29 @@ let has_balanced_delimiters = (~has_hash, s: string): bool => {
   List.iter(
     ~f=
       c =>
-        switch (c) {
-        | c when quote^ == Some(c) => quote := None
-        | _ when Option.is_some(quote^) => () /* Inside a quote. */
-        | c when Token.is_quote_delim(c) => quote := Some(c)
-        | "(" => stack := [")", ...stack^]
-        | "[" => stack := ["]", ...stack^]
-        | "{" => stack := ["}", ...stack^]
-        | ")"
-        | "]"
-        | "}" =>
-          switch (stack^) {
-          | [top, ...rest] when String.equal(top, c) => stack := rest
-          | []
-          | [_, ..._] => ok := false
+        switch (Token.quote_of_cluster(c)) {
+        | Some(q) =>
+          switch (quote^) {
+          | Some(open_q) when Char.equal(open_q, q) => quote := None
+          | Some(_) => () /* Inside another quote kind. */
+          | None => quote := Some(q)
           }
-        | _ => () /* Other keys have no closing delimiter. */
+        | None when Option.is_some(quote^) => () /* Inside a quote. */
+        | None =>
+          switch (c) {
+          | "(" => stack := [")", ...stack^]
+          | "[" => stack := ["]", ...stack^]
+          | "{" => stack := ["}", ...stack^]
+          | ")"
+          | "]"
+          | "}" =>
+            switch (stack^) {
+            | [top, ...rest] when String.equal(top, c) => stack := rest
+            | []
+            | [_, ..._] => ok := false
+            }
+          | _ => () /* Other keys have no closing delimiter. */
+          }
         },
     chars,
   );

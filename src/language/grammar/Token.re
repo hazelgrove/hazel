@@ -226,19 +226,37 @@ let realign_offset = (~before: string, ~after: string, k: int): int => {
   go(0, k, String.split(before, ~on='\n'), String.split(after, ~on='\n'));
 };
 
-let is_delim_char = c =>
-  Char.equal(c, '#') || Char.equal(c, '"') || Char.equal(c, '`');
+let is_quote_char = c => Char.equal(c, '"') || Char.equal(c, '`');
 
-/* A leading ASCII delimiter starts or ends a literal only when the
-   typing parser splits it from any trailing marks, keeping wide emoji
-   clusters such as `#️⃣` out of delimiter matching. */
-let delimiter_of_cluster = (cluster: string): option(char) =>
-  if (!String.is_empty(cluster)
-      && is_delim_char(cluster.[0])
-      && !Unicode.Width.is_wide_cluster(cluster)) {
+/* A quote character is always a quote delimiter, whatever combining marks
+   or variation selectors follow it. QuotedText, Menhir's Lexer, Parser,
+   Settle and Form all share this rule. */
+let quote_of_cluster = (cluster: string): option(char) =>
+  if (!String.is_empty(cluster) && is_quote_char(cluster.[0])) {
     Some(cluster.[0]);
   } else {
     None;
+  };
+
+let has_quote = (s: string): bool =>
+  String.contains(s, '"') || String.contains(s, '`');
+
+/* Whether the typing parser splits a leading ASCII delimiter from trailing
+   marks. Quotes always split (quote_of_cluster); `#` splits except in wide
+   emoji clusters such as `#️⃣` (in code `#` still opens a line comment,
+   while keeping `#️⃣` as one grapheme prevents `(` after it from forming
+   `#(`). */
+let delimiter_of_cluster = (cluster: string): option(char) =>
+  switch (quote_of_cluster(cluster)) {
+  | Some(_) as q => q
+  | None =>
+    if (!String.is_empty(cluster)
+        && Char.equal(cluster.[0], '#')
+        && !Unicode.Width.is_wide_cluster(cluster)) {
+      Some('#');
+    } else {
+      None;
+    }
   };
 
 /* A clipboard can start inside a token. String contents keep their
@@ -288,9 +306,12 @@ let trim_leading_code_whitespace = (s: string): string => {
   let result = Buffer.create(String.length(s));
   let line_start = ref(true);
   let line_cut = ref(0);
-  List.iter(
-    QuotedText.split(s),
-    ~f=part => {
+  let lexbuf = Lexing.from_string(s);
+  let pairs = QuotedText.pairs();
+  let rec go = () =>
+    switch (QuotedText.next(~pairs, lexbuf)) {
+    | "" => ()
+    | part =>
       let cut =
         if (is_comment(part)) {
           line_cut^;
@@ -313,8 +334,9 @@ let trim_leading_code_whitespace = (s: string): string => {
           line_start := false;
         }
       );
-    },
-  );
+      go();
+    };
+  go();
   Buffer.contents(result);
 };
 

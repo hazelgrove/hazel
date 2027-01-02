@@ -142,6 +142,8 @@ and after_hash_raw pairs = parse
     }
   | "" { (line lexbuf, 0) }
 
+(* Every double-quote or backtick byte is a quote delimiter, whatever combining
+   marks or variation selectors follow it (matching Token.quote_of_cluster). *)
 and next_raw pairs = parse
   | '#' { "#" ^ fst (after_hash_raw pairs lexbuf) }
   | ('"' [^ '"']* '"'

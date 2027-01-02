@@ -1658,7 +1658,10 @@ let recut_comments = (~root, ~d, work, code, z: t) => {
             || Piece.ends_line(p)
             && more(tail)
             || work == `Quotes
-            && Option.exists(Piece.token_of(p), ~f=Token.is_quote_delim)) {
+            && Option.exists(Piece.token_of(p), ~f=t =>
+                 !Token.is_quoted(t)
+                 && Option.is_some(Token.quote_of_cluster(t))
+               )) {
           let (input, pairs) = input_at(rest);
           let first = Language.QuotedText.next(~pairs, input);
           /* An exposed quote without a partner remains a bare tile. */
@@ -1915,7 +1918,8 @@ let cut_comment = (kind, old, now) => {
 
 /* Only changes of delimiter or a join to an unfinished comment
    can alter the boundaries. The changed pieces come in reverse order. */
-let comment_work = (~writes_hash, (before, (old, now), after)) => {
+let comment_work =
+    (~writes_hash, ~writes_quote, (before, (old, now), after)) => {
   let closed = item => comment(item) && !unfinished(item);
   let quote =
     fun
@@ -1944,6 +1948,10 @@ let comment_work = (~writes_hash, (before, (old, now), after)) => {
   };
   let quoted = item => Token.is_quoted(text(item));
   switch (old, now) {
+  /* A pasted quote beside existing code can pair with an earlier bare
+     quote (including at EOF or inside a trailing comment) or a later one. */
+  | _ when writes_quote && (Option.is_some(before) || Option.is_some(after)) =>
+    Some(`Quotes)
   /* A raw pair can also be formed inside what is currently a
      quoted literal on a later line of a recovered block. */
   | ([a], [b]) when (comment(a) || quoted(a)) && changed_pair(a, b) =>
@@ -1952,17 +1960,16 @@ let comment_work = (~writes_hash, (before, (old, now), after)) => {
       when unfinished(a) && unfinished(b) || comment(a) && closed(b) =>
     None
   | (_, [b]) when closed(b) && Option.is_none(before) => None
-  /* A released quote, or a bare quote inserted before existing code, can
-     pair with a later quote. */
+  /* A comment cut or split literal can release a quote that pairs with
+     another quote. */
   | _
       when
-        List.exists(now, ~f=quote)
-        && (
-          List.exists(old, ~f=comment)
-          && cut_comment(comment, old, now)
-          || Option.is_some(after)
-          && !List.exists(old, ~f=quote)
-        ) =>
+        List.exists(old, ~f=comment)
+        && cut_comment(comment, old, now)
+        && List.exists(now, ~f=i => quote(i) || quoted(i))
+        || List.exists(old, ~f=quoted)
+        && List.exists(now, ~f=quote)
+        && !List.exists(old, ~f=quote) =>
     Some(`Quotes)
   /* Closing a known unfinished end exposes its tail as code.
      No later delimiter existed, so the tail cannot contain another. */
@@ -2223,7 +2230,16 @@ let reassociate = (~join, ~root, edit, z: t) => {
 
 /* Re-pair comments first, then let the ordinary form repair read the
    exposed code. Only a changed boundary needs a second difference. */
-let go = (~was, ~join, ~root, ~writes_hash=false, ~d: Direction.t=Right, z) => {
+let go =
+    (
+      ~was,
+      ~join,
+      ~root,
+      ~writes_hash=false,
+      ~writes_quote=false,
+      ~d: Direction.t=Right,
+      z,
+    ) => {
   let code = Zipper.zip(z);
   let changes = differences(was, code);
   switch (edit_of(changes)) {
@@ -2231,7 +2247,9 @@ let go = (~was, ~join, ~root, ~writes_hash=false, ~d: Direction.t=Right, z) => {
   | (Of_no_delimiter | Of_one_token | Of_several) as edit =>
     let read =
       Option.value_map(
-        comment_work(~writes_hash, changes), ~default=z, ~f=work =>
+        comment_work(~writes_hash, ~writes_quote, changes),
+        ~default=z,
+        ~f=work =>
         recut_comments(~root, ~d, work, code, z)
       );
     let (changes, edit) =

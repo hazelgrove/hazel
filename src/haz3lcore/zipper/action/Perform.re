@@ -963,6 +963,13 @@ let writes_hash = (a: Action.t) =>
   | _ => false /* Other commands change delimiters as pieces. */
   };
 
+let writes_quote = (a: Action.t) =>
+  switch (a) {
+  | Paste(text) => Token.has_quote(text)
+  /* Typing supplies its own mate; other actions do not paste quotes. */
+  | _ => false
+  };
+
 /* The indentation to give what `a` completed or put in, from what the code is
    before. That changes only whitespace, in which no form or sort can change. */
 let reformat =
@@ -1043,7 +1050,13 @@ let settle =
       z: Zipper.t,
     )
     : Zipper.t => {
-  let settle = Settle.go(~writes_hash=has_hash, ~was, ~root);
+  let settle =
+    Settle.go(
+      ~writes_hash=has_hash,
+      ~writes_quote=writes_quote(a),
+      ~was,
+      ~root,
+    );
   let trigger = z =>
     Settle.trigger(~ci=Indicated.ci_of(was, statics.info_map), z, ~root);
   switch (a) {
