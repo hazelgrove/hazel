@@ -71,6 +71,25 @@ let tests = (
       },
     ),
     test_case(
+      "Two copies of a module own fresh type binders, even in a signature hole",
+      `Quick,
+      () => {
+        let check_copies = (ids, copy, original) => {
+          let source = ids(original);
+          let first = ids(copy(original));
+          let second = ids(copy(original));
+          check_disjoint("first copy and original", source, first);
+          check_disjoint("second copy and original", source, second);
+          check_disjoint("the two copies", first, second);
+        };
+        let e =
+          F.Exp.module_([F.Mod.mod_type(F.TPat.var("T"), F.Typ.int())]);
+        check_copies(ids_of_exp, Exp.replace_all_ids, e);
+        let t = Typ.fresh(Sig(Open([F.Sig.multi_hole([Exp(e)])])));
+        check_copies(ids_of_typ, Exp.replace_all_ids_typ, t);
+      },
+    ),
+    test_case(
       "A copied theorem has a fresh fact name, even in a signature hole",
       `Quick,
       () => {
