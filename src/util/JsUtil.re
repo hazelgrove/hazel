@@ -1019,20 +1019,31 @@ module QueryParams = {
     };
   };
 
-  /* Re-encoding the query would drop bare flags and rewrite escapes. Decode
-     only the keys, just as get_param does. */
+  /* A cut can leave the key without even an equals sign. get_param
+     ignores such flags, but we still need to notice and remove them. */
+  let key_of_param = param => {
+    let key =
+      switch (String.lsplit2(param, ~on='=')) {
+      | Some((key, _)) => key
+      | None => param
+      };
+    Url.urldecode(key);
+  };
+
+  let has_param = name => {
+    let (_, query, _) = parts();
+    String.split(query, ~on='&')
+    |> List.exists(~f=param => String.equal(name, key_of_param(param)));
+  };
+
+  /* Re-encoding the query would drop bare flags and rewrite escapes. */
   let remove_params = (names: list(string)): unit => {
     let (page, query, fragment) = parts();
     let kept =
       String.split(query, ~on='&')
-      |> List.filter(~f=param => {
-           let key =
-             switch (String.lsplit2(param, ~on='=')) {
-             | Some((key, _)) => key
-             | None => param
-             };
-           !List.mem(names, Url.urldecode(key), ~equal=String.equal);
-         });
+      |> List.filter(~f=param =>
+           !List.mem(names, key_of_param(param), ~equal=String.equal)
+         );
     let href =
       page
       ++ (List.is_empty(kept) ? "" : "?" ++ String.concat(~sep="&", kept))

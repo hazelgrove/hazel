@@ -114,6 +114,8 @@ let watch_font:
 let on_page_leave: (unit => unit) => unit;
 module QueryParams: {
   let get_param: string => option(string);
+  /* Includes a bare key without a value. */
+  let has_param: string => bool;
   let remove_params: list(string) => unit;
   /* `None` removes the param */
   let set_param: (string, option(string)) => unit;

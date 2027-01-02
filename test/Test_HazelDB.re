@@ -56,6 +56,55 @@ let fresh = () => {
   HazelDB.journaled := Util.Maps.StringMap.empty;
   HazelDB.journaling := false;
   HazelDB.saves_suspended := false;
+  HazelDB.waiting := [];
+};
+
+/* A database whose writes wait until the test lets them all end. [settle] is
+   given the keys whose write fails. */
+let with_database = (f: ((~failing: list(string)) => unit) => unit) => {
+  module Js = Js_of_ocaml.Js;
+  let database: Js.Unsafe.any =
+    Js.Unsafe.eval_string(
+      {|({
+        opened: [],
+        open() { const request = {}; this.opened.push(request); return request; },
+        settle(failing) {
+          for (const request of this.opened.splice(0)) {
+            const transaction = {};
+            let failed = false;
+            const store = {
+              transaction,
+              put(_, key) { failed = failing.includes(key); return {}; },
+              clear() { return {}; },
+            };
+            request.result = {transaction: () => ({objectStore: () => store})};
+            request.onsuccess({});
+            (failed ? transaction.onabort : transaction.oncomplete)({});
+          }
+        },
+      })|},
+    );
+  let settle = (~failing) =>
+    Js.Unsafe.meth_call(
+      database,
+      "settle",
+      [|
+        failing
+        |> List.map(~f=Js.string)
+        |> Array.of_list
+        |> Js.array
+        |> Js.Unsafe.inject,
+      |],
+    );
+  fresh();
+  Exn.protect(
+    ~f=
+      () =>
+        FakePage.with_props(FakePage.window, [("indexedDB", database)], () =>
+          f(settle)
+        ),
+    ~finally=fresh,
+  );
 };
 
 /* (This test library has no js_of_ocaml ppx, so no `##`.) */
