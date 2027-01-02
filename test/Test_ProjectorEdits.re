@@ -418,6 +418,13 @@ let tests = (
       info => info.utility.lift_syntax(~inline=false, Fun.id, info.syntax),
       "^^probe((1, 2))",
     ),
+    resyntax_case(
+      "a probe follows the exposed operand",
+      Checkbox,
+      "^^probe(^^check(true))",
+      "x",
+      "^^probe(x)",
+    ),
     ...List.map(
          [
            (ProjectorCore.Kind.Checkbox, "true"),

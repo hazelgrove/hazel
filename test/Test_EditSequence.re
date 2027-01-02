@@ -163,18 +163,18 @@ let with_fake_dom = f => {
   );
 };
 
-/* Drawing the whole page must not raise. */
-let view_page = (m: History.Model.t): unit =>
+let render_page = (~inject, m: History.Model.t) =>
   with_fake_dom(() =>
-    ignore(
-      Page.View.view(
-        ~log_model=empty_log_model,
-        ~get_log_and=_ => (),
-        ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
-        m.current,
-      ),
+    Page.View.view(
+      ~log_model=empty_log_model,
+      ~get_log_and=_ => (),
+      ~inject,
+      m.current,
     )
   );
+
+/* Drawing the whole page must not raise. */
+let view_page = m => ignore(render_page(~inject=_ => Ui_effect.Ignore, m));
 
 let scratch_cell = (m: History.Model.t): option(CellEditor.Model.t) =>
   switch (m.current.editors) {
@@ -301,69 +301,44 @@ let elaborating = (m: History.Model.t): History.Model.t => {
 
 /* Native paste reaches the text area's input handler with the new value.
    Send its actual SetSyntax through the page. */
-let textarea_input = (p: Base.projector, inserted) => {
+let textarea_input = (m, inserted) => {
   module H = Virtual_dom_test_helpers.Node_helpers;
   module Js = Js_of_ocaml.Js;
-  let info = Test_ProjectorEdits.info(p);
-  let before =
-    info.utility.seg_to_term(info.syntax)
-    |> Option.bind(~f=TextAreaProj.string_of)
-    |> Option.value_exn;
-  let text = before ++ inserted;
-  let sent = ref(None);
-  let parent = action => {
-    switch (action) {
-    | ProjectorBase.SetSyntax(seg) => sent := Some(seg)
-    | SampleFocus(_)
-    | Probe(_)
-    | Remove
-    | Escape(_)
-    | EscapeToLineEnd(_)
-    | JoinTextLines(_)
-    | FocusById(_) => Alcotest.fail("expected a text edit")
-    };
-    Ui_effect.Ignore;
-  };
-  let (module P) = ProjectorInit.to_module(p.kind);
-  let view =
-    P.view({
-      info,
-      model: p.model,
-      local: _ => Ui_effect.Ignore,
-      parent,
-      view_typ: ProjectorStubs.view_typ,
-      view_seg: ProjectorStubs.view_seg,
-      status: {
-        ...Test_CheckboxProj.status,
-        kind: p.kind,
-      },
-      core_settings: Language.CoreSettings.off,
-    });
+  let sent = ref([]);
+  let inject = action =>
+    Ui_effect.of_sync_fun(() => sent := [action, ...sent^], ());
   let node =
-    H.select_first_exn(
-      H.unsafe_convert_exn(view.inline),
-      ~selector="textarea",
-    );
+    render_page(~inject, m)
+    |> H.unsafe_convert_exn
+    |> H.select_first_exn(~selector="textarea.text-projector-input");
+  let (id, before) =
+    switch (node) {
+    | Element({ attributes, string_properties, _ }) => (
+        List.Assoc.find_exn(attributes, "id", ~equal=String.equal),
+        List.Assoc.find_exn(string_properties, "value", ~equal=String.equal),
+      )
+    | Text(_)
+    | Widget => Alcotest.fail("expected a text area before native paste")
+    };
+  let text = before ++ inserted;
+  let caret = Js.Unsafe.inject(Util.HazelString.utf16_length(text));
   let area =
     Js.Unsafe.obj([|
-      ("id", Js.Unsafe.inject(Js.string(Util.Id.cls(p.id)))),
+      ("id", Js.Unsafe.inject(Js.string(id))),
       ("tagName", Js.Unsafe.inject(Js.string("TEXTAREA"))),
       ("value", Js.Unsafe.inject(Js.string(text))),
-      (
-        "selectionStart",
-        Js.Unsafe.inject(Util.HazelString.utf16_length(text)),
-      ),
-      (
-        "selectionEnd",
-        Js.Unsafe.inject(Util.HazelString.utf16_length(text)),
-      ),
+      ("selectionStart", caret),
+      ("selectionEnd", caret),
       ("selectionDirection", Js.Unsafe.inject(Js.string("none"))),
     |]);
   FakePage.with_props(
     FakePage.document(), [("activeElement", Js.Unsafe.inject(area))], () =>
     H.User_actions.input_text(node, ~text)
   );
-  Action.Project(SetSyntax(0, TextArea, Option.value_exn(sent^)));
+  switch (sent^) {
+  | [action] => action
+  | _ => Alcotest.fail("expected one native text edit")
+  };
 };
 
 let action = (clipboard, m: History.Model.t, key): Page.Update.t => {
@@ -374,13 +349,7 @@ let action = (clipboard, m: History.Model.t, key): Page.Update.t => {
   | Undo => Globals(Undo)
   | Redo => Globals(Redo)
   | Tab => Editors(Scratch(CellAction(MainEditor(TAB))))
-  | PasteInTextArea(s) =>
-    let z = zipper(m);
-    switch (Zipper.zip(z)) {
-    | [Projector({ kind: TextArea, _ } as p)] =>
-      active(textarea_input(p, s))
-    | _ => Alcotest.fail("expected a text area before native paste")
-    };
+  | PasteInTextArea(s) => textarea_input(m, s)
   | PasteClipboard => active(paste(clipboard^))
   | Edit(Paste(text)) => active(paste(text))
   | Edit((Copy | Cut) as a) =>
