@@ -202,15 +202,22 @@ module Update = {
           model.current,
         );
       let _ = Log.update(action, current);
-      {
-        ...current,
-        model: {
-          current: current.model,
-          future_log: model.future_log,
-          past_log: model.past_log,
-          replay_toggle: model.replay_toggle,
-          replay_messages: model.replay_messages,
-        },
+      if (phys_equal(current.model, model.current)) {
+        {
+          ...current,
+          model,
+        };
+      } else {
+        {
+          ...current,
+          model: {
+            current: current.model,
+            future_log: model.future_log,
+            past_log: model.past_log,
+            replay_toggle: model.replay_toggle,
+            replay_messages: model.replay_messages,
+          },
+        };
       };
     };
 
