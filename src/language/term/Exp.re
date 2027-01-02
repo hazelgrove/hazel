@@ -1093,4 +1093,4 @@ let free_vars_with_paths = (~path, e: t): list(Var.t) => {
 let free_vars = free_vars_with_paths(~path=(_, _) => ());
 
 let each_tag = (note, e) =>
-  TermTags.iter(~types=TypWalk.once_in_term, note, Exp(e));
+  TermTags.iter(~types=TypWalk.once, note, Exp(e));

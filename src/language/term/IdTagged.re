@@ -223,7 +223,11 @@ module IdTag = {
   };
 
   let is_nullary_ap = (ann: t) =>
-    Option.equal(String.equal, ann.lexeme, Some("()"));
+    switch (ann.lexeme) {
+    | Some("()") => true
+    | Some(_)
+    | None => false
+    };
 
   let selected = tag =>
     switch (tag.checked) {
@@ -413,7 +417,7 @@ let ids = ({ annotation: { ids, _ }, _ }: t('a)) => ids;
 
 /* An inserted or temporary occurrence can also carry the original
    source site. A signature hole needs it even in a temporary cast. */
-let has_no_tile = id => Id.is_implicit(id) || Id.equal(id, Id.invalid);
+let has_no_tile = id => Id.equal(id, Id.invalid) || Id.is_implicit(id);
 
 let module_name_id = Id.derive_implicit(~salt="module-name", Id.invalid);
 let own_ids = (ids: list(Id.t)): list(Id.t) =>

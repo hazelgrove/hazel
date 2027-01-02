@@ -14,6 +14,10 @@ type traversal = {
   any: TermBase.Any.t => TermBase.Any.t,
 };
 
+type action =
+  | Change(IdTagged.IdTag.t => IdTagged.IdTag.t)
+  | Observe(IdTagged.IdTag.t => unit);
+
 let new_id = (tag: IdTagged.IdTag.t) =>
   switch (tag.ids) {
   | [id, ..._] when Id.is_implicit(id) => Id.mk_implicit()
@@ -28,10 +32,24 @@ let traversal =
       ~keep_singletons=false,
       ~value=false,
       ~syntax_only=false,
-      ~read_only=false,
-      ~on_any=_ => (),
-      change,
+      ~on_any=?,
+      action,
     ) => {
+  let read_only =
+    switch (action) {
+    | Observe(_) => true
+    | Change(_) => false
+    };
+  let change =
+    switch (action) {
+    | Change(change) => change
+    | Observe(note) => (
+        tag => {
+          note(tag);
+          tag;
+        }
+      )
+    };
   /* A singleton tuple may be drawn by its only `=`. In that case the
      tuple and the `=` have the same ids. Keep that association only
      within this occurrence, even if another tuple is nested inside. */
@@ -52,7 +70,30 @@ let traversal =
       continue(mapped);
     };
   };
-  let f = (continue, node) => visit(continue, node, false);
+  let f:
+    'a.
+    (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
+   =
+    switch (action) {
+    | Observe(note) => (
+        (continue, node) => {
+          note(node.Annotated.annotation);
+          continue(node);
+        }
+      )
+    | Change(change) =>
+      if (keep_singletons) {
+        ((continue, node) => visit(continue, node, false));
+      } else {
+        (
+          (continue, node) =>
+            continue({
+              ...node,
+              Annotated.annotation: change(node.Annotated.annotation),
+            })
+        );
+      }
+    };
   /* A selection in a copied function still names the original
      parameter. A cast can likewise rely on two holes being copies
      of one written item. As for an inserted binder, keep that
@@ -145,62 +186,72 @@ let traversal =
     };
   };
 
-  let f_eq = (tag: IdTagged.IdTag.t) =>
-    switch (owner^) {
-    | Some(ids) => IdTagged.IdTag.with_ids(tag, ids)
-    | None => change(tag)
+  let f_eq =
+    if (keep_singletons) {
+      (tag: IdTagged.IdTag.t) =>
+        switch (owner^) {
+        | Some(ids) => IdTagged.IdTag.with_ids(tag, ids)
+        | None => change(tag)
+        };
+    } else {
+      change;
     };
   let owns = (node, eq: IdTagged.IdTag.t) =>
     keep_singletons && List.equal(Id.equal, IdTagged.ids(node), eq.ids);
   let visit_type =
-    types((continue, ty: Typ.t) =>
-      switch (ty.term) {
-      | Prod([Labeled(eq, _, _)]) => visit(continue, ty, owns(ty, eq))
-      | Sum(entries) when !List.is_empty(ty.annotation.incomplete) =>
-        let copy: Typ.t = f(continue, ty);
-        switch (copy.term) {
-        | Sum(changed) when !List.is_empty(copy.annotation.incomplete) =>
-          let incomplete =
-            IdTagged.IdTag.rename_masks(
-              ConstructorMap.ids(entries),
-              ConstructorMap.ids(changed),
-              copy.annotation.incomplete,
-            );
-          {
-            ...copy,
-            annotation: {
-              ...copy.annotation,
-              incomplete,
-            },
+    types(
+      if (read_only) {
+        f;
+      } else {
+        (continue, ty: Typ.t) =>
+          switch (ty.term) {
+          | Prod([Labeled(eq, _, _)]) => visit(continue, ty, owns(ty, eq))
+          | Sum(entries) when !List.is_empty(ty.annotation.incomplete) =>
+            let copy: Typ.t = f(continue, ty);
+            switch (copy.term) {
+            | Sum(changed) when !List.is_empty(copy.annotation.incomplete) =>
+              let incomplete =
+                IdTagged.IdTag.rename_masks(
+                  ConstructorMap.ids(entries),
+                  ConstructorMap.ids(changed),
+                  copy.annotation.incomplete,
+                );
+              {
+                ...copy,
+                annotation: {
+                  ...copy.annotation,
+                  incomplete,
+                },
+              };
+            /* A value copy drops all masks. */
+            | _ => copy
+            };
+          /* Listed so a new type form checks singleton `=` ownership and
+             child masks stored on the enclosing node. */
+          | Prod(_)
+          | Sum(_)
+          | Unknown(_)
+          | Atom(_)
+          | DrvQuoteTy(_)
+          | Var(_)
+          | List(_)
+          | Arrow(_)
+          | TypAbs(_)
+          | TypParamAp(_)
+          | TypTuple(_)
+          | Deferral
+          | Label(_)
+          | Parens(_)
+          | Projector(_)
+          | Rec(_)
+          | Poly(_)
+          | ProdProjection(_)
+          | ProdExtension(_)
+          | Sig(_)
+          | TypeMember(_)
+          | Path(_) => f(continue, ty)
           };
-        /* A value copy drops all masks. */
-        | _ => copy
-        };
-      /* Listed so a new type form checks singleton `=` ownership and
-         child masks stored on the enclosing node. */
-      | Prod(_)
-      | Sum(_)
-      | Unknown(_)
-      | Atom(_)
-      | DrvQuoteTy(_)
-      | Var(_)
-      | List(_)
-      | Arrow(_)
-      | TypAbs(_)
-      | TypParamAp(_)
-      | TypTuple(_)
-      | Deferral
-      | Label(_)
-      | Parens(_)
-      | Projector(_)
-      | Rec(_)
-      | Poly(_)
-      | ProdProjection(_)
-      | ProdExtension(_)
-      | Sig(_)
-      | TypeMember(_)
-      | Path(_) => f(continue, ty)
-      }
+      },
     );
   /* Printed syntax may require a new id for each occurrence. Types in
      cached constructors and captures are never printed and can stand
@@ -208,8 +259,12 @@ let traversal =
      during a per-occurrence walk. */
   let hidden = ref(false);
   let cached = lazy(TypWalk.once_in_term(visit_type));
-  let f_typ = (go, t) =>
-    hidden^ ? Lazy.force(cached, go, t) : visit_type(go, t);
+  let f_typ =
+    if (syntax_only) {
+      visit_type;
+    } else {
+      (go, t) => hidden^ ? Lazy.force(cached, go, t) : visit_type(go, t);
+    };
   let runtime = (map, item) =>
     if (syntax_only) {
       item;
@@ -223,7 +278,10 @@ let traversal =
     };
   let drv = DrvGrammar.map_any_annotation(change);
   let f_any = (continue, any: TermBase.Any.t) => {
-    on_any(any);
+    switch (on_any) {
+    | Some(note_any) => note_any(any)
+    | None => ()
+    };
     switch (any) {
     | Drv(d) => Grammar.Drv(drv(d))
     /* The core sorts have their own callbacks. */
@@ -248,7 +306,7 @@ let traversal =
       ~f_tpat=?Some(f),
       ~f_rul=?Some(f),
       ~f_mod=?Some(value ? fresh_mod : f),
-      ~f_sig=?Some(f_sig),
+      ~f_sig=?Some(read_only ? f : f_sig),
       ~f_mpat=?Some(value ? fresh_mpat : f),
       ~f_hyp=?Some(value ? fresh_hyp : f),
       ~f_label=?Some(f),
@@ -261,16 +319,20 @@ let traversal =
      environments in this walk, including those of captured functions. */
   /* A serialized copy can carry the same environment id. Only a
      physically shared prefix has a single set of occurrences to copy. */
-  let memo = Environment.memo(~same=phys_equal);
+  let memo = lazy(Environment.memo(~same=phys_equal));
   let rec exp = e => apply(Exp.map_term, f_exp, f_pat, e)
   and typ = t => apply(Typ.map_term, f_exp, f_pat, t)
-  and environment = env => Environment.map(~memo, exp, env)
+  and environment = env => Environment.map(~memo=Lazy.force(memo), exp, env)
   and f_exp = (continue, e: Exp.t): Exp.t => {
     let e =
-      switch (e.term) {
-      | Tuple([Labeled(eq, _, _)]) => visit(continue, e, owns(e, eq))
-      /* Only a singleton tuple can own its `=`. All forms are checked below. */
-      | _ => f(continue, e)
+      if (keep_singletons) {
+        switch (e.term) {
+        | Tuple([Labeled(eq, _, _)]) => visit(continue, e, owns(e, eq))
+        /* Only a singleton tuple can own its `=`. All forms are checked below. */
+        | _ => f(continue, e)
+        };
+      } else {
+        f(continue, e);
       };
     switch (e.term) {
     | Constructor(c, Some(Some(t))) => {
@@ -337,14 +399,18 @@ let traversal =
   }
   and f_pat = (continue, p: Pat.t): Pat.t => {
     let p =
-      switch (p.term) {
-      | Tuple([Labeled(eq, _, _)]) => visit(continue, p, owns(p, eq))
-      /* Only a singleton tuple can own its `=`. All forms are checked below. */
-      | Var(_) when !read_only =>
-        MPat.map_name(value ? at_place(continue) : f(continue), p)
-      | _ =>
-        let copy = f(continue, p);
-        value ? Pat.keep_inserted_cast(~original=p, copy) : copy;
+      if (read_only) {
+        f(continue, p);
+      } else {
+        switch (p.term) {
+        | Tuple([Labeled(eq, _, _)]) => visit(continue, p, owns(p, eq))
+        /* Only a singleton tuple can own its `=`. All forms are checked below. */
+        | Var(_) =>
+          MPat.map_name(value ? at_place(continue) : f(continue), p)
+        | _ =>
+          let copy = f(continue, p);
+          value ? Pat.keep_inserted_cast(~original=p, copy) : copy;
+        };
       };
     switch (p.term) {
     | Constructor(c, Some(Some(t))) => {
@@ -378,24 +444,17 @@ let traversal =
   };
 };
 
-let exp = (~types, change, e) => traversal(~types, change).exp(e);
+let exp = (~types, change, e) => traversal(~types, Change(change)).exp(e);
 
-let typ = (~types, ~keep_singletons=false, change, ty) =>
-  traversal(~types, ~keep_singletons, change).typ(ty);
+let typ = (~types, ~keep_singletons=false, change) =>
+  traversal(~types, ~keep_singletons, Change(change)).typ;
 
-let iter = (~types, ~syntax_only=?, ~on_any=?, note, any) => {
-  let keep = tag => {
-    note(tag);
-    tag;
-  };
+let iter = (~types, ~syntax_only=?, ~on_any=?, note, any) =>
   ignore(
-    traversal(~types, ~syntax_only?, ~read_only=true, ~on_any?, keep).any(
-      any,
-    ): TermBase.Any.t,
+    traversal(~types, ~syntax_only?, ~on_any?, Observe(note)).any(any): TermBase.Any.t,
   );
-};
 
 let copy_exp = e =>
-  traversal(~types=TypWalk.once_in_term, ~value=true, fresh).exp(e);
+  traversal(~types=TypWalk.once_in_term, ~value=true, Change(fresh)).exp(e);
 let copy_typ = ty =>
-  traversal(~types=TypWalk.once, ~value=true, fresh).typ(ty);
+  traversal(~types=TypWalk.once, ~value=true, Change(fresh)).typ(ty);

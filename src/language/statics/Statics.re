@@ -10103,14 +10103,19 @@ let mk_uncached = ((ana, ctx, e, probe_ids)) => {
   let m_ref = ref(m);
   Exp.each_tag(
     ({ ids, _ }) =>
-      switch (IdTagged.own_ids(ids)) {
+      switch (ids) {
       | []
       | [_] => ()
-      | [_, _, ..._] as ids =>
-        List.find_map(ids, ~f=Id.Map.find(m_ref^))
-        |> Option.iter(~f=info =>
-             m_ref := add_missing_info(ids, info, m_ref^)
-           )
+      | [_, _, ..._] =>
+        switch (IdTagged.own_ids(ids)) {
+        | []
+        | [_] => ()
+        | [_, _, ..._] as ids =>
+          List.find_map(ids, ~f=Id.Map.find(m_ref^))
+          |> Option.iter(~f=info =>
+               m_ref := add_missing_info(ids, info, m_ref^)
+             )
+        }
       },
     e,
   );

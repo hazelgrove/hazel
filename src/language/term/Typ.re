@@ -61,7 +61,7 @@ let all_ids_temp = {
   let table = ObjectTable.create();
   let types = (f, continue, ty) =>
     ObjectTable.find_or_add(table, ty, () => f(continue, ty));
-  ty => TermTags.typ(~types, temporary, ty);
+  TermTags.typ(~types, temporary);
 };
 
 let replace_temp = ty =>
