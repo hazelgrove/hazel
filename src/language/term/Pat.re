@@ -292,37 +292,82 @@ let info_ids = (p: t): list(Id.t) =>
   | Asc(_) => IdTagged.ids(p)
   };
 
-let rec map_bindings = (dp: t, ~f: (Var.t, t) => 'a): list('a) =>
-  switch (dp |> term_of) {
-  | EmptyHole
-  | MultiHole(_)
-  | Wild
-  | Invalid(_)
-  | Atom(_)
-  | LabelLit(_)
-  | Qualified(_)
-  | Constructor(_) => []
-  | Asc(y, _)
-  | Parens(y)
-  | Projector(_, y)
-  | Ap(_, y) => map_bindings(y, ~f)
-  | Var(name) => [f(name, dp)]
-  | Tuple(dps) =>
-    List.concat_map(
-      ~f=entry => map_bindings(TupleEntry.value(entry), ~f),
-      dps,
-    )
-  | Cons(dp1, dp2) => map_bindings(dp1, ~f) @ map_bindings(dp2, ~f)
-  | ListLit(dps) => List.concat_map(~f=map_bindings(~f), dps)
-  | TypeParams(_) => []
+/* A slot is reached by its path, even if earlier entries have no names
+   (for example an empty tuple). Annotations and parentheses do not select
+   a different part of the value. */
+[@deriving eq]
+type step =
+  | Entry(int, option(Label.status))
+  | Element(int)
+  | Head
+  | Tail
+  | Nonbinding
+  | Payload;
+
+[@deriving eq]
+type position = list(step);
+
+let map_slots = (~root, ~descend, ~unnamed, ~f, dp) => {
+  let rec walk = (at, dp: t) =>
+    switch (dp |> term_of) {
+    | EmptyHole
+    | MultiHole(_)
+    | Wild => unnamed(at)
+    /* Even an entry that binds nothing can claim a label that would
+       otherwise go to a sibling. Keep it distinct from a wildcard. */
+    | Tuple([])
+    | ListLit([])
+    | Invalid(_)
+    | Atom(_)
+    | LabelLit(_)
+    | Qualified(_)
+    | Constructor(_)
+    | TypeParams(_) => unnamed(descend(at, Nonbinding))
+    | Asc(y, _)
+    | Parens(y)
+    | Projector(_, y) => walk(at, y)
+    | Ap(_, y) => walk(descend(at, Payload), y)
+    | Var(name) => [f(at, name, dp)]
+    | Tuple(dps) =>
+      List.concat_mapi(
+        dps,
+        ~f=(i, entry) => {
+          let label = TupleEntry.claim_status(TupleEntry.term_claim(entry));
+          walk(descend(at, Entry(i, label)), TupleEntry.value(entry));
+        },
+      )
+    | Cons(dp1, dp2) =>
+      walk(descend(at, Head), dp1) @ walk(descend(at, Tail), dp2)
+    | ListLit(dps) =>
+      List.concat_mapi(dps, ~f=(i, p) => walk(descend(at, Element(i)), p))
+    };
+  walk(root, dp);
+};
+
+let map_bindings = (dp, ~f) =>
+  map_slots(
+    ~root=(),
+    ~descend=(_, _) => (),
+    ~unnamed=_ => [],
+    ~f=(_, name, p) => f(name, p),
+    dp,
+  );
+
+let binding = (name, pat) =>
+  Binding.{
+    name,
+    id: rep_id(pat),
   };
 
-let bindings = (dp: t): Binding.s =>
-  map_bindings(dp, ~f=(name, pat) =>
-    Binding.{
-      name,
-      id: rep_id(pat),
-    }
+let bindings = dp => map_bindings(dp, ~f=binding);
+
+let binding_slots = dp =>
+  map_slots(
+    ~root=[],
+    ~descend=(at, step) => [step, ...at],
+    ~unnamed=at => [(at, None)],
+    ~f=(at, name, pat) => (at, Some(binding(name, pat))),
+    dp,
   );
 
 let bound_vars = (dp: t): list(Var.t) =>
