@@ -4252,6 +4252,101 @@ let test_theorem_after_edit = () => {
   check(list(string), "incremental run", ["2 == 3"], goals(incremental));
 };
 
+/* A theorem records its whole environment, including module members and
+   earlier theorem facts that the body after it does not read. */
+let test_theorem_env_after_member_edit = () => {
+  let find_theorem_env = (name, state) =>
+    EvaluatorState.get_theorems(state)
+    |> List.find_map(~f=((_, n, env, _)) =>
+         String.equal(n, name) ? Some(env) : None
+       )
+    |> Option.value_exn;
+  let eval_m_y = env => {
+    let m_y =
+      IdTagged.FreshGrammar.(Exp.dot(Exp.var("M"), Label.label("y")));
+    let (res, _) = Evaluator.evaluate(~env, m_y);
+    res;
+  };
+  let exp =
+    parse_exp(
+      "module M = { let x = 1; let y = 2 } in theorem t = true in M.x",
+    );
+  let edited = replace_int_lit(~from=2, ~to_=7, exp);
+  let mx_id = ref(None);
+  ignore(
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          switch (e.term) {
+          | Dot(_, { term: Label("x"), _ }) => mx_id := Some(Exp.rep_id(e))
+          /* Only the single M.x selection is recorded. */
+          | _ => ()
+          };
+          continue(e);
+        },
+      exp,
+    ),
+  );
+  let mx_id = Option.value_exn(mx_id^);
+  let (_, _, prev) = eval_incr(exp);
+  let (_, fresh, _) = eval_incr(edited);
+  let (_, incremental, incr) = eval_incr(~prev, edited);
+  let fresh_env = find_theorem_env("t", fresh);
+  let incr_env = find_theorem_env("t", incremental);
+  check(
+    dhexp_typ,
+    "M.y in t's recorded environment matches fresh run",
+    eval_m_y(fresh_env),
+    eval_m_y(incr_env),
+  );
+  check(
+    bool,
+    "unchanged M.x is still reused",
+    true,
+    directly_reused(mx_id, incr),
+  );
+
+  let with_fact =
+    parse_exp(
+      "module M = { let x = 1; let y = 2 } in theorem u = M.y == 7 in theorem t = true in M.x",
+    );
+  let edited_fact = replace_int_lit(~from=2, ~to_=7, with_fact);
+  let u_name_id = ref(None);
+  ignore(
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          switch (e.term) {
+          | Theorem({ term: Var("u"), _ } as name, _, _) =>
+            u_name_id := Some(Hyp.rep_id(name))
+          /* Only the theorem u's name id is recorded. */
+          | _ => ()
+          };
+          continue(e);
+        },
+      with_fact,
+    ),
+  );
+  let u_id = Option.value_exn(u_name_id^);
+  let (_, _, prev_fact) = eval_incr(with_fact);
+  let (_, fresh_fact, _) = eval_incr(edited_fact);
+  let (_, incr_fact, _) = eval_incr(~prev=prev_fact, edited_fact);
+  let fresh_t_env = find_theorem_env("t", fresh_fact);
+  let incr_t_env = find_theorem_env("t", incr_fact);
+  check(
+    dhexp_typ,
+    "M.y in t's environment with earlier theorem u",
+    eval_m_y(fresh_t_env),
+    eval_m_y(incr_t_env),
+  );
+  check(
+    option(dhexp_typ),
+    "earlier fact u in t's environment matches fresh run",
+    Environment.lookup_fact(fresh_t_env, u_id),
+    Environment.lookup_fact(incr_t_env, u_id),
+  );
+};
+
 /* A variable that nothing binds is not in the reuse map. An expression that
  * reads it is reused while it stays unbound, and not once something binds it. */
 let test_unbound_variable_reuse = () => {
@@ -4766,6 +4861,11 @@ let tests = (
       "A theorem has the edited values of its variables",
       `Quick,
       test_theorem_after_edit,
+    ),
+    test_case(
+      "A theorem keeps fresh module members and earlier facts after a member edit",
+      `Quick,
+      test_theorem_env_after_member_edit,
     ),
     test_case(
       "Explicit probes keep captured bindings fresh after edits",

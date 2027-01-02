@@ -700,8 +700,8 @@ let checked_descendants = (~dirty, ~dots, ~prev, ~root_id, ~root, cache) =>
    already run, including whatever its members read. Normal selection
    sees the last export and can fail on an unfinished member. A closure
    includes its environment. Passing the binding itself (e.g. to a
-   functor), capturing it in a probe or deferring the read into a function
-   body needs the whole binding.
+   functor), capturing it in a probe, recording a theorem's environment,
+   or deferring the read into a function body needs the whole binding.
 
    Under these conditions lookup and selection give the same input to
    the rest of the computation and have no observations of their own,
@@ -713,6 +713,7 @@ let reuse_check =
       ~prev: t('state),
       ~projected: projected,
       ~select,
+      ~observes_env: 'state => bool,
       ~env,
       ~cache,
       ~program: EvalInfo.entry,
@@ -725,6 +726,8 @@ let reuse_check =
   let* () = Option.some_if(!is_empty(prev), ());
   let* entry = Id.Map.find(prev.entries, id);
   let dirty = projected.dirty;
+  let* () =
+    Option.some_if(!is_dirty(projected) || !observes_env(entry.state), ());
   let* dots = unchanged_reads(~select, ~prev, ~env, dirty);
   let* () =
     Option.some_if(
