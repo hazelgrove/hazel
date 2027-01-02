@@ -295,7 +295,9 @@ module Update = {
     | ResultAction(Answer(id, _)) => WorkerClient.is_abandoned(id)
     | MainEditor(_)
     | ResultAction(
-        ToggleStepper | StepperAction(_) | EvalEditorAction(_) |
+        ToggleStepper | StepperAction(_) | ProbeStepperAction(_) |
+        ProbeStepperFocus(_) |
+        EvalEditorAction(_) |
         UpdateResult(_) |
         StartStreamingEval |
         MergeStreamingEval(_) |

@@ -65,8 +65,8 @@ let of_info_map =
       ~f=(~key as id, ~data as spec: Sample.capture_spec, acc) =>
       if (spec.full) {
         switch (Id.Map.find(info_map, id)) {
-        | Some(Info.InfoExp({ program, _ })) => [
-            (id, List.map(VarMap.to_list(program.co_ctx), ~f=fst)),
+        | Some(Info.InfoExp({ ctx, program, _ })) => [
+            (id, CoCtx.bindings(ctx, program.co_ctx)),
             ...acc,
           ]
         | _ => acc
