@@ -49,14 +49,27 @@ module Trim: {
 };
 /* The first segment if the second has the same pieces, in memory. */
 let shared: (t, t) => t;
-/* ~deep=false when each child has already been regrouted. */
+/* ~deep=false when each child has already been regrouted.
+   An operand hole whose id satisfies [protect] stands as an operand. */
 let regrout:
-  (~deep: bool=?, (Nib.Shape.t, Nib.Shape.t), t) => list(Piece.piece);
+  (
+    ~deep: bool=?,
+    ~protect: Util.Id.t => bool=?,
+    (Nib.Shape.t, Nib.Shape.t),
+    t
+  ) =>
+  list(Piece.piece);
 let regrout_affix:
-  (~deep: bool=?, Util.Direction.t, t, Nib.Shape.t) =>
+  (
+    ~deep: bool=?,
+    ~protect: Util.Id.t => bool,
+    Util.Direction.t,
+    t,
+    Nib.Shape.t
+  ) =>
   (Trim.t, Nib.Shape.t, t);
 let split_by_matching: (Util.Id.t, t) => Util.Aba.t(t, Tile.t);
-let inner_regrout: list(t) => list(t);
+let inner_regrout: (~protect: Util.Id.t => bool, list(t)) => list(t);
 let reassemble: t => t;
 let is_open_case: Piece.t => bool;
 let place_inside:

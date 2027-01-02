@@ -80,10 +80,10 @@ let rescan = ((pre, suf): t): option(t) => {
     ? None : Some(ListUtil.split_n(List.length(pre), combined));
 };
 
-let regrout = ((pre, suf): t) => {
+let regrout = (~protect, (pre, suf): t) => {
   let s = Nib.Shape.concave();
-  let suf = Segment.regrout_affix(Right, suf, s);
-  let (trim_l, s_l, pre) = Segment.regrout_affix(Left, pre, s);
+  let suf = Segment.regrout_affix(~protect, Right, suf, s);
+  let (trim_l, s_l, pre) = Segment.regrout_affix(~protect, Left, pre, s);
   ((pre, s_l, trim_l), suf);
 };
 
