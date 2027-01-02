@@ -962,14 +962,22 @@ module QueryParams = {
   };
 
   /* A cut can leave the key without even an equals sign. */
-  let key_of_param = param => {
-    let key =
-      switch (String.lsplit2(param, ~on='=')) {
-      | Some((key, _)) => key
-      | None => param
-      };
-    Url.urldecode(key);
-  };
+  let split_param = (param: string): (string, option(string)) =>
+    switch (String.lsplit2(param, ~on='=')) {
+    | Some((key, value)) => (Url.urldecode(key), Some(value))
+    | None => (Url.urldecode(param), None)
+    };
+
+  let parse = (query: string): list((string, option(string))) =>
+    String.split(query, ~on='&')
+    |> List.filter_map(~f=param =>
+         if (String.is_empty(param)) {
+           None;
+         } else {
+           let (key, value) = split_param(param);
+           Some((key, Option.map(value, ~f=Url.urldecode)));
+         }
+       );
 
   /* Re-encoding the query would drop bare flags and rewrite escapes. */
   let update_query =
@@ -980,7 +988,12 @@ module QueryParams = {
       String.split(query, ~on='&')
       |> List.filter(~f=param =>
            !String.is_empty(param)
-           && !List.mem(remove, key_of_param(param), ~equal=String.equal)
+           && !
+                List.mem(
+                  remove,
+                  fst(split_param(param)),
+                  ~equal=String.equal,
+                )
          );
     let fields =
       switch (prepend) {

@@ -114,6 +114,8 @@ let watch_font:
 let on_page_leave: (unit => unit) => unit;
 module QueryParams: {
   let query: unit => string;
+  /* Splits raw `&`-separated query entries, keeping bare flags as `None`. */
+  let parse: string => list((string, option(string)));
   let remove_params: list(string) => unit;
   /* Removes `remove` and prepends `prepend`, keeping other fields untouched. */
   let push_params: (~remove: list(string), ~prepend: option(string)) => unit;

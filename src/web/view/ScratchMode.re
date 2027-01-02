@@ -606,22 +606,7 @@ let decode_share = (encoded: string): option(string) =>
     ? Option.try_with(() => StringUtil.decompress(encoded)) : None;
 
 let read_share_query = (query: string): share_link => {
-  let entries =
-    String.split(query, ~on='&')
-    |> List.filter_map(~f=param =>
-         if (String.is_empty(param)) {
-           None;
-         } else {
-           switch (String.lsplit2(param, ~on='=')) {
-           | Some((k, v)) =>
-             Some((
-               Js_of_ocaml.Url.urldecode(k),
-               Some(Js_of_ocaml.Url.urldecode(v)),
-             ))
-           | None => Some((Js_of_ocaml.Url.urldecode(param), None))
-           };
-         }
-       );
+  let entries = JsUtil.QueryParams.parse(query);
   let lookup = key => List.Assoc.find(entries, ~equal=String.equal, key);
   let name = () =>
     switch (lookup("name")) {
