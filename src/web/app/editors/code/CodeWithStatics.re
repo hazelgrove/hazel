@@ -78,49 +78,14 @@ module Model = {
      projectors. Show that term's own error and count only the rest. */
   let inspect_fold = (info_map, inspected: option(Language.Info.t), folded) => {
     open Language;
-    /* A type wrapper can carry the marks of its inner type. Compare
-       both the site and the marks: a constructor position can give
-       the wrapper a different error, and two sites can say the same thing. */
-    let error_at = id =>
-      switch (Statics.Map.lookup_typ(id, info_map)) {
-      | Some({ user_term, marks, _ }) => (
-          Typ.rep_id(Typ.strip_wrappers(user_term)),
-          marks,
-        )
-      | None => (id, [])
-      };
-    let same_error = (id, other) => {
-      let (site, marks) = error_at(id);
-      let (other, other_marks) = error_at(other);
-      Id.equal(site, other) && List.equal(Poly.equal, marks, other_marks);
-    };
-    /* One pass, with the marks seen so far at each site: a fold can hide
-       thousands of errors, and this runs at every caret move. */
-    let folded =
-      List.fold(
-        folded,
-        ~init=(Id.Map.empty, []),
-        ~f=((seen, kept), id) => {
-          let (site, marks) = error_at(id);
-          let there = Option.value(Id.Map.find(seen, site), ~default=[]);
-          List.mem(there, marks, ~equal=List.equal(Poly.equal))
-            ? (seen, kept)
-            : (
-              Id.Map.set(seen, ~key=site, ~data=[marks, ...there]),
-              [id, ...kept],
-            );
-        },
-      )
-      |> snd
-      |> List.rev;
     let show = info => (
       Some(info),
-      List.filter(folded, ~f=id => !same_error(Info.id_of(info), id)),
+      List.filter(folded, ~f=id => !Id.equal(Info.id_of(info), id)),
     );
     let show_error = id =>
       switch (Id.Map.find(info_map, id)) {
       | Some(info)
-          when Info.is_error(info) && List.exists(folded, ~f=same_error(id)) =>
+          when Info.is_error(info) && List.mem(folded, id, ~equal=Id.equal) =>
         show(info)
       | Some(_)
       | None => (inspected, folded)
