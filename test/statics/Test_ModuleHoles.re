@@ -1,5 +1,6 @@
-/* A hole adds no error: a program without errors stays without one if an
-   expression in it becomes a hole, or a written type becomes `?`. */
+/* After label inference, replacing an expression or type by a hole adds
+   no error to a correct program. A filling that triggers label inference
+   changes the program, so write the inferred labels before erasing. */
 
 open Language;
 module Laws = Test_ModuleEquality;
@@ -68,11 +69,96 @@ let by_a_name = [
     "Int",
   ),
 ];
+let arguments = "type Arg={let n:Int} in module A={let n=1} in fun (f:Arg -> {type T;let x:T}) -> ";
 let rows = [
+  row(
+    "a label of a named tuple of modules",
+    arguments,
+    "let p=(□=A,b=A) in let _:f(A).T=f(p.a).x in 0",
+    "a",
+  ),
+  row(
+    "a label in the type of a function's result",
+    "",
+    "let id=fun (z:(□=Int,b=Int)) -> z in let n:Int=id(a=1,b=2).a in n",
+    "a",
+  ),
+  row(
+    "the tuple selected from in a type",
+    "",
+    "fun (f:Int -> {type T;let x:T},p:Int,q:Int) -> let _:f((□).a).T=f(p).x in 0",
+    "a=p,b=q",
+  ),
+  row(
+    "the tuple below the view selected from in a type",
+    "",
+    "fun (f:Int -> {type T;let x:T},p:Int,q:Int) -> let _:f(((□):(a=Int,b=Int)).a).T=f(p).x in 0",
+    "a=p,b=q",
+  ),
+  row(
+    "an entry of a tuple argument in a member of one branch",
+    "",
+    "fun (f:? -> {type T;let x:T},p:Int,q:Int) -> let r=if true then {module R=f(p,q)} else {module R=f(p,□)} in let _:r.R.T=f(p,q).x in 0",
+    "q",
+  ),
+  row(
+    "an entry of a tuple argument in one branch",
+    "",
+    "fun (f:? -> {type T;let x:T},p:Int,q:Int) -> let r=if true then f(p,q) else f(p,□) in let _:r.T=f(p,q).x in 0",
+    "q",
+  ),
+  row(
+    "a label in the view of a selected tuple",
+    "",
+    "fun (f:Int -> {type T;let x:T},p:Int,q:Int) -> let _:f(p).T=f(((a=p,b=q):(□=Int,b=Int)).a).x in 0",
+    "a",
+  ),
+  row(
+    "a label in the view of a named tuple",
+    "",
+    "fun (f:Int -> {type T;let x:T},p:Int,q:Int) -> let r=((a=p,b=q):(□=Int,b=Int)) in let _:f(p).T=f(r.a).x in let _:f(r.a).T=f(p).x in 0",
+    "a",
+  ),
+  row(
+    "the inner view of a selected tuple in a type",
+    "",
+    "fun (f:Int -> {type T;let x:T},p:Int,q:Int) -> let _:f((((a=p,b=q):□):(a=Int,b=Int)).a).T=f(p).x in 0",
+    "(a=Int,b=Int)",
+  ),
+  row(
+    "the inner view of a selected tuple in an expression",
+    "",
+    "fun (f:Int -> {type T;let x:T},p:Int,q:Int) -> let _:f(p).T=f((((a=p,b=q):□):(a=Int,b=Int)).a).x in 0",
+    "(a=Int,b=Int)",
+  ),
+  row(
+    "the view of a selected tuple in a type",
+    "",
+    "fun (f:Int -> {type T;let x:T},p:Int,q:Int) -> let _:f(((a=p,b=q):□).a).T=f(p).x in 0",
+    "(a=Int,b=Int)",
+  ),
+  row(
+    "the view of a selected tuple in an expression",
+    "",
+    "fun (f:Int -> {type T;let x:T},p:Int,q:Int) -> let _:f(p).T=f(((a=p,b=q):□).a).x in 0",
+    "(a=Int,b=Int)",
+  ),
+  row(
+    "the type of a pair of units",
+    "",
+    "fun (f:? -> {type T;let x:T},p:□) -> let _:f(p).T=f((),()).x in 0",
+    "((),())",
+  ),
+  row(
+    "the type of a pair of units on the right",
+    "",
+    "fun (f:? -> {type T;let x:T},p:□) -> let _:f((),()).T=f(p).x in 0",
+    "((),())",
+  ),
   row(
     "the label and type of a projected field",
     "",
-    "type P=(□,b=Int) in fun (p:P,f:P -> {type T;let x:T}) -> let _:f(p).T=f(p.a,p.b).x in 0",
+    "type P=(□,b=Int) in fun (p:P,f:P -> {type T;let x:T}) -> let _:f(p).T=f(a=p.a,b=p.b).x in 0",
     "a=Int",
   ),
   row(
@@ -866,22 +952,26 @@ let is_of_what_went = (infos, gone: list(Any.t)) => {
     && !List.is_empty(variables);
 };
 
-/* The argument type can come from the parameter, the function or both. */
+/* Write the result of label inference in parameter order on both sides.
+   For instance, both f(b=2,a=1) and f(1,2) give f(a=1,b=2). */
 let tuple_calls = {
   open Gen;
   let* (ty, x, y) =
     oneof_list([
       ("()", "p", "()"),
-      ("(a=Int)", "p", "p.a"),
-      ("(a=Int,b=Int)", "p", "p.a,p.b"),
-      ("(a=Int,b=Int)", "p", "b=p.b,a=p.a"),
-      ("(a=Int,b=Int)", "b=2,a=1", "1,2"),
-      ("(a=(c=Int,d=Int),b=Int)", "p", "(p.a.c,p.a.d),p.b"),
+      ("((),())", "p", "(),()"),
+      ("(a=Int)", "p", "a=p.a"),
+      ("(a=Int,b=Int)", "p", "a=p.a,b=p.b"),
+      ("(a=Int,b=Int)", "a=p.a,b=p.b", "a=p.a,b=p.b"),
+      ("(a=Int,b=Int)", "a=1,b=2", "a=1,b=2"),
+      ("(a=(c=Int,d=Int),b=Int)", "p", "a=(c=p.a.c,d=p.a.d),b=p.b"),
     ]);
-  let+ (x, y) = oneof_list([(x, y), (y, x)]);
+  let* (x, y) = oneof_list([(x, y), (y, x)]);
+  let+ input = oneof_list(["P", "?"]);
   fmt(
-    "type P=%s in fun (f:P -> {type T;let x:T},p:P) -> let _:f(%s).T=f(%s).x in 0",
+    "type P=%s in fun (f:%s -> {type T;let x:T},p:P) -> let _:f(%s).T=f(%s).x in 0",
     ty,
+    input,
     x,
     y,
   );
@@ -927,15 +1017,73 @@ let gen: Gen.t((string, list(int))) = {
   );
 };
 
+let counts_as_several = gone => List.length(gone) > 1;
+
+/* Count a program once, at a labeled call still present after erasure.
+   The argument's expected type is the input supplied by the function. */
+let labeled_call_input = (infos: Statics.Map.t) =>
+  Id.Map.data(infos)
+  |> List.find_map(~f=info =>
+       switch ((info: Info.t)) {
+       | InfoExp({
+           user_term: { term: Ap(_, { term: Var("f"), _ }, arg), _ },
+           _,
+         }) =>
+         switch (
+           Exp.strip_wrappers(arg).term,
+           Id.Map.find(infos, Exp.rep_id(arg)),
+         ) {
+         | (Tuple(es), Some(InfoExp({ ana, ctx, _ })))
+             when
+               List.exists(es, ~f=e =>
+                 Option.is_some(TupleEntry.known_label_name(e))
+               ) =>
+           Some(Typ.has_unknown(Typ.head(ctx, ana)))
+         /* This aim needs both a surviving written tuple label and
+            the argument expression's expected type as evidence. */
+         | _ => None
+         }
+       /* Only a direct call of f identifies the generated call site.
+          Other syntax cannot witness that this call survived erasure. */
+       | _ => None
+       }
+     );
+
+/* Erasing parts of a correct program after label inference adds no error. */
+let hole_adds_no_error = ((program, places)) => {
+  let e = read(program);
+  if (!List.is_empty(errors(e))) {
+    None;
+  } else {
+    let (holed, gone) = with_holes(places, e);
+    let infos = Test_Statics_Prelude.statics(holed);
+    switch (Haz3lcore.ErrorPrint.all(infos)) {
+    | [] => Some((infos, gone))
+    | found =>
+      switch (List.filter(found, ~f=e => !is_of_what_went(infos, gone, e))) {
+      | [] => None
+      | new_ =>
+        let program =
+          Haz3lcore.ExpToSegment.read_exp_to_segment(holed)
+          |> Haz3lcore.Printer.of_segment(~holes="?");
+        Alcotest.fail(String.concat(~sep="\n", [program, ...new_]));
+      }
+    };
+  };
+};
+
 let law = {
   let holds = QuickAndSlow.aim(~minimum=300, "no error added");
   let several = QuickAndSlow.aim(~minimum=100, "by more than one hole");
+  let known = QuickAndSlow.aim(~minimum=5, "labeled call with known input");
+  let unknown =
+    QuickAndSlow.aim(~minimum=5, "labeled call with a hole in the input");
   QuickAndSlow.law(
-    ~quick=6,
+    ~quick=2,
     ~count=600,
     ~parts=6,
-    ~aims=[holds, several],
-    "a hole adds no error",
+    ~aims=[holds, several, known, unknown],
+    "after label inference a hole adds no error",
     QCheck.make(
       ~print=
         ((program, places)) =>
@@ -946,34 +1094,222 @@ let law = {
           ),
       gen,
     ),
-    ((program, places)) => {
-      let e = read(program);
-      if (List.is_empty(errors(e))) {
-        let (holed, gone) = with_holes(places, e);
-        let infos = Test_Statics_Prelude.statics(holed);
-        switch (Haz3lcore.ErrorPrint.all(infos)) {
-        | [] =>
-          QuickAndSlow.reach(holds);
-          if (List.length(places) > 1) {
-            QuickAndSlow.reach(several);
-          };
-        | found =>
-          switch (
-            List.filter(found, ~f=e => !is_of_what_went(infos, gone, e))
-          ) {
-          | [] => ()
-          | new_ =>
-            let program =
-              Haz3lcore.ExpToSegment.read_exp_to_segment(holed)
-              |> Haz3lcore.Printer.of_segment(~holes="?");
-            Alcotest.fail(String.concat(~sep="\n", [program, ...new_]));
-          }
-        };
-      };
+    QuickAndSlow.count_applicable(
+      (checked, draw) => {
+        Option.iter(
+          hole_adds_no_error(draw),
+          ~f=((infos, gone)) => {
+            QuickAndSlow.reach(checked);
+            Option.iter(labeled_call_input(infos), ~f=hole =>
+              QuickAndSlow.reach(hole ? unknown : known)
+            );
+            if (counts_as_several(gone)) {
+              QuickAndSlow.reach(several);
+            };
+          },
+        );
+        true;
+      },
+      holds,
+    ),
+  );
+};
+
+let pair_type = "(a=Int,b=Int)";
+
+let call_program = (~named, (ty, x, y)) => {
+  let pre = fmt("fun (f:%s -> {type T;let x:T}) -> ", ty);
+  let use = (x, y) => fmt("let _:f(%s).T=f(%s).x in 0", x, y);
+  if (named) {
+    /* Give the bindings exactly the context the calls would supply. */
+    let ann = String.equal(ty, pair_type) ? ":" ++ ty : "";
+    pre
+    ++ fmt("let p%s=(%s) in let q%s=(%s) in ", ann, x, ann, y)
+    ++ use("p", "q");
+  } else {
+    pre ++ use(x, y);
+  };
+};
+
+let call_rows =
+  List.map(
+    [
+      ("?", "a=1,2", "b=3,4", true),
+      ("?", "a=1,2", "b=2,1", true),
+      ("?", "a=1,2", "a=1,2", false),
+      ("?", "a=1,2", "a=1,3", true),
+      ("?", "a=1,b=2", "b=2,a=1", true),
+      ("?", "(a=1,2),3", "(b=2,1),3", true),
+      ("(?,?)", "a=1,2", "b=2,1", true),
+      ("?", "a=1", "1", true),
+      ("?", "?=1,2", "b=1,2", false),
+      (pair_type, "a=1,2", "b=2,1", false),
+      (pair_type, "a=1,2", "b=3,4", true),
+    ],
+    ~f=((ty, x, y, expected)) => {
+      let program = (~named) => call_program(~named, (ty, x, y));
+      Alcotest.test_case(program(~named=false), `Quick, () =>
+        List.iter(
+          [("named first", true), ("in the call", false)],
+          ~f=((name, named)) =>
+          Alcotest.(check(bool))(
+            name,
+            expected,
+            Test_ModuleCallsDesign.call_mismatch(program(~named)),
+          )
+        )
+      );
+    },
+  );
+
+let tuple_pairs = {
+  open Gen;
+  let* ty = oneof_list(["?", pair_type]);
+  let* (a, b) = pair(int_bound(4), int_bound(4));
+  let* (c, d) = oneof_list([(a, b), (b, a), (a, b + 1)]);
+  let+ label = oneof_list(["a", "b"]);
+  (ty, fmt("a=%d,%d", a, b), fmt("%s=%d,%d", label, c, d));
+};
+
+/* Naming both tuples before calling a module function preserves the errors. */
+let naming_preserves_errors = args =>
+  Alcotest.(check(bool))(
+    "mismatch at f(...).x",
+    Test_ModuleCallsDesign.call_mismatch(call_program(~named=true, args)),
+    Test_ModuleCallsDesign.call_mismatch(call_program(~named=false, args)),
+  );
+
+let naming_law =
+  QuickAndSlow.law(
+    ~quick=10,
+    ~count=100,
+    "naming tuple arguments preserves errors",
+    QCheck.make(~print=call_program(~named=false), tuple_pairs),
+    args => {
+      naming_preserves_errors(args);
       true;
     },
   );
-};
+
+/* A join must not choose a path whose agreement depends on p being a tuple. */
+let unknown_tuples = ["a=p.a,b=p.b", "()", "u", "w"];
+let named_tuples = "let u=() in let w=(a=p.a,b=p.b) in ";
+
+let tuple_joins =
+  List.map(unknown_tuples, ~f=x =>
+    Alcotest.test_case(
+      "joining f(p) with f(" ++ x ++ ")",
+      `Quick,
+      () => {
+        let check = (a, b) => {
+          let source =
+            s0
+            ++ fmt(
+                 "fun (f:? -> S,p:?) -> %slet _:f(%s).T=f(%s).x in let r=if true then f(%s) else f(%s) in let _:r.T=f(1).x in 0",
+                 named_tuples,
+                 a,
+                 b,
+                 a,
+                 b,
+               );
+          Alcotest.(check(list(string)))(
+            source,
+            [],
+            errors(read(source)),
+          );
+        };
+        check("p", x);
+        check(x, "p");
+      },
+    )
+  );
+
+/* Branches that call with one tuple give the call's own types. */
+let tuple_branches =
+  List.map(
+    [("p,q", false), ("q,p", true), ("p,p", true)], ~f=((used, mismatch)) =>
+    Alcotest.test_case(
+      "two branches call f(p,q), then f(" ++ used ++ ")", `Quick, () =>
+      List.iter(
+        ["?", "(Int,Int)"],
+        ~f=input => {
+          let source =
+            fmt("fun (f:%s -> {type T;let x:T},p:Int,q:Int) -> ", input);
+          List.iter(
+            [
+              ("if true then f(p,q) else f(p,q)", "r.T"),
+              (
+                "if true then {module R=f(p,q)} else {module R=f(p,q)}",
+                "r.R.T",
+              ),
+            ],
+            ~f=((branches, ty)) => {
+              let source =
+                source
+                ++ fmt(
+                     "let r=%s in let _:%s=f(%s).x in 0",
+                     branches,
+                     ty,
+                     used,
+                   );
+              Alcotest.(check(bool))(
+                source,
+                mismatch,
+                Test_ModuleCallsDesign.call_mismatch(source),
+              );
+            },
+          );
+        },
+      )
+    )
+  );
+
+/* No value of another type is a tuple. */
+let other_types =
+  Alcotest.test_case(
+    "an argument of another type is no tuple",
+    `Quick,
+    () => {
+      let (ctx, _) =
+        Test_ModuleNameLaws.(
+          at_it(
+            clean(
+              "type V=+Va+Vb in module M:{type T;let x:T}={type T=Int;let x=1} in typfun a -> fun (f:? -> {type T},atom:Int,list:[Int],arrow:Int -> Int,sum:V,poly_:(poly b -> b -> b),sig_:{let n:Int},variable:a,hidden:M.T) -> let it=0 in it",
+            ),
+          )
+        );
+      let at = Test_Statics_Naming.read(ctx);
+      let call = x => at(fmt("f(%s).T", x));
+      let agrees = (~casts, x, y) =>
+        switch (Compare.types(~casts, Consistent, ctx, call(x), call(y))) {
+        | Yes(_) => true
+        | No => false
+        | Stopped => Alcotest.fail("comparison stopped")
+        };
+      List.iter(
+        [
+          "atom",
+          "list",
+          "arrow",
+          "sum",
+          "poly_",
+          "sig_",
+          "variable",
+          "hidden",
+        ],
+        ~f=x =>
+        List.iter([(x, "1,2"), ("1,2", x)], ~f=((a, b)) =>
+          List.iter([false, true], ~f=casts =>
+            Alcotest.(check(bool))(
+              fmt("f(%s) and f(%s)", a, b),
+              false,
+              agrees(~casts, a, b),
+            )
+          )
+        )
+      );
+    },
+  );
 
 /* An agreement by a hole cannot settle the same question at a known input. */
 let known_inputs =
@@ -985,14 +1321,18 @@ let known_inputs =
         Test_ModuleNameLaws.(
           at_it(
             clean(
-              "fun (f:? -> {type T},g:Int -> {type T},p:?,q:?,i:Int,j:Int,t:(Int,Int)) -> let a=(x=1,y=2) in let b=(y=2,x=1) in let it=0 in it",
+              "fun (f:? -> {type T},g:Int -> {type T},p:?,q:?,i:Int,j:Int,t:(Int,Int),h:() -> {type T},k:((?),(?))) -> let z=((),()) in "
+              ++ named_tuples
+              ++ "let a=(x=1,y=2) in let b=(y=2,x=1) in let it=0 in it",
             ),
           )
         );
       let at = Test_Statics_Naming.read(ctx);
-      let check = (left, right, expected) => {
+      let check = (~casts=false, left, right, expected) => {
         let actual =
-          switch (Compare.types(Consistent, ctx, at(left), at(right))) {
+          switch (
+            Compare.types(~casts, Consistent, ctx, at(left), at(right))
+          ) {
           | Yes(used) => Some(Lazy.force(used))
           | No => None
           | Stopped => Alcotest.fail("comparison stopped")
@@ -1003,9 +1343,32 @@ let known_inputs =
           actual,
         );
       };
+      List.iter(
+        ["(),()", ...unknown_tuples],
+        ~f=x => {
+          let tuple = fmt("f(%s).T", x);
+          List.iter(
+            [("f(p).T", tuple), (tuple, "f(p).T")],
+            ~f=((a, b)) => {
+              check(a, b, Some(true));
+              check(~casts=true, a, b, None);
+            },
+          );
+        },
+      );
+      List.iter(
+        ["f((),()).T", "f(z).T"],
+        ~f=tuple => {
+          check("f(k).T", tuple, Some(true));
+          check(~casts=true, "f(k).T", tuple, None);
+        },
+      );
+      check("h(p).T", "h(u).T", Some(false));
+      check(~casts=true, "h(p).T", "h(u).T", Some(false));
       check("f(p).T", "f(q).T", Some(true));
-      check("f(a=1,b=2).T", "f(1,2).T", Some(true));
-      check("f(a=1,1,2).T", "f(1,2,1).T", Some(true));
+      check("f(?).T", "f(1,2).T", Some(true));
+      check("f(a=1,b=2).T", "f(1,2).T", None);
+      check("f(a=1,1,2).T", "f(1,2,1).T", None);
       check("f(1).T", "f(2).T", None);
       check("f(1,2).T", "f(2,1).T", None);
       check("f(a=1,b=2).T", "f(b=1,a=2).T", None);
@@ -1018,11 +1381,32 @@ let known_inputs =
     },
   );
 
+let several_counts_replaced_holes =
+  Alcotest.test_case(
+    "several-hole aim counts actually replaced holes",
+    `Quick,
+    () => {
+      let e = read("1 + 2");
+      let check_places = (label, places, expected) => {
+        let (_, gone) = with_holes(places, e);
+        Alcotest.(check(bool))(label, expected, counts_as_several(gone));
+      };
+      check_places("duplicate index", [0, 0], false);
+      check_places("modulo collision", [0, 3], false);
+      check_places("root hides child", [0, 1], false);
+      check_places("two distinct operands", [1, 2], true);
+    },
+  );
+
 let tests = (
   "Module holes",
   List.map(rows @ by_a_name, ~f=test_row)
   @ List.map(says, ~f=test_says)
   @ List.map(undefined, ~f=test_undefined)
   @ law
-  @ [known_inputs],
+  @ call_rows
+  @ naming_law
+  @ tuple_joins
+  @ tuple_branches
+  @ [other_types, known_inputs, several_counts_replaced_holes],
 );

@@ -504,6 +504,13 @@ let typ_if_unsaid = (info: Info.t) =>
   | _ => None
   };
 
+let takes_no_argument = ty =>
+  !Typ.is_unknown(ty) && !Typ.is_arrow(~under_polys=true, ty);
+
+let applied_marks = (~applied, name, typ, marks) =>
+  applied && List.is_empty(marks) && takes_no_argument(typ)
+    ? [Mark.CtrExtraArg(name)] : marks;
+
 let exp_typ = (ctx, name, ana, ty) => {
   let { typ, marks, _ } = resolve(ctx, name, ana, ty);
   (typ, marks);
@@ -518,5 +525,10 @@ let pat_typ = (~is_ap_head, ~qualified=?, ctx, name, ana, ty) => {
      scrutinee is itself a function (issue 1547). */
   let missing_arg =
     !is_ap_head && List.is_empty(marks) && Typ.is_arrow(Typ.head(ctx, syn));
-  (syn, missing_arg ? [Mark.CtrPatMissingArg(name)] : marks);
+  (
+    syn,
+    missing_arg
+      ? [Mark.CtrPatMissingArg(name)]
+      : applied_marks(~applied=is_ap_head, name, syn, marks),
+  );
 };
