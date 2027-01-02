@@ -150,6 +150,8 @@ module View: {
     | Cut
     | Paste
     | Action(Update.t)
+    | /** Copy or cut with nothing selected: the key ends here. */
+      NothingSelected
     | Ignore;
   let dispatch_key:
     (~has_shortcut: string => bool=?, Model.t, Util.Key.t) => key_dispatch;

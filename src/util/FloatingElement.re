@@ -91,6 +91,15 @@
 
 open Js_of_ocaml;
 
+let code_anchor = (~left, ~top) => [
+  Virtual_dom.Vdom.Attr.create("data-float-anchor-class", "code-container"),
+  Virtual_dom.Vdom.Attr.create("data-float-local-top", Float.to_string(top)),
+  Virtual_dom.Vdom.Attr.create(
+    "data-float-local-left",
+    Float.to_string(left),
+  ),
+];
+
 /* Get a data attribute as a float */
 let get_data_float = (el: Js.t(Dom_html.element), name: string): float => {
   let value =
@@ -259,6 +268,18 @@ let measure_one = (el: Js.t(Dom_html.element)): option(unit => unit) => {
             Some(dir),
           );
         };
+      /* A chip centered on its anchor may overlap the toolbar. Leave
+         buttons clickable there, and allow modifier-clicks in the editor. */
+      let overlap =
+        get_data_string(el, "pass-through-above")
+        |> Option.bind(~f=JsUtil.get_elem_by_id_opt)
+        |> Option.map(~f=pane => {
+             let edge = Js.to_float(AfterLayout.bounds(pane)##.top);
+             let height = Js.to_float(AfterLayout.bounds(el)##.height);
+             /* Round into the editor so a fractional hit box cannot
+                intercept the last pixel of the toolbar. */
+             Float.(round_up(max(0., edge - (viewport_top - height / 2.))));
+           });
       let visible =
         Option.is_some(shown)
         && (
@@ -280,6 +301,19 @@ let measure_one = (el: Js.t(Dom_html.element)): option(unit => unit) => {
               Js.string(sprintf("%fpx", shift)),
               Js.undefined,
             );
+          Option.iter(
+            overlap,
+            ~f=height => {
+              el##.style##.pointerEvents :=
+                Js.string(Float.(height > 0.) ? "none" : "auto");
+              el##.style##setProperty(
+                Js.string("--float-overlap"),
+                Js.string(sprintf("%fpx", height)),
+                Js.undefined,
+              )
+              |> ignore;
+            },
+          );
           el##.style##.top := Js.string(sprintf("%fpx", viewport_top));
           el##.style##.left := Js.string(sprintf("%fpx", viewport_left));
           el##.style##.visibility := Js.string(visible ? "visible" : "hidden");
@@ -288,6 +322,56 @@ let measure_one = (el: Js.t(Dom_html.element)): option(unit => unit) => {
     }
   };
 };
+
+/* Row items get their local position from the parent. Their inline style
+   belongs to measure_one, so clearing it restores ordinary positioning. */
+let place_row_item = (row, el: Js.t(Dom_html.element)) => {
+  let edge = Js.string("float-at-edge");
+  switch (get_data_string(el, "row")) {
+  | Some(r) when String.equal(row, r) =>
+    Option.map(
+      measure_one(el),
+      ~f=(write, ()) => {
+        el##.classList##add(edge);
+        write();
+      },
+    )
+  | Some(_)
+  | None =>
+    Some(
+      () => {
+        el##.classList##remove(edge);
+        el##removeAttribute(Js.string("style"));
+      },
+    )
+  };
+};
+
+/* Chips straddle a row boundary and are shorter than a row. Only the
+   boundary nearest the pane top can cross it. Include the old row to
+   restore it in the same paint, without measuring every chip. */
+let measure_row = (group: Js.t(Dom_html.element), height) =>
+  switch (
+    JsUtil.get_elem_by_id_opt("main"),
+    JsUtil.find_ancestor_with_class(group, "code-container"),
+  ) {
+  | (Some(pane), Some(code)) when Float.(height > 0.) =>
+    let top = el => Js.to_float(AfterLayout.bounds(el)##.top);
+    let row =
+      Float.iround_nearest_exn((top(pane) -. top(code)) /. height)
+      |> Int.to_string;
+    let writes =
+      group##querySelectorAll(
+        Js.string("[data-float-row='" ++ row ++ "'], .float-at-edge"),
+      )
+      |> Dom.list_of_nodeList
+      |> List.filter_map(~f=place_row_item(row));
+    Some(() => List.iter(writes, ~f=write => write()));
+  | (Some(_), Some(_))
+  | (Some(_), None)
+  | (None, Some(_))
+  | (None, None) => None
+  };
 
 let elements = () =>
   Dom_html.document##getElementsByClassName(Js.string("floating-fixed"));
@@ -299,7 +383,11 @@ let position =
       List.init(els##.length, ~f=i =>
         switch (els##item(i) |> Js.Opt.to_option) {
         /* In sticky mode only the focused sample's menu has a place. */
-        | Some(el) when el##getClientRects##.length > 0 => measure_one(el)
+        | Some(el) when el##getClientRects##.length > 0 =>
+          switch (get_data_string(el, "row-height")) {
+          | Some(height) => measure_row(el, float_of_string(height))
+          | None => measure_one(el)
+          }
         | Some(_)
         | None => None
         }
