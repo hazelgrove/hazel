@@ -217,7 +217,9 @@ module Update = {
              | Unselect
              | Structural(_)
              | Probe(
-                 ToggleManual | ToggleAuto | ToggleStatics | Pin(_) | RemoveAll,
+                 ToggleManual | ToggleFocused(_) | ToggleAuto | ToggleStatics |
+                 Pin(_) |
+                 RemoveAll,
                ) =>
                Never
              };
