@@ -340,6 +340,33 @@ let shared_signature_in_search = () => {
   );
 };
 
+/* A recursive signature cut off along one cycle must not poison later
+   occurrences of the same signature in the search. */
+let recursive_shared_signature_in_search = () => {
+  let infos =
+    Test_CursorInspector.infos(
+      "type A = { module Next : A; module Leaf : { let km : Int } } in module Pair = { module First : A = ?; module Second : A = ? } in let z = 1 in z",
+    );
+  let ctx =
+    Test_CursorInspector.find(
+      infos,
+      ~f=
+        fun
+        | InfoExp({ user_term: { term: Var("z"), _ }, _ }) => true
+        | _ => false,
+    )
+    |> Info.ctx_of;
+  let shown = draw(~query="km", ctx) |> Test_ContextInspector.text;
+  List.iter(["First", "Second", "Leaf", "km"], ~f=word =>
+    check(
+      bool,
+      word ++ " in " ++ shown,
+      true,
+      String.is_substring(shown, ~substring=word),
+    )
+  );
+};
+
 /* Opening Prelude or paging a later section still steps by a full page
    even after Local names fills the initial viewport. */
 let prelude_pages = () => {
@@ -499,6 +526,11 @@ let tests = (
       "shared_signature_in_search",
       `Quick,
       shared_signature_in_search,
+    ),
+    test_case(
+      "recursive_shared_signature_in_search",
+      `Quick,
+      recursive_shared_signature_in_search,
     ),
     test_case("prelude_pages", `Quick, prelude_pages),
     test_case("empty_module_inline", `Quick, empty_module_inline),

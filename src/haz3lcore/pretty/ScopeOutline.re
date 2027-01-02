@@ -46,29 +46,43 @@ let is_module = (ctx, entry: Ctx.entry) =>
 /* Filter names, never printed types. Stop at a repeated recursive site. A
    matching module itself retains its entire subtree for later disclosure.
    Two modules can share one signature, and what each keeps names the types
-   of that module by its own path. So only a signature without a match, which
-   has none at any path, is remembered. */
+   of that module by its own path. So only a signature proven to have no
+   match without cutting off an enclosing cycle is remembered. */
 let search = (~reveal=?, ~ctx, ~query) => {
   let query = String.lowercase(query);
   let matches = s =>
     String.is_substring(String.lowercase(s), ~substring=query);
   let results = ObjectTable.create();
-  let rec inside = (unmatched, parents, self, typ: Typ.t): option(Typ.t) =>
+  let unmatched = ObjectTable.create();
+  let rec inside = (parents, self, typ: Typ.t): (option(Typ.t), list(Id.t)) =>
     switch (signature(ctx, typ)) {
-    | None => None
-    | Some(s) when Option.is_some(ObjectTable.find(unmatched, s)) => None
+    | None => (None, [])
+    | Some(s) when Option.is_some(ObjectTable.find(unmatched, s)) => (
+        None,
+        [],
+      )
     | Some(s) =>
       let head = Typ.is_sig(typ) ? None : Typ.recursive_site(ctx, typ);
       let repeated =
         Option.exists(head, ~f=h => List.mem(parents, h, ~equal=Id.equal));
       let parents = Option.to_list(head) @ parents;
+      let cut = ref(repeated ? Option.to_list(head) : []);
+      let add_cut = ids =>
+        cut :=
+          List.fold(ids, ~init=cut^, ~f=(acc, id) =>
+            List.mem(acc, id, ~equal=Id.equal) ? acc : [id, ...acc]
+          );
       let select = item =>
         switch (Sig.declared_by(item)) {
         | Some((name, _)) when matches(name) => Some(item)
         | Some((label, _)) when !repeated && !Sig.declares_type(item) =>
           let path = Typ.project(~last=ModuleStep, self, [label]);
           Sig.typ_of_item(item)
-          |> Option.bind(~f=inside(unmatched, parents, path))
+          |> Option.bind(~f=child => {
+               let (found, child_cut) = inside(parents, path, child);
+               add_cut(child_cut);
+               found;
+             })
           |> Option.map(~f=t => Sig.map_typ(_ => t, item));
         | Some(_)
         | None => None
@@ -80,14 +94,22 @@ let search = (~reveal=?, ~ctx, ~query) => {
         };
       switch (List.filter_map(items, ~f=select)) {
       | [] =>
-        ObjectTable.set(unmatched, s, ());
-        None;
+        let outside =
+          switch (repeated, head) {
+          | (false, Some(h)) => List.filter(cut^, ~f=id => !Id.equal(id, h))
+          | (true, Some(_) | None)
+          | (false, None) => cut^
+          };
+        if (List.is_empty(outside)) {
+          ObjectTable.set(unmatched, s, ());
+        };
+        (None, outside);
       | kept =>
         let filtered = Typ.fresh(Sig(Closed(ClosedSig.of_items(kept))));
         Option.iter(reveal, ~f=ids =>
           ids := Id.Set.add(ids^, Typ.rep_id(filtered))
         );
-        Some(filtered);
+        (Some(filtered), []);
       };
     };
   entries =>
@@ -101,13 +123,7 @@ let search = (~reveal=?, ~ctx, ~query) => {
             | VarEntry(v) =>
               ObjectTable.find_or_add(results, v, () =>
                 Option.map(
-                  inside(
-                    ObjectTable.create(),
-                    [],
-                    Typ.temp(Var(v.name)),
-                    v.typ,
-                  ),
-                  ~f=typ =>
+                  fst(inside([], Typ.temp(Var(v.name)), v.typ)), ~f=typ =>
                   Ctx.VarEntry({
                     ...v,
                     typ,
