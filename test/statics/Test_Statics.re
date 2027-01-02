@@ -39,6 +39,7 @@ let tests =
   @ [
     Test_Statics_Fixpoint.tests,
     Test_Statics_Properties.tests,
+    Test_Statics_Messages.tests,
     Test_Statics_AlphaRenaming.tests,
     Test_Statics_Kinds.tests,
     Test_Statics_EntrySpellings.tests,

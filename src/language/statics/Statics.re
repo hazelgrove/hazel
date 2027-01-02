@@ -4722,8 +4722,7 @@ and uexp_to_info_map_core =
               let p = List.nth_exn(ps, row);
               switch (Id.Map.find_exn(m, IdTagged.rep_id(p))) {
               | Info.InfoPat(info) =>
-                let info =
-                  prepend_pat_mark(info, Mark.Redundant, ~warnings=[], ());
+                let info = prepend_pat_mark(info, Mark.Redundant);
                 add_info(Pat.info_ids(p), InfoPat(info), m);
               | _ => failwith("Invalid sort for pattern.")
               };
@@ -6504,6 +6503,7 @@ and upat_to_info_map =
         ~ap_head=Unapplied,
         ~cast_variables=cast_variables,
         ~not_a_name=false,
+        ~warn_unused=warn_unused,
         ~refine_lists=refine_lists,
         upat: Pat.t,
         m: Map.t,
@@ -6548,21 +6548,22 @@ and upat_to_info_map =
           switch (Ctx.lookup_var(bound, name)) {
           | None => ([use, ...free], m)
           | Some({ id, _ }) =>
-            let m =
-              switch (Id.Map.find(m, id)) {
-              | Some(Info.InfoPat(info)) =>
-                let co_ctx =
-                  CoCtx.union([
-                    {
-                      ...CoCtx.empty,
-                      uses: [use],
-                    },
-                    info.co_ctx,
-                  ]);
-                let warnings =
-                  List.filter(info.warnings, ~f=(Pat(UnusedVar(x))) =>
-                    !String.equal(name, x)
-                  );
+            /* The binding site records the use. Each singleton lift moves
+               its warning to the enclosing pattern, up to the written one. */
+            let rec record_use = (info: Info.pat, m) => {
+              let co_ctx =
+                CoCtx.union([
+                  {
+                    ...CoCtx.empty,
+                    uses: [use],
+                  },
+                  info.co_ctx,
+                ]);
+              let warnings =
+                List.filter(info.warnings, ~f=(Pat(UnusedVar(x))) =>
+                  !String.equal(name, x)
+                );
+              let m =
                 add_info(
                   Pat.info_ids(info.user_term),
                   InfoPat({
@@ -6572,6 +6573,29 @@ and upat_to_info_map =
                   }),
                   m,
                 );
+              let site = Pat.rep_id(info.user_term);
+              switch (Map.parent_ci_of(m, site)) {
+              | Some(
+                  InfoPat(
+                    {
+                      label_inference:
+                        Some(
+                          SingletonLabelInference({ pre_labeled_info, _ }),
+                        ),
+                      _,
+                    } as parent,
+                  ),
+                )
+                  when Id.equal(Pat.rep_id(pre_labeled_info.user_term), site) =>
+                record_use(parent, m)
+              /* Only a parent pattern whose singleton lift wraps this site
+                 received its moved warning. */
+              | _ => m
+              };
+            };
+            let m =
+              switch (Id.Map.find(m, id)) {
+              | Some(Info.InfoPat(info)) => record_use(info, m)
               | _ => m
               };
             (free, m);
@@ -6636,14 +6660,16 @@ and upat_to_info_map =
     };
     let (entry, entry_elab, m) =
       go(~ana=entry_ty, ~duplicate_bindings, original, m);
-    /* The cursor is on the pattern as written, whose marks are those of the
-       entry. They are recorded there, below, and not also on the entry. */
+    /* The cursor is on the pattern as written, whose marks and warnings are
+       those of the entry. They are recorded there, below, and not also on
+       the synthetic entry. */
     let m =
       add_info(
         Pat.info_ids(original),
         InfoPat({
           ...entry,
           marks: [],
+          warnings: [],
         }),
         m,
       );
@@ -6655,6 +6681,7 @@ and upat_to_info_map =
         ~rule_ty=singleton_type(entry.ty),
         ~syn_ty=singleton_type(entry.syn_ty),
         ~marks=entry.marks,
+        ~warnings=entry.warnings,
         ~message=entry.message,
         ~typ_co_ctx=entry.typ_co_ctx,
         ~probe_targets=entry.probe_targets,
@@ -6715,7 +6742,6 @@ and upat_to_info_map =
               written_size: Some(List.length(entries)),
               is_undecided: false,
             }),
-            (),
           );
     (info, elab, add_info(Pat.info_ids(upat), InfoPat(info), m));
   };
@@ -7437,11 +7463,13 @@ and upat_to_info_map =
           let ty = Arrow(syn, ana) |> Typ.temp;
           (ty, ty);
         };
-      /* The head binds nothing, so a variable there repeats none. */
+      /* The head binds nothing, so a variable there repeats none and is not
+         unused. */
       let (fn', fn_elab, m) =
         go(
           ~ctx,
           ~duplicate_bindings=[],
+          ~warn_unused=false,
           ~ana=fn_ana,
           ~ap_head=Direct(lookup),
           ~not_a_name,
@@ -7453,7 +7481,7 @@ and upat_to_info_map =
         | Some(_) => m
         | None when not_a_name => m
         | None =>
-          let info = prepend_pat_mark(fn', Mark.ExpectedConstructor, ());
+          let info = prepend_pat_mark(fn', Mark.ExpectedConstructor);
           add_info(Pat.info_ids(fn), InfoPat(info), m);
         };
       };

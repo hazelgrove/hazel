@@ -1383,23 +1383,8 @@ let expectation_mismatch_mark =
   };
 
 /* Lightweight pat update: prepend a mark and update dependent fields. */
-let prepend_pat_mark =
-    (
-      info: Info.pat,
-      mark: Mark.t,
-      ~warnings: list(Warning.list_item)=info.warnings,
-      (),
-    )
-    : Info.pat => {
+let prepend_pat_mark = (info: Info.pat, mark: Mark.t): Info.pat => {
   let marks = [mark, ...info.marks];
-  let warning_acc =
-    warnings
-    @ (
-      switch (info.user_term.term) {
-      | Var(name) => Warning.var_is_unused(info.co_ctx, name)
-      | _ => []
-      }
-    );
   let constraint_ =
     switch (info.constraint_) {
     | Coverage.Constraint.Hole(_) => info.constraint_
@@ -1409,7 +1394,6 @@ let prepend_pat_mark =
     ...info,
     marks,
     message: Message.Pat(Message.Default),
-    warnings: warning_acc,
     constraint_,
   };
 };

@@ -856,8 +856,100 @@ let example_instantiation =
     | Some({ kind: Abstract | Singleton(_), _ })
     | None => "Int"
     };
+  /* What [ana] says where [body] has one of the variables [vars], each beside its
+     variable. A definition that comes back to itself is looked into once.
+
+     It looks into the forms whose parts have places of their own. Not into the
+     types under a binder, those of a signature and the arguments of a type that
+     is not known: a wrong example is still given where only these disagree. */
+  let said_of = (~ctx, ~vars, body, ana) => {
+    /* The same pair makes the same demand once, even if it occurs in both
+       halves of a tuple at every level. Unfolding changes where we stop. */
+    let found = ref([]);
+    let rec go = (seen, unfolded, body, ana) =>
+      TypWalk.visit_pair(
+        seen,
+        body,
+        ana,
+        () => {
+          let site = Typ.recursive_site(ctx, body);
+          let parts =
+            switch (site) {
+            | None => go(seen, unfolded)
+            | Some(id) => go(TypWalk.beside(seen), [id, ...unfolded])
+            };
+          switch (Typ.head(ctx, body).term, Typ.head(ctx, ana).term) {
+          | (Var(x), _) when List.mem(vars, x, ~equal=TyVar.equal) =>
+            found := [(x, ana), ...found^]
+          | _
+              when
+                Option.exists(site, ~f=List.mem(unfolded, ~equal=Id.equal)) =>
+            ()
+          | (List(body), List(ana)) => parts(body, ana)
+          | (Arrow(arg, result), Arrow(ana_arg, ana_result)) =>
+            parts(arg, ana_arg);
+            parts(result, ana_result);
+          | (Prod(entries), Prod(ana_entries)) =>
+            switch (
+              List.iter2(entries, ana_entries, ~f=(entry, ana_entry) =>
+                parts(TupleEntry.value(entry), TupleEntry.value(ana_entry))
+              )
+            ) {
+            | Ok ()
+            | Unequal_lengths => ()
+            }
+          | (Sum(ctrs), Sum(ana_ctrs)) =>
+            /* Match Compare.by_name: only the first variant of each name counts. */
+            let seen_ctrs = ref(String.Set.empty);
+            List.iter(
+              ctrs,
+              ~f=
+                fun
+                | Variant(name, _, payload) when !Set.mem(seen_ctrs^, name) => {
+                    seen_ctrs := Set.add(seen_ctrs^, name);
+                    switch (payload) {
+                    | Some(arg) =>
+                      ConstructorMap.get_entry(name, ana_ctrs)
+                      |> Option.join
+                      |> Option.iter(~f=parts(arg))
+                    | None => ()
+                    };
+                  }
+                | Variant(_)
+                | BadEntry(_) => (),
+            );
+          /* Two consistent forms share parts only above or under a binder,
+             in a signature or in an application with unknown head. */
+          | _ => ()
+          };
+        },
+      );
+    go(TypWalk.visits_keeping(~after=0), [], body, ana);
+    List.rev(found^);
+  };
+  /* Whether types for [binders] make [body] fit. As it fits with `?` for each of
+     them, what is left to ask is that one type can be all that is said of one. */
+  let can_fit = (~ctx, binders, body) => {
+    let vars = List.concat_map(binders, ~f=TPat.tyvars_of);
+    let unknown = List.map(binders, ~f=_ => Typ.temp(Unknown(Internal)));
+    Typ.is_consistent(ctx, Typ.subst_many(unknown, binders, body), ana)
+    && List.for_all(
+         List.Assoc.sort_and_group(
+           said_of(~ctx, ~vars, body, ana),
+           ~compare=TyVar.compare,
+         ),
+         ~f=((_, tys)) =>
+         Typ.all_consistent(ctx, tys)
+       );
+  };
   let rec arguments =
-          (~unfolded: list(Id.t)=[], syn: Typ.t): option((int, string)) => {
+          (
+            ~ctx,
+            ~unfolded: list(Id.t)=[],
+            ~outer: list(TPat.t)=[],
+            syn: Typ.t,
+          )
+          : option((int, string)) => {
     let recursive = Option.to_list(Typ.recursive_site(ctx, syn));
     let unfolds_again =
       List.exists(recursive, ~f=List.mem(unfolded, ~equal=Id.equal));
@@ -865,23 +957,28 @@ let example_instantiation =
     | Poly(_) when unfolds_again => None
     | Poly(tp, _) when TPat.binds_any_number(tp) => None
     | Poly(tp, body) =>
-      let binders = TPat.binders_of(tp);
-      let unknown = List.map(binders, ~f=_ => Typ.temp(Unknown(Internal)));
       let examples =
-        List.map(binders, ~f=binder =>
+        List.map(TPat.binders_of(tp), ~f=binder =>
           switch (TPat.tyvars_of(binder)) {
           | [name] => example_for(TyVar.written(name))
           /* A binder has one name, or none where it is a hole. */
           | _ => "Int"
           }
         );
-      let body = Typ.subst_many(unknown, binders, body);
       let here = "@<" ++ String.concat(~sep=", ", examples) ++ ">";
-      let count = List.length(binders);
-      Typ.is_consistent(ctx, body, ana)
+      let count = List.length(examples);
+      /* Its variables are apart from those that ana is written with. */
+      let (ctx, tp, body) = Typ.under_binder(ctx, tp, body);
+      let binders = outer @ TPat.binders_of(tp);
+      can_fit(~ctx, binders, body)
         ? Some((count, here))
         : Option.map(
-            arguments(~unfolded=recursive @ unfolded, body),
+            arguments(
+              ~ctx,
+              ~unfolded=recursive @ unfolded,
+              ~outer=binders,
+              body,
+            ),
             ~f=((more, rest)) =>
             (count + more, here ++ rest)
           );
@@ -947,7 +1044,7 @@ let example_instantiation =
   /* Any other type is one that an instance can have. */
   | _ =>
     Option.map(
-      arguments(syn),
+      arguments(~ctx, syn),
       ~f=((arguments, text)) => {
         let name = path(e);
         {

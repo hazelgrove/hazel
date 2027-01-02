@@ -719,7 +719,7 @@ and gen_intro = (scope, t, fuel, st): string => {
     let x = name(scope, t1, st);
     let annotated = x ++ " : " ++ written(scope, t1, st);
     let binder =
-      if (percent(scope.options.unknowns ? 50 : 5, st)) {
+      if (percent(scope.options.unknowns ? 50 : 0, st)) {
         x;
       } else if (String.mem(annotated, '=')) {
         /* FastParse does not know labels there without the parentheses. */
@@ -744,7 +744,7 @@ and gen_intro = (scope, t, fuel, st): string => {
 /* What does not say itself which type it is of, all of `t`: ascribed, mostly,
    where no type is to be left unknown */
 and gen_untold = (scope, written, t, st): string =>
-  scope.options.unknowns || percent(8, st)
+  scope.options.unknowns
     ? written : Printf.sprintf("(%s : %s)", written, named(scope, t, st))
 /* A function of two arguments that is given one of them, by its place or by its
    label. With labels what is left to give has one too. */
@@ -861,7 +861,7 @@ and gen_operation = (scope, t, fuel, st): string => {
       number(st),
     );
   switch (t) {
-  | _ when percent(10, st) =>
+  | _ when scope.options.unknowns && percent(10, st) =>
     let t1 = gen_ty(scope, 0, st);
     let bound = gen_operation(scope, option_of(t1), fuel, st);
     let x = name(scope, t1, st);
@@ -930,7 +930,7 @@ and gen_operation = (scope, t, fuel, st): string => {
       gen_exp(scope, t, fuel - 1, st),
     )
   | List(_) => operation(["@"], t)
-  | Sum(_) when Option.is_some(of_option(t)) =>
+  | Sum(_) when scope.options.unknowns && Option.is_some(of_option(t)) =>
     let t1 = gen_ty(scope, 0, st);
     Printf.sprintf(
       "option_bind(%s, %s)",
@@ -1485,7 +1485,7 @@ and gen_tested = (scope, st): string =>
       gen_test(condition, st),
       digit(st),
     );
-  } else if (percent(50, st)) {
+  } else if (!scope.options.unknowns || percent(50, st)) {
     "let _ = " ++ gen_test(gen_exp(scope, Bool, 1, st), st);
   } else {
     let x = name(scope, Int, st);

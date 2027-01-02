@@ -414,6 +414,236 @@ let repeated_error_tests = (
   ),
 );
 
+/* --- A type argument that an error suggests can be given --- */
+
+/* The types of the law: enough for a variable to be in more than one place, also
+   in a type of the user's that is recursive or not. */
+type simple =
+  | S_unknown
+  | S_atom(Atom.cls)
+  | S_var(string)
+  | S_list(simple)
+  | S_pair(simple, simple)
+  | S_arrow(simple, simple)
+  /* + Nothing + Just(t) */
+  | S_maybe(simple)
+  /* rec r -> + End + More((t, r)) */
+  | S_many(simple);
+
+let rec typ_of_simple = (t: simple): Typ.t => {
+  let pair = (a, b) =>
+    Typ.temp(Prod([Grammar.Unlabeled(a), Grammar.Unlabeled(b)]));
+  let sum = (nothing, just, payload) => {
+    let variant = (name, payload) =>
+      ConstructorMap.Variant(
+        name,
+        ConstructorMap.mk_variant_ann(~ids=[Id.mk()], ()),
+        payload,
+      );
+    Typ.temp(Sum([variant(nothing, None), variant(just, Some(payload))]));
+  };
+  switch (t) {
+  | S_unknown => Typ.temp(Unknown(Internal))
+  | S_atom(cls) => Typ.temp(Atom(cls))
+  | S_var(a) => Typ.temp(Var(TyVar.of_written(a)))
+  | S_list(t) => Typ.temp(List(typ_of_simple(t)))
+  | S_pair(a, b) => pair(typ_of_simple(a), typ_of_simple(b))
+  | S_arrow(a, b) => Typ.temp(Arrow(typ_of_simple(a), typ_of_simple(b)))
+  | S_maybe(t) => sum("Nothing", "Just", typ_of_simple(t))
+  | S_many(t) =>
+    /* Fresh ids: where a definition is written tells it from others. */
+    let r = TyVar.of_written("r");
+    Typ.fresh(
+      Rec(
+        TPat.fresh(Var(r)),
+        sum("End", "More", pair(typ_of_simple(t), Typ.temp(Var(r)))),
+      ),
+    );
+  };
+};
+
+/* The type arguments [found] with [a] made to be [b], None if they cannot be. Only
+   [a] has variables, and a variable is given all that is wanted of it. */
+let rec solve = (found: String.Map.t(simple), a: simple, b: simple) => {
+  let both = (a1, b1, a2, b2) =>
+    Option.bind(solve(found, a1, b1), ~f=solve(_, a2, b2));
+  switch (a, b) {
+  | (S_var(x), _) =>
+    let met =
+      switch (Map.find(found, x)) {
+      | None => Some(b)
+      | Some(before) => meet_simple(before, b)
+      };
+    Option.map(met, ~f=met => Map.set(found, ~key=x, ~data=met));
+  | (S_unknown, _)
+  | (_, S_unknown) => Some(found)
+  | (S_atom(x), S_atom(y)) => Atom.equal_cls(x, y) ? Some(found) : None
+  | (S_list(a), S_list(b))
+  | (S_maybe(a), S_maybe(b))
+  | (S_many(a), S_many(b)) => solve(found, a, b)
+  | (S_pair(a1, a2), S_pair(b1, b2))
+  | (S_arrow(a1, a2), S_arrow(b1, b2)) => both(a1, b1, a2, b2)
+  | (
+      S_atom(_) | S_list(_) | S_maybe(_) | S_many(_) | S_pair(_) | S_arrow(_),
+      _,
+    ) =>
+    None
+  };
+}
+/* What two types without variables say together. */
+and meet_simple = (a, b) => {
+  let two = (a1, b1, a2, b2, make) =>
+    Option.map2(meet_simple(a1, b1), meet_simple(a2, b2), ~f=make);
+  switch (a, b) {
+  | (S_unknown, t)
+  | (t, S_unknown) => Some(t)
+  | (S_atom(x), S_atom(y)) => Atom.equal_cls(x, y) ? Some(a) : None
+  | (S_list(a), S_list(b)) =>
+    Option.map(meet_simple(a, b), ~f=t => S_list(t))
+  | (S_maybe(a), S_maybe(b)) =>
+    Option.map(meet_simple(a, b), ~f=t => S_maybe(t))
+  | (S_many(a), S_many(b)) =>
+    Option.map(meet_simple(a, b), ~f=t => S_many(t))
+  | (S_pair(a1, a2), S_pair(b1, b2)) =>
+    two(a1, b1, a2, b2, (x, y) => S_pair(x, y))
+  | (S_arrow(a1, a2), S_arrow(b1, b2)) =>
+    two(a1, b1, a2, b2, (x, y) => S_arrow(x, y))
+  | (
+      S_var(_) | S_atom(_) | S_list(_) | S_maybe(_) | S_many(_) | S_pair(_) |
+      S_arrow(_),
+      _,
+    ) =>
+    None
+  };
+};
+
+let gen_simple = (~vars): QCheck.Gen.t(simple) => {
+  open QCheck.Gen;
+  let leaf =
+    oneof_list(
+      [S_atom(Int), S_atom(Bool), S_unknown]
+      @ List.concat_map(vars, ~f=v => [S_var(v), S_var(v)]),
+    );
+  let rec go = fuel =>
+    if (fuel <= 0) {
+      leaf;
+    } else {
+      let part = go(fuel - 1);
+      oneof_weighted([
+        (3, leaf),
+        (1, map(t => S_list(t), part)),
+        (1, map(t => S_maybe(t), part)),
+        (1, map(t => S_many(t), part)),
+        (2, map2((a, b) => S_pair(a, b), part, part)),
+        (3, map2((a, b) => S_arrow(a, b), part, part)),
+      ]);
+    };
+  go(2);
+};
+
+/* A `poly` of one binder, of two at once, or of one inside another, its body, and a
+   type that is expected. Mostly that is the body with types for its variables, at
+   times one for each use. */
+type wanted = {
+  binders: list(list(string)),
+  body: simple,
+  ana: simple,
+  same_shape: bool,
+};
+let gen_wanted: QCheck.Gen.t(wanted) = {
+  open QCheck.Gen;
+  let* binders = oneof_list([[["a"]], [["a", "b"]], [["a"], ["b"]]]);
+  let* body = gen_simple(~vars=List.concat(binders));
+  let ground =
+    oneof_weighted([
+      (3, oneof_list([S_atom(Int), S_atom(Bool), S_unknown])),
+      (1, gen_simple(~vars=[])),
+    ]);
+  let rec filled = (t, st) =>
+    switch (t) {
+    | S_var(_) => ground(st)
+    | S_unknown
+    | S_atom(_) => t
+    | S_list(t) => S_list(filled(t, st))
+    | S_maybe(t) => S_maybe(filled(t, st))
+    | S_many(t) => S_many(filled(t, st))
+    | S_pair(a, b) => S_pair(filled(a, st), filled(b, st))
+    | S_arrow(a, b) => S_arrow(filled(a, st), filled(b, st))
+    };
+  let* same_shape = map(n => n != 0, int_bound(3));
+  let+ ana = same_shape ? filled(body) : gen_simple(~vars=[]);
+  {
+    binders,
+    body,
+    ana,
+    same_shape,
+  };
+};
+let poly_of = ({ binders, body, _ }) =>
+  List.fold_right(
+    binders,
+    ~init=typ_of_simple(body),
+    ~f=(names, body) => {
+      let vars =
+        List.map(names, ~f=v => TPat.temp(Var(TyVar.of_written(v))));
+      let tp =
+        switch (vars) {
+        | [tp] => tp
+        | _ => TPat.temp(Tuple(vars))
+        };
+      Typ.temp(Poly(tp, body));
+    },
+  );
+
+/* An error suggests type arguments exactly where some make the type fit. */
+let suggests_what_fits = (wanted, ~fits) => {
+  let is_suggested =
+    ImplicitQuantification.type_arguments_message(
+      Ctx.empty,
+      Exp.fresh(Var("f")),
+      ~with_subject=true,
+      ~ana=typ_of_simple(wanted.ana),
+      ~syn=poly_of(wanted),
+    )
+    |> Option.is_some;
+  Bool.equal(is_suggested, fits)
+  || QCheck.Test.fail_reportf("suggested: %b, fits: %b", is_suggested, fits);
+};
+
+let type_argument_suggestion_law = {
+  /* If independent fillings fit but no common filling does, some uses conflict. */
+  let conflicts =
+    QuickAndSlow.aim(~minimum=5, "conflicting uses of one variable");
+  let refused = QuickAndSlow.aim(~minimum=60, "without fitting arguments");
+  QuickAndSlow.law(
+    ~quick=60,
+    ~count=1000,
+    ~aims=[refused, conflicts],
+    "type arguments are suggested where some fit, and nowhere else",
+    QCheck.make(
+      ~print=
+        wanted =>
+          Printf.sprintf(
+            "%s where %s is expected",
+            Typ.pretty_print(poly_of(wanted)),
+            Typ.pretty_print(typ_of_simple(wanted.ana)),
+          ),
+      gen_wanted,
+    ),
+    wanted => {
+      let fits =
+        Option.is_some(solve(String.Map.empty, wanted.body, wanted.ana));
+      if (!fits) {
+        QuickAndSlow.reach(refused);
+        if (wanted.same_shape) {
+          QuickAndSlow.reach(conflicts);
+        };
+      };
+      suggests_what_fits(wanted, ~fits);
+    },
+  );
+};
+
 let tests = [
   unknown_entry_tests,
   hint_tests,
@@ -919,6 +1149,27 @@ let tests = [
           "(a~[0-9a-f][0-9a-f][0-9a-f], a~[0-9a-f][0-9a-f][0-9a-f], b~[0-9a-f][0-9a-f][0-9a-f])$",
         )
       ),
+      test_case("one type argument cannot be both Int and Bool", `Quick, () =>
+        says(
+          "let id : a -> a = fun x -> x in (id : Int -> Bool)",
+          "Expecting type Int -> Bool but got inconsistent type a -> a",
+        )
+      ),
+      test_case(
+        "duplicate sum constructors do not crash or block hints",
+        `Quick,
+        () => {
+          check_has(
+            "let f : poly a -> (+ A((a, a)) + A((a, a, a))) = ? in (f : (+ A((Int, Int))))",
+            "needs a type argument, e.g. f@<Int>",
+          );
+          check_has(
+            "type S = + A((Int, Bool)) in let f : poly a -> (+ A(a) + A((a, a))) = ? in (f : S)",
+            "needs a type argument, e.g. f@<Int>",
+          );
+        },
+      ),
+      ...type_argument_suggestion_law,
     ],
   ),
   (
