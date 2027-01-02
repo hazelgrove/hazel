@@ -617,16 +617,6 @@ let unchanged_reads = (~select: selections, ~prev, ~env, dirty) => {
   );
 };
 
-let union_small_to_large = (a: String.Set.t, b: String.Set.t): String.Set.t =>
-  if (Set.is_empty(a)) {
-    b;
-  } else if (Set.is_empty(b) || phys_equal(a, b)) {
-    a;
-  } else {
-    let (small, large) = Set.length(a) <= Set.length(b) ? (a, b) : (b, a);
-    Set.fold(small, ~init=large, ~f=Set.add);
-  };
-
 let captured_names = (~select: selections, probes) => {
   let remember = ObjectTable.find_or_add(select.captures);
   MerkleSet.fold_tree(
@@ -642,7 +632,7 @@ let captured_names = (~select: selections, probes) => {
             Set.add(acc, b.name)
           )
         },
-    ~branch=union_small_to_large,
+    ~branch=(a, b) => phys_equal(a, b) ? a : Set.union(a, b),
     probes,
   );
 };
