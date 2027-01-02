@@ -262,6 +262,8 @@ let same_steps = (s, ~branching, p: path, q: path): option(list(question)) => {
     | (The(x), The(y)) => when_(equal_unknown(x, y), [])
     | (Literal(a), Literal(b)) => when_(Atom.equal(a, b), [])
     | (Nobody, Nobody) => Some([])
+    /* Only matching root constructors can identify the same thing; the
+       exhaustive left column requires a rule for each new root. */
     | (
         Module(_) | Ended(_) | The(_) | Literal(_) | Tuple(_) | Unfinished(_) |
         Nobody,

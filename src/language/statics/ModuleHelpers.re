@@ -19,6 +19,7 @@ let is_module_dot = (m, id) =>
       }
     | None => true
     }
+  /* Only a dot checked as a projection proves this selection names a field. */
   | _ => false
   };
 

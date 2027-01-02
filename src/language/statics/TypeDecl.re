@@ -215,7 +215,34 @@ let needs_closing =
     | Sig(Open(_))
     | Path(Call(_))
     | Path(Literal(Int(_))) => true
-    | _ => false
+    | Sig(Closed(_))
+    | Path(
+        Select(_) | Literal(SInt(_) | Nat(_) | Float(_) | Bool(_) | String(_)) |
+        Instantiate(_) |
+        Narrow(_) |
+        Hidden(_) |
+        This,
+      )
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Deferral
+    | Sum(_)
+    | Prod(_)
+    | Label(_)
+    | Parens(_)
+    | Projector(_)
+    | Rec(_)
+    | Poly(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | TypeMember(_) => false
     }
   );
 let rec argument = (ctx: Ctx.t, input, x) => {
@@ -223,17 +250,16 @@ let rec argument = (ctx: Ctx.t, input, x) => {
   switch (term) {
   | Parens(a) => wrap(Parens(argument(ctx, input, a)))
   | Projector(d, a) => wrap(Projector(d, argument(ctx, input, a)))
+  /* Wrappers stay outside the lifted value; every payload is checked below. */
   | _ =>
     let lift =
-      switch (
-        LabeledTupleStaticsHelpers.sole_labeled_field(ctx, input),
-        term,
-      ) {
-      | (Some((field, name, ty)), _) =>
+      switch (LabeledTupleStaticsHelpers.sole_labeled_field(ctx, input)) {
+      | Some((field, name, ty)) =>
         let supplied =
           switch (term) {
           | Prod(es) => Some(es)
           | Path(Literal(_)) => Some([])
+          /* Only a literal or product gives its tuple shape directly; any other path is looked up. */
           | _ =>
             Typ.path_value_type(ctx, x)
             |> Option.bind(~f=t =>
@@ -251,7 +277,7 @@ let rec argument = (ctx: Ctx.t, input, x) => {
         | Some(_) => Some((name, ty))
         | None => None
         };
-      | _ => None
+      | None => None
       };
     switch (lift) {
     | Some((name, ty)) =>
@@ -284,7 +310,34 @@ let rec argument = (ctx: Ctx.t, input, x) => {
         /* The expression judgement reports an unrepresentable integer. */
         | Error(_) => x
         };
-      | _ => x
+      | Path(
+          Select(_) | Call(_) |
+          Literal(Int(_) | SInt(_) | Nat(_) | Float(_) | Bool(_) | String(_)) |
+          Instantiate(_) |
+          Narrow(_) |
+          Hidden(_) |
+          This,
+        )
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Var(_)
+      | List(_)
+      | Arrow(_)
+      | TypAbs(_)
+      | TypParamAp(_)
+      | TypTuple(_)
+      | Deferral
+      | Sum(_)
+      | Label(_)
+      | Parens(_)
+      | Projector(_)
+      | Rec(_)
+      | Poly(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | Sig(_)
+      | TypeMember(_) => x
       }
     };
   };

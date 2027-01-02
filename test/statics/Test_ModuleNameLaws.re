@@ -2349,8 +2349,10 @@ let member_type = c =>
          switch (p.term, Id.Map.find(c.infos, Pat.rep_id(p))) {
          | (Var("x"), Some(InfoPat({ ctx, ty, _ }))) =>
            Some(inspect(ctx, ty))
+         /* Only the variable x with pattern info witnesses this observation. */
          | _ => None
          };
+       /* The fixture binds x with a module let; no other node is that binding. */
        | _ => None
        }
      )
@@ -2390,7 +2392,12 @@ let annotation_program = (d: draw) => {
     switch (d.head) {
     | Simple when d.other_first => "type T"
     | Apply when d.other_first => "type T(b)"
-    | _ => def
+    | Simple
+    | Apply
+    | Field
+    | Family
+    | Member
+    | Both => def
     };
   let sig_ = wrap(d, ~declared=true, fmt("{%s; let x:%s}", declaration, ty));
   let local = d.shadow ? "type T=" ++ opposite(d) ++ "; " : "";
