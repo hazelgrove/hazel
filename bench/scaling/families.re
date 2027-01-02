@@ -1109,6 +1109,52 @@ let editor_families: list(t) = [
     probed: false,
   },
   {
+    /* Editing one tuple element dirties all n names alongside 2n probes. */
+    name: "dirty bindings before probes",
+    text: n =>
+      "let ("
+      ++ String.concat(", ", List.init(n, Printf.sprintf("a%d")))
+      ++ ") = ("
+      ++ String.concat(", ", List.init(n, i => i == 0 ? "3" : "1"))
+      ++ ") in\n(["
+      ++ String.concat(", ", List.init(n, Printf.sprintf("a%d")))
+      ++ "],\n"
+      ++ repeat(n, i =>
+           Printf.sprintf("let p%d = (^^probe(0), ^^probe(0)) in\n", i)
+         )
+      ++ "0)",
+    edit_after: _ => "= (3",
+    largest: 128,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    /* Editing one tuple element dirties all n modules whose unchanged
+       fields are read alongside 2n probes. */
+    name: "dirty module members before probes",
+    text: n =>
+      "let ("
+      ++ String.concat(", ", List.init(n, Printf.sprintf("m%d")))
+      ++ ") = ("
+      ++ String.concat(
+           ", ",
+           List.init(n, i =>
+             i == 0 ? "{ let x = 1; let y = 3 }" : "{ let x = 1; let y = 2 }"
+           ),
+         )
+      ++ ") in\n(["
+      ++ String.concat(", ", List.init(n, Printf.sprintf("m%d.x")))
+      ++ "],\n"
+      ++ repeat(n, i =>
+           Printf.sprintf("let p%d = (^^probe(0), ^^probe(0)) in\n", i)
+         )
+      ++ "0)",
+    edit_after: _ => "let y = 3",
+    largest: 128,
+    by_typing: false,
+    probed: false,
+  },
+  {
     name: "users of a module",
     text: users_of_a_module,
     edit_after: middle_lit,
