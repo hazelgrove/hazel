@@ -161,6 +161,7 @@ let apply =
         FinishImportAll(_) |
         ExportForInit |
         ActiveEditor(_) |
+        RemoveProbe(_) |
         Undo |
         Redo |
         Log(_) |

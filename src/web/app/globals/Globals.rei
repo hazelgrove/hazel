@@ -50,6 +50,7 @@ module Action: {
     | FinishImportAll(option(string))
     | ExportForInit
     | ActiveEditor(Haz3lcore.Action.t)
+    | RemoveProbe(Haz3lcore.Id.t)
     | Navigate(Util.Direction.t)
     | Undo
     | Redo

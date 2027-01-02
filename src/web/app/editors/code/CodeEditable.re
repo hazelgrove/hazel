@@ -412,19 +412,6 @@ module Selection = {
            ~action=action(Project(SetIndicated(Specific(Fold)))),
            Fold,
          ),
-         /* When a probe holds focus, the Probe shortcut removes that probe
-            regardless of what sits beside the editor's caret. */
-         of_shortcut(
-           ~action=
-             Ui_effect.bind(
-               Ui_effect.of_sync_fun(JsUtil.focused_probe_id, ()),
-               ~f=
-                 fun
-                 | Some(id) => action(Probe(Remove(id)))
-                 | None => action(Probe(ToggleManual)),
-             ),
-           Probe,
-         ),
          of_shortcut(~action=action(Probe(ToggleStatics)), Statics),
          of_shortcut(
            ~action=action(Project(SetIndicated(ChooseLivelit))),

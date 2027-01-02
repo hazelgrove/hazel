@@ -121,6 +121,9 @@ module Action = {
     | FinishImportAll(option(string))
     | ExportForInit
     | ActiveEditor(Haz3lcore.Action.t)
+    /* Remove or hide the probe with this id in whichever cell owns it,
+       activating that cell so focus returns to its editor. */
+    | RemoveProbe(Haz3lcore.Id.t)
     | Navigate(Util.Direction.t)
     | Undo // These two currently happen at the editor level, and are just
     | Redo // global actions so they can be accessed by the command palette

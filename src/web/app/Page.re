@@ -496,6 +496,38 @@ module Update = {
           model,
         )
       };
+    | RemoveProbe(id) =>
+      switch (
+        Editors.Selection.jump_to_tile(
+          ~settings=model.globals.settings,
+          id,
+          model.editors,
+        )
+      ) {
+      | None => model |> return_quiet
+      | Some((_, selection)) =>
+        let cursor_info =
+          Editors.Selection.get_cursor_info(
+            ~inject=_ => Ui_effect.Ignore,
+            ~selection,
+            model.editors,
+          );
+        switch (cursor_info.editor_action(Probe(Remove(id)))) {
+        | None => model |> return_quiet
+        | Some(action) =>
+          let updated =
+            update_editors(~globals, ~schedule_action, action, model);
+          updated.is_edit
+            ? {
+                ...updated,
+                model: {
+                  ...updated.model,
+                  selection,
+                },
+              }
+            : updated;
+        };
+      }
     | Log(_)
     | Navigate(_)
     | Undo
@@ -752,6 +784,20 @@ module Selection = {
          of_shortcut(~action=history("redo", Redo), Redo),
          of_shortcut(~action=inject(Globals(Navigate(Left))), GoBack),
          of_shortcut(~action=inject(Globals(Navigate(Right))), GoForward),
+         /* When a probe holds DOM focus, the Probe shortcut removes that
+            exact probe in whichever cell owns it; otherwise it toggles at
+            the active editor's caret. */
+         of_shortcut(
+           ~action=
+             Ui_effect.bind(
+               Ui_effect.of_sync_fun(JsUtil.focused_probe_id, ()),
+               ~f=
+                 fun
+                 | Some(id) => inject(Globals(RemoveProbe(id)))
+                 | None => inject(Globals(ActiveEditor(Probe(ToggleManual)))),
+             ),
+           Probe,
+         ),
          of_shortcut(
            ~action=inject(Globals(Set(AutoprobeMode))),
            AutoProbe,
