@@ -1173,7 +1173,9 @@ let rec refined_by_binder =
     let open_entry = Grammar.Unlabeled(unknown);
     let fields =
       List.length(ps) > 1
-      && List.exists(ps, ~f=p => Option.is_some(TupleEntry.known_label_name(p)))
+      && List.exists(ps, ~f=p =>
+           Option.is_some(TupleEntry.known_label_name(p))
+         )
         ? List.map(ps, ~f=_ => open_entry)
         : List.map(ps, ~f=entry(~is_guess=false, open_entry));
     Prod(fields) |> Typ.temp;
