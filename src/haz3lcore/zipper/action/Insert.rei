@@ -51,5 +51,12 @@ let go:
   ) =>
   option(Zipper.t);
 let insert_inside:
-  (~auto_indent: bool, Zipper.t, string, (string, string), ~root: Sort.t) =>
+  (
+    ~auto_indent: bool,
+    ~apart: bool=?,
+    Zipper.t,
+    string,
+    (string, string),
+    ~root: Sort.t
+  ) =>
   option(Zipper.t);

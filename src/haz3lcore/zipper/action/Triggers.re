@@ -26,6 +26,9 @@ let refractor_kind_of_token = (s: string): option(ProjectorCore.Kind.t) =>
 let is_refractor_trigger = (s: string): bool =>
   Option.is_some(refractor_kind_of_token(s));
 
+let is_trigger = token =>
+  Token.is_projector_invoke(token) || is_refractor_trigger(token);
+
 let refractor_model_of_opt =
     (kind: ProjectorCore.Kind.t, opt: string): option(string) =>
   switch (kind) {
@@ -137,10 +140,7 @@ let replace_left = (~l: Segment.t, seg: Segment.t, z: t): t =>
 
 let expand_projector = (z: t): option(t) => {
   switch (z.relatives.siblings |> fst |> List.rev) {
-  | [Tile(arg), Tile(nt), ...rest]
-      when
-        is_refractor_invoke(nt)
-        || is_invoke_tile(Token.is_projector_invoke, nt) =>
+  | [Tile(arg), Tile(nt), ...rest] when is_invoke_tile(is_trigger, nt) =>
     /* Empty parentheses stand for a hole, whether the trigger pins
        a refractor to the argument or replaces it with a projector. */
     let* syntax =

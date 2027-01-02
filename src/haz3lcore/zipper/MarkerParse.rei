@@ -17,5 +17,7 @@ let to_text:
     Zipper.t
   ) =>
   string;
+let strip_markers:
+  (~before: Zipper.t, ~implicit_hole: string=?, Zipper.t) => Zipper.t;
 let of_text:
   (~implicit_hole: string=?, ~root: Sort.t, string) => option(Zipper.t);

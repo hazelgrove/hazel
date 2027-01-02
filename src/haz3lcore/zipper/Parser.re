@@ -100,10 +100,34 @@ let splice = (z: Zipper.t, seg: Segment.t): Zipper.t => {
 let keys_of = (text: string): list(string) =>
   Token.to_list(Util.StringUtil.unix_linebreaks(text));
 
+/* On disk a trigger also separates its argument on the left (Lexer.gap_matters).
+   Look ahead before the first caret can join a name, as in `in^^probe((x))`. */
+let starts_trigger = (~loading, z: Zipper.t, cs) =>
+  loading
+  && (
+    switch (z.caret, Zipper.neighbor_token(Right, z)) {
+    | (Outer, Some(_) | None) => true
+    | (Inner(_), Some(t)) => !Token.is_string_or_comment(t)
+    | (Inner(_), None) => false
+    }
+  )
+  && (
+    switch (cs) {
+    | ["^", "^", ...rest] =>
+      switch (List.split_while(rest, ~f=Token.is_wordish)) {
+      | (body, ["(", ..._]) =>
+        let token = "^^" ++ String.concat(body);
+        Triggers.is_trigger(token);
+      | _ => false
+      }
+    | _ => false
+    }
+  );
+
 /* Read a run of characters together when it can only lengthen a token.
    In a string, comment or quoted label this also avoids walking the
    whole rest of the program for each key after an odd quote. */
-let next_keys = (z: Zipper.t, cs: list(string)) => {
+let next_keys = (~loading, z: Zipper.t, cs: list(string)) => {
   let continues =
     switch (z.caret, z.selection.content, Zipper.neighbor_token(Right, z)) {
     | (Inner(_), [], Some(t)) when Token.is_string_or_comment(t) =>
@@ -141,7 +165,18 @@ let next_keys = (z: Zipper.t, cs: list(string)) => {
       }
     | (Outer | Inner(_), _, _) => (_ => false)
     };
-  switch (List.split_while(cs, ~f=continues), cs) {
+  /* Before existing code we can take a whole name at once. Stop before
+     a trigger within the run so is_apart sees its first key. */
+  let rec take = (rev, keys) =>
+    switch (keys) {
+    | [c, ...rest]
+        when
+          continues(c)
+          && (List.is_empty(rev) || !starts_trigger(~loading, z, keys)) =>
+      take([c, ...rev], rest)
+    | _ => (List.rev(rev), keys)
+    };
+  switch (take([], cs), cs) {
   /* A delimiter the surrounding form awaits has to fill the hole at
      the caret on its first key, before the form closes. */
   | (([_, _, ..._] as keys, _), [c, ...rest])
@@ -174,24 +209,9 @@ let ended = (~last: string, z: Zipper.t): bool =>
          )
   );
 
-/* On disk a trigger also separates its argument on the left (Lexer.gap_matters).
-   Look ahead before the first caret can join a name, as in `in^^probe((x))`. */
-let starts_trigger = cs =>
-  switch (cs) {
-  | ["^", "^", ...rest] =>
-    switch (List.split_while(rest, ~f=Token.is_wordish)) {
-    | (body, ["(", ..._]) =>
-      let token = "^^" ++ String.concat(body);
-      Token.is_projector_invoke(token)
-      || Triggers.is_refractor_trigger(token);
-    | _ => false
-    }
-  | _ => false
-  };
-
 /* Whether the first of `cs`, after `last`, is typed apart from what is before */
 let is_apart = (~loading, ~last, z: Zipper.t, cs) =>
-  ended(~last, z) || loading && z.caret == Outer && starts_trigger(cs);
+  ended(~last, z) || starts_trigger(~loading, z, cs);
 
 /* Type the first of `cs`, after `last`, without auto_indent, so that the input
    is reproduced faithfully, with no spaces added. Also what was typed and what is
@@ -205,7 +225,7 @@ let type_keys =
       z: Zipper.t,
       cs: list(string),
     ) => {
-  let (keys, rest) = next_keys(z, cs);
+  let (keys, rest) = next_keys(~loading, z, cs);
   let z =
     try(
       Settle.type_text(
@@ -801,9 +821,9 @@ let recover = (~limit=recovery_limit, ~observe=ignore, str, ~root) => {
   );
 };
 
-/* An open quote or bracket needs typing at the caret: splicing a
+/* Paste types open quotes and brackets at the caret. Splicing a
    segment parsed in isolation leaves the caret after its closing quote. */
-let has_balanced_delimiters = (s: string): bool => {
+let has_balanced_delimiters = (~brackets=true, s: string): bool => {
   let chars = Token.to_list(s);
   let stack = ref([]);
   let ok = ref(true);
@@ -816,6 +836,7 @@ let has_balanced_delimiters = (s: string): bool => {
         | _ when quote^ == Some(c) => quote := None
         | _ when Option.is_some(quote^) => ()
         | _ when Token.is_string_or_comment_delim(c) => quote := Some(c)
+        | _ when !brackets => ()
         | "(" => stack := [")", ...stack^]
         | "[" => stack := ["]", ...stack^]
         | "{" => stack := ["}", ...stack^]
@@ -925,13 +946,16 @@ let try_segment_paste =
   };
 };
 
-let splice_paste = (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
-  let+ (segment, manuals) = read_segment(clipboard, ~root) |> Result.ok;
+let splice_read = (segment, manuals, z) =>
   /* A probe pasted on the operand that fills a probed hole replaces its own. */
   List.fold_right(
     manuals, ~init=splice(z, segment), ~f=((id, entry: Refractors.entry), z) =>
     ZipperBase.add_manual(~model=entry.model, id, entry.kind, z)
   );
+
+let splice_paste = (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
+  let+ (segment, manuals) = read_segment(clipboard, ~root) |> Result.ok;
+  splice_read(segment, manuals, z);
 };
 
 let to_term = (s: string, ~root): option(Language.Exp.t) => {

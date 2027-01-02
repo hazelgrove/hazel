@@ -419,14 +419,23 @@ let read_on = (z: t, ~root): t => {
  * single-character token (or grout) in the middle, which Settle joins to the
  * right part if it can. */
 let split =
-    (~auto_indent: bool, z: t, char: string, l: Token.t, r: Token.t, ~root)
+    (
+      ~auto_indent: bool,
+      ~apart=false,
+      z: t,
+      char: string,
+      l: Token.t,
+      r: Token.t,
+      ~root,
+    )
     : option(t) => {
   let insert_shard = insert_shard(~root);
   /* Join on the left as at an outer caret. Inserting = in >|= gives
      >= followed by =. Inserting a in _|. makes _a followed by a dot. */
   let prefix = Token.append(l, char);
   let joined =
-    Form.is_potential_token(prefix)
+    !apart
+    && Form.is_potential_token(prefix)
     && (
       Token.is_potential_operator(prefix)
       || Token.is_potential_operand(prefix)
@@ -761,16 +770,18 @@ let is_valid_quote_content = (delim: string, text: string): bool =>
 
 /* Inserting a wrapped selection follows the same rule as typing at an
    inner caret. In particular, #b# inside "ac" is still one string. */
-let insert_inside = (~auto_indent, z, text, (before, after), ~root) => {
+let insert_inside =
+    (~auto_indent, ~apart=false, z, text, (before, after), ~root) => {
   let prefix = before ++ text;
   let new_token = prefix ++ after;
-  if (Form.is_potential_token(new_token)) {
+  if ((!apart || Token.is_string_or_comment(before ++ after))
+      && Form.is_potential_token(new_token)) {
     /* A leading combining mark merges into the preceding cluster. */
     z
     |> Caret.set(Inner(max(0, Token.length(prefix) - 1)))
     |> replace_shard_inplace(Right, new_token, ~root);
   } else {
-    split(~auto_indent, z, text, before, after, ~root);
+    split(~auto_indent, ~apart, z, text, before, after, ~root);
   };
 };
 
@@ -960,7 +971,7 @@ let go =
         } else {
           char;
         };
-      insert_inside(~auto_indent, z, char, parts, ~root);
+      insert_inside(~auto_indent, ~apart, z, char, parts, ~root);
     | (Inner(_), (_, None)) => None
     | (Outer, _) => insert_or_append(~auto_indent, ~apart, char, z, ~root)
     };

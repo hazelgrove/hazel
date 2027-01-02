@@ -480,7 +480,7 @@ let typed_zipper =
     | [key, ...others] =>
       let (run, rest) =
         switch (z.caret) {
-        | Outer => Parser.next_keys(z, keys)
+        | Outer => Parser.next_keys(~loading, z, keys)
         | Inner(_) => ([key], others)
         };
       Settle.type_text(

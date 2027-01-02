@@ -1021,16 +1021,39 @@ let recut_caret = (caret: place, start, stop, run, news) =>
   };
 
 let cut_runs = (~is_probed, ~caret: place, tokens: Segment.t): joined => {
-  let free =
-    fun
-    | Piece.Tile({ shards: [i], _ } as t) =>
-      !Token.is_string_or_comment(Tile.token(t, i))
-      && !(Tile.has_end(Left, t) && is_probed(t.id))
-    | Grout(g) => g.spaces == 0 && !is_probed(g.id)
-    | Tile(_)
-    | Secondary(_)
-    | Projector(_) => false;
   let word = t => Tile.token(t, Tile.l_shard(t));
+  /* An invocation waiting for its closing bracket still separates words.
+     A bare trigger name, as in x#^^probe#, can join its neighbor. */
+  let starts_invocation = (token, rest: Segment.t) =>
+    switch (rest) {
+    | [Tile({ shards: [i, ..._], _ } as next), ..._]
+        when String.equal(Tile.token(next, i), "(") =>
+      Triggers.is_trigger(token)
+    | [Tile(_) | Grout(_) | Secondary(_) | Projector(_), ..._]
+    | [] => false
+    };
+  let free = (pieces: Segment.t) =>
+    switch (pieces) {
+    | [Tile({ shards: [i], _ } as t), ...rest] =>
+      let token = Tile.token(t, i);
+      !Token.is_string_or_comment(token)
+      && !(Tile.has_end(Left, t) && is_probed(t.id))
+      && !(
+           String.length(token) > 2
+           && Char.equal(token.[0], '^')
+           && Char.equal(token.[1], '^')
+           && starts_invocation(token, rest)
+         );
+    | [Grout(g), ..._] => g.spaces == 0 && !is_probed(g.id)
+    | [Tile(_) | Secondary(_) | Projector(_), ..._]
+    | [] => false
+    };
+  let rec take = (rev, pieces) =>
+    switch (pieces) {
+    | [p, ...rest] when free(pieces) => take([p, ...rev], rest)
+    | []
+    | [_, ..._] => (List.rev(rev), pieces)
+    };
   let rec go = (start, before, caret: place, changed, rest: Segment.t) =>
     switch (rest) {
     | [] => {
@@ -1038,8 +1061,9 @@ let cut_runs = (~is_probed, ~caret: place, tokens: Segment.t): joined => {
         caret,
         is_changed: changed,
       }
-    | [Tile(t) as p, q, ..._] when free(p) && free(q) =>
-      let (run, rest) = List.split_while(rest, ~f=free);
+    | [Tile(t) as p, ...[q, ...after] as tail]
+        when free(rest) && free(tail) =>
+      let (run, rest) = take([q, p], after);
       let tiles = Segment.tiles(run);
       let olds = List.map(tiles, ~f=word);
       let news = cut(String.concat(olds));

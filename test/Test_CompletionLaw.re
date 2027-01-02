@@ -90,9 +90,7 @@ let insert_at = (key, before: Field.t, offered, after) => {
 };
 
 let invocations = seg =>
-  List.count(Test_CompletionScoreboard.tokens(seg), ~f=t =>
-    Token.is_projector_invoke(t) || Triggers.is_refractor_trigger(t)
-  );
+  List.count(Test_CompletionScoreboard.tokens(seg), ~f=Triggers.is_trigger);
 
 let describe_call = z =>
   Printf.sprintf(

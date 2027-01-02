@@ -69,13 +69,27 @@ let remove_neighbor = (d, z, ~root) =>
 
 let without_id = z => (z, None);
 
-/* Unwrap a string/comment/label: delete the token and retype its content.
- * This is the inverse of selection wrapping for quote delimiters. */
+/* Read the contents before either neighbor can take part of a trigger.
+   As with a paste, settle the resulting pieces at the deletion site. */
 let unwrap_quote = (d: Direction.t, t: Token.t, z: t, ~root): option(t) => {
   let content = String.sub(t, ~pos=1, ~len=String.length(t) - 2);
   let was = z;
   let* z = delete(d, z);
-  Settle.type_text(~was, Token.to_list(content), z, ~root);
+  /* An empty edit needs its hole at the deletion site. An open quote
+     leaves the caret inside the pair supplied by typing. An open bracket
+     can take the following operand, as in #1^^probe(#x. */
+  if (String.is_empty(content)
+      || !Parser.has_balanced_delimiters(~brackets=false, content)) {
+    let+ z' =
+      Parser.to_zipper(~root, ~loading=true, ~was, ~zipper_init=z, content);
+    String.is_substring(content, ~substring=MarkerParse.default_implicit_hole)
+    || String.is_substring(content, ~substring=Token.concave_hole_marker)
+      ? MarkerParse.strip_markers(~before=z, z') : z';
+  } else {
+    let+ read =
+      MarkerParse.of_text(~root=Relatives.sort(~root, z.relatives), content);
+    Parser.splice_read(zip(read), read.refractors.manuals, z);
+  };
 };
 
 let outer = (d: Direction.t, z: t, ~root) =>

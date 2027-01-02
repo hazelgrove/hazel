@@ -76,31 +76,97 @@ let to_text =
    caller-configurable (CLI --implicit-hole), and a non-default marker
    classifies as whatever form its token spells. The typing parser has already
    wrapped projectors, so enter their stored syntax as well as tile children. */
-let replace_markers = (~implicit_hole: string, seg: Segment.t): Segment.t => {
-  let rec replace = (descend, p: piece) =>
+let rec replace_piece =
+        (~keep=_ => false, ~implicit_hole: string, p: piece): option(piece) =>
+  switch (p) {
+  | Tile(t) when !keep(t.id) && Tile.has_label(t, [implicit_hole]) =>
+    Some(Grout(Grout.mk(~id=t.id, Convex)))
+  | Tile(t)
+      when !keep(t.id) && Tile.has_label(t, [Token.concave_hole_marker]) =>
+    Some(Grout(Grout.mk(~id=t.id, Concave)))
+  | Projector(pr) =>
+    let syntax =
+      Base.map_piece(
+        ~f_piece=
+          (descend, p) =>
+            Option.value_or_thunk(
+              replace_piece(~keep, ~implicit_hole, p), ~default=() =>
+              descend(p)
+            ),
+        pr.syntax,
+      );
+    phys_equal(syntax, pr.syntax)
+      ? None
+      : Some(
+          Projector({
+            ...pr,
+            syntax,
+          }),
+        );
+  | Tile(_)
+  | Grout(_)
+  | Secondary(_) => None
+  };
+
+let marker_tile_ids = (~implicit_hole: string, z: Zipper.t): list(Util.Id.t) => {
+  let ids = ref([]);
+  let rec collect = (p: piece): unit =>
     switch (p) {
-    | Tile(t) when Tile.has_label(t, [implicit_hole]) =>
-      Grout(Grout.mk(~id=t.id, Convex))
-    | Tile(t) when Tile.has_label(t, [Token.concave_hole_marker]) =>
-      Grout(Grout.mk(~id=t.id, Concave))
+    | Tile(t)
+        when
+          Tile.has_label(t, [implicit_hole])
+          || Tile.has_label(t, [Token.concave_hole_marker]) =>
+      ids := [t.id, ...ids^]
     | Projector(pr) =>
-      Projector({
-        ...pr,
-        syntax: Base.map_piece(~f_piece=replace, pr.syntax),
-      })
-    | _ => descend(p)
+      ignore(
+        Base.map_piece(
+          ~f_piece=
+            (descend, p) => {
+              collect(p);
+              descend(p);
+            },
+          pr.syntax,
+        ),
+      )
+    | Tile(_)
+    | Grout(_)
+    | Secondary(_) => ()
     };
-  List.map(seg, ~f=Base.map_piece(~f_piece=replace));
+  ignore(
+    ZipperBase.MapPiece.go(
+      p => {
+        collect(p);
+        [p];
+      },
+      z,
+    ),
+  );
+  ids^;
 };
 
-let strip_implicit_holes = (~implicit_hole: string, z: Zipper.t): Zipper.t =>
-  Zipper.zip(z)
-  |> replace_markers(~implicit_hole)
-  |> Zipper.unzip
-  |> ZipperBase.update_refractors(_, _ => z.refractors);
+/* Swap marker tiles for Grout across the zipper without moving the caret.
+   Pre-existing literal marker tiles in [before] keep their form. */
+let strip_markers =
+    (~before: Zipper.t, ~implicit_hole=default_implicit_hole, z: Zipper.t)
+    : Zipper.t => {
+  let existing = marker_tile_ids(~implicit_hole, before);
+  let keep = id => List.mem(existing, id, ~equal=Util.Id.equal);
+  ZipperBase.MapPiece.go(
+    p =>
+      [Option.value(replace_piece(~keep, ~implicit_hole, p), ~default=p)],
+    z,
+  );
+};
 
 let of_text =
     (~implicit_hole=default_implicit_hole, ~root, text: string)
     : option(Zipper.t) =>
   Parser.to_zipper(~loading=true, ~root, text)
-  |> Option.map(~f=strip_implicit_holes(~implicit_hole));
+  |> Option.map(~f=z =>
+       Zipper.zip(z)
+       |> ZipperBase.MapPiece.of_segment(p =>
+            [Option.value(replace_piece(~implicit_hole, p), ~default=p)]
+          )
+       |> Zipper.unzip
+       |> ZipperBase.update_refractors(_, _ => z.refractors)
+     );
