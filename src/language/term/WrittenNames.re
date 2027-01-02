@@ -149,7 +149,7 @@ let apart =
     (
       ~ctx=?,
       ~same_type=Equality.semantic.typ,
-      ~functions,
+      ~functions_bound,
       ~keep=(~exposed as _, _) => (),
       any: TermBase.Any.t,
     ) => {
@@ -372,11 +372,7 @@ let apart =
     };
     /* A tuple, even a single labeled entry, can be the function
        definition that makes a member recursive when read again. */
-    let recursive = (vars, def) =>
-      switch (vars, functions(def)) {
-      | (Some(n), Some(m)) => n != 0 && n == m
-      | _ => false
-      };
+    let recursive = (p, def) => Option.is_some(functions_bound(p, def));
     let parameters = (scope, p: TPat.t) => {
       let bs = List.map(TPat.tyvars_of(p), ~f=x => bind(x));
       /* A list of parameters must itself read as distinct names. */
@@ -712,7 +708,7 @@ let apart =
         expr(
           ~at_let=true,
           {
-            ...recursive(Pat.get_num_of_vars(p), d) ? below : scope,
+            ...recursive(p, d) ? below : scope,
             in_definition: true,
           },
           d,
@@ -1011,7 +1007,7 @@ let apart =
             TyVar.at(x, Binder(id))
           );
         let below = add_value(scope, bind(~member, ~site?, ~label=x, name));
-        let inside = recursive(Some(1), d) ? below : scope;
+        let inside = recursive(TempGrammar.Pat.var(x), d) ? below : scope;
         (below, Mod.with_def(item, expr(~at_let=true, inside, d)));
       | ModLet(p, d)
       | ModRenamed(_, p, d) when Option.is_none(SugaredLet.detect(p)) =>
@@ -1062,7 +1058,7 @@ let apart =
 };
 
 let typ = t =>
-  switch (apart(~functions=_ => None, Typ(t))) {
+  switch (apart(~functions_bound=(_, _) => None, Typ(t))) {
   | Typ(t) => t
   | _ => assert(false)
   };

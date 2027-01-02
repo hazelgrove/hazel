@@ -486,8 +486,8 @@ let name_token = (term: term) =>
 
 /* The root of a written module path is a value occurrence. Each
    declaration scopes over later items, even in a signature. */
-let rec map_values = (~bind, ~root, ~expression, scope, ty: t): t => {
-  let below = map_values(~bind, ~root, ~expression);
+let rec map_values = (~bind, ~root, ~expression, ~rule, scope, ty: t): t => {
+  let below = map_values(~bind, ~root, ~expression, ~rule);
   let f_exp = (_, e) => expression(scope, e);
   /* An unfinished type can hold expressions even without a path.
      Those expressions see the same earlier members as a path root. */
@@ -523,6 +523,7 @@ let rec map_values = (~bind, ~root, ~expression, scope, ty: t): t => {
                   TermBase.Sig.map_term(
                     ~f_typ=(_, ty) => below(scope, ty),
                     ~f_exp=(_, e) => expression(scope, e),
+                    ~f_rul=rule(scope),
                     item,
                   );
                 let scope =
@@ -537,7 +538,7 @@ let rec map_values = (~bind, ~root, ~expression, scope, ty: t): t => {
         | _ => continue(ty)
         };
       });
-    map_term(~f_typ, ~f_exp, ty);
+    map_term(~f_typ, ~f_exp, ~f_rul=rule(scope), ty);
   };
 };
 
