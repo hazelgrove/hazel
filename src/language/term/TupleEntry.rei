@@ -103,8 +103,17 @@ type all_lined_up =
   | Fit(list(slot))
   | MayFit(list(slot)) /* once the label holes are filled */
   | Misfit;
+/* For a diagnostic comparison only, retry an alignment that failed. */
+type on_misfit = (list(claim), list(claim)) => all_lined_up;
+let claimed_name: claim => option(LabeledTuple.label);
 let line_up_all:
-  (~shared_holes: bool=?, list(claim), list(claim)) => all_lined_up;
+  (
+    ~on_misfit: on_misfit=?,
+    ~shared_holes: bool=?,
+    list(claim),
+    list(claim)
+  ) =>
+  all_lined_up;
 
 /* The entries in the order of the places they go to, given what each says
    about its label. They stay as they are if they fit or may fit in place

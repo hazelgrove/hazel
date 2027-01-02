@@ -194,5 +194,6 @@ let once: ((t => t, t) => t, t => t, t) => t;
    object: each is kept from the first on, and so stays one. */
 let once_in_term: ((t => t, t) => t, t => t, t) => t;
 
-/* [f] of [ty] and of each type in it, by [parts]. */
-let each: (t => unit, t) => unit;
+/* [f] of [ty] and of each type in it, by [parts]. Visit a tuple entry
+   just before its type, even when that type is shared with an earlier entry. */
+let each: (~before_entry: TupleEntry.t(t) => unit=?, t => unit, t) => unit;

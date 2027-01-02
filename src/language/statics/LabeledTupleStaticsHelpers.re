@@ -582,13 +582,75 @@ let named_labels_parts =
      ),
 ];
 
+/* Read each name before the type of its entry, in written order. */
+let labels_in = (ty: Typ.t): list(LabeledTuple.label) => {
+  let names = ref([]);
+  let before_entry = entry =>
+    Option.iter(TupleEntry.known_label_name(entry), ~f=name =>
+      names := [name, ...names^]
+    );
+  TypWalk.each(~before_entry, ignore, ty);
+  List.rev(names^);
+};
+
+let hidden_label_parts =
+    (
+      ~missing,
+      ~unexpected,
+      ctx: Ctx.t,
+      ~ana: option(Typ.t)=?,
+      tys: list(Typ.t),
+    )
+    : option(list(Message.part)) => {
+  /* Normalize once so the comparison and the names both see through aliases. */
+  let norm = Typ.normalize(ctx);
+  let ana = Option.map(ana, ~f=norm);
+  let tys = List.map(tys, ~f=norm);
+  let (left, right) = Typ.mismatched_labels(ctx, Option.to_list(ana) @ tys);
+  /* Give the names in the order they occur in the types, even if the meet
+     looked at the constructors of a sum in another order. */
+  let names = (tys, refused) =>
+    List.concat_map(tys, ~f=labels_in)
+    |> List.filter(~f=Set.mem(refused))
+    |> List.stable_dedup(~compare=String.compare);
+  if (Set.is_empty(left) && Set.is_empty(right)) {
+    None;
+  } else {
+    Some(
+      switch (ana) {
+      | Some(ty) when Set.is_empty(left) =>
+        [
+          Message.Text(unexpected),
+          ...named_labels_parts(names(tys, right)),
+        ]
+        @ [
+          Message.Text(
+            List.is_empty(labels_in(ty))
+              ? "; no labels were expected" : "; no label was expected there",
+          ),
+        ]
+      | Some(ty) => missing(names([ty], left))
+      /* With no expected type a name on either side is missing on the other. */
+      | None => missing(names(tys, Set.union(left, right)))
+      },
+    );
+  };
+};
+
+let hidden_label_message =
+  hidden_label_parts(
+    ~missing=
+      names => [Message.Text("missing "), ...named_labels_parts(names)],
+    ~unexpected="unexpected ",
+  );
+
 /* Why a tuple of type `syn` does not fit the tuple type `ana`, when their
    shapes differ: their sizes and, if the tuple has labels, the labels it is
-   missing. A label it should not have is not said here: it is marked on its
-   own label. None when either is not a tuple, or is the empty one, or their
-   sizes agree and no label is missing: the types say more. No label is
-   missing when either has a label hole, as it could be any of them. The
-   tuple's size is `written_size` if it is given. */
+   missing. A hidden conflict at a corresponding entry takes precedence
+   over a name absent from the tuple as a whole. None when either is not a
+   tuple, either is empty, or their sizes agree and no label is missing.
+   A label hole could supply any missing name. The tuple's size is
+   `written_size` if given. */
 let shape_mismatch_message =
     (~written_size=?, ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t)
     : option(list(Message.part)) => {
@@ -654,98 +716,32 @@ let shape_mismatch_message =
         ...named_labels_parts(missing),
       ])
     | (None, [_, ..._]) =>
-      Some(
-        [Message.Text("Missing "), ...named_labels_parts(missing)]
-        @ [
-          Message.Text("; expecting "),
-          ...named_labels_parts(expected_names),
-        ],
-      )
+      let report = names => {
+        let main = [Message.Text("Missing "), ...named_labels_parts(names)];
+        /* The outer labels describe the missing names only when the
+           positional comparison agrees with the shape. */
+        List.equal(String.equal, names, missing)
+          ? main
+            @ [
+              Message.Text("; expecting "),
+              ...named_labels_parts(expected_names),
+            ]
+          : main;
+      };
+      switch (
+        hidden_label_parts(
+          ~missing=report,
+          ~unexpected="Unexpected ",
+          ctx,
+          ~ana,
+          [syn],
+        )
+      ) {
+      | Some(_) as hint => hint
+      | None => Some(report(missing))
+      };
     };
   | _ => None
-  };
-};
-
-/* The labels written anywhere in a type */
-let labels_in = (ty: Typ.t): list(LabeledTuple.label) => {
-  let names = ref([]);
-  TypWalk.each(
-    ty =>
-      switch (Typ.term_of(ty)) {
-      | Prod(entries) =>
-        List.iter(entries, ~f=entry =>
-          switch (TupleEntry.known_label_name(entry)) {
-          | Some(name) when !List.mem(names^, name, ~equal=String.equal) =>
-            names := [name, ...names^]
-          | Some(_)
-          | None => ()
-          }
-        )
-      | _ => ()
-      },
-    ty,
-  );
-  List.rev(names^);
-};
-
-let hidden_label_message =
-    (ctx: Ctx.t, ~ana: option(Typ.t)=?, tys: list(Typ.t))
-    : option(list(Message.part)) => {
-  let all = Option.to_list(ana) @ tys;
-  /* Normalized, so that an alias is read as what it stands for. */
-  let shown = ty => Typ.as_shown(Typ.normalize(ctx, ty));
-  if (Typ.all_consistent(ctx, all)
-      || !Typ.all_consistent(ctx, List.map(all, ~f=shown))) {
-    None;
-  } else {
-    let labels = ty => labels_in(Typ.normalize(ctx, ty));
-    let diff = (xs, ys) =>
-      List.filter(xs, ~f=x => !List.mem(ys, x, ~equal=String.equal));
-    let in_any = tys =>
-      List.stable_dedup(
-        List.concat_map(tys, ~f=labels),
-        ~compare=String.compare,
-      );
-    let expected = Option.value_map(ana, ~default=[], ~f=labels);
-    let actual = in_any(tys);
-    let missing =
-      switch (ana) {
-      | Some(_) => diff(expected, actual)
-      /* No type is the expected one: a label that only some have */
-      | None =>
-        diff(
-          actual,
-          List.filter(actual, ~f=name =>
-            List.for_all(tys, ~f=ty =>
-              List.mem(labels(ty), name, ~equal=String.equal)
-            )
-          ),
-        )
-      };
-    let unexpected = Option.is_some(ana) ? diff(actual, expected) : [];
-    Some(
-      switch (missing, unexpected) {
-      | ([_, ..._], _) => [
-          Message.Text("missing "),
-          ...named_labels_parts(missing),
-        ]
-      | ([], [_, ..._]) =>
-        [Message.Text("unexpected "), ...named_labels_parts(unexpected)]
-        @ (
-          List.is_empty(expected)
-            ? [Message.Text("; no labels were expected")]
-            : [
-              Message.Text("; expecting "),
-              ...named_labels_parts(expected),
-            ]
-        )
-      /* The same labels, at different places */
-      | ([], []) => [
-          Message.Text("missing "),
-          ...named_labels_parts(in_any(all)),
-        ]
-      },
-    );
   };
 };
 

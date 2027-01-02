@@ -947,6 +947,10 @@ let pretty_print_tvar: TPat.t => string;
    would be `(?, Int)`. */
 let as_shown: t => t;
 
+/* On normalized types, names refused by an entry shown as `?`, on the
+   earlier and later sides of a meet. Empty if anything else differs. */
+let mismatched_labels: (Ctx.t, list(t)) => (String.Set.t, String.Set.t);
+
 /* Essentially recreates web/view/Type.re's view_ty but with string output.
    Type variables print apart (see written_apart). For showing to somebody,
    as a type can be cut in it (cut_to_show). */
