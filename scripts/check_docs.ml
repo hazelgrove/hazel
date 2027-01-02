@@ -553,20 +553,32 @@ let github_slug heading =
 let extract_html_ids line =
   let n = String.length line in
   let ids = ref [] in
+  let rec skip_hspace i =
+    if i < n && (line.[i] = ' ' || line.[i] = '\t') then skip_hspace (i + 1)
+    else i
+  in
   let match_attr pos name =
     let k = String.length name in
-    pos + k + 2 < n
-    && String.sub line pos k = name
-    && line.[pos + k] = '='
-    && (line.[pos + k + 1] = '"' || line.[pos + k + 1] = '\'')
-    && (pos = 0 || not (is_ident_char line.[pos - 1]))
+    if
+      pos + k < n
+      && String.sub line pos k = name
+      && (pos = 0 || not (is_ident_char line.[pos - 1]))
+    then
+      let eq = skip_hspace (pos + k) in
+      if eq < n && line.[eq] = '=' then
+        let qpos = skip_hspace (eq + 1) in
+        if qpos < n && (line.[qpos] = '"' || line.[qpos] = '\'') then
+          Some (qpos, line.[qpos])
+        else None
+      else None
+    else None
   in
   let rec loop i =
     if i < n then
       let found =
-        if match_attr i "id" then Some (i + 3, line.[i + 3])
-        else if match_attr i "name" then Some (i + 5, line.[i + 5])
-        else None
+        match match_attr i "id" with
+        | Some _ as m -> m
+        | None -> match_attr i "name"
       in
       match found with
       | Some (qpos, quote) -> (

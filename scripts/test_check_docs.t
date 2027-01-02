@@ -152,6 +152,8 @@ Multi-line code spans hide HTML comment openers and HTML anchor IDs.
   README.md:9: broken anchor `#fake` (heading not found in `README.md`)
   Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
   [1]
+  $ printf '%s\n' '<a id = "spaced"></a>' "<a name = 'named'></a>" '' '[a](#spaced) [b](#named)' > README.md
+  $ ./check_docs.exe .
   $ mv README.bak README.md
 
 A query is not part of a filename. A network-path reference is external.
