@@ -91,6 +91,11 @@ let has_manual = (z: t, id) =>
     },
   );
 
+/* A trigger name or delimiter prefix may have filled a pinned hole.
+   When the token disappears, give the pin its operand back. */
+let restore_pinned_hole = (z, id, pieces): Segment.t =>
+  has_manual(z, id) ? [Grout(Grout.mk(~id, Convex)), ...pieces] : pieces;
+
 /* The i in "let x = ^^probe() in x" briefly occupies the same operand
    position as the hole. Leave a missing operator between them until the
    rest of the delimiter arrives. */
@@ -101,6 +106,17 @@ let keep_probed_holes = (f, z: t) =>
     let (mark, restore) = hole_markers(~protect=has_manual(z), ());
     MapPiece.go(p => [mark(p)], z) |> f |> restore;
   };
+
+/* Joining pieces regrouts the entire segment, including children. */
+let regrout_segment = (refractors, seg) => {
+  let regrout = Segment.regrout(Nib.Shape.(concave(), concave()));
+  let z = {
+    ...unzip(~direction=Left, seg),
+    refractors,
+  };
+  keep_probed_holes(update_siblings(((l, r)) => (l, regrout(r))), z)
+  |> zip;
+};
 
 let regrout = (~grout_id=?, d: Direction.t, z: t): t => {
   assert(Selection.is_empty(z.selection));

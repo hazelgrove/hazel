@@ -820,17 +820,16 @@ let to_pieces = (~min_segment_size=?, str, ~root) =>
   |> Result.ok
   |> Option.map(~f=fst);
 
-/* The pieces, concatenated, with a final top-level regrout to make shapes
-   consistent across the boundaries. */
-let join_pieces = (pieces: list(Segment.t)): Segment.t =>
-  Segment.regrout(Nib.Shape.(concave(), concave()), List.concat(pieces));
-
 let read_segment =
     (~min_segment_size=?, ~loading=false, ~within_budget=?, str, ~root) => {
   open Util.Result.Syntax;
-  let+ (pieces, { manuals, _ }) =
+  let+ (pieces, refractors) =
     read_in_pieces(~min_segment_size?, ~loading, ~within_budget?, str, ~root);
-  (join_pieces(pieces), manuals);
+  /* Regrout across cuts with the pins still protecting their holes. */
+  (
+    Zipper.regrout_segment(refractors, List.concat(pieces)),
+    refractors.manuals,
+  );
 };
 
 let to_segment = (~min_segment_size=?, str, ~root) =>

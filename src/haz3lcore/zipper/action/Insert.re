@@ -56,11 +56,10 @@ let insert_shard =
   if (Option.is_some(Zipper.find_missing_shard(t, z))) {
     let z = destroy_selection(z);
     let target = Zipper.find_missing_shard(t, z) |> Option.value_exn;
-    /* A probed operand may have briefly been filled by the prefix
-       of a delimiter (the i in in). It is empty again now. */
-    let pieces: Segment.t =
-      Zipper.has_manual(z, id) && d == Left && Tile.l_shard(target) > 0
-        ? [Grout(Grout.mk(~id, Convex)), Tile(target)] : [Tile(target)];
+    let pieces = [Piece.Tile(target)];
+    let pieces =
+      d == Left && Tile.l_shard(target) > 0
+        ? Zipper.restore_pinned_hole(z, id, pieces) : pieces;
     Zipper.put_down_seg(d, pieces, z);
   } else {
     insert_shard_core(
