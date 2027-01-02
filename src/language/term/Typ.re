@@ -3601,40 +3601,15 @@ let fast_equal = Equality.semantic.typ;
    arguments admit type equality, including aliases. */
 let same_path = (~same_type, a, b) => {
   let comparisons = lazy(TypWalk.visits());
-  let rec peel = ty =>
-    switch (term_of(ty)) {
-    | Path(Narrow(p, _))
-    | Parens(p)
-    | Projector(_, p) => peel(p)
-    | Path(
-        Select(_) | Call(_) | Literal(_) | Instantiate(_) | Hidden(_) | This,
-      )
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Var(_)
-    | List(_)
-    | Arrow(_)
-    | Sum(_)
-    | Prod(_)
-    | Deferral
-    | Label(_)
-    | Rec(_)
-    | Poly(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | TypAbs(_)
-    | TypParamAp(_)
-    | TypTuple(_)
-    | Sig(_)
-    | TypeMember(_) => ty
-    };
-  let rec same = (a, b) => {
-    let a = peel(a);
-    let b = peel(b);
+  let rec same = (a, b) =>
     phys_equal(a, b)
     || (
       switch (term_of(a), term_of(b)) {
+      /* In the one match, so that a path without views costs no more looks. */
+      | (Path(Narrow(p, _)) | Parens(p) | Projector(_, p), _) =>
+        same(p, b)
+      | (_, Path(Narrow(q, _)) | Parens(q) | Projector(_, q)) =>
+        same(a, q)
       | (Path(Select(p, k, l)), Path(Select(q, j, r))) =>
         Grammar.equal_selection(k, j) && Label.equal(l, r) && same(p, q)
       | (Prod(xs), Prod(ys)) =>
@@ -3654,7 +3629,6 @@ let same_path = (~same_type, a, b) => {
       | _ => fast_equal(a, b)
       }
     );
-  };
   same(a, b);
 };
 
