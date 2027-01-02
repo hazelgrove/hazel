@@ -9,10 +9,7 @@ open WebUtil;
 module Model = CodeWithStatics.Model;
 
 module View = {
-  let view = (model: Model.t, show_relative_numbers: bool, selected: bool) => {
-    let { editor: { syntax: { measured, _ }, state: { zipper, _ }, _ }, _ }: Model.t = model;
-    let Point.{ row, _ } = Zipper.Caret.point(measured, zipper);
-    let line_numbers = Measured.line_numbers(measured);
+  let draw = (line_numbers, (row, show_relative_numbers, selected)) => {
     /* on an empty row, the next line's number */
     let cursor_line_number =
       1 + List.count(List.take(line_numbers, row), ~f=Option.is_some);
@@ -46,5 +43,25 @@ module View = {
         ],
       ),
     ];
+  };
+
+  /* The skips and row count determine every number. Only the active
+     row and the numbering mode can change their presentation. */
+  let drawings = PhysMemo.create();
+  let view = (model: Model.t, show_relative_numbers: bool, selected: bool) => {
+    let { editor: { syntax: { measured, _ }, state: { zipper, _ }, _ }, _ }: Model.t = model;
+    let Point.{ row, _ } = Zipper.Caret.point(measured, zipper);
+    let input =
+      selected ? (row, show_relative_numbers, true) : (0, false, false);
+    let numbers = Measured.line_numbers(measured);
+    let slot =
+      PhysMemo.find_or_add(drawings, numbers, ~compute=() => ref(None));
+    switch (slot^) {
+    | Some((was, nodes)) when Poly.equal(was, input) => nodes
+    | _ =>
+      let nodes = draw(numbers, input);
+      slot := Some((input, nodes));
+      nodes;
+    };
   };
 };

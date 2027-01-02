@@ -9,6 +9,7 @@ type extras = {
 };
 let view:
   (
+    ~on_line: (Haz3lcore.Measured.line, Virtual_dom.Vdom.Node.t) => unit=?,
     ~classes: Util.Id.t => list(string)=?,
     ~extras: Util.Id.t => option(extras)=?,
     ~measured: Haz3lcore.Measured.t,

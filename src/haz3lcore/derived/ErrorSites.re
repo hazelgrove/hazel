@@ -10,10 +10,7 @@ open Language;
    A mark is drawn on more, or on another term, in two cases: the parentheses
    around a tuple are drawn as part of it, and a projection's label is drawn by
    its projection (`.b` as one postfix operator). */
-let located =
-    (~info_map: Statics.Map.t, ~measured: Measured.t, id: Id.t): option(Id.t) => {
-  let is_measured = id =>
-    Option.is_some(Measured.find_opt_by_id(id, measured));
+let locate = (~info_map, ~is_measured, id) => {
   let rec on_body = e => {
     open Util.OptUtil.Syntax;
     let* body = ImplicitQuantification.split_implicit_typfun(e);
@@ -31,16 +28,24 @@ let located =
     switch (body) {
     | Some(_) as site => site
     | None =>
-      List.find(Statics.Map.ancestors_of(id, info_map), ~f=is_measured)
+      Option.bind(
+        Statics.Map.lookup(id, info_map),
+        ~f=Info.find_ancestor(~f=is_measured),
+      )
     };
   };
 };
 
+let located = (~info_map, ~measured, id) =>
+  locate(~info_map, ~is_measured=Measured.has_id(measured), id);
+
 /* The parentheses directly around the tuple or tuple type `id`, which are
    part of its syntax as the user sees it, so are drawn as part of its mark. */
 let enclosing_parens = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
-  switch (Statics.Map.ancestors_of(id, info_map)) {
-  | [parent, ..._] =>
+  switch (
+    Option.bind(Statics.Map.lookup(id, info_map), ~f=Info.parent_id_of)
+  ) {
+  | Some(parent) =>
     switch (Statics.Map.lookup(parent, info_map)) {
     | Some(
         InfoExp({
@@ -77,7 +82,7 @@ let enclosing_parens = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
       )
     | None => None
     }
-  | [] => None
+  | None => None
   };
 
 let is_projection_label = (id: Id.t, label: Label.t): bool =>
@@ -124,7 +129,13 @@ let enclosing_projection = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
       )
     | None => None
     };
-  switch (Statics.Map.ancestors_of(id, info_map)) {
+  switch (
+    Option.value_map(
+      Statics.Map.lookup(id, info_map),
+      ~default=[],
+      ~f=Info.first_ancestors(~n=2),
+    )
+  ) {
   | [parent, ...rest] =>
     switch (projection_at(parent)) {
     | Some(_) as found => found
@@ -141,17 +152,12 @@ let enclosing_projection = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
 };
 
 /* The terms whose syntax draws the marks on `ids`, each once. */
-let drawn =
-    (~info_map: Statics.Map.t, ~measured: Measured.t, ids: list(Id.t))
-    : list(Id.t) =>
+let sites = (~info_map, ~is_measured, ids) =>
   List.concat_map(ids, ~f=id =>
-    switch (located(~info_map, ~measured, id)) {
+    switch (locate(~info_map, ~is_measured, id)) {
     | Some(shown) when Id.equal(shown, id) =>
       switch (enclosing_projection(~info_map, id)) {
-      | Some(proj)
-          when Option.is_some(Measured.find_opt_by_id(proj, measured)) => [
-          proj,
-        ]
+      | Some(proj) when is_measured(proj) => [proj]
       | Some(_)
       | None => [shown] @ Option.to_list(enclosing_parens(~info_map, id))
       }
@@ -160,6 +166,36 @@ let drawn =
     }
   )
   |> List.dedup_and_sort(~compare=Id.compare);
+
+/* A key can hide an id inside a fold, expose an implicit body or
+   reveal a projection. The answers to these exact membership questions
+   are the only layout inputs to sites. Never retain the layout itself. */
+let drawings = Util.PhysMemo.create();
+let drawn = (~info_map, ~measured, ids) =>
+  switch (ids) {
+  | [] => []
+  | _ =>
+    let slot =
+      Util.PhysMemo.find_or_add(drawings, ids, ~compute=() => ref(None));
+    switch (slot^) {
+    | Some((info, questions, shown))
+        when
+          phys_equal(info, info_map)
+          && List.for_all(questions, ~f=((id, answer)) =>
+               Bool.equal(Measured.has_id(measured, id), answer)
+             ) => shown
+    | _ =>
+      let questions = ref([]);
+      let is_measured = id => {
+        let answer = Measured.has_id(measured, id);
+        questions := [(id, answer), ...questions^];
+        answer;
+      };
+      let shown = sites(~info_map, ~is_measured, ids);
+      slot := Some((info_map, questions^, shown));
+      shown;
+    };
+  };
 
 /* The marks on `ids` that the projector `id` folds away: shown at it, but
    on syntax it hides. */

@@ -26,6 +26,11 @@ ALLOWED = {
     # Optional timing reports. The incremental harness also caps sampling time.
     ("bench/hazel_bench.re", "Js_of_ocaml.Js.Unsafe.global##.performance##now()##valueOf"),
     ("bench/perf_incr.re", "Js_of_ocaml.Js.Unsafe.global##.performance##now()##valueOf"),
+    # The manual Chromium report records keydown, the text change and the
+    # next frame. No test or budget uses these intervals.
+    ("bench/scaling/typing.js", "const start = performance.now();"),
+    ("bench/scaling/typing.js", "const total = performance.now() - start;"),
+    ("bench/scaling/typing.js", "window.keyTiming.next = performance.now() - start;"),
     # Wait for build load to settle before collecting manual timings.
     ("bench/perf_report.py", "deadline = time.monotonic() + SETTLE_S"),
     ("bench/perf_report.py", "while os.getloadavg()[0] > MAX_LOAD and time.monotonic() < deadline:"),

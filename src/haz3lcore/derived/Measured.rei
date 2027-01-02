@@ -23,14 +23,27 @@ module Shards: {
   type t = list(shard);
   let split_by_row: t => list(t);
 };
+type line;
+type index;
 type t = {
-  tiles: Util.Id.Map.t(Shards.t),
-  grout: Util.Id.Map.t(measurement),
-  secondary: Util.Id.Map.t(measurement),
-  projectors: Util.Id.Map.t(measurement),
+  index,
   rows: Rows.t,
-  piece_rows: list(list(Piece.t)),
+  piece_rows: list(Segment.t),
 };
+let shards: (Util.Id.t, t) => option(Shards.t);
+let secondary: (Util.Id.t, t) => option(measurement);
+let projector: (Util.Id.t, t) => option(measurement);
+let tile_positions: t => list((Util.Id.t, Shards.t));
+let tile_count: t => int;
+/* An unchanged line retains its identity when another row moves it.
+   Only a complete prefix ending in a real newline can match. */
+let line_at: (Segment.t, t) => option((line, Segment.t));
+let pieces: line => Segment.t;
+let has_projector: line => bool;
+let by_line: (t, list(Util.Id.t), line) => list(Util.Id.t);
+let line_height: line => int;
+let for_display:
+  (t, Util.Id.Map.t(ProjectorCore.Shape.t), Util.Id.Map.t(int)) => bool;
 let empty: t;
 let total_rows: t => int;
 /* Each row's line number, from the top. None for a row that a projector
@@ -45,18 +58,9 @@ let find_p: (~msg: string=?, Piece.t, t) => measurement;
 /* Whether the piece has a place on screen. The syntax inside a projector has
    none, and then `find_p` and the like raise. */
 let is_laid_out: (Piece.t, t) => bool;
+let has_id: (t, Util.Id.t) => bool;
 let find_opt_by_id: (Util.Id.t, t) => option(measurement);
 let find_by_id: (Util.Id.t, t) => option(measurement);
-type row_content_ = {
-  start_opt: option(int),
-  end_col: int,
-};
-type measure_acc = {
-  seg: Segment.t,
-  pos: Point.t,
-  map: t,
-  row_content: row_content_,
-};
 module MkDeferredLinebreaks:
   () =>
    {
@@ -72,7 +76,13 @@ let program_cache_bound: int;
 let of_segment:
   (Segment.t, Util.Id.Map.t(ProjectorCore.Shape.t), Util.Id.Map.t(int)) => t;
 let of_program_segment:
-  (Segment.t, Util.Id.Map.t(ProjectorCore.Shape.t), Util.Id.Map.t(int)) => t;
+  (
+    ~previous: t=?,
+    Segment.t,
+    Util.Id.Map.t(ProjectorCore.Shape.t),
+    Util.Id.Map.t(int)
+  ) =>
+  t;
 let start_row_width: (measurement, t) => int;
 
 /* Internal comment newlines reset the column, unlike Point.add. Deferred

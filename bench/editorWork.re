@@ -305,11 +305,11 @@ let perform = (z: Zipper.t, actions: list(Action.t)): Zipper.t =>
 /* How many function calls RUN makes in this bundle, leaving out Node and its
    GC. js_of_ocaml stubs Gc.counters, but V8 precise coverage counts calls even
    for hot functions. Local Inspector commands complete synchronously. */
-let function_calls = (run: unit => unit): int => {
+let call_counts = (names, run: unit => unit) => {
   open Js_of_ocaml;
   let count =
     Js.Unsafe.pure_js_expr(
-      {|(function(run) {
+      {|(function(names,run) {
     const session = new (require("node:inspector").Session)();
     session.connect();
     function post(method, params) {
@@ -329,16 +329,54 @@ let function_calls = (run: unit => unit): int => {
       const file = require("node:fs").realpathSync(__filename);
       const url = require("node:url").pathToFileURL(file).href;
       const bundle = scripts.find(s => s.url === url);
-      return bundle.functions.reduce((sum, f) => sum + f.ranges[0].count, 0);
+      const totals = new Map();
+      let total = 0;
+      for (const f of bundle.functions) {
+        total += f.ranges[0].count;
+        totals.set(f.functionName, (totals.get(f.functionName) || 0) + f.ranges[0].count);
+      }
+      return [total, ...names.map(name => totals.get(name) || 0)];
     } finally {
       session.disconnect();
     }
   })|},
     );
-  let calls: int =
-    Js.Unsafe.fun_call(count, [|Js.Unsafe.inject(Js.wrap_callback(run))|]);
+  let names = Js.array(Array.of_list(List.map(Js.string, names)));
+  let result =
+    Js.Unsafe.fun_call(
+      count,
+      [|Js.Unsafe.inject(names), Js.Unsafe.inject(Js.wrap_callback(run))|],
+    )
+    |> Js.to_array;
+  let calls = result[0];
   if (calls <= 0) {
     failwith("editorWork: missing function call counts");
   };
-  calls;
+  result;
+};
+
+let function_calls = run => call_counts([], run)[0];
+
+/* One numeric target per binding, shared by the action counts and
+   the browser. Include the header and final line in the size. */
+let drawing_program = (~brackets, shape, n) => {
+  let literal = i => string_of_int(10000 + i);
+  let (start, sep, tail, finish) =
+    switch (shape) {
+    | "module" => ("module M = {", ";\n", "", "} in 0")
+    | "chain" => ("let f = fun z ->", "\n", " in", "  z in 0")
+    | _ => failwith("expected module or chain")
+    };
+  let rows =
+    List.init(
+      n - 2,
+      i => {
+        let value = brackets ? "(" ++ literal(i) ++ ")" : literal(i);
+        "  let x" ++ string_of_int(i) ++ " = " ++ value ++ tail;
+      },
+    );
+  (
+    literal(n / 2),
+    start ++ "\n" ++ String.concat(sep, rows) ++ "\n" ++ finish,
+  );
 };

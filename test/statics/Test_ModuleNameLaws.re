@@ -5491,6 +5491,56 @@ let members_of_a_name =
     },
   );
 
+/* Changing A from P to Q and undoing it changes the first name of
+   R.N.B, even when the binders and the whole of R are reused. */
+let first_name_after_edit =
+  Alcotest.test_case(
+    "A shared submodule follows the current definition of its alias",
+    `Quick,
+    () => {
+      let bind = (ctx, name) =>
+        Typ.bind_var(
+          ctx,
+          ~name,
+          ~id=Id.mk(),
+          ~typ=Typ.temp(Unknown(Internal)),
+          (),
+        );
+      let (ctx, p) = bind(Ctx.empty, "P");
+      let (ctx, q) = bind(ctx, "Q");
+      let (ctx, a) = bind(ctx, "A");
+      let (ctx, r) = bind(ctx, "R");
+      let path = x => Typ.temp(Var(x));
+      let alias = x =>
+        Ctx.note_known(
+          Ctx.TyVarMap.set(
+            Ctx.TyVarMap.empty,
+            ~key=a,
+            ~data=Known.at(path(x)),
+          ),
+          ctx,
+        );
+      let before = alias(p);
+      let after = alias(q);
+      let n = Known.members([("B", Known.at(path(a)))]);
+      let k = Known.members([("N", n)]);
+      let check = (ctx, x) => {
+        let names = Path.bind(~ctx, ~scope=ctx, [(r, k)]);
+        let found =
+          Ctx.TyVarMap.find(names, r)
+          |> Option.value_map(~default=[], ~f=Known.paths);
+        let typ =
+          Alcotest.testable(Fmt.of_to_string(Typ.show), Typ.fast_equal);
+        Alcotest.(
+          check(list(typ), "first name of R.N.B", [path(x)], found)
+        );
+      };
+      check(before, p);
+      check(after, q);
+      check(before, p);
+    },
+  );
+
 let tests = {
   Abstract.(
     "Module name laws",
@@ -5516,6 +5566,7 @@ let tests = {
           projected_sibling,
           siblings_in_two_modules,
           members_of_a_name,
+          first_name_after_edit,
           entry_of_a_parameter,
         ],
       ],

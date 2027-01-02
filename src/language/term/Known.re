@@ -107,12 +107,12 @@ let element_of = (k: t) =>
 
    [made]: what the parts gone through became, for a walk through types that goes
    through what is known in many of them. */
-type made = Lazy.t(ObjectTable.t(parts, parts));
-let made = (): made => lazy(ObjectTable.create());
+type made = ObjectTable.t(parts, parts);
+let made = (): made => ObjectTable.create();
 
-/* [f] of the parts that [through] goes into. */
-let map_through =
-    (~through: parts => bool, ~made: made, ~f: typ => option(typ)): (t => t) => {
+/* Look up a shared part before taking its members apart. */
+let map_in =
+    (~through=_ => true, ~made: parts => made, ~f: typ => option(typ), k) => {
   let rec go = ({ at, parts } as k: t): t => {
     let at' = Option.bind(at, ~f);
     let parts' = go_parts(parts);
@@ -123,35 +123,34 @@ let map_through =
         parts: parts',
       };
   }
-  and go_parts = parts =>
+  and go_parts = parts => {
+    let walk = (ks, make) => {
+      let ks' = List.map(ks, ~f=go);
+      List.for_all2_exn(ks, ks', ~f=phys_equal) ? parts : make(ks').parts;
+    };
+    let once = make => ObjectTable.find_or_add(made(parts), parts, make);
     switch (parts) {
     | Nothing => parts
     | Entries(_)
     | Members(_)
     | Result(_)
     | Elements(_) when !through(parts) => parts
-    | Entries(ks) => once(parts, ks, x => entries(x))
+    | Entries(ks) => once(() => walk(ks, entries))
     | Members(named) =>
-      let (names, ks) = List.unzip(named);
-      once(parts, ks, ks => members(List.zip_exn(names, ks)));
-    | Result(k) => once(parts, [k], ks => result(List.hd_exn(ks)))
-    | Elements(k) => once(parts, [k], ks => elements(List.hd_exn(ks)))
-    }
-  and once = (parts, ks, make) =>
-    ObjectTable.find_or_add(
-      Lazy.force(made),
-      parts,
-      () => {
-        let ks' = List.map(ks, ~f=go);
-        List.for_all2_exn(ks, ks', ~f=phys_equal) ? parts : make(ks').parts;
-      },
-    );
-  go;
+      once(() => {
+        let (names, ks) = List.unzip(named);
+        walk(ks, ks => members(List.zip_exn(names, ks)));
+      })
+    | Result(k) => once(() => walk([k], ks => result(List.hd_exn(ks))))
+    | Elements(k) => once(() => walk([k], ks => elements(List.hd_exn(ks))))
+    };
+  };
+  go(k);
 };
-let map = (~through=_ => true, ~made=made(), ~f, k) =>
-  map_through(~through, ~made, ~f, k);
+let map = (~through=?, ~made=made(), ~f, k) =>
+  map_in(~through?, ~made=_ => made, ~f, k);
 let map_members = (~through=_ => true, ~f, k) =>
-  map_through(
+  map(
     ~through=
       fun
       | Members(_) as parts => through(parts)
@@ -159,7 +158,6 @@ let map_members = (~through=_ => true, ~f, k) =>
       | Entries(_)
       | Result(_)
       | Elements(_) => false,
-    ~made=made(),
     ~f=path => Some(f(path)),
     k,
   );

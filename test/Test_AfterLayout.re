@@ -403,7 +403,7 @@ let make_container: Js.Unsafe.any =
       const display = count({isConnected:true, reads:0, style:{}, height:20,
         getAttribute: key => ({"data-row":"0","data-ocol":"2"})[key] ?? null,
         getBoundingClientRect() {++this.reads;return {width:this.height?40:0,height:this.height}}});
-      return {display, ends:'5,16', isConnected:true, getAttribute() {return this.ends},
+      return {display, ends:[5,16], isConnected:true, hazelRowEnd(r) {return this.ends[r] ?? 0},
         getElementsByClassName: () => ({length:display.isConnected?1:0, item:()=>display})};
     })|},
   );
@@ -485,7 +485,7 @@ let probes = () => {
       layout(~resized, ());
       check(int, "resize reported", 2, reads());
       check(string, "clears longer second row", "180.0px", left());
-      Js.Unsafe.set(container, "ends", Js.string("15,3"));
+      Js.Unsafe.set(container, "ends", Js.array([|15, 3|]));
       update_probes();
       layout();
       check(string, "changed code", "170.0px", left());
@@ -504,7 +504,7 @@ let probes = () => {
         reads(),
       );
       let last = left();
-      Js.Unsafe.set(container, "ends", Js.string("5,16"));
+      Js.Unsafe.set(container, "ends", Js.array([|5, 16|]));
       Js.Unsafe.set(el, "height", 40);
       update_probes();
       let pending = left();
@@ -535,7 +535,7 @@ let overlapping = () => {
         getAttribute:k => k==='data-row'?String(row):'0',
         getBoundingClientRect() {return {width:40,height:this.height}}
       }));
-      return {displays, ends:'5,5,5', getAttribute(){return this.ends},
+      return {displays, ends:[5,5,5], hazelRowEnd(r){return this.ends[r] ?? 0},
         getElementsByClassName:()=>({length:displays.length, item:i=>displays[i]})};
     })|},
     );
@@ -597,7 +597,7 @@ let overlapping = () => {
       boundary(24.01, two);
       /* The top display clears a long line. There is room on the
          shorter second line to its left. */
-      Js.Unsafe.set(container, "ends", Js.string("30,5,5"));
+      Js.Unsafe.set(container, "ends", Js.array([|30, 5, 5|]));
       update_probes();
       layout();
       check(
@@ -662,7 +662,7 @@ let sample_step = (~remount=false, ()) => {
         box.querySelector=s=>s===":scope > .code-editor"?editor:null;
         box.querySelectorAll=s=>({length:s===".offside-wrapper"?1:0,item:()=>display});
         box.getElementsByClassName=c.getElementsByClassName;
-        c.ends="13,120";
+        c.ends=[13,120];
         delete data.flip;
         display.getBoundingClientRect=sample.getBoundingClientRect=function(){
           if(this===display) this.reads++;
@@ -908,7 +908,7 @@ module Display = {
           getAttribute(k) {return String(k==='data-row'?this.row:this.origin)},
           getBoundingClientRect() {++this.reads;return {width:this.w,height:this.h}}
         }));
-        return {els, getAttribute(){return this.ends},
+        return {els,
           getElementsByClassName:()=>({length:els.length,item:i=>els[i]})};
       })|},
     );
@@ -1001,10 +1001,34 @@ module Display = {
     };
 
   let frame = (containers, displays, ~first, (choice, height, width, ends)) => {
-    let rows = String.concat(~sep=",", List.map(ends, ~f=string_of_int));
+    /* Install the actual view property, including on a mounted container
+       whose row widths change between two resize notifications. */
+    let rows =
+      List.foldi(ends, ~init=IntMap.empty, ~f=(i, map, max_col) =>
+        IntMap.add(
+          i,
+          Haz3lcore.Measured.Rows.{
+            content_start: 0,
+            content_end: max_col,
+            max_col,
+          },
+          map,
+        )
+      );
+    let attr =
+      Web.ProbeStagger.row_ends_attr({
+        ...Haz3lcore.Measured.empty,
+        rows,
+      });
+    let raw = Virtual_dom.Vdom.Node.(to_raw(div(~attrs=[attr], [])));
+    let properties = Js.Unsafe.get(raw, "properties");
     let (mounted, fresh) = containers;
     List.iter([mounted, fresh], ~f=c =>
-      Js.Unsafe.set(c, "ends", Js.string(rows))
+      Js.Unsafe.set(
+        c,
+        "hazelRowEnd",
+        Js.Unsafe.get(properties, "hazelRowEnd"),
+      )
     );
     let kept = elements(mounted);
     let twins = elements(fresh);

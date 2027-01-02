@@ -1915,6 +1915,18 @@ let finish_let = (
   "module M : { module N : { type T; let x : T le } }",
   [Action.Move(Point(Util.Point.mk(~row=0, ~col=47), None)), Insert("t")],
 );
+/* Editing the use can replay the binding, including the ids it adopted
+   from a comma, a rule or a member separator in its local let. */
+let inline_collections =
+  List.map(
+    ["[x,2]", "case x | 1 => 2 end", "{let y = 1; let z = 2}"], ~f=body =>
+    (
+      Sort.Mod,
+      "let f = let x = 1 in " ++ body ++ "; f",
+      [Action.Move(End), Insert("2")],
+    )
+  );
+
 let before_caret: list((Sort.t, string, list(Action.t))) = {
   let point = (row, col) =>
     Action.Move(Point(Util.Point.mk(~row, ~col), None));
@@ -1971,11 +1983,19 @@ let before_caret: list((Sort.t, string, list(Action.t))) = {
   ];
 };
 
+/* A written probe is a command whose text disappears when it fires.
+   Paste ordinary text here and keep the probe keys in the sequence. */
+let wide_edits = length => {
+  open QCheck.Gen;
+  let+ edits = list_size(length, int_bound(1000000));
+  List.map(edits, ~f=Test_RoundtripFuzz.wide_action_of(~other_paste="()"));
+};
+
 let gen_actions = (~size) => {
   open QCheck.Gen;
   let* (root, text, first) =
     oneof([
-      oneof_list(before_caret),
+      oneof_list(before_caret @ inline_collections),
       {
         let* (kind, root) = oneof_list([(M, Sort.Mod), (E, Exp)]);
         let* tree = gen_tree(kind, size);
@@ -1987,18 +2007,8 @@ let gen_actions = (~size) => {
         );
       },
     ]);
-  let+ edits = list_size(int_range(1, 8), int_bound(1000000));
-  (
-    root,
-    text,
-    /* A written probe is a command whose text disappears when it fires.
-       Paste ordinary text here and keep the probe keys in the sequence. */
-    first
-    @ List.map(
-        edits,
-        ~f=Test_RoundtripFuzz.wide_action_of(~other_paste="()"),
-      ),
-  );
+  let+ edits = wide_edits(int_range(1, 8));
+  (root, text, first @ edits);
 };
 
 /* Run the same observations on every prefix, including the one before

@@ -14,8 +14,8 @@ open Virtual_dom.Vdom;
    come from the rendered DOM, read once a display first shows and again
    when AfterLayout's observer reports its size changed, and positions are
    patched before paint. The pass is solved PER code container, each
-   against its own line ends — CodeWithStatics writes them onto the
-   container as `data-row-ends` (via `row_ends_attr`) from that editor's
+   against its own line ends — CodeWithStatics gives each container
+   a lookup (via `row_ends_attr`) into that editor's
    Measured, so multi-cell views (exercises, derivations, instructor
    tutorials) never read another cell's rows or collide across cells. The
    base render position (ProjectorView.offside_base) is reproduced as the
@@ -23,53 +23,18 @@ open Virtual_dom.Vdom;
 
 let stack_gap = 2;
 
-let row_ends_attr_name = "data-row-ends";
-
-/* Dense per-row line ends ("max_col,max_col,..." indexed by row; absent
-   rows read as 0), attached to a code container for `update`. */
-let row_ends_attr = (measured: Measured.t): Attr.t => {
-  let rows = measured.rows;
-  let n =
-    switch (IntMap.max_binding_opt(rows)) {
-    | Some((r, _)) => r + 1
+/* A function is an atomic DOM property. The patch replaces it along with
+   the drawing, and only rows under a display need a lookup. Capture just
+   the immutable row map, so the element owns no editor or syntax. */
+let property = "hazelRowEnd";
+let row_ends_attr = ({ rows, _ }: Measured.t): Attr.t => {
+  let last = r =>
+    switch (IntMap.find_opt(r, rows)) {
+    | Some(row) => Measured.Rows.(row.max_col)
     | None => 0
     };
-  List.init(n, ~f=r =>
-    switch (IntMap.find_opt(r, rows)) {
-    | Some(row) => string_of_int(Measured.Rows.(row.max_col))
-    | None => "0"
-    }
-  )
-  |> String.concat(~sep=",")
-  |> Attr.create(row_ends_attr_name);
+  Attr.property(property, Js.Unsafe.inject(Js.wrap_callback(last)));
 };
-
-let parse_row_ends = (s: Js.t(Js.js_string)): array(int) =>
-  Js.to_string(s)
-  |> String.split(~on=',')
-  |> List.map(~f=s => Option.value(int_of_string_opt(s), ~default=0))
-  |> Array.of_list;
-
-/* The row ends belong to this editor. Reuse the parse while the attribute
-   is unchanged and let PhysMemo release it with the container. */
-let parsed = Util.PhysMemo.create();
-let row_ends_of_container = (el: Js.t(Dom_html.element)): array(int) =>
-  Js.Opt.case(
-    el##getAttribute(Js.string(row_ends_attr_name)),
-    () => [||],
-    s => {
-      let previous =
-        Util.PhysMemo.find_or_add(parsed, el, ~compute=() => ref(None));
-      switch (previous^) {
-      | Some((attr, ends)) when Js.equals(attr, s) => ends
-      | Some(_)
-      | None =>
-        let ends = parse_row_ends(s);
-        previous := Some((s, ends));
-        ends;
-      };
-    },
-  );
 
 type item = {
   row: int,
@@ -158,9 +123,8 @@ let items_of_container = container => {
 let solve = (~font_metrics: FontMetrics.t, container) => {
   let items = items_of_container(container);
   if (!List.is_empty(items)) {
-    let row_ends = row_ends_of_container(container);
     let row_end = (r: int): int =>
-      r >= 0 && r < Array.length(row_ends) ? row_ends[r] : 0;
+      Js.Unsafe.meth_call(container, property, [|Js.Unsafe.inject(r)|]);
     /* (last row, left col, right col) of displays that still reach this row */
     let occupied: ref(list((int, int, int))) = ref([]);
     List.iter(

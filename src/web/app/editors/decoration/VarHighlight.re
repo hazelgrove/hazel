@@ -39,6 +39,24 @@ let ids_from_info =
   |> List.filter(~f=id => !Id.equal(id, current_id));
 };
 
+/* Until statics catches up, typing in a name asks the same map about
+   the same binding every frame. Keep just its last answer. Positions
+   still come from this frame, and the weak key dies with the map. */
+let last_query = Util.PhysMemo.create();
+
+let related_ids = (~info_map, ci) => {
+  let slot =
+    Util.PhysMemo.find_or_add(last_query, info_map, ~compute=() => ref(None));
+  switch (slot^) {
+  | Some((previous, ids)) when phys_equal(previous, ci) => ids
+  | Some(_)
+  | None =>
+    let ids = ids_from_info(~info_map, ci);
+    slot := Some((ci, ids));
+    ids;
+  };
+};
+
 /* Compute which IDs to highlight based on the currently indicated piece.
  * Suppressed while a user selection is active to avoid distracting flicker
  * as the caret sweeps across binders/references. */
@@ -46,7 +64,7 @@ let compute_caret_ids =
     (~info_map: Language.Statics.Map.t, z: Zipper.t): list(Id.t) => {
   switch (Indicated.ci_of(z, info_map)) {
   | _ when !Selection.is_empty(z.selection) => []
-  | Some(ci) => ids_from_info(~info_map, ci)
+  | Some(ci) => related_ids(~info_map, ci)
   | None => []
   };
 };

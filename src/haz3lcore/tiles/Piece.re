@@ -136,6 +136,14 @@ let is_grout: t => bool =
   | Grout(_) => true
   | _ => false;
 
+let is_missing_operator: t => bool =
+  fun
+  | Grout({ shape: Concave, _ }) => true
+  | Grout({ shape: Convex, _ })
+  | Tile(_)
+  | Secondary(_)
+  | Projector(_) => false;
+
 let is_secondary: t => bool =
   fun
   | Secondary(_) => true

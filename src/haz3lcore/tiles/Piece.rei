@@ -18,6 +18,8 @@ let is_space: t => bool;
 let is_linebreak: t => bool;
 let is_whitespace: t => bool;
 let is_grout: t => bool;
+/* The gap between two operands, before any printed marker is read. */
+let is_missing_operator: t => bool;
 let is_secondary: t => bool;
 let is_tile: t => option(Tile.t);
 let is_complete: t => bool;
