@@ -37,6 +37,7 @@ let rec strip_error_hole = (continue, e: Exp.t): Exp.t =>
 let short_unit = (arg: Typ.t) =>
   switch (arg.term) {
   | Prod([]) => Typ.implicit_unit_arg()
+  /* Only an empty product can carry the nullary application marker. */
   | _ => arg
   };
 
@@ -55,12 +56,13 @@ let unit_applications = (continue, ty: Typ.t): Typ.t => {
           fun
           | ConstructorMap.Variant(c, ann, Some(arg)) =>
             ConstructorMap.Variant(c, ann, Some(short_unit(arg)))
-          | entry => entry,
+          | (ConstructorMap.Variant(_, _, None) | BadEntry(_)) as entry => entry,
       );
     {
       ...ty,
       term: Sum(entries),
     };
+  /* Only TypParamAp and Sum carry unit arguments in a converted Menhir AST. */
   | _ => ty
   };
 };
