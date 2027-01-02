@@ -19,7 +19,13 @@ module Model = {
   type t = {
     root: Sort.t,
     state,
-    pending_edit: bool,
+    /* A successful action replaces the previous request. Only a new edit
+       triggers probe effects. A deferred edit still awaits its completion. */
+    pending_edit: [
+      | `Idle
+      | `Edited
+      | `Awaiting_statics
+    ],
     [@opaque]
     syntax: CachedSyntax.t /* Calculated */
   };
@@ -30,7 +36,7 @@ module Model = {
       zipper,
       col_target: None,
     },
-    pending_edit: false,
+    pending_edit: `Idle,
     syntax: CachedSyntax.init(zipper),
   };
 
@@ -192,7 +198,10 @@ module Update = {
         zipper,
       },
       syntax,
-      pending_edit: Action.is_edit(a),
+      /* Clear is an edit for recalculation, but dismisses even an offer
+         that is still waiting for statics. */
+      pending_edit:
+        Action.is_edit(a) && a != Buffer(Clear) ? `Edited : `Idle,
     };
   };
 
@@ -209,13 +218,29 @@ module Update = {
     /* Recalculating the page on undo or redo also sets is_edited.
        Only a fresh edit in this editor should request a suggestion or
        move the probe cursor to the indicated term. */
-    let edited_here = pending_edit && is_edited;
+    let edited_here = pending_edit == `Edited && is_edited;
+    let due =
+      settings.assist
+      && settings.statics
+      && (edited_here || pending_edit == `Awaiting_statics);
+    let deferred = Option.is_some(statics.catch_up);
+    let pending_edit = due && deferred ? `Awaiting_statics : `Idle;
     let zipper =
-      if (edited_here && settings.assist && settings.statics) {
-        Buffer.set_tydi_buffer(
-          Indicated.ci_for_completion(state.zipper, statics.info_map),
-          state.zipper,
-        );
+      if (due && (edited_here || !deferred)) {
+        /* A stale offer can disappear. Keep its piece and cached measurements
+           if the same suffix is still offered. */
+        let base = Zipper.clear_unparsed_buffer(state.zipper);
+        let next =
+          Buffer.set_tydi_buffer(
+            Indicated.ci_for_completion(base, statics.info_map),
+            base,
+          );
+        Option.equal(
+          String.equal,
+          TyDi.get_unparsed_buffer(state.zipper),
+          TyDi.get_unparsed_buffer(next),
+        )
+          ? state.zipper : next;
       } else {
         state.zipper;
       };
@@ -224,7 +249,9 @@ module Update = {
      * input changes (info_map/dyn_map/elaborated refs) and chooses
      * between full `mk`, shape-only refresh, or cheap selection-only
      * update — so callers don't need to plumb "statics changed" signals. */
-    let syntax = is_edited ? CachedSyntax.mark_old(syntax) : syntax;
+    let syntax =
+      is_edited || !phys_equal(zipper, state.zipper)
+        ? CachedSyntax.mark_old(syntax) : syntax;
     let syntax =
       CachedSyntax.calculate(
         ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
@@ -282,7 +309,7 @@ module Update = {
         zipper,
       },
       syntax,
-      pending_edit: false,
+      pending_edit,
     };
   };
 };

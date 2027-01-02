@@ -3954,6 +3954,35 @@ let break_and_restore_first_delimiter = ((form, _)) =>
     },
   );
 
+let arb_edits = (~show, ~most, ~place, edits, programs) =>
+  QCheck.make(
+    ~print=
+      ((form, n, edits)) =>
+        Printf.sprintf(
+          "`%s`, %d right of its start: %s",
+          form,
+          n,
+          String.concat(~sep=", ", List.map(edits, ~f=show)),
+        ),
+    ~shrink=
+      ((form, n, edits)) =>
+        QCheck.Iter.map(
+          edits => (form, n, edits),
+          QCheck.Shrink.list(edits),
+        ),
+    QCheck.Gen.(
+      oneof_list(programs)
+      >>= (
+        form =>
+          triple(
+            return(form),
+            place(form),
+            list_size(int_range(1, most), oneof_list(edits)),
+          )
+      )
+    ),
+  );
+
 let edit_unfinished_form = {
   let edits = [
     Insert("x"),
@@ -3965,38 +3994,22 @@ let edit_unfinished_form = {
     Move(Local(Left, ByChar)),
     Move(Local(Right, ByChar)),
   ];
+  let place = form =>
+    QCheck.Gen.(
+      /* Half of the places are at the first delimiter, whose letters
+         the other pieces depend on. */
+      oneof([
+        int_bound(String.length(first_word(form))),
+        int_bound(String.length(form)),
+      ])
+    );
   let cases =
-    QCheck.make(
-      ~print=
-        ((form, n, edits)) =>
-          Printf.sprintf(
-            "`%s`, %d right of its start: %s",
-            form,
-            n,
-            String.concat(~sep=", ", List.map(edits, ~f=Action.show)),
-          ),
-      ~shrink=
-        ((form, n, edits)) =>
-          QCheck.Iter.map(
-            edits => (form, n, edits),
-            QCheck.Shrink.list(edits),
-          ),
-      QCheck.Gen.(
-        oneof_list(List.map(unfinished_forms, ~f=fst))
-        >>= (
-          form =>
-            triple(
-              return(form),
-              /* Half of the places are at the first delimiter, whose letters
-                 the other pieces depend on. */
-              oneof([
-                int_bound(String.length(first_word(form))),
-                int_bound(String.length(form)),
-              ]),
-              list_size(int_range(1, 4), oneof_list(edits)),
-            )
-        )
-      ),
+    arb_edits(
+      ~show=Action.show,
+      ~most=4,
+      ~place,
+      edits,
+      List.map(unfinished_forms, ~f=fst),
     );
   QuickAndSlow.law(
     ~quick=5,
