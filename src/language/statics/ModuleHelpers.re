@@ -15,10 +15,12 @@ let is_module_dot = (m, id) =>
     | Some({ ctx, elab_syn_ty, _ }) =>
       switch (MatchedTyp.head(ctx, elab_syn_ty).term) {
       | List(_) => false
+      /* Every non-list type with a TupleProjection dot selects a tuple entry. */
       | _ => true
       }
     | None => true
     }
+  /* Only a module projection or non-list tuple projection names a value path. */
   | _ => false
   };
 

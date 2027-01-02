@@ -5020,7 +5020,9 @@ and uexp_to_info_map_core =
                 && Typ.equal_up_to_aliases(ctx, local, resolved)
                   ? local : resolved,
               );
-            | _ => Some(resolved)
+            /* Use the checked type unless a distinct declaration with a local owner supplies another spelling. */
+            | Some(_)
+            | None => Some(resolved)
             };
           };
         };

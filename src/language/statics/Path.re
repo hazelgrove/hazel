@@ -790,6 +790,7 @@ and join_members = (~join, ~joined, ~branching, ctx, typ, ks): Known.t => {
                     ys,
                   ) =>
               Some(List.map(ys, ~f=TupleEntry.value))
+            /* Every row must be a tuple with matching labels to form a common tuple. */
             | _ => None
             };
           Option.all(List.map(xs, ~f=entries))
@@ -800,6 +801,7 @@ and join_members = (~join, ~joined, ~branching, ctx, typ, ks): Known.t => {
                List.exists(values, ~f=Known.is_a_hole)
                  ? hole : Typ.temp(Prod(TupleEntry.with_values(es, values)))
              );
+        /* Only a tuple argument joins entry by entry; other arguments join as paths. */
         | _ => path(xs)
         };
       Option.map2(path(fs), argument(xs), ~f=(f, x) =>
@@ -1389,6 +1391,7 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
                 names := [(inputs, result), ...names^];
                 result;
               };
+            /* Only a product introduces entry indices; other arguments are checked at their own position. */
             | _ => go(~takes=Some(takes_argument(inputs)), x)
             };
           /* No candidate will be tried for a path that needs no new name. */

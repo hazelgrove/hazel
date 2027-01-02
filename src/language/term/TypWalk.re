@@ -234,6 +234,7 @@ let map_value_path = (~written=false, ~in_type=Fn.id, f, path) => {
     | Prod(_)
     | TypTuple(_)
     | TypParamAp(_) => map_parts(go, p)
+    /* Only the forms above contain value operands; embedded types are walked by the type callback. */
     | _ => p
     };
   };
@@ -279,6 +280,7 @@ let as_expression =
     | Path(Instantiate(f, t)) => map(f, f => TypAp(f, in_type(t)))
     /* `F(?).T`: a hole can be a thing, too. */
     | Unknown(Hole(EmptyHole)) => Ok(wrap(EmptyHole))
+    /* Any step without a corresponding expression is rejected at its own node. */
     | _ => Error(p)
     };
   };
