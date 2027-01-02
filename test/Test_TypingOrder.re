@@ -101,7 +101,8 @@ let hole = (sort: Sort.t) =>
 
 /* The mold supplies the holes between delimiters and on each side.
    Supply a spelling only where a sort alone would be ambiguous. */
-let template = ((family: Form.family, { label, mold, _ }: Form.def)) => {
+let template =
+    (~spelling=false, (family: Form.family, { label, mold, _ }: Form.def)) => {
   let outside = (n: Nib.t) =>
     switch (n.shape) {
     | Convex => []
@@ -114,7 +115,7 @@ let template = ((family: Form.family, { label, mold, _ }: Form.def)) => {
   let out = mold.out;
   switch (family, out) {
   /* No keystroke makes these derivation delimiters into one form. */
-  | (Subst | Glb | Rule, _) => []
+  | (Subst | Glb | Rule, _) when !spelling => []
   | (Ap | ApEmpty, _) =>
     let head =
       switch (out) {
@@ -144,6 +145,9 @@ let template = ((family: Form.family, { label, mold, _ }: Form.def)) => {
     ]
   | (ListLit | ModBody | Parens, _) => [String.concat(body())]
   | (Cons, _) => [String.concat(outside(l) @ body() @ outside(r))]
+  /* Every mold specifies the full sequence of delimiters and slots.
+     That suffices for spelling even a new form unless it needs the
+     contextual disambiguation or adjacency handled above. */
   | _ => [spaced(outside(l) @ body() @ outside(r))]
   };
 };
@@ -201,27 +205,28 @@ let forms = {
           | M => ["%e"]
           | _ => []
           };
-        let spaced = List.concat_map(rows, ~f=template) @ more;
+        let spaced = List.concat_map(rows, ~f=row => template(row)) @ more;
         (kind, spaced @ List.map(spaced, ~f=tight));
       },
     );
   kind => List.Assoc.find_exn(by_sort, kind, ~equal=Poly.equal);
 };
 
-let check_atoms = () => {
+let samples = {
   /* Labels are literal leaves in the tuple templates. */
   let label = word =>
     List.exists(
       forms(E),
       ~f=String.is_prefix(_, ~prefix="(" ++ word ++ " = "),
     );
-  let samples =
-    List.map(kinds, ~f=((kind, s, _)) => (s, leaves(kind)))
-    @ [
-      (Label, List.filter(leaves(E), ~f=label)),
-      (MPat, [hole(MPat)]),
-      (Drv(TPat), [hole(Drv(TPat))]),
-    ];
+  List.map(kinds, ~f=((kind, s, _)) => (s, leaves(kind)))
+  @ [
+    (Label, List.filter(leaves(E), ~f=label)),
+    (MPat, [hole(MPat)]),
+    (Drv(TPat), [hole(Drv(TPat))]),
+  ];
+};
+let check_atoms = () => {
   let check = atom => {
     let (accepts, molds) = Form.get_atomic_form(atom);
     List.iter(
@@ -364,10 +369,7 @@ let enter = (entry, z, piece) =>
   switch (entry) {
   | _ when String.is_empty(piece) => z
   | Pasted => perform(z, Paste(piece))
-  | Typed =>
-    String.fold(piece, ~init=z, ~f=(z, c) =>
-      perform(z, Insert(String.of_char(c)))
-    )
+  | Typed => List.fold(EditorKeys.typed(piece), ~init=z, ~f=perform)
   };
 
 /* --- Cases --- */
@@ -885,7 +887,7 @@ let after_key = (text, i, d: Util.Direction.t): string =>
   | Right => text
   };
 
-let opening_bracket = QCheck.Gen.oneof_list(["(", "[", "{"]);
+let opening_bracket = QCheck.Gen.oneof_list(EditorKeys.brackets);
 
 let closing =
   fun
@@ -963,7 +965,7 @@ let completed = (~all: bool, text, z): string => {
 /* `text` with its lines indented as the editor did. */
 let indented = (text, z): string => {
   let after = print(Zipper.unselect_and_zip(~erase_buffer=true, z));
-  let flush = Util.StringUtil.(replace(regexp("\n *"), _, "\n"));
+  let flush = EditingPrelude.unindent;
   String.equal(flush(text), flush(after)) ? after : text;
 };
 
@@ -1081,9 +1083,27 @@ let check_selection = (before: Zipper.t, a: Action.t, after) => {
         check(Fn.id, expected);
       };
     };
-  | AdjustIndent(_)
+  /* With a selection Shift+Backspace deletes it (Perform.resolve). */
+  | AdjustIndent(_, AtBoundary) => check(Fn.id, "")
+  | AdjustIndent(_, Always)
   | Format(_) => check(words, selected(before))
-  | _ => ()
+  | Insert(_)
+  | Reparse
+  | Buffer(_)
+  | Paste(_)
+  | Copy
+  | Cut
+  | Project(_)
+  | Move(_)
+  | Select(_)
+  | Unselect
+  | Destruct(_)
+  | Put_down
+  | ApplyCompletion(_)
+  | Introduce
+  | Probe(_)
+  | ToggleLineComment
+  | Structural(_) => ()
   };
 };
 
@@ -1808,18 +1828,7 @@ let gen_local_edit = (~size): QCheck.Gen.t((string, edit)) => {
       ],
     );
   /* What a type or a signature has in it is not what an expression has. */
-  let pasted =
-    oneof_list([
-      "Int",
-      "Int -> Int",
-      "1 : poly",
-      "1 : Int",
-      "(1 : A + B)",
-      "1 : {let x : Int; type t = Int}",
-      "{let x = 1; type t = Int}",
-      "type t = Int in 1",
-      "\"a b\"",
-    ]);
+  let pasted = oneof_list(["1 : poly", ...EditorKeys.code]);
   let suggested =
     oneof_list([
       "Int",
@@ -1987,18 +1996,13 @@ let gen_actions = (~size) => {
         );
       },
     ]);
-  let+ edits = list_size(int_range(1, 8), int_bound(1000000));
-  (
-    root,
-    text,
-    /* A written probe is a command whose text disappears when it fires.
-       Paste ordinary text here and keep the probe keys in the sequence. */
-    first
-    @ List.map(
-        edits,
-        ~f=Test_RoundtripFuzz.wide_action_of(~other_paste="()"),
-      ),
-  );
+  /* A written probe is a command whose text disappears when it fires. */
+  let+ edits =
+    list_size(
+      int_range(1, 8),
+      EditorKeys.action(~projected_pastes=false, ()),
+    );
+  (root, text, first @ edits);
 };
 
 /* Run the same observations on every prefix, including the one before
@@ -2009,13 +2013,14 @@ let must_preserve_probes = (before: Zipper.t, a: Action.t) =>
   | Copy
   | Move(_)
   | Format(_)
-  | AdjustIndent(_)
+  | AdjustIndent(_, Always)
   | Select(_)
   | Unselect => true
   | Insert(c) =>
     !Selection.is_empty(before.selection)
     && !Zipper.has_char_selection(before)
     && Token.is_opening_bracket(c)
+  | AdjustIndent(_, AtBoundary)
   | Reparse
   | Buffer(_)
   | Paste(_)
@@ -2108,10 +2113,7 @@ let action_sequence = ((root, text, actions)) => {
         Test_EditSequence.stack(e),
       )
     };
-  let z =
-    String.fold(text, ~init=Zipper.init(), ~f=(z, c) =>
-      step(z, Insert(String.of_char(c)))
-    );
+  let z = List.fold(EditorKeys.typed(text), ~init=Zipper.init(), ~f=step);
   let printed = z => print(Zipper.unselect_and_zip(z));
   let edit = (before, a) => {
     let z = step(before, a);
@@ -2409,7 +2411,15 @@ let action_sequences = {
       text,
       Test_RoundtripFuzz.show_actions(actions),
     );
-  let cases = size => QCheck.make(gen_actions(~size), ~print=show);
+  let cases = size =>
+    QCheck.make(
+      gen_actions(~size), ~print=show, ~shrink=((root, text, actions)) =>
+      QCheck.Iter.map(
+        smaller => (root, text, smaller),
+        EditorKeys.shrink_actions(actions),
+      )
+    );
+
   QuickAndSlow.law(
     ~quick=1,
     ~count=1000,

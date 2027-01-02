@@ -10,8 +10,7 @@ let settings = {
   Language.CoreSettings.auto_reindent: true,
 };
 
-let type_all = (s: string): list(Action.t) =>
-  s |> String.to_list |> List.map(~f=c => Action.Insert(String.make(1, c)));
+let type_all = EditorKeys.typed;
 
 let text_of = (z: Zipper.t): string =>
   Printer.of_segment(~holes="?", ~refractors=[], Zipper.unselect_and_zip(z));

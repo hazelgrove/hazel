@@ -127,7 +127,7 @@ let delims_typed_in = (name, marked, typed) =>
       let z =
         Test_Editing.perform(
           Test_TabDispatch.padding_zipper(marked),
-          List.map(Token.to_list(typed), ~f=c => Action.Insert(c)),
+          EditorKeys.typed(typed),
         );
       let rec lone = seg =>
         List.exists(seg, ~f=(p: Piece.t) =>

@@ -106,8 +106,7 @@ let perform =
     actions,
   );
 
-let string_to_ltr_actions = (s: string): list(Action.t) =>
-  s |> Token.to_list |> List.map(~f=c => Action.Insert(c));
+let string_to_ltr_actions = EditorKeys.typed;
 
 let mv_l = (n: int): list(Action.t) =>
   List.init(n, ~f=_ => Action.Move(Local(Left, ByChar)));
@@ -3955,16 +3954,6 @@ let break_and_restore_first_delimiter = ((form, _)) =>
   );
 
 let edit_unfinished_form = {
-  let edits = [
-    Insert("x"),
-    Insert("1"),
-    Insert("+"),
-    Insert(" "),
-    Destruct(Local(Left, ByChar)),
-    Destruct(Local(Right, ByChar)),
-    Move(Local(Left, ByChar)),
-    Move(Local(Right, ByChar)),
-  ];
   let cases =
     QCheck.make(
       ~print=
@@ -3979,7 +3968,7 @@ let edit_unfinished_form = {
         ((form, n, edits)) =>
           QCheck.Iter.map(
             edits => (form, n, edits),
-            QCheck.Shrink.list(edits),
+            EditorKeys.shrink_actions(edits),
           ),
       QCheck.Gen.(
         oneof_list(List.map(unfinished_forms, ~f=fst))
@@ -3993,7 +3982,7 @@ let edit_unfinished_form = {
                 int_bound(String.length(first_word(form))),
                 int_bound(String.length(form)),
               ]),
-              list_size(int_range(1, 4), oneof_list(edits)),
+              list_size(int_range(1, 4), EditorKeys.action()),
             )
         )
       ),

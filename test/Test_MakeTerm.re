@@ -282,7 +282,7 @@ let fuzz_zipper_hash = {
     "equal zippers hash alike, fresh programs and local edits separate",
     edits_of(starts),
     case => {
-      let (_, z) = edited(starts, ~edit=n => [wide_action_of(n)], case);
+      let (_, z) = edited(starts, case);
       /* Empty tokens like () need not open a level. Also empty the
          current level explicitly to exercise a bare enclosing tile. */
       let empty =
@@ -314,10 +314,9 @@ let fuzz_parse =
     ~quick=5,
     ~count=800,
     "editor-action fuzz: completion is regrouted and parsing reuses the right skeletons",
-    Test_RoundtripFuzz.edits_of(programs),
+    Test_RoundtripFuzz.label_edits(programs),
     ((start, _, _) as case) => {
-      let (actions, z) =
-        Test_RoundtripFuzz.(edited(programs, ~edit=label_edit, case));
+      let (actions, z) = Test_RoundtripFuzz.edited(programs, case);
       let (masks, seg) =
         Test_RoundtripFuzz.complete(
           Haz3lcore.Zipper.unselect_and_zip(~erase_buffer=true, z),
