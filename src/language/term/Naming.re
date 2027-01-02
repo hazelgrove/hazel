@@ -808,7 +808,24 @@ let in_signature = (ctx, items, ~f) =>
             Typ.bind_named(ctx, ~name, head, Singleton(definition))
           | None => ctx
           }
-        | _ => Typ.bind_sig_item(ctx, item)
+        | SigType(tp, None) =>
+          switch (TPat.alias_head(tp)) {
+          | Some((name, head, params)) =>
+            Typ.bind_named(
+              ctx,
+              ~name,
+              ~typ_kind=Sig.hidden_kind(params),
+              head,
+              Abstract,
+            )
+          | None => ctx
+          }
+        | SigLet(_)
+        | SigModule(_)
+        | SigHole(_)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_) => Typ.bind_sig_item(ctx, item)
         };
       (next, f(ctx, item));
     },

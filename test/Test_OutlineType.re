@@ -310,6 +310,12 @@ let sibling_definition = () => {
       typ;
   let known = member("");
   let hidden = member(": {type T; let size : T -> Int}");
+  let nested_hidden =
+    Test_ContextInspector.value_entry(
+      "module M : {type T = Int; module N : {type T; let size : T -> Int}} = {type T = Int; module N = {type T = String; let size(x : T) = 1}} in M",
+      "M",
+    ).
+      typ;
   let count = (width, typ) => {
     let globals = Test_ContextInspector.globals;
     Web.CodeViewable.view_typ(
@@ -333,6 +339,12 @@ let sibling_definition = () => {
         count(width, known) > 0,
       );
       check(int, "a hidden type has no body", 0, count(width, hidden));
+      check(
+        int,
+        "a nested hidden type shadows an outer manifest member",
+        0,
+        count(width, nested_hidden),
+      );
     },
   );
 };
