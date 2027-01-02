@@ -305,10 +305,10 @@ let equal_reuse_map =
    projecting: a later binding for one of them changes the projection.
    Where the cache works, RecordPatMatch keeps the scope in step with
    the environment. Missing names include unbound variables, $e and
-   $v in filters, and names captured by probes such as $hole. */
+   $v in filters, and names captured by probes. */
 type projected = {
   scope: reuse_map,
-  names: CoCtx.t,
+  names: CoCtx.uses,
   bindings: reuse_map,
   unbound: String.Set.t,
   dirty: CoCtx.t,
