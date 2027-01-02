@@ -770,7 +770,13 @@ module Update = {
       };
     let present_samples =
       Model.present_samples(
-        ~settled=settled',
+        ~settled=
+          Option.map(settled', ~f=(s: Model.settled) =>
+            {
+              ...s,
+              outdated: s.outdated || !checked,
+            }
+          ),
         ~streaming=Option.is_some(Calc.get_value(streaming_state)),
         Calc.get_value(result),
         probes,

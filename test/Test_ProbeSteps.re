@@ -514,6 +514,76 @@ let waits = () => {
   );
 };
 
+/* Opening steps during a deferred edit must not latch onto the previous
+   program's samples while the checked run is still pending. */
+let deferred_edit = () => {
+  module Cell = Web.CellEditor;
+  let calc = (~statics_mode, ~is_edited, ~queue_worker, ce) =>
+    Cell.Update.calculate(
+      ~settings=CoreSettings.on,
+      ~drawers=true,
+      ~tail_probe=true,
+      ~is_edited,
+      ~statics_mode,
+      ~queue_worker,
+      ~stitch=x => x,
+      ce,
+    );
+  let update = (a, ce) =>
+    Cell.Update.update(~settings=Web.Settings.Model.init, a, ce).model;
+  let has_steps = (ce: Cell.Model.t) =>
+    switch (ce.result.probe_steps) {
+    | Some({ exp, _ }) => exp != None
+    | None => false
+    };
+  let z = AtOnce.zipper("let x = 1¦ in x + 1");
+  let settled =
+    Cell.Model.mk(Editor.Model.mk(z, ~root=Exp))
+    |> calc(~statics_mode=Force, ~is_edited=true, ~queue_worker=None);
+  let edited =
+    settled
+    |> update(MainEditor(Perform(Insert("0"))))
+    |> calc(~statics_mode=Defer, ~is_edited=true, ~queue_worker=Some(_ => 1));
+  check(
+    bool,
+    "edit is still deferred",
+    true,
+    Option.is_some(edited.editor.statics.catch_up),
+  );
+  let tail =
+    Option.get(edited.editor.editor.state.zipper.refractors.tail_target);
+  let tail_span: Sample.span_ref = {
+    probe_id: tail,
+    stack: [],
+    opened: None,
+  };
+  let asked =
+    edited
+    |> update(MainEditor(Perform(Probe(ShowSteps(tail_span)))))
+    |> calc(
+         ~statics_mode=Defer,
+         ~is_edited=false,
+         ~queue_worker=Some(_ => 2),
+       );
+  check(bool, "waits while edit is unchecked", false, has_steps(asked));
+  let pending =
+    asked
+    |> calc(
+         ~statics_mode=Force,
+         ~is_edited=false,
+         ~queue_worker=Some(_ => 3),
+       );
+  check(
+    bool,
+    "still waits while checked run is pending",
+    false,
+    has_steps(pending),
+  );
+  let finished =
+    asked |> calc(~statics_mode=Force, ~is_edited=false, ~queue_worker=None);
+  check(bool, "steps once checked run finishes", true, has_steps(finished));
+};
+
 /* the bar names the stepped expression on one line */
 let one_line = () => {
   let title = s =>
@@ -729,6 +799,7 @@ let tests = (
     test_case("rows follow history", `Quick, history_rows),
     test_case("resize a step after stepping the list", `Quick, width),
     test_case("waiting for the sample", `Quick, waits),
+    test_case("waiting across a deferred edit", `Quick, deferred_edit),
     test_case("a run without the sample", `Quick, sample_gone),
     test_case("undo", `Quick, undo),
     test_case("one line", `Quick, one_line),
