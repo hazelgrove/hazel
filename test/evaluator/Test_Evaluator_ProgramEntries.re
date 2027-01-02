@@ -215,6 +215,7 @@ let forms = () =>
       "(module M = () in _) : (x=())",
       "let y = 1 in theorem t = y == 3 in ()",
       "theorem (x, y) = true in fun z -> z",
+      "fun n -> case n | (M.A = x) => 1 end",
       /* Outside definitions the elaboration still has the whole pattern. */
       "case undefined | _ @< ? > => () end",
       "fun (x::xs) @< t > -> ()",
