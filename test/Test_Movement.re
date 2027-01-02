@@ -185,13 +185,9 @@ let select_and_return = (measured, source, start, chars, at, i, j) => {
   let (left, right) = (min(i, j), max(i, j));
   shrink(j, selected)
   && refocused(ToggleFocus, j, i)
-  && (
-    i == j
-    || refocused(SetFocus(Left), right, left)
-    && refocused(SetFocus(Right), left, right)
-    && collapse(Left, left)
-    && collapse(Right, right)
-  );
+  && refocused(SetFocus(Left), right, left)
+  && refocused(SetFocus(Right), left, right)
+  && (i == j || collapse(Left, left) && collapse(Right, right));
 };
 
 let count = (z, chars, start, i, j) => {
