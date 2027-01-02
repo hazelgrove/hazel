@@ -679,3 +679,8 @@ svg:has(.child-line) {
   white-space: pre;
   opacity: 0.45;
 }
+
+.code .type-syntax-error > .token {
+  text-decoration: underline wavy var(--error-hole-stroke);
+  background-color: var(--error-hole-fill);
+}
