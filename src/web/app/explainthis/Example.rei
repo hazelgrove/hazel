@@ -12,6 +12,7 @@ let pat: Language.Token.t => Haz3lcore.Piece.t;
 let hyp: Language.Token.t => Haz3lcore.Piece.t;
 let typ: Language.Token.t => Haz3lcore.Piece.t;
 let tpat: Language.Token.t => Haz3lcore.Piece.t;
+let label: Language.Token.t => Haz3lcore.Piece.t;
 let mk_list_exp: list(list(Haz3lcore.Piece.t)) => Haz3lcore.Piece.t;
 let mk_list_pat: list(list(Haz3lcore.Piece.t)) => Haz3lcore.Piece.t;
 let mk_list_typ: list(list(Haz3lcore.Piece.t)) => Haz3lcore.Piece.t;
@@ -83,6 +84,7 @@ let linebreak: unit => Haz3lcore.Piece.piece;
 let space: unit => Haz3lcore.Piece.piece;
 let mk_example: string => lazy_t(Haz3lcore.Segment.t);
 let abbreviate: string => string;
+let code_string_lit: string => string;
 
 /* [n] placeholder type patterns (`tpat_list`) or types (`typ_list`) named
    after [name] (`a`, or `a1`, `a2`, … for more than one), separated by
