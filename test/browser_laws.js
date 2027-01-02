@@ -162,15 +162,9 @@ function cutPaste(first, cut, pasted) {
 
 // Copy and cut at a bare caret preserve both source and clipboard.
 function emptySelection(key, first, last, before, after) {
-  if (!deletedDigit4187(key, first, last, after)) requireThat(key + "EmptyCode", last, first);
-  if (!cleared4187(after)) requireThat(key + "EmptyClipboard", after, before);
+  requireThat(key + "EmptyCode", last, first);
+  requireThat(key + "EmptyClipboard", after, before);
 }
-
-// #4187 clears the clipboard. Inside the number, Cut also deletes the digit to the right.
-const cleared4187 = after => omitKnown && after === "";
-const deletedDigit4187 = (key, first, last, after) =>
-  key === "cut" && cleared4187(after) && /^\d{3}\u200b$/.test(first) &&
-  last === first.slice(0, 2) + "\u200b";
 
 // Rows contain their contents. Wide code can scroll inside a narrower box.
 function fitsRow(boxes) {

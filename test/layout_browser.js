@@ -104,6 +104,21 @@ async function scratch(page, source, token) {
   assert.equal(tokens(pasted), tokens(source), "Scratch contains only the requested program");
 }
 
+// A bare caret cannot supply a clipboard entry or a deletion for Cut.
+async function emptyCopy(page) {
+  await page.setViewportSize({width: 820, height: 400});
+  await scratch(page, "678", "678");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  await frames(page);
+  for (const key of [shortcut("c"), shortcut("x")]) {
+    await page.keyboard.press(key);
+    await frames(page);
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "678", key + " keeps the clipboard");
+    assert.equal(await code(page).getByText("678", {exact: true}).count(), 1, key + " keeps the code");
+  }
+}
+
 async function focus(page, name, nth = 0) {
   const term = code(page).getByText(name, {exact: true}).nth(nth);
   await term.scrollIntoViewIfNeeded();
@@ -844,6 +859,7 @@ async function editorMenu(page) {
 }
 
 const PARTS = [
+  {name: "emptyCopy", checkOnly: true, run: h => emptyCopy(h.page)},
   {name: "statementClicks", checkOnly: true, run: h => statementClicks(h.page)},
   {name: "editing", run: editing},
   {name: "fontAndScroll", run: fontAndScroll},

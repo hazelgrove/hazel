@@ -145,8 +145,8 @@ Only returned results count as compared.
     and documentation indices start at zero, exercise numbers at one.
 
     Use `BROWSER_KNOWN=1` to include the scroll to the old typing margin
-    (#4182), missing definition underlines (#3184), empty copy and cut
-    (#4187), and the overflowing induction input (#4186).
+    (#4182), missing definition underlines (#3184),
+    and the overflowing induction input (#4186).
     These exceptions apply only to the affected observations.
 
 ### 2. Using the run_tests Script
