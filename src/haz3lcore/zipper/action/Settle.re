@@ -28,8 +28,11 @@ let selected_code = (z: Zipper.t): Segment.t =>
 /* Reassemble across the selection so a tile split by selecting one of its
  * delimiters still appears complete in `was`, and deleting that delimiter
  * remolds the newly exposed pieces instead of treating them as already settled. */
-let program = (z: Zipper.t): Segment.t =>
-  z |> Zipper.clear_buffer |> Zipper.unselect_and_zip;
+let program = (z: Zipper.t): Segment.t => {
+  let z = Zipper.clear_buffer(z);
+  Selection.is_empty(z.selection)
+    ? Zipper.zip(z) : Zipper.unselect_and_zip(z);
+};
 
 /* Put together, with the delimiters that lost their form set free (the `=`,
  * where the `let` before it became `letter`), molded and grouted around the
@@ -159,9 +162,14 @@ let recut = (~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
     | [t] => is_symbol(t)
     | [_, _, ..._] => List.exists(tokens, ~f=is_symbol)
     };
-  let run = String.concat(tokens);
-  let sort = Relatives.token_sort(~root, ~text=run, z.relatives);
-  let wanted = is_run ? Form.tokens_of_run(~sort, run) : tokens;
+  let wanted =
+    if (is_run) {
+      let run = String.concat(tokens);
+      let sort = Relatives.token_sort(~root, ~text=run, z.relatives);
+      Form.tokens_of_run(~sort, run);
+    } else {
+      tokens;
+    };
   if (List.equal(String.equal, tokens, wanted)) {
     z;
   } else {

@@ -855,7 +855,8 @@ let fast_paste_blocker =
     Some("clipboard delimiters unbalanced");
   } else if (boundary_merges(
                ~sort=
-                 Relatives.token_sort(~root, ~text=clipboard, z.relatives),
+                 Sort.is_drv(Ancestors.sort(root, z.relatives.ancestors))
+                   ? Sort.Drv(Exp) : Sort.Exp,
                clipboard,
                z,
              )) {

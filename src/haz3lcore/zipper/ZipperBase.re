@@ -179,7 +179,9 @@ let map_segments_with_sort =
     };
   let (sib_sort, ancestors) = of_ancestors(z.relatives.ancestors);
   let content =
-    f(Relatives.token_sort(~root, z.relatives), z.selection.content);
+    List.is_empty(z.selection.content)
+      ? f(sib_sort, z.selection.content)
+      : f(Relatives.token_sort(~root, z.relatives), z.selection.content);
   let siblings = of_siblings(sib_sort, z.relatives.siblings);
   let selection: Selection.t =
     phys_equal(content, z.selection.content)
@@ -205,13 +207,54 @@ let map_segments_with_sort =
     };
 };
 
-let map_segments = (~ancestor_id=Fun.id, f: Segment.t => Segment.t, z: t): t =>
-  map_segments_with_sort(
-    ~ancestor_id,
-    ~root=Sort.Exp,
-    (_, seg) => f(seg),
-    z,
-  );
+let map_segments = (~ancestor_id=Fun.id, f: Segment.t => Segment.t, z: t): t => {
+  let of_siblings = keep_pair(f, f);
+  let of_ancestor = (ancestor: Ancestor.t): Ancestor.t => {
+    let children =
+      keep_pair(
+        ListUtil.map_keep(f),
+        ListUtil.map_keep(f),
+        ancestor.children,
+      );
+    let id = ancestor_id(ancestor.id);
+    phys_equal(id, ancestor.id) && phys_equal(children, ancestor.children)
+      ? ancestor
+      : {
+        ...ancestor,
+        id,
+        children,
+      };
+  };
+  let content = f(z.selection.content);
+  let ancestors =
+    ListUtil.map_keep(
+      keep_pair(of_ancestor, of_siblings),
+      z.relatives.ancestors,
+    );
+  let siblings = of_siblings(z.relatives.siblings);
+  let selection: Selection.t =
+    phys_equal(content, z.selection.content)
+      ? z.selection
+      : {
+        ...z.selection,
+        content,
+      };
+  let relatives: Relatives.t =
+    phys_equal(ancestors, z.relatives.ancestors)
+    && phys_equal(siblings, z.relatives.siblings)
+      ? z.relatives
+      : {
+        ancestors,
+        siblings,
+      };
+  phys_equal(selection, z.selection) && phys_equal(relatives, z.relatives)
+    ? z
+    : {
+      ...z,
+      selection,
+      relatives,
+    };
+};
 
 module MapPiece = {
   type updater = Piece.t => Segment.t;

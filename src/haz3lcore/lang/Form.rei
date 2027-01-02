@@ -24,6 +24,7 @@ let forms: list((family, def));
  * derivation-only operators such as `|-` do not join. */
 let is_potential_token: (~sort: Sort.t=?, Token.t) => bool;
 let tokens_of_run: (~sort: Sort.t=?, string) => list(Token.t);
+let is_drv_only_operator: Token.t => bool;
 let has_drv_only_operator: string => bool;
 let is_annoying_delim: string => bool;
 /* Returns a list of all strings which are proper prefixes of

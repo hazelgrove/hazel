@@ -1041,21 +1041,20 @@ let cut_runs =
     | Secondary(_)
     | Projector(_) => false;
   let word = t => Tile.token(t, Tile.l_shard(t));
+  let next_sort_piece = (sort, p) =>
+    Sort.is_drv(sort)
+      ? sort
+      : (
+        switch (p) {
+        | Piece.Tile(t) => Segment.next_sort(sort, t)
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => sort
+        }
+      );
   let next_sort = (sort, seg) =>
     track_sort && !Sort.is_drv(sort)
-      ? List.fold(seg, ~init=sort, ~f=(sort, p) =>
-          Sort.is_drv(sort)
-            ? sort
-            : (
-              switch (p) {
-              | Piece.Tile(t) => Segment.next_sort(sort, t)
-              | Grout(_)
-              | Secondary(_)
-              | Projector(_) => sort
-              }
-            )
-        )
-      : sort;
+      ? List.fold(seg, ~init=sort, ~f=next_sort_piece) : sort;
   let rec go = (sort, start, before, caret: place, changed, rest: Segment.t) =>
     switch (rest) {
     | [] => {
@@ -1065,14 +1064,21 @@ let cut_runs =
       }
     | [Tile({ shards: [i], _ } as t) as p, ...tl]
         when
-          free(p)
-          && (
-            switch (tl) {
-            | [q, ..._] when free(q) => true
-            | []
-            | [_, ..._] => !Form.is_potential_token(~sort, Tile.token(t, i))
-            }
-          ) =>
+          switch (tl) {
+          | [q, ..._] when free(q) => free(p)
+          | []
+          | [_, ..._] =>
+            !Sort.is_drv(sort)
+            && (
+              switch (t.form) {
+              | Form.Tok(tok)
+              | Form.TokInfix(tok) => Form.is_drv_only_operator(tok)
+              | Form.Compound(_) =>
+                Form.is_drv_only_operator(Tile.token(t, i))
+              }
+            )
+            && free(p)
+          } =>
       let (run, rest) = List.split_while(rest, ~f=free);
       let tiles = Segment.tiles(run);
       let olds = List.map(tiles, ~f=word);
@@ -1100,7 +1106,7 @@ let cut_runs =
       };
     | [p, ...rest] =>
       go(
-        next_sort(sort, [p]),
+        track_sort ? next_sort_piece(sort, p) : sort,
         start + 1,
         [p, ...before],
         caret,
@@ -1254,10 +1260,10 @@ let read_finished =
     | Tile(_)
     | Secondary(_)
     | Projector(_) => false;
+  let root_is_drv = Sort.is_drv(root);
   let token_sort = (place: Form.Expansion.place) =>
     Sort.is_drv(place.parent) ? place.parent : place.local;
-  let next = (place: Form.Expansion.place, seg: Segment.t) => {
-    let sort = token_sort(place);
+  let next = (place: Form.Expansion.place, seg: Segment.t) =>
     switch (seg) {
     | [p, ...tl] when loose_hash(p) && !is_probed(Piece.id(p)) =>
       switch (comments(~is_probed, tl)) {
@@ -1270,13 +1276,11 @@ let read_finished =
     /* Tokens were pre-cut for `root`. Inside a derivation quotation (or if a
        derivation-only token appears outside one), recut operator runs for
        `sort` so `|-` joins inside derivations and splits outside. */
-    | [Tile({ shards: [i], _ } as t) as p, ..._]
+    | [Tile({ shards: [_], _ }) as p, ..._]
         when
-          free_op(p)
-          && (
-            !Bool.equal(Sort.is_drv(sort), Sort.is_drv(root))
-            || !Form.is_potential_token(~sort, Tile.token(t, i))
-          ) =>
+          !Bool.equal(Sort.is_drv(token_sort(place)), root_is_drv)
+          && free_op(p) =>
+      let sort = token_sort(place);
       let (run, rest) = List.split_while(seg, ~f=free_op);
       let start = index^ + 1;
       let cut =
@@ -1302,7 +1306,6 @@ let read_finished =
     | []
     | [_, ..._] => seg
     };
-  };
   /* `waiting` holds the missing delimiters of the forms before, innermost first. */
   let rec go =
           (

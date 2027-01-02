@@ -387,7 +387,7 @@ let forms: list((family, def)) =
 /* Prefixes of the grammar's operator delimiters, the operators included.
  * Outside a derivation, operators that exist only in derivations (such as
  * `|-`) do not count, so `case x|-1 =>` splits `|` from `-1`. */
-let (is_operator_prefix, has_drv_only_operator) = {
+let (is_operator_prefix, is_drv_only_operator, has_drv_only_operator) = {
   let table = (~drv) =>
     forms
     |> List.filter_map(~f=((_, { label, mold, _ }: def)) =>
@@ -399,14 +399,52 @@ let (is_operator_prefix, has_drv_only_operator) = {
     |> Hash_set.of_list((module String));
   let outside = table(~drv=false);
   let inside = table(~drv=true);
+  /* Only multi-character operator prefixes can change `is_potential_token`:
+     every single-character operator is already a potential token. */
   let drv_only =
     Hash_set.to_list(inside)
-    |> List.filter(~f=t => !Hash_set.mem(outside, t));
+    |> List.filter(~f=t => String.length(t) > 1 && !Hash_set.mem(outside, t));
+  let drv_only_set = Hash_set.of_list((module String), drv_only);
+  let drv_only_first = Array.create(~len=128, false);
+  List.iter(
+    drv_only,
+    ~f=op => {
+      let c = Char.to_int(op.[0]);
+      if (c < 128) {
+        drv_only_first[c] = true;
+      };
+    },
+  );
+  let may_start_drv_only = (c: char): bool => {
+    let code = Char.to_int(c);
+    code >= 128 || drv_only_first[code];
+  };
   let is_operator_prefix = (~sort=Sort.Exp, t) =>
     Hash_set.mem(Sort.is_drv(sort) ? inside : outside, t);
-  let has_drv_only_operator = (text: string): bool =>
-    List.exists(drv_only, ~f=op => String.is_substring(text, ~substring=op));
-  (is_operator_prefix, has_drv_only_operator);
+  let is_drv_only_operator = (t: string): bool =>
+    String.length(t) > 1
+    && may_start_drv_only(t.[0])
+    && Hash_set.mem(drv_only_set, t);
+  let has_drv_only_operator = (text: string): bool => {
+    let len = String.length(text);
+    if (len <= 1) {
+      false;
+    } else {
+      let rec scan = i =>
+        if (i >= len - 1) {
+          false;
+        } else if (may_start_drv_only(text.[i])) {
+          true;
+        } else {
+          scan(i + 1);
+        };
+      scan(0)
+      && List.exists(drv_only, ~f=op =>
+           String.is_substring(text, ~substring=op)
+         );
+    };
+  };
+  (is_operator_prefix, is_drv_only_operator, has_drv_only_operator);
 };
 
 /* The symbols that can begin an operand: `-` of a negative number, `!`, `+` of
