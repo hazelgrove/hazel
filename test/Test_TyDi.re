@@ -153,6 +153,11 @@ let dot_label_tests = (
   "TyDi.DotLabel",
   [
     tydi_test(
+      ~name="Labeled tuple: 1-char dot label stays below min_prefix_len",
+      ~code="let m : (length=Int) = (length=5) in m.l¦",
+      ~expect=None,
+    ),
+    tydi_test(
       ~name="Labeled tuple: prefix match",
       ~code="let m : (x=Int, length=Int) = (x=1, length=5) in m.le¦",
       ~expect=Some("ngth"),
@@ -963,7 +968,7 @@ let type_tests = (
       ~code="let x : Opti¦",
       ~expect=Some("on("),
     ),
-    tydi_test(
+    tydi_loaded_test(
       ~name="A curried type function is offered with its parenthesis",
       ~code="type Curried = abs a -> abs b -> (a, b) in let x : Curr¦",
       ~expect=Some("ied("),
@@ -1049,7 +1054,7 @@ let suppression_tests = (
       ~code="module Shape = { type T = + Circle(Int) + Dot } in Shape.Ci¦",
       ~expect=Some("rcle("),
     ),
-    tydi_test(
+    tydi_loaded_test(
       ~name="A constructor in a pattern through a second name",
       ~code=
         "module Shape = { type T = + Circle(Int) + Dot } in module S=Shape in case S.Dot | S.Do¦ => 1 end",
@@ -1176,7 +1181,7 @@ let qualified_tests = (
         "type S={type T; let value:T} in module Mm:S={type T=Int;let value=1} in module Nn:S=Mm in let x:Mm.T=Nn¦",
       ~expect=None,
     ),
-    tydi_test(
+    tydi_loaded_test(
       ~name="The representation stays hidden from completion",
       ~code=
         "module Mm : { type T; let value : T } = { type T = Int; let value = 1 } in let x : Int = Mm¦",
@@ -1593,6 +1598,678 @@ let renamed_type_name_tests = (
   ],
 );
 
+/* Fast typing (faster than the 225ms statics debounce): edits run calculate
+   with StaticsMode.Defer (old statics), then RefreshStatics runs calculate
+   with is_edited=false and StaticsMode.Force (new statics). */
+type step =
+  | Statics_arrive
+  | Undo
+  | Do(list(Action.t));
+
+let fast_typing_tests = {
+  open Web;
+  let core_settings = {
+    ...CoreSettings.on,
+    dynamics: false,
+  };
+  let web_settings = {
+    ...Settings.Model.init,
+    core: core_settings,
+  };
+  let mk_cws = () =>
+    CodeWithStatics.Model.mk(Editor.Model.mk(~root=Exp, Zipper.init()));
+  let calc = (~is_edited, ~statics_mode, m: CodeWithStatics.Model.t) =>
+    CodeWithStatics.Update.calculate(
+      ~settings=core_settings,
+      ~is_edited,
+      ~statics_mode,
+      ~stitch=Fn.id,
+      ~dynamics=Dynamics.Map.empty,
+      ~is_dynamic_term=false,
+      m,
+    );
+  let step = (~statics_mode, action: CodeEditable.Update.t, m) => {
+    let u = CodeEditable.Update.update(~settings=web_settings, action, m);
+    calc(~is_edited=u.is_edit, ~statics_mode, u.model);
+  };
+  let type_fast = (s: string, m: CodeWithStatics.Model.t) =>
+    Token.to_list(s)
+    |> List.fold_left(~init=m, ~f=(m, ch) =>
+         step(~statics_mode=Defer, Perform(Insert(ch)), m)
+       );
+  let refresh_statics = (m: CodeWithStatics.Model.t) =>
+    calc(~is_edited=false, ~statics_mode=Force, m);
+  let buffer_of = (m: CodeWithStatics.Model.t) =>
+    TyDi.get_unparsed_buffer(m.editor.state.zipper);
+  let program_of = (m: CodeWithStatics.Model.t) =>
+    m.editor.state.zipper
+    |> Zipper.unselect_and_zip(~erase_buffer=true)
+    |> Printer.of_segment(~holes="?", ~refractors=[]);
+  let clear_debounce_timer = () => {
+    CodeWithStatics.StaticsDebounce.force_on_next := true;
+    ignore(
+      CodeWithStatics.StaticsDebounce.consume(
+        ~is_edited=false, ~schedule_refresh=() =>
+        ()
+      ),
+    );
+  };
+  /* Statics may arrive after each edit or only after the last: the program,
+     the caret and the suggestion come out the same, and are drawn. */
+  let when_statics_arrive_does_not_matter = {
+    let typed = s =>
+      Do(
+        List.map(String.to_list(s), ~f=c =>
+          Action.Insert(String.of_char(c))
+        ),
+      );
+    let act = a => Do([a]);
+    /* Mostly the start of a name, where there is something to complete. */
+    let steps =
+      [Statics_arrive, Undo, act(Unselect), act(Buffer(Clear))]
+      @ List.map(["g", "ge", " ge", " Ge", ".ea", " + ", "("], ~f=typed)
+      @ List.concat_map([Util.Direction.Left, Right], ~f=dir =>
+          [
+            act(Move(Local(dir, ByChar))),
+            act(Destruct(Local(dir, ByChar))),
+          ]
+        );
+    let show =
+      fun
+      | Statics_arrive => "statics arrive"
+      | Undo => "undo"
+      | Do(actions) =>
+        String.concat(~sep=" ", List.map(actions, ~f=Action.show));
+    /* A refresh consumes the request even if the visible offer is unchanged. */
+    let observe =
+        ({ state: { zipper, _ }, syntax, pending_edit, _ }: Editor.Model.t) => {
+      if (!Poly.equal(pending_edit, `Idle)) {
+        QCheck.Test.fail_report("Completion request survived fresh statics");
+      };
+      let text = Printer.of_segment(~holes="?", ~refractors=[]);
+      (
+        text(Zipper.unselect_and_zip(~erase_buffer=true, zipper)),
+        Zipper.Caret.point(syntax.measured, zipper),
+        TyDi.get_unparsed_buffer(zipper),
+        text(syntax.segment),
+      );
+    };
+    /* In a mode that starts at [start]: [perform] does an action and [edited]
+       recalculates after an edit, both without new statics; [refresh] brings
+       them. */
+    let replay =
+        (
+          ~start,
+          ~perform,
+          ~edited,
+          ~refresh,
+          ~observe_model,
+          (program, n, steps),
+          ~at_once,
+        ) => {
+      let arrive = m => at_once ? refresh(m) : m;
+      let accepted = ref([]);
+      /* As History does: the models before each historic action. */
+      let act = ((m, past), action) =>
+        switch (perform(action, m)) {
+        | m' =>
+          accepted := [true, ...accepted^];
+          (arrive(m'), Action.is_historic(action) ? [m, ...past] : past);
+        /* Such as a move past the end. */
+        | exception (Action.Failure.Exception(_)) =>
+          accepted := [false, ...accepted^];
+          (m, past);
+        };
+      let (m, _) =
+        List.fold(
+          [typed(String.prefix(program, n)), ...steps],
+          ~init=(start, []),
+          ~f=((m, past)) =>
+          fun
+          | Statics_arrive => (refresh(m), past)
+          | Undo =>
+            switch (past) {
+            | [] => (m, [])
+            | [m, ...past] => (arrive(edited(m)), past)
+            }
+          | Do(actions) => List.fold(actions, ~init=(m, past), ~f=act)
+        );
+      (observe_model(refresh(m)), accepted^);
+    };
+    /* Waiting after each key and waiting only at the end accept the same
+       actions and give the same text, caret, completion and rendered segment. */
+    let timing_independent = (where, replay, case) =>
+      Poly.equal(replay(case, ~at_once=true), replay(case, ~at_once=false))
+      || QCheck.Test.fail_report(
+           "Completion depends on typing speed " ++ where,
+         );
+    let in_an_editor =
+      replay(
+        ~start=mk_cws(),
+        ~perform=a => step(~statics_mode=Defer, Perform(a)),
+        ~edited=calc(~is_edited=true, ~statics_mode=Defer),
+        ~refresh=refresh_statics,
+        ~observe_model=m => observe(m.editor),
+      );
+    let in_an_exercise =
+      lazy({
+        let calc =
+          CodeExerciseMode.Update.calculate(
+            ~settings=core_settings,
+            ~autoprobe_mode=AutoProbe.Off,
+            ~schedule_action=_ =>
+            ()
+          );
+        let step = (action, m) => {
+          let u =
+            CodeExerciseMode.Update.update(
+              ~settings=web_settings,
+              ~schedule_action=_ => (),
+              action,
+              m,
+            );
+          calc(~is_edited=u.is_edit, u.model);
+        };
+        let start =
+          CodeExerciseMode.Model.of_spec(
+            ~settings=core_settings,
+            ~instructor_mode=false,
+            CodeExercise.blank_spec(
+              ~title="",
+              ~module_name="",
+              ~point_distribution={
+                test_validation: 0,
+                mutation_testing: 0,
+                impl_grading: 0,
+              },
+              ~required_tests=0,
+              ~provided_tests=0,
+              ~num_wrong_impls=0,
+            ),
+          );
+        replay(
+          ~start,
+          ~perform=a => step(Editor(YourImpl, MainEditor(Perform(a)))),
+          ~edited=calc(~is_edited=true),
+          ~refresh=step(RefreshStatics),
+          ~observe_model=
+            m =>
+              (
+                observe(m.editors.your_impl),
+                observe(m.cells.user_impl.editor.editor),
+              ),
+        );
+      });
+    let holds = case =>
+      Fun.protect(~finally=clear_debounce_timer, () =>
+        timing_independent("in an editor", in_an_editor, case)
+        && (
+          QuickAndSlow.is_quick_run
+          || timing_independent(
+               "in an exercise",
+               Lazy.force(in_an_exercise),
+               case,
+             )
+        )
+      );
+    let undone = (name, away) =>
+      test_case("Undo to a completion " ++ name, `Slow, () =>
+        ignore(
+          holds((
+            "let geo = 1 in ge",
+            17,
+            List.map(away, ~f=act) @ [typed("o"), Undo],
+          )),
+        )
+      );
+    /* The quick draw always stops one letter short of a local binding.
+       The full run also varies the edit history, position and surrounding form. */
+    let short =
+      QCheck.make(
+        ~print=((s, _, _)) => s,
+        QCheck.Gen.(
+          map(
+            name => {
+              let s = "let " ++ name ++ " = 1 in " ++ String.prefix(name, 2);
+              (s, String.length(s), []);
+            },
+            string_size(~gen=char_range('a', 'z'), return(3)),
+          )
+        ),
+      );
+    let histories =
+      Test_Editing.arb_edits(
+        ~show,
+        ~most=5,
+        ~place=
+          s =>
+            QCheck.Gen.(
+              oneof([
+                int_bound(String.length(s)),
+                return(String.length(s) - 1),
+              ])
+            ),
+        steps,
+        [
+          "let geo = 1 in geo + geo",
+          "let geo = fun gem -> gem in geo(1)",
+          "case Some(1) | Some(geo) => geo | None => 0 end",
+          "type Geo = + Leaf + Node(Int) in Leaf",
+          "let geo : (east=Int, west=Int) = (east=1, west=2) in geo.east",
+          "module Geo = {let east = 1} in Geo.east",
+          "if true then false else true",
+          "let s : String = String.concat in s",
+        ],
+      );
+    [
+      undone("dismissed by Escape", [Unselect]),
+      undone(
+        "that the caret had left",
+        [Move(Local(Left, ByChar)), Move(Local(Right, ByChar))],
+      ),
+    ]
+    @ QuickAndSlow.law(
+        ~quick=1,
+        ~parts=16,
+        ~slow_cases=histories,
+        ~count=120,
+        "Typing speed preserves the program, caret and offer",
+        short,
+        holds,
+      );
+  };
+  /* What the syntax expects does not depend on statics: the start of a
+     delimiter that a form still lacks is offered its rest before they arrive
+     and after. Every form with such a delimiter, and every start of it, also as
+     the name of a variable, with derivation forms in their quotes. */
+  let statics_keep_an_expected_delimiter = {
+    let child: Sort.t => string =
+      fun
+      | Exp => "1"
+      | Typ => "Int"
+      | TPat => "T"
+      | Rul => "| x => 1"
+      /* a name fits in every other sort */
+      | _ => "x";
+    let before_a = (family: Form.family, sort: Sort.t) =>
+      switch (sort) {
+      | Typ => "let x : "
+      | Rul => "case 1 "
+      | Mod => "module M = {"
+      | Drv(Exp) =>
+        Form.equal_family(family, Rule) ? "of_jdmt case 1 " : "of_jdmt "
+      | Drv(Typ) => "of_alfa_typ "
+      /* forms of the other sorts can begin a program */
+      | _ => ""
+      };
+    let starts = ((family, { label, mold, _ }): (Form.family, Form.def)) =>
+      List.concat_mapi(label, ~f=(i, delimiter) =>
+        List.init(
+          i == 0 ? 0 : String.length(delimiter) - 1,
+          ~f=n => {
+            let start = String.prefix(delimiter, n + 1);
+            let form =
+              List.map2_exn(
+                List.take(label, i), List.take(mold.in_, i), ~f=(d, sort) =>
+                d ++ " " ++ child(sort) ++ " "
+              );
+            let program =
+              before_a(family, mold.out) ++ String.concat(form) ++ start;
+            let rest = String.drop_prefix(delimiter, n + 1);
+            [(program, rest)]
+            @ (
+              Token.is_var(start)
+                ? [("let " ++ start ++ " = 1 in " ++ program, rest)] : []
+            );
+          },
+        )
+        |> List.concat
+      );
+    /* Refreshing types must preserve the suffix required by the syntax. */
+    let keeps_suffix = ((program, rest)) => {
+      let typed = type_fast(program, mk_cws());
+      List.for_all([typed, refresh_statics(typed)], ~f=m =>
+        Option.equal(String.equal, buffer_of(m), Some(rest))
+      );
+    };
+    QuickAndSlow.law(
+      ~quick=3,
+      ~count=200,
+      "The rest of an expected delimiter is offered whatever statics say",
+      QCheck.make(
+        ~print=fst,
+        QCheck.Gen.oneof_list(
+          Form.forms
+          |> List.concat_map(~f=starts)
+          |> List.dedup_and_sort(~compare=Poly.compare),
+        ),
+      ),
+      keeps_suffix,
+    );
+  };
+  /* Statics know geo; then the binding is renamed and "e" typed
+     after the "g", all before statics catch up. */
+  let rename_geo = suffix => {
+    /* The moves after the rename are deferred, too: with no timer pending, a
+       normal step would let statics catch up. */
+    let move = (~statics_mode, dir, m) =>
+      Fn.apply_n_times(
+        ~n=String.length(" = 1 in g"),
+        step(~statics_mode, Perform(Move(Local(dir, ByChar)))),
+        m,
+      );
+    mk_cws()
+    |> type_fast("let geo = 1 in g")
+    |> refresh_statics
+    |> move(~statics_mode=Normal, Left)
+    |> step(~statics_mode=Defer, Perform(Destruct(Local(Left, ByChar))))
+    |> type_fast(suffix)
+    |> move(~statics_mode=Defer, Right)
+    |> type_fast("e");
+  };
+
+  /* After a rename the next refresh replaces the stale offer by the new
+     suffix, or withdraws it if the name is complete. */
+  let rename_refreshes_offer = suffix => {
+    let before = rename_geo(suffix);
+    let after = refresh_statics(before);
+    let expected = String.is_empty(suffix) ? None : Some(suffix);
+    let text = "let ge" ++ suffix ++ " = 1 in ge";
+    String.equal(program_of(before), text)
+    && String.equal(program_of(after), text)
+    && Option.equal(String.equal, buffer_of(before), Some("o"))
+    && Option.equal(String.equal, buffer_of(after), expected);
+  };
+  let suffixes = {
+    open QCheck.Gen;
+    let+ letters =
+      list_size(0 -- 3, MenhirParser.AST.gen_ident(~minimal_idents=false));
+    String.concat(letters);
+  };
+  let rename_law =
+    QuickAndSlow.law(
+      ~quick=2,
+      ~count=60,
+      "late statics replace or withdraw the old name after a rename",
+      QCheck.make(~print=s => "ge" ++ s, suffixes),
+      suffix =>
+      Fun.protect(~finally=clear_debounce_timer, () =>
+        rename_refreshes_offer(suffix)
+      )
+    );
+  (
+    "TyDi.FastTyping",
+    when_statics_arrive_does_not_matter
+    @ rename_law
+    @ statics_keep_an_expected_delimiter
+    @ [
+      test_case(
+        "an operator is offered as the start of a delimiter only where one is expected",
+        `Quick,
+        () =>
+        List.iter(
+          [
+            ("case 1 | x =", Some(">")),
+            ("fun x -", Some(">")),
+            ("1 =", None),
+            ("1 -", None),
+          ],
+          ~f=((program, offered)) => {
+            let typed = type_fast(program, mk_cws());
+            let check = check(option(string));
+            check(program ++ ", old statics", offered, buffer_of(typed));
+            check(
+              program ++ ", new statics",
+              offered,
+              buffer_of(refresh_statics(typed)),
+            );
+          },
+        )
+      ),
+      test_case(
+        "offers completion when late statics arrive after fast typing",
+        `Quick,
+        () => {
+          let m = mk_cws() |> type_fast("let geo = 1 in geo + ge");
+          check(
+            option(string),
+            "no suggestion yet while statics are deferred",
+            None,
+            buffer_of(m),
+          );
+          let before_program = program_of(m);
+          let before_caret =
+            Zipper.Caret.point(
+              m.editor.syntax.measured,
+              m.editor.state.zipper,
+            );
+          let before_relatives = m.editor.state.zipper.relatives;
+          let m = refresh_statics(m);
+          check(
+            option(string),
+            "offers geo suffix after late statics arrive",
+            Some("o"),
+            buffer_of(m),
+          );
+          check(
+            string,
+            "program is unchanged",
+            before_program,
+            program_of(m),
+          );
+          check(
+            bool,
+            "caret position is unchanged",
+            true,
+            Util.Point.equal(
+              before_caret,
+              Zipper.Caret.point(
+                m.editor.syntax.measured,
+                m.editor.state.zipper,
+              ),
+            )
+            && Poly.equal(before_relatives, m.editor.state.zipper.relatives),
+          );
+          check(
+            bool,
+            "syntax cache includes the buffer piece for rendering",
+            true,
+            !List.is_empty(m.editor.syntax.selection_ids)
+            && List.equal(
+                 Id.equal,
+                 m.editor.syntax.selection_ids,
+                 Selection.selection_ids(m.editor.state.zipper.selection),
+               ),
+          );
+          /* Tab accepts the newly offered completion. */
+          let accepted = step(~statics_mode=Force, TAB, m);
+          check(
+            string,
+            "Tab accepts geo",
+            "let geo = 1 in geo + geo",
+            program_of(accepted),
+          );
+        },
+      ),
+      test_case(
+        "Clear and Escape dismiss both pending and visible completions",
+        `Quick,
+        () => {
+          let pending = type_fast("tr", mk_cws());
+          let visible = refresh_statics(pending);
+          let check = check(option(string));
+          check("before refresh", None, buffer_of(pending));
+          check("after refresh", Some("ue"), buffer_of(visible));
+          List.iter(
+            [Action.Buffer(Clear), Unselect],
+            ~f=action => {
+              let dismiss = step(~statics_mode=Defer, Perform(action));
+              let name = Action.show(action);
+              check(
+                name ++ " cancels the retry",
+                None,
+                buffer_of(refresh_statics(dismiss(pending))),
+              );
+              let cleared = dismiss(visible);
+              check(name ++ " clears the offer", None, buffer_of(cleared));
+              check(
+                name ++ " keeps it dismissed",
+                None,
+                buffer_of(refresh_statics(cleared)),
+              );
+            },
+          );
+        },
+      ),
+      test_case(
+        "does not come back after moving the caret before late statics arrive",
+        `Quick,
+        () => {
+          /* Move left and back right to the same spot before statics arrive. */
+          let m =
+            mk_cws()
+            |> type_fast("let geo = 1 in geo + ge")
+            |> step(
+                 ~statics_mode=Normal,
+                 Perform(Move(Local(Left, ByChar))),
+               )
+            |> step(
+                 ~statics_mode=Normal,
+                 Perform(Move(Local(Right, ByChar))),
+               )
+            |> refresh_statics;
+          check(
+            option(string),
+            "caret move suppresses late completion",
+            None,
+            buffer_of(m),
+          );
+        },
+      ),
+      test_case(
+        "RefreshStatics takes no undo step and does not request scroll",
+        `Quick,
+        () => {
+        Fun.protect(
+          ~finally=clear_debounce_timer,
+          () => {
+            let scratch =
+              ScratchMode.Model.{
+                current: 0,
+                scratchpads: [ScratchMode.Scratchpad.blank_code("S")],
+              };
+            let editor_of = (s: ScratchMode.Model.t) =>
+              switch (List.nth_exn(s.scratchpads, 0).kind) {
+              | Code({ editor, _ }) => editor.editor
+              | Drv(_) => fail("expected code scratchpad")
+              };
+            let dispatch = (a: ScratchMode.Update.t, s: ScratchMode.Model.t) => {
+              let u =
+                ScratchMode.Update.update(
+                  ~schedule_action=_ => (),
+                  ~settings=web_settings,
+                  ~is_documentation=false,
+                  a,
+                  s,
+                );
+              let s' =
+                ScratchMode.Update.calculate(
+                  ~settings=core_settings,
+                  ~autoprobe_mode=AutoProbe.Off,
+                  ~schedule_action=_ => (),
+                  ~is_edited=u.is_edit,
+                  u.model,
+                );
+              (u, s');
+            };
+            let s =
+              String.to_list("let geo = 1 in geo + ge")
+              |> List.fold_left(~init=scratch, ~f=(s, ch) =>
+                   snd(
+                     dispatch(
+                       CellAction(
+                         MainEditor(Perform(Insert(String.of_char(ch)))),
+                       ),
+                       s,
+                     ),
+                   )
+                 );
+            check(
+              option(string),
+              "deferred before RefreshStatics",
+              None,
+              buffer_of(editor_of(s)),
+            );
+            let (u, s) = dispatch(RefreshStatics, s);
+            check(bool, "RefreshStatics is not historic", false, u.historic);
+            check(bool, "RefreshStatics is not an edit", false, u.is_edit);
+            check(
+              bool,
+              "RefreshStatics does not scroll",
+              true,
+              Poly.equal(u.scroll, Updated.Never),
+            );
+            check(
+              option(string),
+              "RefreshStatics populates completion buffer",
+              Some("o"),
+              buffer_of(editor_of(s)),
+            );
+          },
+        )
+      }),
+      test_case(
+        "does not rebuild syntax when no suggestion is possible on late statics",
+        `Quick,
+        () => {
+          /* After a space, on an exact match, and on a token too short. */
+          let programs = [
+            "let geo = 1 in geo + ",
+            "let geo = 1 in geo",
+            "let geo = 1 in g",
+          ];
+          List.iter(
+            programs,
+            ~f=program => {
+              let before = mk_cws() |> type_fast(program);
+              let after = refresh_statics(before);
+              check(option(string), program, None, buffer_of(after));
+              /* A rebuild zips a new segment. Not term_data: MakeTerm.go is
+                 memoized and would return the same one. */
+              check(
+                bool,
+                "segment reused: " ++ program,
+                true,
+                phys_equal(
+                  before.editor.syntax.segment,
+                  after.editor.syntax.segment,
+                ),
+              );
+            },
+          );
+        },
+      ),
+      test_case(
+        "A parsed LLM buffer is not replaced",
+        `Quick,
+        () => {
+          let (z, ci) = typed_with_ci("let geo = 1 in ge¦");
+          let set = z => Option.is_some(TyDi.set_buffer(~ci, z));
+          let with_llm =
+            Result.ok(Buffer.go(~root=Exp, ~ci, Set(LLM("1")), z));
+          check(bool, "without it", true, set(z));
+          check(
+            option(bool),
+            "with it",
+            Some(false),
+            Option.map(with_llm, ~f=set),
+          );
+        },
+      ),
+    ],
+  );
+};
+
 /* A use under a local binding is private to it. A hole there can
    still be filled in later. */
 let pattern_scopes = {
@@ -1655,6 +2332,7 @@ let pattern_tests = (
 );
 
 let tests = [
+  fast_typing_tests,
   pattern_tests,
   ("TyDi.Shadowed", shadowed_alias_tests),
   renamed_type_name_tests,
