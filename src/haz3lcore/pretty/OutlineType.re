@@ -13,12 +13,11 @@ let prefix = (~settings, item) => {
   |> String.chop_prefix_if_exists(~prefix="{")
   |> String.chop_suffix_if_exists(~suffix="}")
   |> String.strip
-  |> String.chop_suffix_if_exists(~suffix="…")
-  |> (
-    s =>
-      String.is_suffix(s, ~suffix=":")
-        ? String.chop_suffix_exn(s, ~suffix=":") ++ " : " : s
-  );
+  |> String.chop_suffix(~suffix="…")
+  |> Option.map(~f=s =>
+       String.is_suffix(s, ~suffix=":")
+         ? String.chop_suffix_exn(s, ~suffix=":") ++ " : " : s
+     );
 };
 
 /* Ask the parenthesizer about just the exposed operator. A shared
@@ -29,14 +28,38 @@ let operand = (~settings: ExpToSegment.Settings.t, place, t: Typ.t) => {
     switch (t.term) {
     | Prod(_)
     | Parens(_) => slot
-    | _ when Abbreviate.small_type(~limit=16, t) => t
     | Arrow(_)
     | ProdExtension(_)
     | Poly(_)
     | Rec(_)
-    | TypAbs(_) => TypWalk.map_parts(_ => slot, t)
-    | Sum([_, ..._]) => Typ.temp(Sum([BadEntry(slot)]))
-    | _ => slot
+    | TypAbs(_) =>
+      Abbreviate.small_type(~limit=16, t)
+        ? t : TypWalk.map_parts(_ => slot, t)
+    | Sum([_, ..._]) =>
+      Abbreviate.small_type(~limit=16, t)
+        ? t : Typ.temp(Sum([BadEntry(slot)]))
+    | Unknown(Hole(MultiHole(_))) =>
+      Abbreviate.small_type(~limit=16, t)
+        ? t : Typ.temp(Unknown(Hole(MultiHole([Typ(slot), Typ(slot)]))))
+    | TypTuple(_) =>
+      Abbreviate.small_type(~limit=16, t)
+        ? t : Typ.temp(TypTuple([slot, slot]))
+    | Sum([])
+    | Unknown(
+        SynSwitch | Internal | Erased(_) | Hole(Invalid(_) | EmptyHole),
+      )
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | TypParamAp(_)
+    | Deferral
+    | Label(_)
+    | Projector(_)
+    | ProdProjection(_)
+    | Sig(_)
+    | TypeMember(_)
+    | Path(_) => Abbreviate.small_type(~limit=16, t) ? t : slot
     };
   let grouped =
     ExpToSegment.group_operand(
@@ -81,20 +104,24 @@ let rec make =
     );
   let one = t => ("", child(t));
   let enclosed = t => ("", child(~already_paren=true, t));
-  let entry = (ctx, item: Sig.t) =>
+  let entry = (ctx, item: Sig.t) => {
+    let whole = () => (
+      "",
+      fragment(
+        ~compare,
+        lazy(ExpToSegment.any_to_segment(~settings, ~ctx, Sig(item))),
+      ),
+    );
     switch (Sig.typ_of_item(item)) {
-    | Some(t) when !Sig.has_unknown_type(item) => (
-        prefix(~settings, item),
-        child(~ctx, t),
-      )
-    | _ => (
-        "",
-        fragment(
-          ~compare,
-          lazy(ExpToSegment.any_to_segment(~settings, ~ctx, Sig(item))),
-        ),
-      )
+    | Some(t) when !Sig.has_unknown_type(item) =>
+      switch (prefix(~settings, item)) {
+      | Some(p) => (p, child(~ctx, t))
+      | None => whole()
+      }
+    | Some(_)
+    | None => whole()
     };
+  };
   let component = (~single, it: TupleEntry.t(Typ.t)) => {
     let label =
       switch (it) {
@@ -107,7 +134,7 @@ let rec make =
   };
   let variant = (v: ConstructorMap.variant(Typ.t)) =>
     switch (v) {
-    | BadEntry(t) => one(t)
+    | BadEntry(t) => one(operand(~settings, SumEntry, t))
     | Variant(name, ann, None) => (
         "",
         fragment(
@@ -188,7 +215,25 @@ let rec make =
       );
     | List(t) => parts(~opener="[", ~closer="]", ~child=one, [t])
     | Parens(t) => parts(~opener="(", ~closer=")", ~child=enclosed, [t])
-    | _ =>
+    | Sig(_)
+    | Prod([])
+    | Sum([])
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | TypAbs(_, _)
+    | TypParamAp(_, _)
+    | TypTuple(_)
+    | Deferral
+    | Label(_)
+    | Projector(_, _)
+    | Rec(_, _)
+    | Poly(_, _)
+    | ProdProjection(_, _)
+    | ProdExtension(_, _)
+    | TypeMember(_)
+    | Path(_) =>
       switch (Naming.definition(ctx, ty)) {
       | None => atom()
       | Some(def) =>
@@ -215,4 +260,7 @@ let rec make =
   already_paren && !compare ? node : from((ctx, ty), node);
 };
 let make = (~compare=false, ~reveal=Id.Set.empty, ~settings, ~ctx, ty) =>
-  make(~compare, ~reveal, ~settings, ~ctx, Typ.members_as_written(ty));
+  from(
+    (ctx, ty),
+    make(~compare, ~reveal, ~settings, ~ctx, Typ.members_as_written(ty)),
+  );

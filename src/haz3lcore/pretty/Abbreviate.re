@@ -125,6 +125,7 @@ let hole = (x: Any.t): Any.t =>
 let as_exp = x => Option.value_exn(Any.is_exp(x));
 let as_pat = x => Option.value_exn(Any.is_pat(x));
 let as_typ = x => Option.value_exn(Any.is_typ(x));
+let as_mod = x => Option.value_exn(Any.is_mod(x));
 
 /* The continuation from TermBase already knows how to rebuild each form.
    Enter the root once and stop at each immediate child. */
@@ -1201,3 +1202,7 @@ let whole_value = (~show_implicit_quantifiers, ~limit, e) => {
 
 let small_type = (~limit, ty) =>
   Option.is_some(whole(~cleanup=Syntax, limit, Typ(ty)));
+
+let whole_mod = (~limit, m) =>
+  whole(~cleanup=Syntax, limit, Mod(m))
+  |> Option.map(~f=t => DHExp.strip_mod_ascriptions(as_mod(t)));

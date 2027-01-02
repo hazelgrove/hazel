@@ -86,6 +86,8 @@ let ctx_entries = {
                     Some(e.in_term),
                   ) =>
               rewrap(Rec(TPat.rename(e.name, binder), resolve(body)))
+            /* Only a self-recursive Rec renames its own binder; every other
+               type form resolves uniformly via Typ.resolve_vars. */
             | _ => resolve(ty)
             };
           Ctx.TVarEntry({
