@@ -705,6 +705,7 @@ let upgraded_log_allows_export =
                 get objectStoreNames() { return names(); },
                 createObjectStore(n) { stores.set(n, new Map()); return {}; },
                 deleteObjectStore(n) { stores.delete(n); },
+                close() {},
                 transaction([n]) {
                   const tx = {};
                   const st = stores.get(n);

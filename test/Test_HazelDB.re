@@ -551,7 +551,87 @@ let journal_tests = [
   ),
 ];
 
+/* A database whose opening ends as the test says: `event` is the handler that
+   the browser calls. `calls` is what Hazel did with it, in order. */
+let open_ending_in = (event, ~times) => {
+  module Js = Js_of_ocaml.Js;
+  let calls = ref([]);
+  let note = call =>
+    Js.Unsafe.inject(Js.wrap_callback(_ => calls := [call, ...calls^]));
+  let fake =
+    Js.Unsafe.fun_call(
+      Js.Unsafe.eval_string(
+        {|((event, close) => {
+          const requests = [];
+          return {
+            open() {
+              const request = {
+                result: {close},
+                error: {name: "VersionError"},
+              };
+              requests.push(request);
+              return request;
+            },
+            end() { requests.forEach(r => r[event]?.({})); },
+          };
+        })|},
+      ),
+      [|Js.Unsafe.inject(Js.string(event)), note("close")|],
+    );
+  let alert =
+    Js.wrap_callback(m =>
+      calls := ["alert: " ++ Js.to_string(m), ...calls^]
+    );
+  HazelDB.told_outdated := false;
+  FakePage.with_props(
+    FakePage.window,
+    [("indexedDB", fake), ("alert", Js.Unsafe.inject(alert))],
+    () => {
+      for (_ in 1 to times) {
+        HazelDB.with_db(_ => calls := ["use", ...calls^]);
+      };
+      ignore(Js.Unsafe.meth_call(fake, "end", [||]));
+    },
+  );
+  List.rev(calls^);
+};
+
+let open_tests =
+  [
+    (
+      "a used connection is closed, so it can't block another tab's upgrade",
+      "onsuccess",
+      ["use", "close"],
+    ),
+    (
+      "an upgrade that an older tab blocks says so",
+      "onblocked",
+      ["alert: " ++ HazelDB.blocked_message],
+    ),
+    (
+      "a tab older than the database says so once",
+      "onerror",
+      ["alert: " ++ HazelDB.outdated_message],
+    ),
+  ]
+  |> List.map(~f=((name, event, expected)) =>
+       test_case(
+         name,
+         `Quick,
+         () => {
+           let times = String.equal(event, "onerror") ? 2 : 1;
+           check(
+             list(string),
+             event,
+             expected,
+             open_ending_in(event, ~times),
+           );
+         },
+       )
+     );
+
 let tests = [
   ("HazelDB.db_name_for_branch", name_tests),
+  ("HazelDB.open", open_tests),
   ("HazelDB.journal", journal_tests),
 ];
