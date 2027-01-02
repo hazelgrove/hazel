@@ -59,6 +59,10 @@ class PerfIncr(unittest.TestCase):
             # The last literal is inside a projector: found only by a
             # traversal that looks inside projectors' syntax.
             "projector.hz": "let a = 2 in a + ^^fold(a * 7)",
+            # Lessons, read as the editor reads them
+            "starter.hzt": "@prompt\n  @solution\n12\n\n@code\n1 + 34\n",
+            "multiline.hzt": '@code\nlet x = 1 in (x, "a\n  b")\n',
+            "escaped.hzt": "@code\n[1]\n@@ [2]\n",
         }
         with tempfile.TemporaryDirectory() as tmp:
             for name, source in programs.items():
@@ -89,9 +93,12 @@ class PerfIncr(unittest.TestCase):
         self.assertEqual(results["nan.hz"]["literal"], "2.5 -> 3.5")
         self.assertEqual(results["lambda.hz"]["literal"], "5 -> 6")
         self.assertEqual(results["projector.hz"]["literal"], "7 -> 8")
+        self.assertEqual(results["multiline.hzt"]["literal"], r'"a\n  b" -> "a\n  b!"')
+        self.assertEqual(results["starter.hzt"]["literal"], "34 -> 35")
+        self.assertEqual(results["escaped.hzt"]["literal"], "2 -> 3")
         for name in ("last.hz", "branch.hz", "string.hz", "tests.hz",
                      "big.hz", "nan.hz", "lambda.hz", "projector.hz",
-                     "expected.hz"):
+                     "expected.hz", "multiline.hzt", "starter.hzt", "escaped.hzt"):
             p = results[name]
             self.assertEqual(p["status"], "ok", name)
             for field in ("scratch_ms", "incr_ms"):

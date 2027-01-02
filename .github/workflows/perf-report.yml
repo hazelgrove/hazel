@@ -103,7 +103,9 @@ jobs:
         uses: actions/checkout@v4
         with:
           path: _perf/tooling
-          sparse-checkout: bench/
+          sparse-checkout: |
+            bench/
+            src/hzt/
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -157,6 +159,9 @@ jobs:
           cp -p _perf/tooling/bench/scaling/count_work.js bench/scaling/
           all=0
           grep -q take_work bench/hazel_bench.re 2>/dev/null || all=1
+          if [ "$all" = 1 ] || [ ! -f bench/perf_incr.re ] || [ ! -f bench/dune ]; then
+            cp -Rp _perf/tooling/src/hzt src/
+          fi
           for f in dune editorWork.re editorWork.rei sameResults.re sameResults.rei perf_work.re perf_incr.re test_perf_incr.py hazel_bench.re; do
             if [ "$all" = 1 ] || [ ! -f "bench/$f" ]; then
               cp -p "_perf/tooling/bench/$f" "bench/$f"

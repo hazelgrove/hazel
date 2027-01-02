@@ -37,6 +37,7 @@ component_management:
       name: Web
       paths:
         - src/web/**
+        - src/hzt/**
         - src/tutorialslides/**
         - src/docslides/**
         - src/b2t2/**
