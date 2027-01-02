@@ -198,7 +198,8 @@
     %{exe:../scripts/check_test_linkage.exe}
     haz3ltest
     perf_budgets
-    runner_standin))))
+    runner_standin
+    browser_programs))))
 
 (alias
  (name test-linkage)
