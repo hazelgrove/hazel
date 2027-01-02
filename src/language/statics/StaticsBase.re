@@ -1449,24 +1449,31 @@ let prepend_pat_mark =
 let embedded_typ = (ctx, ty) =>
   Typ.normalize(ctx, ty) |> Typ.erase_hidden(ctx);
 
-/* Whether [holds] is true of [ty], or of what a name in it stands for. */
+/* Whether [holds] is true of [ty], or of what a name in it stands for. A loop,
+   as each definition of a long program can use the one before it. */
 let holds_of_definitions =
     (ctx: Ctx.t, ~holds: Typ.t => bool, ty: Typ.t): bool => {
-  let seen = ref([]);
-  let rec go = ty =>
-    holds(ty)
-    || List.exists(Typ.free_vars(ty), ~f=x =>
-         !List.mem(seen^, x, ~equal=TyVar.equal)
-         && {
-           seen := [x, ...seen^];
-           switch (Ctx.lookup_tvar(ctx, x), Ctx.lookup_var_named(ctx, x)) {
-           | (Some(Singleton(def)), _) => go(def)
-           | (_, Some({ typ, _ })) => go(typ)
-           | (Some(Abstract | Called(_)) | None, None) => false
-           };
-         }
-       );
-  go(ty);
+  let stands_for = x =>
+    switch (Ctx.lookup_tvar(ctx, x), Ctx.lookup_var_named(ctx, x)) {
+    | (Some(Singleton(def)), _) => Some(def)
+    | (_, Some({ typ, _ })) => Some(typ)
+    | (Some(Abstract | Called(_)) | None, None) => None
+    };
+  let rec go = (seen, todo) =>
+    switch (todo) {
+    | [] => false
+    | [ty, ..._] when holds(ty) => true
+    | [ty, ...todo] =>
+      let (seen, todo) =
+        List.fold(
+          Typ.free_vars(ty), ~init=(seen, todo), ~f=((seen, todo), x) =>
+          List.mem(seen, x, ~equal=TyVar.equal)
+            ? (seen, todo)
+            : ([x, ...seen], Option.to_list(stands_for(x)) @ todo)
+        );
+      go(seen, todo);
+    };
+  go([], [ty]);
 };
 
 /* A cast acts on results in order and on arguments in reverse.

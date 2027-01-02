@@ -636,7 +636,9 @@ and Exp: {
         ~f_any=continue,
         x,
       ) => {
-    let exp_map_term =
+    /* Apply each child mapper only in the forms that use it. Partially
+       applying all of them here builds nine closures even for a leaf. */
+    let exp_map_term = child =>
       Exp.map_term(
         ~f_exp,
         ~f_pat,
@@ -650,8 +652,9 @@ and Exp: {
         ~f_label,
         ~f_eq,
         ~f_any,
+        child,
       );
-    let pat_map_term =
+    let pat_map_term = child =>
       Pat.map_term(
         ~f_exp,
         ~f_pat,
@@ -665,8 +668,9 @@ and Exp: {
         ~f_label,
         ~f_eq,
         ~f_any,
+        child,
       );
-    let typ_map_term =
+    let typ_map_term = child =>
       Typ.map_term(
         ~f_exp,
         ~f_pat,
@@ -680,8 +684,9 @@ and Exp: {
         ~f_label,
         ~f_eq,
         ~f_any,
+        child,
       );
-    let tpat_map_term =
+    let tpat_map_term = child =>
       TPat.map_term(
         ~f_exp,
         ~f_pat,
@@ -695,8 +700,9 @@ and Exp: {
         ~f_label,
         ~f_eq,
         ~f_any,
+        child,
       );
-    let any_map_term =
+    let any_map_term = child =>
       Any.map_term(
         ~f_exp,
         ~f_pat,
@@ -710,8 +716,9 @@ and Exp: {
         ~f_label,
         ~f_eq,
         ~f_any,
+        child,
       );
-    let mpat_map_term =
+    let mpat_map_term = child =>
       MPat.map_term(
         ~f_exp,
         ~f_pat,
@@ -725,8 +732,9 @@ and Exp: {
         ~f_label,
         ~f_eq,
         ~f_any,
+        child,
       );
-    let hyp_map_term =
+    let hyp_map_term = child =>
       Hyp.map_term(
         ~f_exp,
         ~f_pat,
@@ -740,8 +748,9 @@ and Exp: {
         ~f_label,
         ~f_eq,
         ~f_any,
+        child,
       );
-    let label_map_term =
+    let label_map_term = child =>
       Label.map_term(
         ~f_exp,
         ~f_pat,
@@ -755,8 +764,9 @@ and Exp: {
         ~f_label,
         ~f_eq,
         ~f_any,
+        child,
       );
-    let flt_map_term =
+    let flt_map_term = child =>
       StepperFilterKind.map_term(
         ~f_exp,
         ~f_pat,
@@ -770,6 +780,7 @@ and Exp: {
         ~f_label,
         ~f_eq,
         ~f_any,
+        child,
       );
     let map_body =
       switch (line) {

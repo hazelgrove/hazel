@@ -299,7 +299,7 @@ module Update = {
           )
         }
       ) {
-      | Stack_overflow => CachedStatics.too_deep
+      | exn when Util.JsUtil.is_stack_overflow(exn) => CachedStatics.too_deep
       };
     let needs_refresh =
       statics_mode == StaticsMode.Force

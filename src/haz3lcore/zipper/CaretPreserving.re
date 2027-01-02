@@ -204,9 +204,16 @@ let move_to_id_anc = (z: t, (id, shard, child_idx)): option(t) => {
   go(z, None);
 };
 
+/* A loop over the tokens of the program */
 let rec seek = (found: t => bool, z: t): option(t) =>
-  found(z)
-    ? Some(z) : Option.bind(Move.local(ByToken, Right, z), ~f=seek(found));
+  if (found(z)) {
+    Some(z);
+  } else {
+    switch (Move.local(ByToken, Right, z)) {
+    | Some(z) => seek(found, z)
+    | None => None
+    };
+  };
 
 /* Whether a caret stands where the one of [before] did: beside the same
    piece or, inside a closing word as in `th|en`, at the end of the same

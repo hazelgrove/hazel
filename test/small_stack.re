@@ -211,6 +211,77 @@ let condition = () => {
   );
 };
 
+/* Each alias is the one before it, and the last one is used. */
+let aliases = () => {
+  let name = i => "T" ++ Int.to_string(i);
+  let text =
+    String.concat(
+      List.init(4000, ~f=i =>
+        Printf.sprintf(
+          "type %s = %s in\n",
+          name(i),
+          i == 0 ? "Int" : name(i - 1),
+        )
+      ),
+    )
+    ++ "let y : T3999 = 1 in y + 1";
+  let statics = EditorWork.statics(EditorWork.zipper_of(text));
+  check(int, "every alias is an Int", 0, List.length(statics.error_ids));
+};
+
+let labels = () => {
+  let entries = f => String.concat(~sep=", ", List.init(lines, ~f));
+  let check_last = (errors, ty) => {
+    let text =
+      Printf.sprintf(
+        "let r : (%s) = (%s) in r.a%d",
+        entries(i =>
+          Printf.sprintf("a%d=%s", i, i == lines - 1 ? ty : "Int")
+        ),
+        entries(i => Printf.sprintf("a%d=%d", i, i)),
+        lines - 1,
+      );
+    let statics = EditorWork.statics(EditorWork.zipper_of(text));
+    check(
+      int,
+      "the last entry: " ++ ty,
+      errors,
+      List.length(statics.error_ids),
+    );
+  };
+  check_last(0, "Int");
+  check_last(1, "String");
+};
+
+let format = () => {
+  let text = String.concat(~sep=";", List.init(lines, ~f=Int.to_string));
+  let zipper = EditorWork.zipper_of(text);
+  let statics = EditorWork.statics(zipper);
+  let syntax = EditorWork.syntax(zipper, statics);
+  switch (
+    Perform.go(
+      ~settings=CoreSettings.on,
+      ~statics,
+      ~syntax,
+      ~root=Exp,
+      Format(Pretty),
+      {
+        zipper,
+        col_target: None,
+      },
+    )
+  ) {
+  | Ok(z) =>
+    check(
+      string,
+      "the same expressions",
+      text,
+      print(Zipper.zip(z)) |> String.filter(~f=c => !Char.is_whitespace(c)),
+    )
+  | Error(_) => fail("the program was not formatted")
+  };
+};
+
 let display = ExpToSegment.Settings.of_core(~inline=false, CoreSettings.on);
 let render = () => {
   let seg =
@@ -252,6 +323,9 @@ let tests = (
       )
     ),
     test_case("index and rebase a context", `Quick, context),
+    test_case("check 4000 aliases, each of the one before", `Slow, aliases),
+    test_case("check a tuple of 3000 labels at its type", `Slow, labels),
+    test_case("format a semicolon chain", `Slow, format),
     test_case("check all module members", `Slow, members),
     test_case("read and lay out 3000 bindings", `Slow, read_bindings),
     test_case("read a semicolon chain", `Slow, () =>
@@ -651,6 +725,57 @@ let worker = (
   @ comparisons,
 );
 
+/* Each level has its own [finally], as the search for a type's head does. At
+   some of these depths the runtime's own test for an overflow overflows. */
+let overflow_is_recognized = () => {
+  let rec down = (size, n): int =>
+    1
+    + Exn.protect(
+        ~f=() => size == 0 ? down(0, n + 1) : pad(size, n),
+        ~finally=ignore,
+      )
+  and pad = (size, n) => size == 0 ? down(0, n + 1) : 1 + pad(size - 1, n);
+  for (size in 0 to 200) {
+    switch (down(size, 0)) {
+    | _ => fail("expected an overflow")
+    | exception exn =>
+      check(
+        bool,
+        Exn.to_string(exn),
+        true,
+        Util.JsUtil.is_stack_overflow(exn),
+      )
+    };
+  };
+  check(
+    bool,
+    "another exception",
+    false,
+    Util.JsUtil.is_stack_overflow(Failure("Stack overflow")),
+  );
+};
+
+/* The head of each member's type is found through the one before it. */
+let deep_members = text => {
+  let statics =
+    text(
+      "module M = { type T0 = Int; "
+      ++ String.concat(
+           ~sep="; ",
+           List.init(1500, ~f=i =>
+             Printf.sprintf("type T%d = T%d", i + 1, i)
+           ),
+         )
+      ++ " } in let y : M.T1500 = 1 in y",
+    );
+  check(
+    bool,
+    "checked, or reported as too deep",
+    true,
+    CachedStatics.is_too_deep(statics) || List.is_empty(statics.error_ids),
+  );
+};
+
 let depth = () => {
   let statics = z => {
     let editor = Editor.Model.mk(~root=Exp, z);
@@ -689,6 +814,7 @@ let depth = () => {
   check(string, "preserves the program", text, print(Zipper.zip(z)));
   let deep = statics(z);
   let statics = text => statics(EditorWork.zipper_of(text));
+  deep_members(statics);
   let calculate = (~queue_worker=None, st, model) =>
     Web.EvalResult.Update.calculate(
       ~settings=CoreSettings.on,
@@ -783,9 +909,19 @@ let depth = () => {
     calculate(
       ~queue_worker=Some(_ => raise(Stack_overflow)),
       request,
-      short,
+      {
+        ...short,
+        theorems: {
+          ...short.theorems,
+          thms: Calculated([Id.mk()]),
+        },
+      },
     );
   stage(Evaluation, failed);
+  check_true(
+    "no theorem of the program before",
+    List.is_empty(Util.Calc.get_saved([], failed.theorems.thms)),
+  );
   stage(
     Evaluation,
     calculate(
@@ -936,7 +1072,14 @@ let () =
       ("Orphan", [test_case("a case after bindings", `Slow, orphan)]),
       (
         "Depth",
-        [test_case("recover after checking and evaluation", `Slow, depth)],
+        [
+          test_case("recover after checking and evaluation", `Slow, depth),
+          test_case(
+            "an overflow is recognized wherever it happens",
+            `Quick,
+            overflow_is_recognized,
+          ),
+        ],
       ),
       Test_LongSegments.tests,
       ("Long prints", [Test_ExpToSegment.strip_long]),

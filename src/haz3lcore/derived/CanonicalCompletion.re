@@ -3481,6 +3481,19 @@ let project_level =
 let derive_insertions = (~original, ~records, completed) =>
   project_level(~original, ~masks=projection_masks(records), completed);
 
+/* As in shard_original, a single-token form is always original. Without
+   a multi-delimiter tile no synthesized run includes a shard to show as an
+   insertion. Avoid indexing and comparing the pieces in that case. */
+let has_delimiters =
+  Segment.exists_deep(
+    ~f=
+      fun
+      | Piece.Tile(t) => Tile.is_multidelimiter(t)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => false,
+  );
+
 /* Inside a complete tile the shard on the left is never its last,
    and the shard on the right is never its first. Both stop the anchor
    search. If nothing changed outside it, project only its children.
@@ -3659,11 +3672,13 @@ let preview = seg => {
         : {
           ...result,
           insertions:
-            project(
-              ~original=seg,
-              ~masks=projection_masks(result.shard_records),
-              result.completed_seg,
-            ),
+            has_delimiters(result.completed_seg)
+              ? project(
+                  ~original=seg,
+                  ~masks=projection_masks(result.shard_records),
+                  result.completed_seg,
+                )
+              : [],
         }
     );
   (seg, result, editor);

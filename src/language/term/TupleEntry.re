@@ -379,22 +379,31 @@ let line_up_all =
     | ([], [_, ..._])
     | ([_, ..._], []) => Misfit
     | ([c1, ...rest1], [c2, ...rest2]) =>
-      let go =
+      /* Each call has all its arguments: one that first makes a function of
+         the rest is no loop, and takes stack for each entry. */
+      let given1 = given(c1, c2, given1)
+      and given2 = given(c2, c1, given2);
+      switch (line_up(c1, c2)) {
+      | Differ => Misfit
+      | Agree(slot) =>
         go(
           rest1,
           rest2,
-          ~given1=given(c1, c2, given1),
-          ~given2=given(c2, c1, given2),
-        );
-      switch (line_up(c1, c2)) {
-      | Differ => Misfit
-      | Agree(slot) => go(~slots=[slot, ...slots], ~all_known)
+          ~slots=[slot, ...slots],
+          ~all_known,
+          ~given1,
+          ~given2,
+        )
       | NotKnownYet(slot) =>
         ruled_out(has_name1, c1, c2) || ruled_out(has_name2, c2, c1)
           ? Misfit
           : go(
+              rest1,
+              rest2,
               ~slots=[slot, ...slots],
               ~all_known=all_known && is_shared_hole(c1, c2),
+              ~given1,
+              ~given2,
             )
       };
     };
