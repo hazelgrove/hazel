@@ -1122,7 +1122,12 @@ let go =
                 z,
                 clipboard,
               )
-            : paste_text(normalize_paste(z, clipboard), z, Some(parts), ~root)
+            : paste_text(
+                normalize_paste(z, clipboard),
+                z,
+                Some(parts),
+                ~root,
+              )
         )
         |> return(CantPaste)
       )
