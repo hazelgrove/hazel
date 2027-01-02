@@ -359,6 +359,12 @@ let find_local = (id: Id.t, map: local): option(measurement) => {
   };
 };
 
+/* Ownership already proves a position exists, even when the line has
+   moved. Outside those runs use the ordinary local lookup. */
+let has_id = ({ index, _ }, id) =>
+  Id.Map.mem(index.owners, id)
+  || Option.is_some(find_local(id, index.outside));
+
 let find_opt_by_id = (id, t) => {
   let (start, map) = placed(id, t);
   Option.map(find_local(id, map), ~f=at(start));

@@ -58,6 +58,7 @@ let find_p: (~msg: string=?, Piece.t, t) => measurement;
 /* Whether the piece has a place on screen. The syntax inside a projector has
    none, and then `find_p` and the like raise. */
 let is_laid_out: (Piece.t, t) => bool;
+let has_id: (t, Util.Id.t) => bool;
 let find_opt_by_id: (Util.Id.t, t) => option(measurement);
 let find_by_id: (Util.Id.t, t) => option(measurement);
 module MkDeferredLinebreaks:

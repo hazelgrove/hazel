@@ -19,10 +19,14 @@ let same_rows = (m: Measured.t, whole: Measured.t) =>
    span and the same individual shard positions. */
 let same_places = (ids, m, whole) =>
   List.for_all(ids, ~f=id =>
-    Poly.equal(
-      Measured.find_opt_by_id(id, m),
-      Measured.find_opt_by_id(id, whole),
+    Bool.equal(
+      Measured.has_id(m, id),
+      Option.is_some(Measured.find_opt_by_id(id, whole)),
     )
+    && Poly.equal(
+         Measured.find_opt_by_id(id, m),
+         Measured.find_opt_by_id(id, whole),
+       )
     && Poly.equal(Measured.shards(id, m), Measured.shards(id, whole))
     && Poly.equal(Measured.secondary(id, m), Measured.secondary(id, whole))
     && Poly.equal(Measured.projector(id, m), Measured.projector(id, whole))
@@ -148,9 +152,16 @@ let same_picture =
   );
   let MakeTerm.{ term: _, terms, projectors, projector_list, term_data } = fresh;
   let draw = paint(~globals, ~statics, editor);
+  /* Make fresh site lists too. They own the last visibility answers. */
+  let statics: CachedStatics.t = {
+    ...statics,
+    error_ids: List.map(statics.error_ids, ~f=Fn.id),
+    warning_ids: List.map(statics.warning_ids, ~f=Fn.id),
+  };
+  let reference = paint(~globals, ~statics, editor);
   Poly.equal(
     draw(s),
-    draw({
+    reference({
       ...s,
       segment,
       selection_ids,
