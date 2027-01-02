@@ -264,6 +264,7 @@ let rec evidence_agrees = (~payload=false, values) => {
       /* Wait until we know whether this tag has a peer. */
       Hashtbl.add_multi(payloads, ~key, ~data=arg);
       true;
+    | Asc(_)
     | Constructor(_) => true
     | Invalid(_)
     | EmptyHole
@@ -303,7 +304,6 @@ let rec evidence_agrees = (~payload=false, values) => {
     | BuiltinFun(_)
     | Match(_)
     | TupleExtension(_)
-    | Asc(_)
     | ModuleExp(_) => false
     };
   let evidence = List.map(values, ~f=collect([]));

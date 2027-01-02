@@ -959,18 +959,37 @@ let compare_pair = (~prefix="", wrap, (left, right)) => {
   compares(prefix ++ operand(left) ++ " == " ++ operand(right));
 };
 
+/* Distinct label holes can be filled differently, even on empty lists. */
+let independent_labels = ty => {
+  let operand = l => empty("(" ++ l ++ "=" ++ ty ++ ")");
+  let answer = (a, b) => compares(operand(a) ++ " == " ++ operand(b));
+  let applied = empty("T(?=" ++ ty ++ ")");
+  !answer("?", "?")
+  && !answer("a", "?")
+  && answer("a", "a")
+  && !compares("type T(a)=a in " ++ applied ++ " == " ++ applied);
+};
+
 /* Empty lists compare exactly when None at the same two types compares. */
 let empty_like_none = pair => {
   let none = compare_pair(ty => "None@<" ++ ty ++ ">", pair);
   let list = compare_pair(empty, pair);
   let weakened = compare_pair(ty => "(" ++ empty(ty) ++ " : [?])", pair);
+  let applied =
+    compare_pair(
+      ~prefix="let forget = typfun a -> fun (xs : [a]) -> (xs : [?]) in ",
+      ty => "forget@<" ++ ty ++ ">([])",
+      pair,
+    );
   Bool.equal(list, none)
+  && Bool.equal(applied, none)
   && Bool.equal(weakened, none)
   || QCheck.Test.fail_reportf(
-       "None compares: %b, []: %b, [] through [?]: %b",
+       "None compares: %b, []: %b, [] through [?]: %b, polymorphic: %b",
        none,
        list,
        weakened,
+       applied,
      );
 };
 
@@ -1053,7 +1072,16 @@ let hidden_element = ((value, ty)) => {
 let source = QCheck.make(~print=Fn.id);
 let two_programs =
   QCheck.make(~print=((src, other)) => src ++ "\nand " ++ other);
-let element_type = source(rs => print_ty(random_ty(rs)));
+/* The label law needs two independent copies of the same type to compare. */
+let comparable_type = rs => print_ty(random_ty(rs));
+let element_type =
+  source(rs =>
+    switch (below(6, rs)) {
+    | 0 => "{ let x : Int -> Int; ? }"
+    | 1 => "{ let x : Int; ? }"
+    | _ => comparable_type(rs)
+    }
+  );
 let types_and_value =
   QCheck.make(constructed, ~print=((types, src)) => types ++ src);
 
@@ -1113,32 +1141,50 @@ let cast_result = ((expected, src)) =>
 
 let tests = (
   "Evaluator.List: random lists keep their types",
-  List.map(
-    ~f=cast_result,
-    [
-      ("[(a=1,(b=2))]", "([(a=1,2)] : ?) : [(?,(b=Int))]"),
-      ("[true] == []", "let x : ? = true in ([x] : ?) == (([] : [Int]) : ?)"),
-      ("false", "[? : Int] == ([] : [Int])"),
-      ("false", "([] : [Int]) == [? : Int]"),
-      ("false", "[? : [Int]] == ([] : [[Int]])"),
-      ("false", "([] : [[Int]]) == [? : [Int]]"),
-      ("[? : [Int]] == [[]]", "[? : [Int]] == [[] : [Int]]"),
-      ("[? : [Int]] == []", "([? : [Int]] : ?) == (([] : [[Bool]]) : ?)"),
-      ("[? : Int] == [1]", "[? : Int] == [1]"),
-      ("[? : Int] == []", "([? : Int] : ?) == (([] : [Bool]) : ?)"),
-      ("[] : [(Bool, ?)]", "(([]:[(Int,{})]):?):[(?,{?})]:[(Bool,?)]"),
-      ("[] == []", "let x:[(?,{?})]=[]:[(Int,?)] in x==([]:[(Bool,?)]:?)"),
-      ("[((b=2,a=1),3)]", "([((a=1,b=2),3)]:?):[((b=Int,a=Int),Int)]"),
-      ("[[(b=2,a=1)]]", "([[(a=1,b=2)]]:?):[[(b=Int,a=Int)]]"),
-      ("[((x=1),true)]", "([(1,true)]:?):[((x=Int),Bool)]"),
-      ("[(a=(b=1))]", "([(a=1)]:?):[(a=(b=Int))]"),
-      ("[(b=2,a=1)]", "([(a=1,b=2)]:?):[(b=Int,a=Int)]"),
-      (
-        "[(b=true,a=1)] : [(b=Int,a=Int)]",
-        "let x : ? = [(a=1,b=true)] in let y : ? = x : [(b=?,a=Int)] in y : [(b=Int,a=Int)]",
-      ),
-    ],
+  Test_Evaluator_Casts.mixed_cast_law(
+    ~in_list=true,
+    "A list of mixed tuples cast through ? agrees with its annotation and waits for a missing label",
   )
+  @ List.map(
+      ~f=cast_result,
+      [
+        ("[(a=1,(b=2))]", "([(a=1,2)] : ?) : [(?,(b=Int))]"),
+        (
+          "[true] == []",
+          "let x : ? = true in ([x] : ?) == (([] : [Int]) : ?)",
+        ),
+        ("false", "[? : Int] == ([] : [Int])"),
+        ("false", "([] : [Int]) == [? : Int]"),
+        ("false", "[? : [Int]] == ([] : [[Int]])"),
+        ("false", "([] : [[Int]]) == [? : [Int]]"),
+        ("[? : [Int]] == [[]]", "[? : [Int]] == [[] : [Int]]"),
+        ("[? : [Int]] == []", "([? : [Int]] : ?) == (([] : [[Bool]]) : ?)"),
+        ("[? : Int] == [1]", "[? : Int] == [1]"),
+        ("[? : Int] == []", "([? : Int] : ?) == (([] : [Bool]) : ?)"),
+        ("[[(a=1)]]", "([[1]]:?):[[(a=Int)]]"),
+        ("(b=2,a=[[(v=1)]])", "((a=[[1]],b=2):?):(b=Int,a=[[(v=Int)]])"),
+        (
+          "[(b=true,a=1)]",
+          "let x : (a=Int, ?) = (a=1, b=true) in ([x] : ?) : [(b=Bool, a=Int)]",
+        ),
+        ("[[1], []] : [[(a=Int)]]", "([[1], []] : ?) : [[(a=Int)]]"),
+        (
+          "[[(a=1, b=2)], []] : [[(b=Int, a=Int)]]",
+          "([[(a=1, b=2)], []] : ?) : [[(b=Int, a=Int)]]",
+        ),
+        ("[] : [(Bool, ?)]", "(([]:[(Int,{})]):?):[(?,{?})]:[(Bool,?)]"),
+        ("[] == []", "let x:[(?,{?})]=[]:[(Int,?)] in x==([]:[(Bool,?)]:?)"),
+        ("[((b=2,a=1),3)]", "([((a=1,b=2),3)]:?):[((b=Int,a=Int),Int)]"),
+        ("[[(b=2,a=1)]]", "([[(a=1,b=2)]]:?):[[(b=Int,a=Int)]]"),
+        ("[((x=1),true)]", "([(1,true)]:?):[((x=Int),Bool)]"),
+        ("[(a=(b=1))]", "([(a=1)]:?):[(a=(b=Int))]"),
+        ("[(b=2,a=1)]", "([(a=1,b=2)]:?):[(b=Int,a=Int)]"),
+        (
+          "[(b=true,a=1)] : [(b=Int,a=Int)]",
+          "let x : ? = [(a=1,b=true)] in let y : ? = x : [(b=?,a=Int)] in y : [(b=Int,a=Int)]",
+        ),
+      ],
+    )
   @ [
     Alcotest.test_case(
       "Only repeated tags contribute payload evidence",
@@ -1289,6 +1335,9 @@ let tests = (
           "type S=+A(?) in A(None@<Int>) == A(None@<Bool>)",
         );
       },
+    ),
+    one(
+      {|let forget = typfun a -> fun (xs : [a]) -> (xs : [?]) in forget@<{ let x : Int; ? }>([{ let x = 1; ? }])|},
     ),
     one({|let x : ? = "a" in x :: ([] : [Int])|}),
     one({|(["a"] : [?]) @ ([] : [Int])|}),
@@ -1478,6 +1527,13 @@ let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
     one({|(([1] : [Int]) @ (["a"] : [String]) : ?)|}),
   ]
   @ List.concat([
+      law(
+        ~quick=2,
+        ~count=30,
+        "Empty lists wait for independently fillable labels",
+        source(comparable_type),
+        independent_labels,
+      ),
       law(
         ~quick=3,
         ~count=200,

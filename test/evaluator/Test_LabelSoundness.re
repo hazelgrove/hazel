@@ -68,18 +68,10 @@
    - Casts: `((a=1, b=2) : ?) : (b=Int, a=Int)` is (b=2, a=1), though
      `let v = (a=1, b=2) in let y : (b=Int, a=Int) = v in y` is an error: a type
      that is known has another order, and says so. Of a value of unknown type
-     only the names say where each entry goes.
-   - Filling: `let x : O((?=Int)) = N in let y : O((?=Int)) = (x : ?) in y`, with
-     `type O(t) = + N + Got(t)`, gives N, and is stuck once the two holes are filled
-     with different labels. A type does not say which hole of the program it has.
-     So two that are written alike are taken to have the same one, as a type has
-     where it is used twice: `let x : O((?=Int)) = N in x` would wait otherwise.
-     The other entries are judged as they are beside a known label.
+     only named entries can move, with positional entries fixed.
    - Filling: a fixpoint's pattern and its annotation supply the expected
      type for its body. Filling a label there can add or reorder fields, or
-     leave a cast stuck. The examples below also show how a label given to
-     a constructor's payload by its type can leave equality stuck against a
-     bare payload.
+     leave a cast stuck.
    - In part: `f(_, 2)(a=1)` where f is of unknown type is f((a=1), 2). Nothing
      says that a is a parameter, and not a label of the value.
 
@@ -507,8 +499,7 @@ let result = src => result_of_exp(parse_exp(src));
 
 /* Whether the second program gives the same value as the first gave, if it has
    no errors. */
-let compared_with =
-    (~holes, ~except=_ => false, v: Exp.t, src: string, src': string): verdict =>
+let compared_with = (~holes, v: Exp.t, src: string, src': string): verdict =>
   switch (result(src')) {
   | None => SaysNothing
   | Some(v') =>
@@ -518,7 +509,6 @@ let compared_with =
         "lost the finished value of " ++ src ++ " when comparing with " ++ src',
       )
     | Some(true) => Holds
-    | Some(false) when except(v') => SaysNothing
     | Some(false) =>
       Fails(
         Printf.sprintf(
@@ -539,11 +529,10 @@ let finished_result = (~holes, src: string): option(Exp.t) =>
 
 /* If the first program gives a finished value, so does the second, and the
    same one. */
-let gives_the_same =
-    (~holes=false, ~except=_ => false, src: string, src': string): verdict =>
+let gives_the_same = (~holes=false, src: string, src': string): verdict =>
   switch (finished_result(~holes, src)) {
   | None => SaysNothing
-  | Some(v) => compared_with(~holes, ~except, v, src, src')
+  | Some(v) => compared_with(~holes, v, src, src')
   };
 
 /* Types are generated with what is not known of them in braces, as {Int}: a
@@ -670,17 +659,6 @@ let ascription = ((program, tuple): (string, string)): verdict => {
   gives_the_same(with_tuple("(" ++ tuple ++ " : ?)"), with_tuple(tuple));
 };
 
-/* Only a failure at the corresponding operation is excused. Keep checking
-   the other fills of this very program, including any change of value. */
-let known_filling_fault = (src, filled: Exp.t) =>
-  switch (Exp.strip_wrappers(filled).term) {
-  | BinOp(Poly(Equals), _, _) =>
-    String.is_substring(src, ~substring="type O(t)")
-    && String.is_substring(src, ~substring="y == ")
-  /* Only the equality on constructor payloads can be excused here. */
-  | _ => false
-  };
-
 /* Generated fixpoints have closed tuple bodies. Excuse a different value
    only if the fixpoint permutes whole entries and substituting the two
    orders for the fixpoint reproduces both answers. */
@@ -721,7 +699,6 @@ let fixpoint_reorders = (src, expected, actual) => {
   | _ => false
   };
 };
-
 let filling_fault = (name, src) =>
   Test_Evaluator_Prelude.known_fault(
     name,
@@ -735,34 +712,39 @@ let filling_fault = (name, src) =>
     },
   );
 
-/* Every way to fill the label holes of a program, or, if they are [~one_hole], to
-   fill that. A fill that repeats a label leaves a mark, so what is said of it is
-   nothing. */
-let filling = (~one_hole=false, src: string): verdict => {
-  let fill =
-    one_hole
-      ? String.substr_replace_all : String.substr_replace_first(~pos=0);
-  let rec fills = src =>
-    switch (String.substr_index(src, ~pattern="?=")) {
-    | None => [src]
-    | Some(_) =>
-      List.concat_map(["a", "b", "c", "_"], ~f=label =>
-        fills(fill(src, ~pattern="?=", ~with_=label ++ "="))
-      )
+let holes = src =>
+  List.length(
+    String.substr_index_all(src, ~may_overlap=false, ~pattern="?="),
+  );
+
+/* Fill each written hole independently, including partial fills. Try
+   combinations too for the programs with at most two holes. */
+let filling = (src: string): verdict => {
+  let pattern = "?=";
+  let combine = holes(src) <= 2;
+  let rec fills = (pos, src) =>
+    switch (String.substr_index(src, ~pos, ~pattern)) {
+    | None => []
+    | Some(i) =>
+      fills(i + 2, src)
+      @ List.concat_map(
+          ["a", "b", "c", "_"],
+          ~f=label => {
+            let filled =
+              String.substr_replace_first(
+                src,
+                ~pos=i,
+                ~pattern,
+                ~with_=label ++ "=",
+              );
+            [filled, ...combine ? fills(i + 2, filled) : []];
+          },
+        )
     };
   let verdicts =
     switch (finished_result(~holes=true, src)) {
     | Some(v) =>
-      List.map(
-        fills(src),
-        ~f=
-          compared_with(
-            ~holes=true,
-            ~except=known_filling_fault(src),
-            v,
-            src,
-          ),
-      )
+      List.map(fills(0, src), ~f=compared_with(~holes=true, v, src))
     | None => []
     };
   List.fold(verdicts, ~init=SaysNothing, ~f=(acc, verdict) =>
@@ -2889,8 +2871,8 @@ let finished_value: Gen.t(list((string, string))) = {
 };
 
 /* A cast to a type of several entries, of which some are named. The checker
-   does not put a variable's entries in another order and a cast does, if all
-   have names: so what the checker is asked has them in the type's order. */
+   does not put a variable's entries in another order and a cast can move
+   named entries. Ask the checker in the order the type demands. */
 let cast_of_unknown: Gen.t(of_unknown_type) = {
   let* es = finished_value;
   let* tys =
@@ -2925,16 +2907,16 @@ let cast_of_unknown: Gen.t(of_unknown_type) = {
       Printf.sprintf("(fun (x : %s) -> x)(v)", ty),
       Printf.sprintf("([v] : [%s])", ty),
     ]);
-  let names = List.map(~f=fst);
-  let sorted = es => List.sort(names(es), ~compare=String.compare);
+  let entry = ((l, _)) => is_name(l) ? Label.Named(l) : Label.NoLabel;
+  let place = ((l, t) as field) =>
+    String.is_empty(l) && String.equal(t, "?")
+      ? Label.UnknownLabel : entry(field);
   let in_order =
-    List.for_all(names(es), ~f=is_name)
-    && List.equal(String.equal, sorted(es), sorted(tys))
-    && !List.contains_dup(names(es), ~compare=String.compare)
-      ? List.map(tys, ~f=((l, _)) =>
-          (l, List.Assoc.find_exn(es, l, ~equal=String.equal))
-        )
-      : es;
+    switch (FinalPattern.by_name(~place, ~entry, tys, es)) {
+    | Ordered(es) => es
+    | Different
+    | Undecided => es
+    };
   Gen.return({
     ...of_unknown_type(es, use),
     known: of_unknown_type(in_order, use).known,
@@ -3075,10 +3057,6 @@ let lists =
 /* Only a program with a label hole can be filled, and one with many can be
    in many ways. */
 let program_with_hole: Gen.t(string) = {
-  let holes = src =>
-    List.length(
-      String.substr_index_all(src, ~may_overlap=false, ~pattern="?="),
-    );
   /* Keep the binder fixed only for filling. For example, filling the
      binder of `fix (?=x) -> (_=true)` with `a` wraps the body in another
      tuple. Still draw holes in the body and in uses of the fixpoint. */
@@ -3095,33 +3073,55 @@ let program_with_hole: Gen.t(string) = {
 
 /* A value of a sum type, or a constructor that is still a function, cast through
    `?` to the sum with another label, or compared with a value of that. One of the
-   labels is a hole, or both types have one at the same place, which is one hole,
-   and may differ in the entry beside it: in how it says that it has no label, or
-   in what is known of it. Most of the values do not have the label, so that only
-   their types say it. With whether the holes are one. */
-let sums_with_hole: Gen.t((bool, string)) = {
+   labels is a hole, or both types have holes — either shared via an alias or
+   independently fillable. Most values do not have the label, so only their types
+   say it. */
+let sums_with_hole: Gen.t(string) = {
   let* name = pick(["a=", "b="]);
   let one_entry =
-    pick([
-      (false, "(?=Int)", "(" ++ name ++ "Int)", "1", "(a=1)"),
-      (false, "(" ++ name ++ "Int)", "(?=Int)", "1", "(a=1)"),
-      (true, "(?=Int)", "(?=Int)", "1", "(a=1)"),
+    weighted([
+      (1, ("", "(?=Int)", "(" ++ name ++ "Int)", "1", "(a=1)")),
+      (1, ("", "(" ++ name ++ "Int)", "(?=Int)", "1", "(a=1)")),
+      (1, ("", "(?=Int)", "(?=Int)", "1", "(a=1)")),
+      (6, ("type H = (?=Int) in ", "H", "H", "1", "(a=1)")),
     ]);
   let beside_a_hole = {
-    let entry = pick(["Int", "_=Int", "?", "(?)", "_=?", name ++ "Int"]);
-    let* e = entry;
-    let* e' = entry;
-    let* last = pick(["Bool", "?"]);
-    let with_entry = e => Printf.sprintf("(?=Int, %s, %s)", e, last);
-    Gen.return((
-      true,
-      with_entry(e),
-      with_entry(e'),
-      "(1, 2, true)",
-      "(a=1, 2, true)",
-    ));
+    /* Share one written hole site while varying the neighbor entries.
+       Extending H = (?=Int) with a named or open entry may collide and
+       yields ?, so extension uses only closed unlabeled neighbors; a type
+       function shares the site with ? arguments too. */
+    let* mode = pick([`Extension, `Param, `Separate]);
+    let* (alias, from, to_) =
+      switch (mode) {
+      | `Extension =>
+        let entry = pick(["Int", "_=Int", "(?)", "_=?"]);
+        let* e = entry;
+        let* e' = entry;
+        let* last = pick(["Bool", "(?)", "_=?"]);
+        let with_entry = e => Printf.sprintf("(H ... (%s, %s))", e, last);
+        Gen.return(("type H = (?=Int) in ", with_entry(e), with_entry(e')));
+      | `Param =>
+        let entry = pick(["Int", "?", "(?)"]);
+        let* e = entry;
+        let* e' = entry;
+        let* last = pick(["Bool", "?"]);
+        let with_entry = e => Printf.sprintf("H(%s, %s)", e, last);
+        Gen.return((
+          "type H(t, u) = (?=Int, t, u) in ",
+          with_entry(e),
+          with_entry(e'),
+        ));
+      | `Separate =>
+        let entry = pick(["Int", "_=Int", "?", "(?)", "_=?", name ++ "Int"]);
+        let* e = entry;
+        let* e' = entry;
+        let* last = pick(["Bool", "?"]);
+        let with_entry = e => Printf.sprintf("(?=Int, %s, %s)", e, last);
+        Gen.return(("", with_entry(e), with_entry(e')));
+      };
+    Gen.return((alias, from, to_, "(1, 2, true)", "(a=1, 2, true)"));
   };
-  let* (one_hole, from, to_, payload, labeled) =
+  let* (alias, from, to_, payload, labeled) =
     Gen.oneof_weighted([(1, one_entry), (1, beside_a_hole)]);
   let s = "Got(" ++ payload ++ ")";
   let sum = {
@@ -3187,7 +3187,7 @@ let sums_with_hole: Gen.t((bool, string)) = {
       "let f : poly t -> (a=t) -> B(t) = B in let u : ? = f in let g : poly t -> (?=t) -> B(t) = u in let w : ? = g in w@<Int>((a=1))",
     ]);
   let* use = Gen.oneof_weighted([(5, sum), (1, constructor)]);
-  Gen.return((one_hole, sums ++ "type B(t) = + B(a=t) in " ++ use));
+  Gen.return(sums ++ alias ++ "type B(t) = + B(a=t) in " ++ use);
 };
 
 let arms: Gen.t((list(string), string, string)) = {
@@ -4018,14 +4018,13 @@ let tests = (
       filling(src)
     ),
     law(
-      ~tries=4,
+      ~tries=1,
       "Nor what those in a sum type are filled with, which its values may not show",
       ~count=400,
       ~enough=100,
-      ~print=snd,
+      ~print=Fn.id,
       sums_with_hole,
-      ((one_hole, src)) =>
-      filling(~one_hole, src)
+      filling,
     ),
     law(
       "Branches that write their labels differently give the same with types unknown",
@@ -4811,7 +4810,7 @@ let tests = (
       sums
       ++ "let e : E(Int, (?=Bool)) = L(1) in case e | L(n) => n | _ => 0 end",
     ),
-    gives("Got", sums ++ "let g : (?=Int) -> O((?=Int)) = Got in g"),
+    gives("Got", sums ++ "type H = (?=Int) in let g : H -> O(H) = Got in g"),
     gives(
       "Z",
       "type H = (?=Int) in "
@@ -4830,8 +4829,8 @@ let tests = (
       sums
       ++ "type H = (?=Int) in let x : O(H ... (_=Int, Bool)) = N in let y : O(H ... (Int, Bool)) = N in x == y",
     ),
-    gives(
-      "N",
+    waits(
+      "Separate annotations have independently fillable labels",
       sums ++ "let x : O((?=Int, ?)) = N in let y : O((?=Int, Int)) = x in y",
     ),
     test_case("Two casts that wait for one hole are one cast", `Quick, () =>
@@ -4886,13 +4885,12 @@ let tests = (
       "a label filled in a fixpoint pattern can stop a cast",
       "let x : (b=?, ?) = fix (p0, ?=p1) -> ((b=true, true) : ?) in ((a=1) ... x).b",
     ),
-    filling_fault(
-      "equality with a constructor whose argument gains a label",
+    waits(
+      "Equality waits for a label in a constructor argument",
       "type O(t) = + N + Got(t) in let x : O((?=Int, ?, ?)) = Got((1, 2, true)) in let u : ? = x in let y : O((?=Int, Int, ?)) = u in (y == Got((1, 2, true)))",
     ),
-    /* The exception to filling */
-    gives(
-      "N",
+    waits(
+      "A cast between independent label holes waits",
       sums ++ "let x : O((?=Int)) = N in let y : O((?=Int)) = (x : ?) in y",
     ),
     waits(

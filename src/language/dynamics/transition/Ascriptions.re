@@ -131,7 +131,7 @@ let unrolled_consistent = (ty_rec: Typ.t, ty: Typ.t): bool =>
    their hashes (TypHash). Past 4096 pairs all of a question's answers are
    dropped.
 
-   VALID for good. Only the ids of signature holes matter to a cast,
+   VALID for good. Only the sites of signature and label holes matter to a cast,
    and the hash includes them. An embedded type has no aliases in it
    (StaticsBase.embedded_typ). */
 let by_hashes = (answer: (Typ.t, Typ.t) => 'a): ((Typ.t, Typ.t) => 'a) => {
@@ -916,15 +916,6 @@ let is_lifted_at = (ty: Typ.t): bool =>
    middle cast to or across such a type changes the result. */
 let may_lift: Typ.t => bool = Typ.somewhere(is_lifted_at);
 
-let has_label_hole: Typ.t => bool =
-  Typ.somewhere(ty =>
-    switch (Typ.term_of(ty)) {
-    | Prod(entries) => List.exists(entries, ~f=TupleEntry.label_unknown)
-    /* No other form has labels of its own. */
-    | _ => false
-    }
-  );
-
 /* A refinement as it is remembered: by hash, so for all types equal to the two,
    which can have been written by other names. The one it was ascribed is the one
    at hand, and one made of both has no names. */
@@ -935,8 +926,8 @@ type remembered =
 
 /* A cast asks whether the stored and requested types meet for good.
    The evaluator often ascribes fresh copies of the same type, which
-   [by_hashes] recognizes. Like the hash, the answer ignores how a
-   hole came about. A combined type has the first pair's temporary ids. */
+   [by_hashes] recognizes. Only label and signature holes need their
+   source sites. A combined type has the first pair's temporary ids. */
 let refinement = {
   let remembered =
     by_hashes((ty_con, ty) => {
@@ -963,27 +954,29 @@ let refined_type = (own, change) =>
   | To(met) => met
   };
 
-/* A signature with a hole must guard the payload even when the
-   stored type fills that hole. */
-let payload_type = (written, stored) =>
-  Typ.has_hole_item(written)
-    ? Typ.guarded_payload(
-        with_variables([written, stored]),
+/* A signature hole or an unknown beside a module must guard the payload
+   even when the stored type fills that hole. Check first so ordinary
+   casts do not walk both types for type variables. */
+let payload_casts = (~from, written, stored) =>
+  Typ.needs_payload_guard(~from, written, stored)
+    ? StaticsBase.guarded_payloads(
+        ~from,
+        with_variables([from, written, stored]),
         written,
         stored,
       )
-    : Some(stored);
+    : Some(([], stored));
 
 let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool =>
   Option.is_some(refinement(ty_con, ty));
 
-/* Two equal-looking signatures can contain independently fillable
+/* Two equal-looking types can contain independently fillable
    holes. Omit a cast only when they also agree at the hole sites and
    the arguments visible there, as for an explicit sequence of casts. */
 let same_cast = (a, b) =>
   phys_equal(a, b)
   || Typ.fast_equal(a, b)
-  && (!Typ.has_hole_item(a) || Option.is_some(meet_for_good(a, b)));
+  && (!Typ.has_hole_site(a) || Option.is_some(meet_for_good(a, b)));
 
 let arrange_fields = (~entry, fields, entries) =>
   TupleEntry.cast_order(~place=Typ.label_claim, ~entry, fields, entries);
@@ -993,8 +986,8 @@ let arrange_fields = (~entry, fields, entries) =>
    to transform, a conflict in the stored type stops the cast. */
 let rec list_element_type = (ds, from, ty) => {
   let at = from => {
-    let* change = refinement(from, ty);
-    payload_type(ty, refined_type(from, change));
+    let+ change = refinement(from, ty);
+    refined_type(from, change);
   };
   switch (at(from)) {
   | Some(_) as stored => stored
@@ -1014,27 +1007,40 @@ let rec list_element_type = (ds, from, ty) => {
           Util.OptUtil.traverse(
             d =>
               switch (DHExp.term_of(d)) {
-              | ListLit((xs, _)) => Some(xs)
-              /* Only a literal supplies elements to transform. */
+              | ListLit(([_, ..._] as xs, _)) => Some(xs)
+              /* Empty or non-literal inner lists have no elements to transform. */
               | _ => None
               },
             ds,
           );
         let+ inner = list_element_type(List.concat(rows), a, b);
         Typ.temp(List(inner));
-      | (Prod(entries), Prod(fields)) =>
-        let* ordered =
-          arrange_fields(~entry=Typ.label_claim, fields, entries);
-        switch (at(Typ.temp(Prod(ordered)))) {
+      | (Prod(entries), Prod(fields))
+          when List.length(entries) == List.length(fields) =>
+        let* () =
+          Option.some_if(
+            !List.exists(entries, ~f=TupleEntry.label_unknown),
+            (),
+          );
+        switch (
+          Option.bind(
+            arrange_fields(~entry=Typ.label_claim, fields, entries),
+            ~f=ordered =>
+            at(Typ.temp(Prod(ordered)))
+          )
+        ) {
         | Some(_) as stored => stored
         | None =>
           let* rows =
             Util.OptUtil.traverse(
               d =>
                 switch (DHExp.term_of(d)) {
-                | Tuple(es) =>
-                  arrange_fields(~entry=TupleEntry.value_claim, fields, es)
-                /* Only a tuple supplies the fields to transform. */
+                | Tuple(es) when List.length(es) == List.length(entries) =>
+                  List.map2_exn(es, entries, ~f=(e, own) =>
+                    TupleEntry.map(v => (v, own), e)
+                  )
+                  |> arrange_fields(~entry=TupleEntry.value_claim, fields)
+                /* Only finished tuples of the expected arity can reorder here. */
                 | _ => None
                 },
               ds,
@@ -1042,34 +1048,39 @@ let rec list_element_type = (ds, from, ty) => {
           let* columns = List.transpose(rows);
           /* Combine labels before replacing the types. An open slot
              may take the other entry's name in either direction. */
-          let+ entries =
-            List.map3_exn(
-              columns,
-              ordered,
-              fields,
-              ~f=(column, old, field) => {
-                let* slot =
-                  switch (
-                    TupleEntry.line_up(
-                      Typ.label_claim(old),
-                      Typ.label_claim(field),
-                    )
-                  ) {
-                  | Agree(slot) => Some(slot)
-                  | Differ
-                  | NotKnownYet(_) => None
-                  };
-                let+ ty =
-                  list_element_type(
-                    List.map(column, ~f=TupleEntry.value),
-                    TupleEntry.value(old),
-                    TupleEntry.value(field),
-                  );
-                TupleEntry.combined_type_entry(slot, old, field, ty);
-              },
-            )
-            |> Option.all;
-          Typ.temp(Prod(entries));
+          let refine = (written, column) => {
+            let owns = List.map(column, ~f=e => snd(TupleEntry.value(e)));
+            let first = List.hd_exn(owns);
+            let* () =
+              Option.some_if(
+                List.for_all(owns, ~f=o => phys_equal(o, first))
+                || List.for_all(owns, ~f=o =>
+                     Poly.equal(Typ.label_claim(o), Open)
+                   ),
+                (),
+              );
+            let* slot =
+              switch (
+                TupleEntry.line_up(
+                  Typ.label_claim(first),
+                  Typ.label_claim(written),
+                )
+              ) {
+              | Agree(slot) => Some(slot)
+              | Differ
+              | NotKnownYet(_) => None
+              };
+            let+ stored =
+              list_element_type(
+                List.map(column, ~f=e => fst(TupleEntry.value(e))),
+                TupleEntry.value(first),
+                TupleEntry.value(written),
+              );
+            TupleEntry.combined_type_entry(slot, first, written, stored);
+          };
+          let* refined =
+            List.map2_exn(fields, columns, ~f=refine) |> Option.all;
+          at(Typ.temp(Prod(refined)));
         };
       /* Only lists and products distribute a shape change over their
          parts. Every other head still needs the original refinement. */
@@ -1083,7 +1094,7 @@ let rec list_element_type = (ds, from, ty) => {
    still block it, and a module may have an item to seal. Only cons
    and append can keep the elements of the very same module type. */
 let leaves_as_is = (~joining=false, ~from, ty) =>
-  if (has_label_hole(ty)) {
+  if (Typ.has_label_hole(ty)) {
     false;
   } else if (same_cast(from, ty)) {
     joining || !Typ.knows_a_module(from);
@@ -1211,20 +1222,21 @@ let add_cast_pat: (DHPat.t, Typ.t) => DHPat.t =
    others. The demands also stay where a cast waits for a label. */
 let rec has_failed = (d: DHExp.t): bool =>
   switch (DHExp.term_of(d)) {
-  | Asc(d, ty) => !has_label_hole(ty) && has_failed(d)
+  | Asc(d, ty) => !Typ.has_label_hole(ty) && has_failed(d)
   | Atom(_)
   | LabelLit(_)
-  | ListLit(_)
   | Cons(_)
   | ListConcat(_)
   | Fun(_)
   | TypFun(_)
   | Closure(_, { term: Fun(_) | TypFun(_), _ }) => true
+  | ListLit((_, ty)) => !Typ.has_label_hole(ty)
   | Tuple(entries) => !List.exists(entries, ~f=TupleEntry.label_unknown)
   /* One that takes an argument is a function, on which casts stay. */
-  | Constructor(_, Some(Some(ty))) => is_nullary(d) && !has_label_hole(ty)
+  | Constructor(_, Some(Some(ty))) =>
+    is_nullary(d) && !Typ.has_label_hole(ty)
   | Ap(_, { term: Constructor(_, Some(Some(ty))), _ }, _) =>
-    !has_label_hole(ty)
+    !Typ.has_label_hole(ty)
   /* Not surely one. */
   | _ => false
   };
@@ -1425,11 +1437,38 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
        ~recursive this is a step the stepper shows, on each element. */
     | (ListLit(_), List(_)) when recursive && has_type(e, t_head) => Some(e)
     | (ListLit((ds, from)), List(ty)) =>
-      let+ stored = list_element_type(ds, from, ty);
-      let ds' = List.map(~f=cast_part(_, stored), ds);
+      /* A guard restricts projection from each value. Even an empty
+         list needs the full refinement for later casts and equality.
+         Keep [stored] when every element drops the guard unchanged;
+         otherwise store [payload] so the list and its elements agree. */
+      let* stored = list_element_type(ds, from, ty);
+      let+ (guards, payload) = payload_casts(~from, ty, stored);
+      let apply = (~cast, guards, target, d) =>
+        cast(List.fold(guards, ~init=d, ~f=cast), target);
+      let (guards, elem_ty, ready) =
+        if (same_cast(payload, stored) || List.is_empty(ds)) {
+          (guards, stored, None);
+        } else {
+          let cast = (d, t) =>
+            has_type(d, t)
+              ? d : transition_multiple(Asc(d, t) |> DHExp.fresh);
+          let guarded = List.map(ds, ~f=apply(~cast, guards, payload));
+          if (List.for_all2_exn(ds, guarded, ~f=(d, d') =>
+                phys_equal(d', d) || Exp.fast_equal(d', d)
+              )) {
+            ([], stored, None);
+          } else {
+            (guards, payload, recursive ? Some(guarded) : None);
+          };
+        };
+      let ds' =
+        switch (ready) {
+        | Some(ds') => ds'
+        | None => List.map(ds, ~f=apply(~cast=cast_part, guards, elem_ty))
+        };
       IdTagged.fast_copy(
         DHExp.rep_id(e),
-        ListLit((ds', stored)) |> DHExp.fresh,
+        ListLit((ds', elem_ty)) |> DHExp.fresh,
       );
     | (Cons(d1, d2, ty0), List(ty)) =>
       let d1' = cast_part(d1, ty);
@@ -1510,11 +1549,18 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         let* m = Typ.get_sum_constructors(Ctx.empty, result);
         switch (ConstructorMap.get_entry(c, m)) {
         | Some(Some(t')) =>
-          let* ty_payload =
+          let* (guards, ty_payload) =
             switch (ConstructorMap.get_entry(c, ascribed)) {
-            | Some(Some(ty)) => payload_type(ty, t')
-            | Some(None)
-            | None => Some(t')
+            | Some(Some(ty)) => payload_casts(~from=input, ty, t')
+            | Some(None) => Some(([], t'))
+            | None =>
+              ConstructorMap.has_bad_entry(ascribed)
+                ? payload_casts(
+                    ~from=input,
+                    Typ.temp(Unknown(Internal)),
+                    t',
+                  )
+                : Some(([], t'))
             };
           /* The result keeps all the evidence from the two sums.
              The input records the cast the stored argument actually
@@ -1530,7 +1576,11 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
               )
               |> rewrap;
             };
-          let payload' = cast_part(payload, ty_payload);
+          let payload' =
+            cast_part(
+              List.fold(guards, ~init=payload, ~f=cast_part),
+              ty_payload,
+            );
           phys_equal(payload', payload) && phys_equal(con', con)
             ? Some(e)
             : Some(
@@ -1676,9 +1726,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
   /* This is the step of an ascription; no other form is one. */
   | _ => None
   };
-};
-
-let rec transition_multiple = (d: DHExp.t): DHExp.t => {
+}
+and transition_multiple = (d: DHExp.t): DHExp.t => {
   switch (transition(~recursive=true, d)) {
   | Some(d'') => transition_multiple(d'')
   | None => d

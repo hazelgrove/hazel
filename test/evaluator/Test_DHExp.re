@@ -756,15 +756,21 @@ let ty_comparable_tests = [
     },
   ),
   test_case(
-    "ty_comparable: parens and ascriptions are transparent",
+    "ty_comparable: parentheses and projectors are transparent, casts must finish",
     `Quick,
     () => {
       comparable("(1)/2", true, Exp.parens(Exp.int(1)), Exp.int(2));
       comparable("1/(2)", true, Exp.int(1), Exp.parens(Exp.int(2)));
       comparable(
-        "(1 : Int)/2",
-        true,
+        "before the cast steps",
+        false,
         Exp.asc(Exp.int(1), Typ.int()),
+        Exp.int(2),
+      );
+      comparable(
+        "after the cast steps",
+        true,
+        Ascriptions.cast(Exp.int(1), Typ.int()),
         Exp.int(2),
       );
       comparable(
@@ -1032,15 +1038,21 @@ let poly_equal_tests = [
     },
   ),
   test_case(
-    "poly_equal: parens and ascriptions are transparent",
+    "poly_equal: parentheses and projectors are transparent, casts must finish",
     `Quick,
     () => {
       poly("(1) = 1", Some(true), Exp.parens(Exp.int(1)), Exp.int(1));
       poly("1 = (2)", Some(false), Exp.int(1), Exp.parens(Exp.int(2)));
       poly(
-        "(1 : Int) = 1",
-        Some(true),
+        "before the cast steps",
+        None,
         Exp.asc(Exp.int(1), Typ.int()),
+        Exp.int(1),
+      );
+      poly(
+        "after the cast steps",
+        Some(true),
+        Ascriptions.cast(Exp.int(1), Typ.int()),
         Exp.int(1),
       );
       poly("fold(1) = 1", Some(true), fold(Exp.int(1)), Exp.int(1));

@@ -123,7 +123,7 @@ let source = (~quick) => {
           (3, evaluator),
           (2, Test_LabelSoundness.program),
           (1, partial),
-          (1, map(snd, Test_LabelSoundness.sums_with_hole)),
+          (1, Test_LabelSoundness.sums_with_hole),
         ],
   );
 };
