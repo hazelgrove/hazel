@@ -412,6 +412,18 @@ let nested_called =
 let test_chain = (n: int): string =>
   repeat(n, i => Printf.sprintf("test %s > 0 end;\n", lit(i))) ++ "7";
 
+/* let loop = fun m -> if m < 1 then 0 else loop(m - 1) in
+   let y0 = loop(0) + 1000 in let y1 = loop(0) + 1001 in ... loop(8n)
+   With everything probed, `loop` records many samples per probe and appears on
+   both sides of every `let`: checking dominance by scanning existing samples or
+   joining a probe's samples with `@` makes evaluation grow faster than n. */
+let lets_around_loop = (n: int): string =>
+  "let loop = fun m -> if m < 1 then 0 else loop(m - 1) in\n"
+  ++ repeat(n, i =>
+       Printf.sprintf("let y%d = loop(0) + %s in\n", i, lit(i))
+     )
+  ++ Printf.sprintf("loop(%d)", 8 * n);
+
 /* As nested functions, but each calls itself, so statics takes the recursive
    path at every level. */
 let call_inner = (i, inner) =>
@@ -828,6 +840,16 @@ let editor_families: list(t) = [
     name: "probed let chain",
     text: EditorWork.let_chain,
     edit_after: n => Printf.sprintf("x%d + 1", n / 2 - 1),
+    largest: 64,
+    by_typing: false,
+    probed: true,
+  },
+  {
+    /* In "probed let chain" each probe has one sample, and at sizes that take
+       seconds, joining what was recorded is still little beside the rest. */
+    name: "lets around a probed loop",
+    text: lets_around_loop,
+    edit_after: middle_lit,
     largest: 64,
     by_typing: false,
     probed: true,

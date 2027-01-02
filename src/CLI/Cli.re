@@ -384,14 +384,14 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
 
     /* Evaluate the elaboration from the same statics run (it may carry
        probe instrumentation) to collect probe samples */
-    let sample_map = {
+    let probe_map = {
       let (_, state) =
         Evaluator.evaluate(
           ~eval_info=EvalInfo.of_targets(sample_map),
           ~env=Builtins.env_init,
           elaborated,
         );
-      EvaluatorState.get_probes(state);
+      EvaluatorState.finalized_probes(state);
     };
 
     /* Format output with probe values */
@@ -415,7 +415,7 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
       Haz3lcore.ProbeText.of_segment(
         ~info_map,
         ~window,
-        ~probe_map=Sample.Map.finalize(sample_map),
+        ~probe_map,
         ~refractors,
         segment,
       );
