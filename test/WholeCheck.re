@@ -108,7 +108,16 @@ let info = (i: Info.t) => {
   | InfoLabel(l) =>
     ignore(Lazy.force(l.dot_labels));
     ignore(Lazy.force(l.labels_to_apply));
-  | _ => ()
+  | InfoExp(_)
+  | InfoPat(_)
+  | InfoTyp(_)
+  | InfoTPat(_)
+  | InfoDrv(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoHyp(_)
+  | InfoMPat(_)
+  | Secondary(_) => ()
   };
   i;
 };

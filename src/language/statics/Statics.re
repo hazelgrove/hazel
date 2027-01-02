@@ -806,7 +806,9 @@ and exp_step =
   let pass =
     switch (settling) {
     | Unsettled when !only_type => active(pass)
-    | _ => None
+    | Unsettled
+    | Trying(_)
+    | Settled(_) => None
     };
   let scope = ImplicitQuantification.enter(scope, uexp);
   let check = (pass, m) => {
@@ -6337,6 +6339,8 @@ and uexp_to_info_map_core =
           m,
         ),
       );
+    /* Every other expression form is handled exhaustively in immediate(),
+       which rejects the chain forms above. */
     | _ => Done(immediate())
     };
 

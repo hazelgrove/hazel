@@ -579,7 +579,7 @@ let prepare =
         | Moved(move) => move_finish(s, down, move)
         | Fresh => None
         }
-      | (None, _)
+      | (None, Fresh | Unchanged | Moved(_))
       | (Some(_), Fresh | Unchanged | Moved(_)) => None
       };
     let saved =
