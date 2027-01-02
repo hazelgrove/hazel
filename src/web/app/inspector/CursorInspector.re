@@ -648,7 +648,7 @@ let typ_ok_view = (~globals, info: Info.typ, ok: Message.ok_typ) => {
         | VariantExpected(_) => "Fillable by a constructor"
         | ProductExpected => "Fillable by a tuple type"
         | ProjectionExpected => "Fillable by a module"
-        | EntryExpected => "Fillable by a tuple type or a signature"
+        | EntryExpected => "Fillable by a signature or tuple type"
         },
       ),
     ]

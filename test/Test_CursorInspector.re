@@ -1535,10 +1535,7 @@ let tests = (
           ("let x :  = 1 in x", "Fillable by any type"),
           ("let x : ?.T = 1 in x", "Fillable by a module"),
           ("type A = ? ... (a=Int) in 1", "Fillable by a tuple type"),
-          (
-            "let x : ?..a = 1 in x",
-            "Fillable by a tuple type or a signature",
-          ),
+          ("let x : ?..a = 1 in x", "Fillable by a signature or tuple type"),
         ],
         ~f=((code, expected)) => {
           let z = Test_Editing.parse_text(code);
