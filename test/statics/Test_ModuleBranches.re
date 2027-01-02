@@ -683,7 +683,9 @@ let beside_an_empty_list = {
   let hiding_x = body => "(" ++ x ++ body ++ ")";
   let read_by_y = "case f(1) | [v] => Y.read(v) | _ => 0 end";
   let member_by_y = "case f(1).l | [v] => Y.read(v) | _ => 0 end";
-  let stuck = "if 1:T then 1:Int else 2:Int";
+  /* The result cast distributes over the stuck conditional. Both
+     literals already have type Int. The failed condition remains. */
+  let stuck = "if 1:T then 1 else 2";
   let programs = [
     (
       "in a list",

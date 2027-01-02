@@ -325,13 +325,36 @@ let tests = (
         );
       },
     ),
+    /* A call through an arrow cast is one step: the function is called on
+       the cast argument and its result is cast, with no separate step that
+       first pushes the casts into the call. (A builtin, since a lambda
+       would absorb the cast into its parameter and body.) */
+    test_case("Single step call through an arrow cast", `Quick, () => {
+      check(
+        option(dhexp_typ),
+        "(string_length : String -> Int)(\"ab\") -> 2 : Int",
+        Some(parse_exp({|2 : Int|})),
+        single_step(
+          IdTagged.FreshGrammar.(
+            Exp.ap(
+              Forward,
+              Exp.asc(
+                Exp.builtin_fun("string_length"),
+                Typ.arrow(Typ.string(), Typ.int()),
+              ),
+              Exp.string("ab"),
+            )
+          ),
+        ),
+      )
+    }),
+    /* The list is evaluated before its cast is pushed in, and a value that
+       already has the type sheds the cast in one step. */
     test_case("Single step ascription of list", `Quick, () => {
       check(
         option(dhexp_typ),
-        "let x  =[1,2,3,4] : [Int] in x -> let x = [1 : Int, 2 : Int, 3 : Int, 4 : Int] in x",
-        Some(
-          parse_exp({|let x = [1 : Int, 2 : Int, 3 : Int, 4 : Int] in x|}),
-        ),
+        "let x  =[1,2,3,4] : [Int] in x -> let x = [1, 2, 3, 4] in x",
+        Some(parse_exp({|let x = [1, 2, 3, 4] in x|})),
         single_step(
           elaborate(parse_exp({|let x  =[1,2,3,4] : [Int] in x|})),
         ),
@@ -1142,7 +1165,7 @@ m.two@<Int>(4)|},
         },
       )
     }),
-    /* AscriptionAp must not auto-step ahead of an unevaluated callee:
+    /* A call through casts must not auto-step ahead of an unevaluated callee:
        evaluating the callee first preserves nullary-constructor cast failures
        and parameter casts pushed into functions. */
     test_case(

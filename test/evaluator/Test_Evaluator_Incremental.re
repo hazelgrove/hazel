@@ -158,7 +158,6 @@ let test_add_stream_keeps_the_streams_entry = () => {
         id,
         IncrEval.{
           prev_program_term: parse_exp("1"),
-          prev_ascribed: None,
           prev_reuse_map: empty_reuse_map,
           prev_probe_targets: ProbeTargets(SubexpProbeTargets.empty),
           value: parse_exp("1"),
@@ -2028,11 +2027,8 @@ let test_reuse_provenance_distinguishes_pattern_shapes = () => {
   );
 };
 
-/* Top-level application of a partially-applied (hence cast) function. The
- * cast-distribution fix makes the inner application reuse the call site's id;
- * at top level (call_stack==[], id in info_map) that id reaches IncrEval's
- * cache, where before it was a fresh (uncached) id. These guard against
- * re-entrant same-id caching corrupting the result or dirty propagation. */
+/* A top-level call through a cast is cached at the call site.
+   Check both reuse and invalidation when a captured argument changes. */
 let test_toplevel_cast_reuse = () => {
   let exp =
     parse_exp(
@@ -3126,9 +3122,8 @@ let test_type_functions_after_edit = () => {
   );
 };
 
-/* Applying a function through an ascription evaluates the function's value
- * once more, at the application. It is `h`'s inner function, whose `n` is
- * the argument of `h`, not the outer `n` in scope at the application. */
+/* The inner function of h must see the argument of h as its n, even
+   when called through an ascription in the scope of the outer n. */
 let test_ascribed_function_value_edit = () => {
   let exp =
     parse_exp(
@@ -3166,9 +3161,33 @@ let test_parameter_type_edit = () => {
   );
 };
 
-/* An ascription is pushed into the expression it is on: `y::[y]` is
- * evaluated as `(y : Int)::([y] : [Int])` under its own id, and its
- * elaboration says nothing of `Int`. */
+/* Editing the outer type can reuse the unchanged operand. The cache
+   must supply the value before the cast, even on a stuck branch. */
+let test_edited_outer_cast = () =>
+  List.iter(
+    ["module M = {} in ?", "if ? then ? else ?"],
+    ~f=body => {
+      let before = parse_exp("(0, (" ++ body ++ ") : Int)");
+      let after = replace_annotation(~from="Int", ~to_="String", before);
+      let (_, _, prev) = eval_incr(before);
+      let (fresh, _, _) = eval_incr(after);
+      let (again, _, cache) = eval_incr(~prev, after);
+      check(dhexp_typ, body, fresh, again);
+      switch (Exp.strip_wrappers(after).term) {
+      | Tuple([_, Unlabeled({ term: Asc(inner, _), _ })]) =>
+        check(
+          bool,
+          body ++ " reused",
+          true,
+          directly_reused(Exp.rep_id(inner), cache),
+        )
+      /* Only this fixture shape identifies the operand whose reuse
+         we must check. Any other parse invalidates the test. */
+      | _ => fail("expected an ascribed second component")
+      };
+    },
+  );
+
 let test_ascription_edit = () => {
   let exp =
     parse_exp(
@@ -4687,7 +4706,12 @@ let tests = (
       test_projected_function_value_edit,
     ),
     test_case(
-      "Editing an ascription re-evaluates what it is pushed into",
+      "An edited cast reuses its operand before the cast",
+      `Quick,
+      test_edited_outer_cast,
+    ),
+    test_case(
+      "Editing the list type changes the cast of the elements",
       `Quick,
       test_ascription_edit,
     ),

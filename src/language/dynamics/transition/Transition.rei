@@ -7,12 +7,10 @@ type step_kind =
   | TheoremBind(list(string))
   | WrapClosure
   | FixUnwrap(list(string))
-  | FixClosure
   | UpdateTest
   | TypFunAp(list(string))
   | FunAp(list(string))
   | DeferredAp
-  | AscriptionAp
   | BuiltinWrap
   | BuiltinAp(string)
   | UnOp(Operators.op_un)
@@ -34,13 +32,7 @@ type step_kind =
   | RemoveExplicitNonlabel
   | ModuleBind(list(string))
   | ModuleDiscardExp;
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type provenance =
-  | Proper
-  | Administrative({may_delegate: bool});
-let provenance_of_kind: step_kind => provenance;
 let stays_in_place: step_kind => bool;
-let pushed_ascription: (step_kind, DHExp.t) => option(Typ.t);
 type rule =
   | Step({
       expr: DHExp.t,

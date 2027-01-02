@@ -24,10 +24,6 @@ let empty_reuse_map: reuse_map;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry('state) = {
   prev_program_term: Exp.t,
-  /* The type of the ascription that was pushed into the expression, if one
-     was. That rebuilds it under its own id (Ascriptions), so the result
-     depends on the type, which prev_program_term does not show. */
-  prev_ascribed: option(Typ.t),
   prev_reuse_map: reuse_map,
   prev_probe_targets: EvalInfo.probe_targets,
   value: DHExp.t,
@@ -87,8 +83,7 @@ let bindings: projected => reuse_map;
 let is_dirty: projected => bool;
 
 /* The previous run's entry for an expression, if it still holds. `program` is
-   what the program has there now, and `ascribed` the type of the ascription
-   pushed into it, if one was. `same` says whether terms are what they were. The
+   what the program has there now. `same` says whether terms are what they were. The
    program at an expression has in it that at each expression inside, all asked
    about on the way to an edit, and the type of a variable is asked about at
    each read. So `same` is Equality.for_evaluation with [remember], one
@@ -107,7 +102,6 @@ let reuse_check:
     ~prev: t('state),
     ~projected: projected,
     ~program: EvalInfo.entry,
-    ~ascribed: option(Typ.t),
     ~id: Util.Id.t
   ) =>
   option(entry('state));

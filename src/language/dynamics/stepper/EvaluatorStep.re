@@ -347,7 +347,16 @@ module Decompose = {
           when
             !List.is_empty(rq_steps)
             && (
-              Poly.equal(s.kind, AscriptionAp)
+              Poly.equal(s.kind, Ascription)
+              || (
+                switch (undo.term) {
+                | Ap(_, { term: Asc(_), _ }, _)
+                | TypAp({ term: Asc(_), _ }, _) => true
+                /* Only Ap and TypAp peel a callee cast as part of the
+                   call. Other steps handle their own requirements. */
+                | _ => false
+                }
+              )
               || Poly.equal(s.kind, ModuleDiscardExp)
               || binds_quoted(undo)
             ) => r

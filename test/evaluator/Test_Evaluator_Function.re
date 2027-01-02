@@ -34,6 +34,65 @@ let names_function_test = (name, src, expected) =>
     )
   );
 
+/* A call through arrow casts, `(f : A -> B)(x)`, calls f on `x : A` and
+   casts its result to B in one step (Transition's Ap). These pin each way
+   that step can end: a step of the function, or a stuck call or a
+   constructor, which is final with its result casts pushed in. The result
+   is printed with its casts shown, as the CLI's `run` prints it. */
+let cast_call_test = (name, src, expected) =>
+  test_case(name, `Quick, () =>
+    check(
+      Alcotest.string,
+      src,
+      expected,
+      printed_with_ascriptions(parse_and_evaluate(src)),
+    )
+  );
+
+let cast_call_tests = [
+  cast_call_test(
+    "Call through casts: a builtin under two cast layers",
+    /* Distinct incompatible results keep both layers visible in order. */
+    {|let g : String -> Bool = string_length in let k : String -> Float = g in k("ab")|},
+    "2:Bool:Float",
+  ),
+  cast_call_test(
+    "Call through casts: a failed argument cast leaves the call stuck",
+    {|let k : String -> Int = string_length in k(3)|},
+    "string_length(3:String):Int",
+  ),
+  cast_call_test(
+    "Call through casts: a hole is a stuck call with its result cast",
+    {|let h : Int -> Int = ? in h(1)|},
+    "?(1):Int",
+  ),
+  cast_call_test(
+    "Call through casts: a constructor",
+    {|type T = A(Int) + B in let c : Int -> T = A in c(1)|},
+    "A(1)",
+  ),
+  cast_call_test(
+    "Call through casts: a pipeline",
+    {|let k : String -> Int = string_length in "abc" |> k|},
+    "3",
+  ),
+  cast_call_test(
+    "Call through casts: a stuck pipeline stays a pipeline",
+    {|let h : Int -> Int = ? in 1 |> h|},
+    "(1 |> ?):Int",
+  ),
+  cast_call_test(
+    "Call through casts: print's final step still runs its result cast",
+    {|let p : String -> () = print in p("x")|},
+    "()",
+  ),
+  cast_call_test(
+    "Call through casts: a failed result cast stays on the unit from print",
+    {|let p : String -> Int = print in p("x")|},
+    "():Int",
+  ),
+];
+
 let tests = (
   "Evaluator.Functions",
   [
@@ -269,5 +328,6 @@ Ok(Lam("yo", Var("yo"))))|},
         ),
       )
     ),
-  ],
+  ]
+  @ cast_call_tests,
 );

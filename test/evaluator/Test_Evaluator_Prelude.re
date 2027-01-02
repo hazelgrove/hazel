@@ -130,6 +130,15 @@ let eval_info_with_probes =
   EvalInfo.of_info_map(~probe_all=probes.all, ~targets, info_map);
 };
 
+let prepare_with_all_probes = term => {
+  let probes = {
+    ...no_probes,
+    all: true,
+  };
+  let (info, elab) = statics_with_probes(~check_entries=false, probes, term);
+  (eval_info_with_probes(probes, term, info), elab);
+};
+
 /* The ids of the expressions and patterns in `term`. Inserted terms
    have ids of their own, which may differ between runs. */
 let written_ids = (term: Exp.t): Id.Set.t => {

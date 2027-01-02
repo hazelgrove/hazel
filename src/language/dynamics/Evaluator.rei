@@ -1,16 +1,5 @@
 // INVARIANT: this evaluate function should never return an expression with closures.
 
-type yielding_evaluation;
-
-type yielding_result =
-  | EvaluationCompleted((Exp.t, EvaluatorState.t))
-  | EvaluationYielded(yielding_evaluation);
-
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type limited_result =
-  | LimitedCompleted((Exp.t, EvaluatorState.t))
-  | StepLimitExceeded;
-
 let evaluate:
   (
     ~prev: EvaluatorState.incr_eval=?,
@@ -46,6 +35,11 @@ let evaluate_counting_work_limited:
   ) =>
   option(((Exp.t, EvaluatorState.t), int));
 
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type limited_result =
+  | LimitedCompleted((Exp.t, EvaluatorState.t))
+  | StepLimitExceeded;
+
 let evaluate_and_limit:
   (
     ~step_limit: int,
@@ -57,6 +51,12 @@ let evaluate_and_limit:
     Exp.t
   ) =>
   limited_result;
+
+type yielding_evaluation;
+
+type yielding_result =
+  | EvaluationCompleted((Exp.t, EvaluatorState.t))
+  | EvaluationYielded(yielding_evaluation);
 
 let start_yielding_evaluation:
   (

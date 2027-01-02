@@ -238,19 +238,23 @@ let binders_for_cast =
 
 /* As cast_function, for a constructor that takes types: their binders, and the
    type that it is cast to under them. */
-let rec cast_constructor = (d: DHExp.t): option((DHExp.t, TPat.t, Typ.t)) =>
+let rec cast_constructor = d =>
   switch (DHExp.term_of(d)) {
   | Asc(d, ty) =>
-    let* tp =
+    let* (ctor, tp, inner) =
       switch (DHExp.constructor_type(d)) {
-      | Some({ term: Poly(tp, _), _ }) => Some(tp)
-      /* It may be under another cast. */
-      | _ => Option.map(cast_constructor(d), ~f=((_, tp, _)) => tp)
+      | Some({ term: Poly(tp, _), _ }) => Some((d, tp, []))
+      /* Only Poly supplies binders. A term with its own constructor
+         type cannot be an intervening cast. */
+      | Some(_) => None
+      | None =>
+        let+ (ctor, tp, body, rest) = cast_constructor(d);
+        (ctor, tp, [(tp, body), ...rest]);
       };
     switch (Typ.term_of(head_of(ty))) {
     | Poly(tp', body) =>
       let+ (tp, body) = binders_for_cast(tp, tp', body);
-      (d, tp, body);
+      (ctor, tp, body, inner);
     /* A cast to a type of any other form has failed, and stays. */
     | _ => None
     };
@@ -1079,6 +1083,12 @@ let rec list_element_type = (ds, from, ty) => {
   };
 };
 
+/* A stuck cons or append has no elements to rearrange yet. Keep what
+   both casts say, as on a literal. If they disagree the operands show
+   the failed cast and the operation carries the requested type. */
+let stuck_element_type = (from, ty) =>
+  list_element_type([], from, ty) |> Option.value(~default=ty);
+
 /* Whether all elements already satisfy the cast. A label hole can
    still block it, and a module may have an item to seal. Only cons
    and append can keep the elements of the very same module type. */
@@ -1434,12 +1444,13 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (Cons(d1, d2, ty0), List(ty)) =>
       let d1' = cast_part(d1, ty);
       let d2' = cast_part(d2, t);
-      phys_equal(d1', d1) && phys_equal(d2', d2) && same_cast(ty0, ty)
+      let stored = stuck_element_type(ty0, ty);
+      phys_equal(d1', d1) && phys_equal(d2', d2) && same_cast(ty0, stored)
         ? Some(e)
         : Some(
             IdTagged.fast_copy(
               DHExp.rep_id(e),
-              Cons(d1', d2', ty) |> DHExp.fresh,
+              Cons(d1', d2', stored) |> DHExp.fresh,
             ),
           );
     | (TypFun(tp, body, name), Poly(tp', t')) =>
@@ -1595,14 +1606,14 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       | Undefined(_)
       | Defined(_) => None
       }
-    | (ListConcat(d1, d2, _), List(ty)) =>
+    | (ListConcat(d1, d2, from), List(ty)) =>
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
           ListConcat(
             recur(Asc(d1, t) |> DHExp.fresh),
             recur(Asc(d2, t) |> DHExp.fresh),
-            ty,
+            stuck_element_type(from, ty),
           )
           |> DHExp.fresh,
         ),
@@ -1797,7 +1808,7 @@ let cast_to_labels = (~fn: DHExp.t, d: DHExp.t): option(DHExp.t) => {
     let cast = Asc(d, ty) |> DHExp.fresh;
     let d' = transition_multiple(cast);
     is_finished(d') && Equality.ignoring_ascriptions.exp(d, d')
-      ? None : Some(cast);
+      ? None : Some(d');
   } else {
     None;
   };

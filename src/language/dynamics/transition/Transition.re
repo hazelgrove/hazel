@@ -107,12 +107,10 @@ type step_kind =
   | TheoremBind(list(string))
   | WrapClosure
   | FixUnwrap(list(string))
-  | FixClosure
   | UpdateTest
   | TypFunAp(list(string))
   | FunAp(list(string))
   | DeferredAp
-  | AscriptionAp
   | BuiltinWrap
   | BuiltinAp(string)
   | UnOp(Operators.op_un)
@@ -135,62 +133,6 @@ type step_kind =
   | ModuleBind(list(string))
   | ModuleDiscardExp;
 
-/* Whether a step interprets the user's program (Proper) or performs
-   implementation bookkeeping that the surface semantics treats as
-   invisible (Administrative). Administrative steps with `may_delegate`
-   can rebuild a redex under its own id (rewrap here; fast_copy in
-   Ascriptions), re-evaluating user syntax as a CONTINUATION of its
-   enclosing observation span rather than a fresh event (at most one
-   open span per (id, call-stack) key — see
-   Evaluator.eval_3_record_probe_sample).
-
-   Distinct from should_hide_step_kind below: that is a display
-   preference (e.g. Conditional is hideable but Proper); provenance is
-   semantics. Kind granularity: a kind can cover several rules, so
-   may_delegate marks kinds ANY of whose rules can produce same-id
-   re-evaluation. */
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type provenance =
-  | Proper
-  | Administrative({may_delegate: bool});
-
-let provenance_of_kind: step_kind => provenance =
-  fun
-  | InvalidStep
-  | VarLookup
-  | Seq
-  | LetBind(_)
-  | TheoremBind(_)
-  | ModuleBind(_)
-  | ModuleDiscardExp
-  | UpdateTest
-  | TypFunAp(_)
-  | FunAp(_)
-  | DeferredAp
-  | BuiltinAp(_)
-  | UnOp(_)
-  | BinOp(_)
-  | Dot
-  | Conditional(_)
-  | Projection
-  | TupleExtension
-  | ListCons
-  | ListConcat
-  | CaseApply(_)
-  | FixUnwrap(_)
-  | RemoveTypeAlias
-  | RemoveUse => Proper
-  | WrapClosure
-  | FixClosure
-  | CompleteClosure
-  | CompleteFilter
-  | BuiltinWrap
-  | MarkIncomparable
-  | RemoveParens
-  | RemoveExplicitNonlabel => Administrative({ may_delegate: false })
-  | Ascription
-  | AscriptionAp => Administrative({ may_delegate: true });
-
 /* Whether what a step goes on with is evaluated in its place: as it stands
    in the program, in the environment that the binders above it make. The
    incremental cache works only there (see IncrEval.reuse_check): an entry
@@ -203,9 +145,8 @@ let provenance_of_kind: step_kind => provenance =
    application. The same goes for a value already computed, when a step
    builds an expression around it that evaluates it once more: its closures
    are the program's functions, but their environments come from wherever
-   it was computed. An application through an ascribed function, or of an
-   ascribed constructor to a type, a projection from a list of labeled tuples
-   and the lookup of a fixpoint do that. For the steps that end in a value the
+   it was computed. A projection from a list of labeled tuples and the
+   lookup of a fixpoint do that. For the steps that end in a value the
    answer is not used. */
 let stays_in_place: step_kind => bool =
   fun
@@ -213,7 +154,6 @@ let stays_in_place: step_kind => bool =
   | DeferredAp
   | BuiltinAp(_)
   | TypFunAp(_)
-  | AscriptionAp
   | Dot
   | VarLookup => false
   | InvalidStep
@@ -222,7 +162,6 @@ let stays_in_place: step_kind => bool =
   | TheoremBind(_)
   | WrapClosure
   | FixUnwrap(_)
-  | FixClosure
   | UpdateTest
   | BuiltinWrap
   | UnOp(_)
@@ -243,17 +182,6 @@ let stays_in_place: step_kind => bool =
   | RemoveExplicitNonlabel
   | ModuleBind(_)
   | ModuleDiscardExp => true;
-
-/* The type of the ascription that a step of `d` pushes into the expression
-   under it. What the step goes on with has that expression's id, but not
-   only its content (see Ascriptions). */
-let pushed_ascription = (kind: step_kind, d: DHExp.t): option(Typ.t) =>
-  switch (kind, DHExp.term_of(d)) {
-  | (Ascription, Asc(_, t)) => Some(t)
-  /* This is about one rule of the transitions, the one for an ascription.
-     Any other pair, of a new kind or form too, is not that rule. */
-  | _ => None
-  };
 
 type rule =
   | Step({
@@ -627,25 +555,6 @@ module Transition = (EV: EV_MODE) => {
         })
       };
 
-    /* If the call is stuck and asks for labels, a cast of its argument may give
-       them, and else shows them. */
-    let (let.show_labels) = ((dir, d1, d2), f: unit => rule) =>
-      switch (f()) {
-      | Indet =>
-        switch (Ascriptions.cast_to_labels(~fn=d1, d2)) {
-        | Some(d2) =>
-          Step({
-            expr: Ap(dir, d1, d2) |> rewrap,
-            side_effects: [],
-            kind: AscriptionAp,
-            is_value: false,
-            at: None,
-          })
-        | None => Indet
-        }
-      | (Step(_) | ModuleStep(_) | Constructor | Value) as rule => rule
-      };
-
     /* The evaluator enters the body in its scope. The stepper writes that
        scope into the body. */
     let body_step = (kind, scope, expr, side_effects) => {
@@ -777,17 +686,20 @@ module Transition = (EV: EV_MODE) => {
       let. _ = otherwise(env, d);
       let.wrap_closure _ = (env, d);
       Value;
-    | FixF(dp, d1, None) when Poly.equal(mode, `Environment) =>
-      let. _ = otherwise(env, FixF(dp, d1, None) |> rewrap);
-      Step({
-        expr: FixF(dp, d1, Some(env)) |> rewrap,
-        side_effects: [],
-        kind: FixClosure,
-        is_value: false,
-        at: None,
-      });
     | FixF(dp, d1, fix_env) =>
       let. _ = otherwise(env, d);
+      /* Close the self binding as we unwrap. Memoize by the closed term:
+         different invocations can reach the same syntax in different scopes. */
+      let (self, fix_env) =
+        switch (fix_env, mode) {
+        | (None, `Environment) => (
+            FixF(dp, d1, Some(env)) |> rewrap,
+            Some(env),
+          )
+        | (Some(_), `Environment)
+        | (Some(_), `Substitution)
+        | (None, `Substitution) => (d, fix_env)
+        };
       /* `fix (p : T) -> d1` is of type T, so its names are what a `let` of p
          gives them: each is `let p = d in` that name. */
       let unpack =
@@ -800,12 +712,12 @@ module Transition = (EV: EV_MODE) => {
         Environment.add_bindings(
           _,
           switch (Pat.strip_wrappers(unpack).term) {
-          | Var(v) => [(v, d)]
+          | Var(v) => [(v, self)]
           /* Only a variable is the whole itself. Whatever else a pattern is, a
              `let` of it says what its names are, if it has any. */
           | _ =>
             List.map(Pat.bindings(unpack), ~f=(Binding.{ name: v, id: _ }) =>
-              (v, let_(unpack, d, var(v)))
+              (v, let_(unpack, self, var(v)))
             )
           },
         );
@@ -815,7 +727,7 @@ module Transition = (EV: EV_MODE) => {
       let env'' =
         switch (fix_env) {
         | Some(closed) =>
-          PhysMemo.find_or_add(unwrapped_envs, term, ~compute=() =>
+          PhysMemo.find_or_add(unwrapped_envs, self.term, ~compute=() =>
             bind_self(closed)
           )
         | None => bind_self(env)
@@ -908,36 +820,31 @@ module Transition = (EV: EV_MODE) => {
         IdTagged.IdTag.selected(fn.annotation)
           ? IdTagged.checked_selection(e) : e;
       switch (Ascriptions.cast_constructor(d'), DHExp.term_of(d')) {
-      | (Some(({ term: Constructor(name, _), _ } as d'', tpat, body)), _) =>
-        /* Specialized as below, and its cast with it, in one step. */
-        let (binders, args) = DHExp.type_args(tpat, tau);
-        let own = DHExp.constructor_type(generated(TypAp(d'', tau)));
-        let d'' =
-          generated(Constructor(name, Some(own))) |> specialize(d'');
-        let ty = Typ.subst_many(args, binders, body);
+      | (Some((ctor, tpat, body, inner)), _) =>
+        /* Specialize once at this site, from the innermost cast out.
+           A second type application would open the same probe again. */
+        let value =
+          switch (DHExp.term_of(ctor)) {
+          | Constructor(name, _) =>
+            let own = DHExp.constructor_type(generated(TypAp(ctor, tau)));
+            generated(Constructor(name, Some(own))) |> specialize(ctor);
+          /* cast_constructor found a polymorphic constructor type.
+             Only a bare Constructor has a name to specialize here.
+             For any indirect form, TypAp carries the specialization
+             that DHExp.constructor_type reads. */
+          | _ => generated(TypAp(ctor, tau))
+          };
+        let cast = ((tp, body), value) => {
+          let ty = DHExp.instantiate_type(tp, tau, body);
+          Ascriptions.transition_multiple(generated(Asc(value, ty)));
+        };
         Step({
           expr:
-            Ascriptions.transition_multiple(generated(Asc(d'', ty)))
+            List.fold_right([(tpat, body), ...inner], ~init=value, ~f=cast)
             |> fast_copy(rep_id(d)),
           side_effects: [],
           kind: typ_fun_ap(tpat),
           is_value: true,
-          at: None,
-        });
-      /* Under a cast that failed, and one more. */
-      | (Some((d'', tpat, body)), _) =>
-        let (binders, args) = DHExp.type_args(tpat, tau);
-        Step({
-          expr:
-            generated(
-              Asc(
-                TypAp(d'' |> fast_copy(Id.mk()), tau) |> rewrap,
-                Typ.subst_many(args, binders, body),
-              ),
-            ),
-          side_effects: [],
-          kind: AscriptionAp,
-          is_value: false,
           at: None,
         });
       | (_, Constructor(name, Some(Some({ term: Poly(tpat, body), _ })))) =>
@@ -945,12 +852,11 @@ module Transition = (EV: EV_MODE) => {
            enclosing `TypAp`'s id (`rewrap`, not `fresh`) so probes on
            constructors (both implicit `None` and explicit `None@<Int>`)
            preserve their identity through specialization. */
-        let (binders, args) = DHExp.type_args(tpat, tau);
         Step({
           expr:
             Constructor(
               name,
-              Some(Some(Typ.subst_many(args, binders, body))),
+              Some(Some(DHExp.instantiate_type(tpat, tau, body))),
             )
             |> rewrap
             |> specialize(d'),
@@ -958,7 +864,7 @@ module Transition = (EV: EV_MODE) => {
           kind: typ_fun_ap(tpat),
           is_value: true,
           at: None,
-        });
+        })
       /* Only a polymorphic constructor is specialized in place; anything else
          must be a type function, which the unboxing below checks. */
       | (None, _) =>
@@ -1004,9 +910,7 @@ module Transition = (EV: EV_MODE) => {
       and. d1' = req_final(req(env), d1 => Ap1(dir, d1, d2) |> wrap_ctx, d1)
       and. d2' =
         req_final(req(env), d2 => Ap2(dir, d1, d2) |> wrap_ctx, d2);
-      let.show_labels _ = (dir, d1', d2');
-      let apply_deferred =
-          (~wrap_expr=Fun.id, ~kind: step_kind=DeferredAp, d3, d4s, arg) =>
+      let apply_deferred = (d3, d4s, arg) =>
         /* Where the arguments go is not known before the label is. */
         if (List.exists(d4s, ~f=TupleEntry.label_unknown)) {
           Indet;
@@ -1043,19 +947,17 @@ module Transition = (EV: EV_MODE) => {
             );
           Step({
             expr:
-              wrap_expr(
-                ap(
-                  Forward,
-                  d3,
-                  /* A single argument is a tuple only if something is written
-                     for its label, as in f(_=1). */
-                  switch (args) {
-                  | [Unlabeled(d)] => d
-                  | [Labeled(_)]
-                  | []
-                  | [_, _, ..._] => tuple_entries(args)
-                  },
-                ),
+              ap(
+                Forward,
+                d3,
+                /* A single argument is a tuple only if something is written
+                   for its label, as in f(_=1). */
+                switch (args) {
+                | [Unlabeled(d)] => d
+                | [Labeled(_)]
+                | []
+                | [_, _, ..._] => tuple_entries(args)
+                },
               ),
             /* record a call frame (carries fn_def_id) so a probe on a
                partial-app call still gets args/step-into/jump-to-def */
@@ -1066,65 +968,31 @@ module Transition = (EV: EV_MODE) => {
                 get_fn_def_id_from_expr(d3),
               ),
             ],
-            kind,
+            kind: DeferredAp,
             is_value: false,
             at: None,
           });
         };
-      let ascription_ap_step = (d1'', t1, t2) =>
-        Step({
-          /* inner Ap reuses this redex's id (rewrap, not fresh) so the call
-             keeps identity through the cast — probes/step-into still resolve.
-             The callee is a value: under its own id it would be probed again. */
-          expr:
-            generated(
-              Asc(
-                Ap(
-                  Forward,
-                  d1'' |> fast_copy(Id.mk()),
-                  generated(Asc(d2', t1)),
-                )
-                |> rewrap,
-                t2,
-              ),
-            ),
-          side_effects: [],
-          kind: AscriptionAp,
-          is_value: false,
-          at: None,
-        });
-      switch (Ascriptions.cast_function(d1')) {
-      | Some(({ term: DeferredAp(d3, d4s), _ } as d1'', t1, t2))
-          when Poly.equal(mode, `Environment) =>
-        /* Avoid re-evaluating the already-evaluated DeferredAp and its
-           captured arguments by casting the already-final argument and
-           applying the deferral directly. */
-        let d2'' = Ascriptions.transition_multiple(generated(Asc(d2', t1)));
-        switch (
-          apply_deferred(
-            ~wrap_expr=inner => generated(Asc(inner, t2)),
-            ~kind=AscriptionAp,
-            d3,
-            d4s,
-            d2'',
-          )
-        ) {
-        | (Step(_) | ModuleStep(_)) as step => step
-        | Constructor
-        | Value
-        | Indet => ascription_ap_step(d1'', t1, t2)
+      /* Apply through arrow casts at this call site. Arguments cross
+         domains from outside in, results cross codomains from inside out.
+         A failed non-arrow cast stays on the callee. */
+      let rec peel = (fn, arg, results) =>
+        switch (Ascriptions.cast_function(fn)) {
+        | Some((inner, domain, codomain)) =>
+          peel(inner, Ascriptions.cast(arg, domain), [codomain, ...results])
+        | None => (fn, arg, results)
         };
-      | Some((d1'', t1, t2)) => ascription_ap_step(d1'', t1, t2)
-      | None =>
+      let (fn, arg, results) = peel(d1', d2', []);
+      let apply = arg => {
         /* Extract function name and def ID before unboxing (unboxing discards them) */
-        let fn_name = get_fn_name_from_expr(d1');
-        let fn_def_id = get_fn_def_id_from_expr(d1');
-        let-unbox unboxed_fun = (Fun, d1');
+        let fn_name = get_fn_name_from_expr(fn);
+        let fn_def_id = get_fn_def_id_from_expr(fn);
+        let-unbox unboxed_fun = (Fun, fn);
         switch (unboxed_fun) {
         /* One that takes no argument is no function. */
-        | Constructor(_) => Ascriptions.is_nullary(d1') ? Indet : Constructor
+        | Constructor(_) => Ascriptions.is_nullary(fn) ? Indet : Constructor
         | Fun(dp, d3, closure_env) =>
-          let matches = matches(targets, dp, d2');
+          let matches = matches(targets, dp, arg);
           switch (matches.matches) {
           | IndetMatch
           | DoesNotMatch => Indet
@@ -1136,7 +1004,7 @@ module Transition = (EV: EV_MODE) => {
               env'',
               d3,
               [
-                RecordStackFrame(fn_name, Some(d2'), fn_def_id),
+                RecordStackFrame(fn_name, Some(arg), fn_def_id),
                 /* Use pre-req_final `d2` so dirty propagation walks the
                  * source tree's stable ids (cache entries live at those). */
                 RecordPatMatch({
@@ -1153,8 +1021,8 @@ module Transition = (EV: EV_MODE) => {
             Step({
               expr: tuple([]),
               side_effects: [
-                RecordStackFrame(Some(ident), Some(d2'), None),
-                RecordPrint(d2'),
+                RecordStackFrame(Some(ident), Some(arg), None),
+                RecordPrint(arg),
               ],
               kind: BuiltinAp(ident),
               is_value: true,
@@ -1171,12 +1039,12 @@ module Transition = (EV: EV_MODE) => {
                      EvaluatorError.Exception(InvalidBuiltin(ident)),
                    )
                  });
-            switch (builtin(d2')) {
+            switch (builtin(arg)) {
             | Some(expr) =>
               Step({
                 expr,
                 side_effects: [
-                  RecordStackFrame(Some(ident), Some(d2'), None),
+                  RecordStackFrame(Some(ident), Some(arg), None),
                 ],
                 kind: BuiltinAp(ident),
                 is_value: false,
@@ -1185,8 +1053,59 @@ module Transition = (EV: EV_MODE) => {
             | None => Indet
             };
           }
-        | DeferredAp(d3, d4s) => apply_deferred(d3, d4s, d2')
+        | DeferredAp(d3, d4s) => apply_deferred(d3, d4s, arg)
         };
+      };
+      /* When a pattern needs labels, try the finished argument with those
+         labels once. A failed cast stays visible in the stuck application. */
+      let (applied, arg, labeled) =
+        switch (apply(arg)) {
+        | Indet =>
+          switch (Ascriptions.cast_to_labels(~fn, arg)) {
+          | None => (Indet, arg, false)
+          | Some(arg) => (apply(arg), arg, true)
+          }
+        | (Step(_) | ModuleStep(_) | Constructor | Value) as rule => (
+            rule,
+            arg,
+            false,
+          )
+        };
+      switch (applied) {
+      | Step(step) when !List.is_empty(results) =>
+        /* Even a finished builtin result still has its casts to run. */
+        Step({
+          ...step,
+          expr:
+            List.fold(results, ~init=step.expr, ~f=(e, ty) =>
+              generated(Asc(e, ty))
+            ),
+          is_value: false,
+        })
+      | Constructor
+      | Indet
+      | Value when labeled || !List.is_empty(results) =>
+        Step({
+          /* Finish each cast before the next sees it. A signature with a
+             hole can guard a constructor payload at an intermediate type. */
+          expr:
+            List.fold(
+              results,
+              /* A result cast can bury this call inside data that runs
+                 again. Only the source call owns its probe. */
+              ~init=generated(Ap(dir, fn, arg)),
+              ~f=Ascriptions.cast,
+            ),
+          side_effects: [],
+          kind: Ascription,
+          is_value: true,
+          at: None,
+        })
+      | Step(_)
+      | ModuleStep(_)
+      | Constructor
+      | Indet
+      | Value => applied
       };
     | Deferral(_) =>
       let. _ = otherwise(env, d);
@@ -1658,42 +1577,22 @@ module Transition = (EV: EV_MODE) => {
       let. _ = otherwise(env, d);
       Indet;
     | Asc(d', t) =>
-      switch (Ascriptions.transition(d)) {
-      | Some(d') =>
-        let. _ = otherwise(env, d);
+      /* Evaluate the operand as written. Pushing the cast in first would
+         cache a rewrite under the operand's id and probe its children again.
+         Resolve all layers on the finished result, including stuck forms. */
+      let. _ = otherwise(env, d => Asc(d, t) |> rewrap)
+      and. d' = req_final(req(env), d => Asc(d, t) |> wrap_ctx, d');
+      switch (Ascriptions.transition(~recursive=true, Asc(d', t) |> rewrap)) {
+      | Some(d'') =>
         Step({
-          expr: d',
+          expr: Ascriptions.transition_multiple(d''),
           side_effects: [],
           kind: Ascription,
-          is_value: false,
+          is_value: true,
           at: None,
-        });
-      | None =>
-        let. _ = otherwise(env, d => Asc(d, t) |> rewrap)
-        and. d' = req_final(req(env), d => Asc(d, t) |> wrap_ctx, d');
-        /* ~recursive, since the operand is evaluated: a cast in it is stuck
-           for good. */
-        switch (
-          Ascriptions.transition(~recursive=true, Asc(d', t) |> rewrap)
-        ) {
-        | Some(d'') =>
-          /* Use transition_multiple to fully resolve all Asc layers in one
-           * step, and is_value: true to prevent re-evaluation. This is critical
-           * because d' was already fully evaluated by req_final above — probes
-           * inside d' have already fired. Without this, the distributed Asc
-           * wrappers would cause sub-expressions to be re-evaluated, hitting
-           * probe targets a second time with a different (shorter) call_stack,
-           * producing duplicate samples that bypass dedup. */
-          Step({
-            expr: Ascriptions.transition_multiple(d''),
-            side_effects: [],
-            kind: Ascription,
-            is_value: true,
-            at: None,
-          })
-        | None => Constructor
-        };
-      }
+        })
+      | None => Constructor
+      };
     | Undefined =>
       let. _ = otherwise(env, d);
       Indet;
@@ -1959,14 +1858,12 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | RemoveUse
   | InvalidStep
   | VarLookup => false
-  | AscriptionAp
   | Ascription => !settings.show_ascription_steps
   | FixUnwrap(_) => !settings.show_fixpoints
   | CompleteClosure
   | CompleteFilter
   | BuiltinWrap
   | WrapClosure
-  | FixClosure
   | MarkIncomparable
   | RemoveParens
   | RemoveExplicitNonlabel => true;
@@ -2039,9 +1936,7 @@ let stepper_justification: step_kind => justification =
   | Projection => plain("projection") // TODO(Matt): We don't want to show projection to the user
   | InvalidStep => plain("error")
   | VarLookup => plain("variable lookup")
-  | AscriptionAp
   | Ascription => plain("ascription transition")
-  | FixClosure => plain("fixpoint closure")
   | CompleteFilter => plain("complete filter")
   | CompleteClosure => plain("complete closure")
   | WrapClosure => plain("wrap closure")

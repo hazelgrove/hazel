@@ -87,6 +87,14 @@ let test_isomorphic =
     () => {
       let rt = rt_of_encoding(encoding);
       let e = parse("let x = [1, 2, 3] in x");
+      module M = (val encoding);
+      let size = M.size_response(M.encode_response(response_of_exp(e)));
+      check(
+        bool,
+        "encoded response has a positive size",
+        true,
+        Core.Byte_units.bytes_int_exn(size) > 0,
+      );
       switch (rt(~clone=true, response_of_exp(e))) {
       | WorkerServer.ServerMessage.Result({
           response: [("cell", Ok((e', _))), ..._],

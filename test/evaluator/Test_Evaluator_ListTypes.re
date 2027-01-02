@@ -1596,5 +1596,24 @@ let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
         source(random_list),
         keeps_type,
       ),
-    ]),
+    ])
+  @ [
+    Alcotest.test_case(
+      "A weaker list cast preserves a stuck operation's element type",
+      `Quick,
+      () =>
+      List.iter(
+        ["append((1 : ?), [1])", "1 :: ?"],
+        ~f=body => {
+          let bound = "let xs : [Int] = " ++ body ++ " in xs";
+          Alcotest.check(
+            Alcotest.bool,
+            body,
+            true,
+            gives_the_same((bound, bound ++ " : [?]")),
+          );
+        },
+      )
+    ),
+  ],
 );

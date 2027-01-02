@@ -90,6 +90,104 @@ let check_parity = (label: string, code: string) => {
 let parity = (label, code) =>
   test_case(label, `Quick, () => check_parity(label, code));
 
+/* While a span is open, no span with its syntax id and call path can open. */
+let unique_open_spans = events => {
+  let step = (acc: ObsTrace.fold, event: ObsTrace.event) => {
+    switch (event) {
+    | SpanOpen({ syntax_id, stack, _ }) =>
+      if (List.exists(acc.opens, ~f=(o: ObsTrace.open_span) =>
+            Id.equal(syntax_id, o.syntax_id)
+            && CallStack.equal(stack, o.stack)
+          )) {
+        failf(
+          "Two spans open for %s on the same call path",
+          Id.to_string(syntax_id),
+        );
+      }
+    | SpanClose(_)
+    | Minted(_)
+    | CallEnter(_) => ()
+    };
+    ObsTrace.fold_step(acc, event);
+  };
+  let final = List.fold(events, ~init=ObsTrace.init, ~f=step);
+  List.is_empty(final.opens);
+};
+
+let trace = term => {
+  let (eval_info, elab) = prepare_with_all_probes(term);
+  let (_, state) =
+    Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, elab);
+  List.rev(state.obs_trace);
+};
+
+let span_law = {
+  let options = {
+    ...Programs.running,
+    stuck: true,
+    shadows: true,
+  };
+  let observed = QuickAndSlow.aim(~minimum=150, "programs with spans");
+  let observed_trace = term => {
+    let events = trace(term);
+    if (List.exists(
+          events,
+          ~f=
+            fun
+            | ObsTrace.SpanOpen(_) => true
+            | SpanClose(_)
+            | Minted(_)
+            | CallEnter(_) => false,
+        )) {
+      QuickAndSlow.reach(observed);
+    };
+    events;
+  };
+  QuickAndSlow.law(
+    ~aims=[observed],
+    ~quick=9,
+    ~slow_cases=Programs.arb(options),
+    ~count=250,
+    "A probe has at most one open span per call path",
+    Programs.arb({
+      ...options,
+      size: 2,
+      quotations: false,
+    }),
+    term =>
+    unique_open_spans(observed_trace(term))
+  );
+};
+
+/* The open-span law allows separate visits. Here the source contains one
+   visit, even when a consumer embeds its result in another expression. */
+let consume_once = {
+  let programs = {
+    open QCheck.Gen;
+    let+ call = oneof_list(["h(1)", "1 |> h", "h(?)", "h(1 + 2)"])
+    and+ callee =
+      oneof_list(["?", "if ? then (fun n -> n) else (fun n -> 0)"])
+    and+ depth = int_range(1, 4)
+    and+ fields = bool;
+    let rec pass = (n, arg) =>
+      n == 0 ? arg : pass(n - 1, "g(" ++ arg ++ ")");
+    let value = pass(depth, "^^probe(" ++ call ++ ")");
+    "let h : Int -> Int = "
+    ++ callee
+    ++ " in let take = fun (x : Int, y : Int) -> y in "
+    ++ "let g : Int -> Int = take(0, _) in "
+    ++ (fields ? "to_lvs((a = " ++ value ++ ", b = 2))" : value);
+  };
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=48,
+    "Passing a probed result through partial calls preserves its one sample",
+    QCheck.make(~print=Fn.id, programs),
+    code =>
+    List.length(get_all_samples(code)) == 1
+  );
+};
+
 let tests = (
   "ObsTraceShadow",
   [
@@ -101,7 +199,7 @@ in ^^probe(f(5))|}),
 in fact(4)|},
     ),
     parity(
-      "cast-distributed call (delegated span)",
+      "call through a cast",
       {|let add = fun (a, b) -> a + b in
 let mk: Int -> (Int -> Int) = fun a -> add(a, _) in
 let apply = fun (f, x) -> ^^probe(f(x)) in
@@ -123,5 +221,7 @@ in [apply(fun a -> a + 1, 1), apply(fun a -> a * 2, 2)]|},
       {|let f = fun x -> ^^probe(x + 1)
 in ^^probe(f(^^probe(f(1))))|},
     ),
-  ],
+  ]
+  @ span_law
+  @ consume_once,
 );

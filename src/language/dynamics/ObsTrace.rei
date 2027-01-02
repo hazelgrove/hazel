@@ -30,5 +30,6 @@ type fold = {
   probes: Sample.Map.t,
   opens: list(open_span),
 };
+let init: fold;
 let fold_step: (fold, event) => fold;
 let assemble: list(event) => Sample.Map.t;

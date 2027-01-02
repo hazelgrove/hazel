@@ -12,8 +12,10 @@ open Util;
  *   without renumbering. Closes pair with opens by bracket structure.
  * - Enter-data (arg + call frame, observable only when the Ap steps)
  *   attaches to the matching OPEN span, so its lifetime is bracket-scoped
- *   — no side table. The delegation law (at most one open span per
- *   (id, stack) key; see Evaluator.eval_3) makes the match unambiguous.
+ *   — no side table. An id and call path identify at most one open span
+ *   (Test_ObsTraceShadow). A tuple-bound recursive let can evaluate
+ *   its fixpoint at every lookup. Each visit closes before the next
+ *   one opens and contributes its own sample.
  *
  * Events are transient evaluation data: carried on EvaluatorState,
  * merged by `append` (segments splice at top-level boundaries with
@@ -64,8 +66,7 @@ let init: fold = {
 };
 
 let add_sample = (probes, sample: Sample.t) =>
-  Sample.Map.dominated(sample, probes)
-    ? probes : Sample.Map.extend(sample.syntax_id, sample, probes);
+  Sample.Map.extend(sample.syntax_id, sample, probes);
 
 /* The single fold transition, used incrementally by
  * EvaluatorState.record_event (the live minting path) and replayed by
@@ -86,7 +87,7 @@ let fold_step = (acc: fold, ev: event): fold =>
     }
   | CallEnter({ frame, arg, stack }) =>
     /* Attach to the open span this enter belongs to: same id, same
-     * call-stack instance. Unique if present (delegation law), and
+     * call-stack instance. Unique if present, and
      * usually at or near the head (the entered ap's own span), so stop
      * at the first match and share the tail. A later enter for the same
      * span overwrites (matching the old most-recent lookup semantics). */

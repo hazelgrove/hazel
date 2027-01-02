@@ -389,8 +389,8 @@ let mutual_test = () => {
   );
   /* The functions are checked against the outer ?s, and each call casts the
      one that it takes from the fixpoint to its inner type. Count the extra nodes
-     over the same functions checked against those types directly (9,653 vs
-     4,243; 8,452 where each unrolling cast both). */
+     over the same functions checked against those types directly. With the
+     casts on finished values the counts are 7,644 and 3,635. */
   let (_, flat) = work(~binder="(e : Int -> Bool, o : Int -> Bool)", ());
   let (_, nested) =
     work(~binder="((e : Int -> Bool), (o : Int -> Bool)) : (?, ?)", ());
@@ -403,7 +403,7 @@ let mutual_test = () => {
   within_budget(
     "extra nodes: both functions inside (?, ?)",
     ~what=Nodes,
-    ~budget=5_900,
+    ~budget=4_400,
     nested - flat,
   );
 };

@@ -637,12 +637,10 @@ in build(3)|},
       ),
     ],
   ),
-  /* An ascription rebuilds its redex under its own id, and the evaluator's
-   * delegation law is what stops that re-evaluation from opening a second
-   * observation span. These pin both directions of it under recursion: one
-   * sample per call and no more, and calls told apart by their call stack
-   * rather than merged. #2524's fix changes when a delegation is recorded,
-   * so a regression there surfaces as duplicated or missing samples. */
+  /* A probed ascription in a recursive body: one sample per call and no
+   * more, and calls told apart by their call stack rather than merged.
+   * An ascription used to rebuild its redex under its own id, which needed
+   * the evaluator to recognise the second evaluation (#2524). */
   probe_line_test(
     "Probed ascription in a recursive body samples once per call",
     {|let f : Int -> Int = fun n ->
@@ -671,7 +669,7 @@ a(3) + b(2)|},
     [(0, ["3", "2", "1", "2", "1"])],
   ),
   /* Mutual recursion through a tuple binding: the two probes interleave on
-   * one call stack, so a delegation keyed too coarsely merges them. */
+   * one call stack, and each keeps its own samples. */
   probe_line_test(
     "Probed ascriptions in mutually recursive functions",
     {|let (f, g) : (Int -> Int, Int -> Int) = (
@@ -825,10 +823,8 @@ in ^^probe(t)|},
     {|^^probe(1; 2) : Int|},
     [(0, ["2"])],
   ),
-  /* Ascription distribution through typed function must preserve probe
-   * Projector ID. Without fast_copy, the Projector case in
-   * Ascriptions.transition gives the probe wrapper a fresh ID,
-   * losing the probe target and producing zero samples. */
+  /* A probe inside a typed function observes the body before the
+     function's result cast applies. */
   probe_line_test(
     "Probe on let in typed function body",
     {|let f: ? -> Bool = fun _ -> ^^probe(let _ = 1 in true)
@@ -841,9 +837,6 @@ in f(4)|},
 in f(4)|},
     [(0, ["2"])],
   ),
-  /* Ascription distribution through ConstructorAp must preserve probe ID.
-   * Without fast_copy, the ConstructorAp case in Ascriptions.transition
-   * creates a fresh Ap ID, losing the probe target. */
   probe_line_test(
     "Probe on constructor Ap in typed function body",
     {|type R = Ok(Int) + Err(String) in
@@ -858,19 +851,14 @@ let f: Int -> R = fun _ -> ^^probe(Err("bad"))
 in f(0)|},
     [(1, ["Err(\"bad\")"])],
   ),
-  /* ListConcat ascription distribution must preserve probe ID.
-   * Without fast_copy, the ListConcat case creates a fresh ID. */
   probe_line_test(
     "Probe on list concat in typed function body",
     {|let f: [Int] -> [Int] = fun xs -> ^^probe(xs @ [0])
 in f([1, 2])|},
     [(0, ["[1, 2, 0]"])],
   ),
-  /* A chain of ascriptions collapses pairwise, by meet, before its operand
-   * evaluates, and each collapsed node keeps the inner ascription's ID so that
-   * every level still has a span opened for it. Every level ascribes the same
-   * value, so every probe reads it, however deep the chain. The probes share
-   * the innermost term's extremes, hence one line and one value per level. */
+  /* Each ascription observes its finished operand. These probes share
+     the innermost term's extremes, hence one line and one value per level. */
   probe_line_test(
     "Probes on every level of a deep unknown ascription chain",
     {|^^probe(^^probe(^^probe(^^probe(^^probe((3 * 7) : ?) : ?) : ?) : ?) : ?)|},
@@ -891,8 +879,8 @@ in f([1, 2])|},
     {|^^probe(^^probe(^^probe(((1 > 2), 3 * 7) : (?, ?)) : (Bool, ?)) : (?, Int))|},
     [(0, ["(false, 21)", "(false, 21)", "(false, 21)"])],
   ),
-  /* Inconsistent types refuse to meet, so this chain never collapses and the
-   * outer ascription stays stuck. Both levels still sample the value. */
+  /* Inconsistent types leave the outer cast stuck on the finished tuple.
+   * Both levels still sample the value. */
   probe_line_test(
     "Probes on an ascription chain whose types do not meet",
     {|^^probe(^^probe(((1 > 2), 3 * 7) : (Bool, ?)) : (String, ?))|},
@@ -900,13 +888,37 @@ in f([1, 2])|},
   ),
 ];
 
-/* Tests that probe samples are not duplicated when values flow through
- * typed functions or are projected with dot access. Two independent
- * mechanisms caused duplicates:
- * 1. Dot projection with is_value:false re-evaluated already-final values
- * 2. Ascription distribution through typed functions re-evaluated inner
- *    compound elements at a deeper call_stack */
+/* Tests that probe samples are not duplicated when finished values flow
+ * through typed functions, partial applications, builtins, or dot projection. */
 let duplicate_prevention_tests = [
+  probe_line_test(
+    "A partial application consumes a stuck cast call once",
+    {|let h : Int -> Int = ? in
+let take = fun (x : Int, y : Int) -> y in
+let g : Int -> Int = take(0, _) in
+g(^^probe(h(1)))|},
+    [(3, ["?(1)"])],
+  ),
+  probe_line_test(
+    "A tuple builtin consumes a stuck cast call once",
+    {|let h : Int -> Int = ? in
+let fields = fun r -> to_lvs(r) in
+fields((a = ^^probe(h(1)), b = 2))|},
+    [(2, ["?(1)"])],
+  ),
+  probe_line_test(
+    "A partial application consumes its argument once",
+    {|let take = fun (x : Int, y : Int) -> y in
+let g : Int -> Int = take(0, _) in
+g(^^probe(5))|},
+    [(2, ["5"])],
+  ),
+  probe_line_test(
+    "A tuple builtin consumes its fields once",
+    {|let fields = fun r -> to_lvs(r) in
+fields((a = ^^probe(1), b = 2))|},
+    [(1, ["1"])],
+  ),
   /* Dot projection: extracting from a probed tuple must not duplicate.
    * Without is_value:true on the Dot transition, the projected value
    * gets re-evaluated, recording a second sample at the same call_stack. */
@@ -916,9 +928,7 @@ let duplicate_prevention_tests = [
 b = ^^probe(2)) in x.a|},
     [(0, ["1"]), (1, ["2"])],
   ),
-  /* Typed identity function with labeled tuple.
-   * Without Asc distribution dedup, each field gets a duplicate sample
-   * at the function's call_stack when the ascription distributes. */
+  /* Casting the tuple in a typed identity must not visit its fields again. */
   probe_line_test(
     "Probed labeled tuple through typed identity",
     {|let x = (a = ^^probe(1),
@@ -950,7 +960,7 @@ f((a = ?, b = ^^probe(1)))|},
 f([?, ^^probe(1)])|},
     [(1, ["1"])],
   ),
-  /* Chained typed functions: value passes through two Asc distributions */
+  /* Both typed functions consume the same tuple. */
   probe_line_test(
     "Probed tuple through two chained typed functions",
     {|let x = (^^probe(1),

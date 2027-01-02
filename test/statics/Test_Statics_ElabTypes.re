@@ -744,9 +744,7 @@ let rec type_of =
     | TypAp(fn, arg) =>
       let* fn = go(fn);
       switch (head(fn)) {
-      | Poly(tp, body) =>
-        let (binders, args) = DHExp.type_args(tp, arg);
-        Some(Typ.subst_many(args, binders, body));
+      | Poly(tp, body) => Some(DHExp.instantiate_type(tp, arg, body))
       | Unknown(_) => Some(unknown)
       /* Only a polymorphic type can be instantiated. */
       | _ => indet
