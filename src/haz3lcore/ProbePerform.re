@@ -19,8 +19,7 @@ let auto_focus = (z: Zipper.t): bool =>
   Option.is_none(z.refractors.sample_focus.pinned_stack);
 
 let has_probe = (id: Id.t, z: Zipper.t): bool =>
-  Option.is_some(List.Assoc.find(z.refractors.manuals, id, ~equal=Id.equal))
-  || Id.Map.mem(z.refractors.multis.ephemerals, id);
+  Zipper.has_manual(z, id) || Id.Map.mem(z.refractors.multis.ephemerals, id);
 
 /* Carry over the ephemeral entry's model; a fresh default would visibly reset
  * the probe once the ephemeral is filtered out on the next rebuild. */
@@ -302,12 +301,11 @@ let add_ids_from_multi_term =
         },
       }
     );
-  let manual_ids = List.map(~f=fst, z.refractors.manuals);
   let ids =
     List.filter(
       ~f=
         id =>
-          !List.mem(manual_ids, id, ~equal=Id.equal)
+          !Zipper.has_manual(z, id)
           && !Id.Map.mem(z.refractors.multis.suppressed, id),
       all_ids,
     );

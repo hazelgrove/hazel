@@ -81,16 +81,6 @@ let hole_markers = (~protect, ~added=?, ()) => {
   (mark, restore);
 };
 
-let has_manual = (z: t, id) =>
-  List.Assoc.mem(
-    z.refractors.manuals,
-    id,
-    ~equal=(a, b) => {
-      TypingWork.add(1);
-      Id.equal(a, b);
-    },
-  );
-
 /* A trigger name or delimiter prefix may have filled a pinned hole.
    When the token disappears, give the pin its operand back. */
 let restore_pinned_hole = (z, id, pieces): Segment.t =>
