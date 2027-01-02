@@ -1251,9 +1251,9 @@ let cast_on = (t: Typ.t, d: DHExp.t): option(DHExp.t) => {
   };
 };
 
-/* Whether `d` is plainly a value of type `t` already: a literal, or a list or an
-   applied constructor that carries the type, whose elements or argument have
-   been cast to it. */
+/* Lists and applied constructors carry the type their parts were cast to.
+   For any other form, only a literal of its own class can skip the cast
+   here. Without that proof the ordinary transition checks the cast. */
 let has_type = (d: DHExp.t, t: Typ.t): bool =>
   switch (DHExp.term_of(d), Typ.term_of(t)) {
   | (ListLit((_, ty0)), List(ty)) => leaves_as_is(~from=ty0, ty)
