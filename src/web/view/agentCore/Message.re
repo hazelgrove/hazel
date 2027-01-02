@@ -288,6 +288,7 @@ module Utils = {
       Program text is [[CompositionView.Public.print]] with probes when present (see [[CompositionView]]). */
   let context_snapshot_body_for_llm =
       (
+        ~user_edited=false,
         ~session_mode: AgentGlobals.Model.session_mode,
         agent_editor_content: string,
         static_errors_content: string,
@@ -336,6 +337,7 @@ module Utils = {
     let context_suffix = "\n</context>\n";
     let context_content =
       context_prefix
+      ++ (user_edited ? "The user edited the program.\n" : "")
       ++ session_mode_block
       ++ agent_editor_block
       ++ static_errors_block
@@ -364,6 +366,7 @@ module Utils = {
       Diagnostics belong in [<staticErrorsInfo>], not in separate system messages. See file header. */
   let mk_context_message =
       (
+        ~user_edited=false,
         ~session_mode: AgentGlobals.Model.session_mode,
         agent_editor_content: string,
         static_errors_content: string,
@@ -373,6 +376,7 @@ module Utils = {
       : Model.t => {
     mk_context_system_message(
       context_snapshot_body_for_llm(
+        ~user_edited,
         ~session_mode,
         agent_editor_content,
         static_errors_content,

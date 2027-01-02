@@ -5,6 +5,12 @@ open AgentResult;
 
 module Model = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
+  type program =
+    | Unseen
+    | Known(string)
+    | UserEdited;
+
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type current_view =
     | Messages
     | Workbench
@@ -28,6 +34,7 @@ module Model = {
     agent_view: AgentContext.Model.t,
     agent_workbench: AgentWorkbench.Model.t, // The agent's todo lists/workbench associated with this chat
     context: option(Message.Model.t),
+    program,
     created_at: float,
     current_view,
     [@yojson.default []]
@@ -126,6 +133,34 @@ module Utils = {
     };
   };
 
+  /* Compare the same lossless text as tool snapshots, keeping only its
+     digest in the saved chat. Saved fold and probe triggers count.
+     The assistant’s view, diagnostics and caret position do not. */
+  let digest = text => Stdlib.Digest.(to_hex(string(text)));
+  let tool_digest = text => digest(StringUtil.strip_final_newline(text));
+  let user_edited = (chat: Model.t, current) =>
+    switch (chat.program) {
+    | Unseen => false
+    | Known(previous) => !String.equal(previous, current)
+    | UserEdited => true
+    };
+
+  /* The editor is shared. A tool advances every chat that had seen
+     its input, leaving a user change pending until that chat sends. */
+  let after_tool = (~before, ~after) => {
+    let before = tool_digest(before);
+    let after = tool_digest(after);
+    (chat: Model.t) =>
+      switch (chat.program) {
+      | Unseen
+      | UserEdited => chat
+      | Known(_) => {
+          ...chat,
+          program: user_edited(chat, before) ? UserEdited : Known(after),
+        }
+      };
+  };
+
   let append = (new_msg: Message.Model.t, chat: Model.t): Model.t => {
     // Inserts a new message at the current tail of the chat
 
@@ -172,6 +207,7 @@ module Utils = {
 
   let update_context =
       (
+        ~program,
         ~session_mode: AgentGlobals.Model.session_mode,
         agent_editor_view: string,
         static_errors_info: string,
@@ -181,6 +217,7 @@ module Utils = {
       : Model.t => {
     let workbench =
       Message.Utils.mk_context_message(
+        ~user_edited=user_edited(chat, program),
         ~session_mode,
         agent_editor_view,
         static_errors_info,
@@ -192,6 +229,7 @@ module Utils = {
     {
       ...chat,
       context: Some(workbench),
+      program: Known(program),
     };
   };
 
@@ -351,6 +389,7 @@ module Utils = {
       agent_view: AgentContext.Utils.init(),
       agent_workbench: AgentWorkbench.Utils.MainUtils.init(),
       context: None,
+      program: Unseen,
       created_at: JsUtil.timestamp(),
       current_view: Messages,
       pending_send_queue: [],
@@ -370,7 +409,6 @@ module Update = {
       | BranchOff(Id.t)
       | AgentContextAction(AgentContext.Update.action)
       | WorkbenchAction(AgentWorkbench.Update.Action.action)
-      | UpdateContext(AgentGlobals.Model.session_mode, string, string, string)
       | AppendToMessageContent(Id.t, string)
       | OverwriteMessage(Id.t, Message.Model.t)
       | SwitchView(Model.current_view)
@@ -411,21 +449,6 @@ module Update = {
         })
       | Failure(error) => Error(Failure.Info(error))
       };
-    | UpdateContext(
-        session_mode,
-        agent_editor_view,
-        static_errors_info,
-        test_results_info,
-      ) =>
-      Ok(
-        Utils.update_context(
-          ~session_mode,
-          agent_editor_view,
-          static_errors_info,
-          test_results_info,
-          model,
-        ),
-      )
     | AppendToMessageContent(message_id, content) =>
       Ok(Utils.append_to_message_content(message_id, content, model))
     | OverwriteMessage(message_id, message) =>
