@@ -921,8 +921,8 @@ let slide_scroll_protects_skipped_slides = (steps: list(slide_step)): bool => {
   List.iter(steps, ~f=step =>
     switch (step) {
     | Scroll(y) =>
-      /* A user scroll occurs only after layout has displayed the current slide. */
-      if (owner^ == current^) {
+      /* A user scroll occurs only once pending layout has settled. */
+      if (Option.is_none(queued^)) {
         pane := y;
       }
     | Layout =>
