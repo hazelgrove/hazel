@@ -559,6 +559,7 @@ let incompatible_import =
       let payload = List.Assoc.find_exn(fields, "data", ~equal=String.equal);
       refuse(payload);
       refuse(`Assoc([("format", `Int(2)), ("data", payload)]));
+    /* Only a JSON object can have the format and data fields we need. */
     | _ => fail("expected a versioned export")
     };
     refuse(
