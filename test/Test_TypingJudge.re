@@ -1938,6 +1938,34 @@ let tab_over_a_selection =
         "(case | a =>  end)",
         text_in(accept_by_tab(z2)),
       );
+      /* A char-level selection whose focus sits inside a token suppresses
+         completion chips, whereas a whole-token selection keeps them. */
+      let z_if = Order.enter(Typed, Zipper.init(), "if foo");
+      let sel_left =
+        Order.perform(z_if, Select(Resize(Local(Left, ByChar))));
+      let sel_right =
+        z_if
+        |> Order.move_to(3)
+        |> Order.perform(_, Select(Resize(Local(Right, ByChar))));
+      let sel_whole =
+        z_if
+        |> Order.move_to(3)
+        |> Order.perform(_, Select(Resize(Local(Right, ByToken))));
+      Alcotest.(check(bool))(
+        "char selection focus Left inside token hides chips",
+        true,
+        List.is_empty(CompletionQuery.chips_at_caret(sel_left)),
+      );
+      Alcotest.(check(bool))(
+        "char selection focus Right inside token hides chips",
+        true,
+        List.is_empty(CompletionQuery.chips_at_caret(sel_right)),
+      );
+      Alcotest.(check(bool))(
+        "whole-token selection keeps chips",
+        false,
+        List.is_empty(CompletionQuery.chips_at_caret(sel_whole)),
+      );
     },
   );
 
