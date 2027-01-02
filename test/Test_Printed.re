@@ -1769,9 +1769,9 @@ let tests = (
             let program = with_type(outer);
             let saved =
               Exp.ty_alias(
-                TPat.var("T'"),
+                TPat.var("T_"),
                 Typ.var("T"),
-                with_type(Typ.var("T'")),
+                with_type(Typ.var("T_")),
               );
             check(
               bool,

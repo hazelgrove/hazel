@@ -17,8 +17,8 @@ let capitalized_regexp =
 let is_capitalized = StringUtil.unicode_match(capitalized_regexp);
 
 /* A fresh variant of x, for renaming a binder away from capture. Prime it,
-   as is conventional, unless x is capitalized (e.g. a module name): `'`
-   can't appear in a capitalized name, so use `_` there instead (#2780). */
+   as is conventional, unless x is capitalized (e.g. a module name), where
+   `_` is used instead (#2780). */
 let next_name = (x: t) => x ++ (is_capitalized(x) ? "_" : "'");
 
 let rec free_name = (x: t, bound: list(t)) =>
