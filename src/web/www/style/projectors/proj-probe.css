@@ -557,6 +557,14 @@ body.sample-resizing * {
   .sample
   .value:is(.value.focus, .value.focus *) {
   outline: 1.5px solid var(--border-error);
+}
+
+/* The keyboard fill drops drawer text contrast to 4.12:1 in light
+ * and 2.93:1 in dark. The outline above marks focus in the drawer. */
+.projector.probe.indicated
+  .live-offside:not(.drawer-mode):focus
+  .sample
+  .value:is(.value.focus, .value.focus *) {
   background-color: var(--sample-focus-keyboard-bg);
 }
 .projector.probe.indicated .live-offside .sample .value:is(.value.focus, .value.focus *) {
@@ -705,7 +713,6 @@ body.sample-resizing * {
   margin-left: 0.3em;
   padding: 0 0.3em;
   font-size: 0.8em;
-  opacity: 0.5;
   background-color: var(--surface-raised);
   border-radius: 0.2em;
 }
@@ -776,6 +783,38 @@ body.sample-resizing * {
   overflow: hidden auto;
 }
 
+/* Drawer text sits on a known surface. Keep the direction in the sample
+ * fills and depth shadows, but use full-strength ink even on previews. */
+.below-wrapper .live-offside .sample {
+  --bkg: var(--surface-highlight-soft);
+}
+
+.below-wrapper .live-offside .sample .value .code-text .token,
+.live-offside .sample-context-menu .code-text .token,
+.below-wrapper .rich-drawer .table .code .token {
+  color: var(--text-strong);
+  opacity: 1;
+}
+
+.below-wrapper .live-offside .sample-group:not(:last-child)::after,
+.projector.probe .below-wrapper .live-offside .ellipsis,
+.below-wrapper .live-offside .empty-status {
+  color: var(--text-strong);
+}
+
+.below-wrapper .live-offside .empty-status {
+  filter: none;
+}
+
+.projector.probe .below-wrapper .live-offside .num-samples {
+  color: var(--text-strong);
+  background-color: var(--sample-neutral-bg);
+}
+
+.projector.probe.indicated .below-wrapper .live-offside .num-samples {
+  outline: 1px solid var(--border-error);
+}
+
 /* Persistent-when-overflowing scrollbar (Chromium/Safari). NB: setting
  * scrollbar-width/color here would make Chromium ignore these rules and
  * auto-hide the bar entirely. */
@@ -836,11 +875,14 @@ body.sample-resizing * {
  * rows, within the next line's leading. */
 .below-wrapper .rich-drawer {
   --table-card-edge: var(--probe-drawer-edge);
+  /* Use the same hover fill for labels, controls and rows, including the
+   * sticky header and the zebra stripe from proj-table.css. */
+  --df-hover-bg: var(--surface-highlight-soft);
 }
 
 /* Many mode: each sample side by side, as sample chips are, in the rich view
  * or, if that can't draw it, as text. The indicated sample is live; the
- * others are previews, dimmed, and a click focuses their sample. */
+ * others are previews, and a click focuses their sample. */
 .below-wrapper .rich-drawer .rich-samples {
   display: flex;
   align-items: flex-start;
@@ -855,11 +897,8 @@ body.sample-resizing * {
   /* A preview is as tall as the drawer; it stays while the live one scrolls */
   position: sticky;
   top: 0;
-  opacity: 0.55;
-}
-
-.below-wrapper .rich-drawer .rich-sample:not(.live):hover {
-  opacity: 0.8;
+  /* The cover draws the edge inside the scroll clip, also for text chips. */
+  --table-card-edge: transparent;
 }
 
 /* A preview is covered, rather than given `pointer-events: none` and a cursor:
@@ -872,6 +911,12 @@ body.sample-resizing * {
   inset: 0;
   z-index: calc(var(--projector-z) + 2);
   cursor: pointer;
+  border: 1px dashed var(--probe-drawer-edge);
+  border-radius: 6px;
+}
+
+.below-wrapper .rich-drawer .rich-sample:not(.live):hover::after {
+  border-color: var(--border-strong);
 }
 
 /* A preview's table controls (column ⋮ and the + column) do nothing, so
@@ -894,35 +939,40 @@ body.sample-resizing * {
 /* What a preview says of the rows it leaves out, in one line of code. */
 .below-wrapper .rich-drawer .table .rows-left-out td {
   height: var(--row-height-px);
-  color: var(--text-default);
+  color: var(--text-strong);
   font-style: italic;
 }
 
-/* Column ⋮: one step lighter than the labels, always shown. The padding
+/* Column ⋮: always shown on the live table. The padding
  * keeps the button's hit area and hover fill; the negative margins give
  * it the footprint of the bare glyph, 3px after its label. */
 .below-wrapper .rich-drawer .table th .closure-nav-button {
   padding: 2px 4px;
   margin: -2px -4px -2px -1px;
   background-color: transparent;
-  color: var(--text-accent);
+  color: var(--text-strong);
   font-weight: 600;
 }
 
-.below-wrapper .rich-drawer .table th .closure-nav-button:hover {
+.below-wrapper .rich-drawer .table th .closure-nav-button:hover,
+.below-wrapper .rich-drawer .table th.add-column-header:hover {
   background-color: var(--df-hover-bg);
+}
+
+@container style(--hazel-contrast: high) {
+  .below-wrapper .rich-drawer .table :is(.closure-nav-button, th.add-column-header):hover {
+    outline: 2px solid var(--border-inverse);
+    outline-offset: -2px;
+  }
 }
 
 /* "+" (add column): a one-line box, so `middle` centers it on the labels. */
 .below-wrapper .rich-drawer .table th.add-column-header {
+  color: var(--text-strong);
   font-size: 1rem;
   font-weight: 600;
   line-height: 1;
   padding: 0 1.2ch;
-}
-
-.below-wrapper .rich-drawer .table th.add-column-header:hover {
-  background-color: var(--df-hover-bg);
 }
 
 /* the filler cell under "+" */
@@ -955,14 +1005,14 @@ body.sample-resizing * {
   text-align: center;
   font-size: 16px;
   font-weight: 600;
-  color: var(--text-muted);
+  color: var(--text-strong);
   cursor: pointer;
   user-select: none;
   z-index: calc(var(--projector-z) + 10);
 }
 
 .below-wrapper .rich-drawer .rich-drawer-close:hover {
-  color: var(--text-error);
+  color: var(--text-error-strong);
 }
 
 /* Drawer-mode overrides for .live-offside: cells can be many rows tall, so
@@ -1010,7 +1060,7 @@ body.sample-resizing * {
   background-color: var(--live-env-bkg);
   font-family: var(--code-font);
   font-size: var(--base-font-size);
-  color: var(--text-info);
+  color: var(--text-strong);
   white-space: nowrap;
 }
 
@@ -1049,7 +1099,7 @@ body.sample-resizing * {
   flex-direction: row;
   white-space: pre;
   align-items: baseline;
-  color: var(--text-info);
+  color: var(--text-strong);
   font-family: var(--code-font);
   font-size: var(--base-font-size);
 }
@@ -1066,7 +1116,7 @@ body.sample-resizing * {
 
 .live-offside .sample-context-menu {
   border-radius: 0 0.2em 0.2em 0.2em;
-  background-color: var(--surface-shard);
+  background-color: var(--surface-code);
   display: none;
   position: absolute;
   left: 3px;

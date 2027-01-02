@@ -362,6 +362,7 @@ textarea {
   display: flex;
   align-items: center;
   gap: min(0.5em, 3%);
+  color: var(--text-strong);
   background-color: var(--ui-bkg);
   border-bottom: 0.6px solid var(--border-default);
   padding: 0 min(0.75em, 4%) 0 min(0.3em, 2%);
@@ -383,8 +384,8 @@ textarea {
   text-overflow: ellipsis;
   font-size: 0.85em;
   font-family: var(--ui-font);
-  color: var(--text-inverse);
-  background-color: var(--surface-success);
+  color: var(--sample-neutral-text);
+  background-color: var(--sample-neutral-bg);
   border-radius: 0.3em 1.5em 1.3em 1.3em;
   padding: 4px 8px;
   white-space: nowrap;
@@ -416,7 +417,6 @@ textarea {
   cursor: pointer;
   padding: 0 0.4em;
   border-radius: 1em;
-  color: var(--text-accent);
   transition: background-color 0.1s;
   position: relative;
 }
@@ -435,8 +435,8 @@ textarea {
 }
 
 #sample-focus-bar .breadcrumb-entry.focused {
-  color: var(--text-success);
-  background-color: var(--surface-success-soft);
+  background-color: var(--surface-highlight-soft);
+  box-shadow: inset 0 0 0 1px var(--border-highlight-strong);
   font-weight: 500;
   text-decoration: underline;
 }
@@ -450,26 +450,15 @@ textarea {
   text-decoration: none;
 }
 
-#sample-focus-bar .breadcrumb-entry.ghost {
-  opacity: 0.7;
+/* Carry the caller and callee colors on the backing, as on sample chips. */
+#sample-focus-bar .breadcrumb-entry.above:not(:hover) {
+  background-color: var(--sample-above-bg);
 }
-
-/* Color coding for call stack position - uses same colors as sample display */
-#sample-focus-bar .breadcrumb-entry.above {
-  color: var(--sample-above-text);
+#sample-focus-bar .breadcrumb-entry.below:not(:hover) {
+  background-color: var(--sample-below-bg);
 }
-#sample-focus-bar .breadcrumb-entry.below {
-  color: var(--sample-below-text);
-}
-/* #sample-focus-bar .breadcrumb-separator.above {
-  color: var(--sample-above-text);
-}
-#sample-focus-bar .breadcrumb-separator.below {
-  color: var(--sample-below-text);
-} */
 
 #sample-focus-bar .breadcrumb-separator {
-  color: var(--text-muted);
   font-size: 0.8em;
   cursor: default;
   padding: 0.1em 0;
@@ -479,19 +468,6 @@ textarea {
   display: inline-block;
   width: 1.2em;
   text-align: center;
-}
-
-#sample-focus-bar .breadcrumb-separator.ghost {
-  color: var(--text-faint);
-}
-
-#sample-focus-bar .breadcrumb-entry.unknown {
-  color: var(--text-faint);
-}
-
-#sample-focus-bar .breadcrumb-entry.unknown.focused {
-  color: var(--text-success);
-  background-color: var(--surface-success-soft);
 }
 
 /* Pin icon - same style as sample pin but positioned for breadcrumb */
@@ -522,21 +498,14 @@ textarea {
   cursor: pointer;
   padding: 0 0.4em;
   border-radius: 1em;
-  color: var(--text-accent);
   transition: background-color 0.1s;
-}
-
-#sample-focus-bar .breadcrumb-body.ghost {
-  color: var(--text-faint);
 }
 
 #sample-focus-bar .breadcrumb-body:hover {
   background-color: var(--surface-code);
-  color: var(--text-accent);
 }
 
 #sample-focus-bar .breadcrumb-ellipsis {
-  color: var(--text-muted);
   font-size: 0.85em;
   cursor: default;
   padding: 0 0.2em;
@@ -545,7 +514,6 @@ textarea {
 #sample-focus-bar .clear-all {
   margin-left: auto;
   flex-shrink: 0;
-  color: var(--text-strong);
   font-family: var(--ui-font);
   font-size: 0.75em;
   padding: 0.15em 0.5em;
@@ -557,7 +525,7 @@ textarea {
 }
 
 #sample-focus-bar .clear-all:hover {
-  background-color: var(--surface-highlight);
+  background-color: var(--surface-highlight-soft);
 }
 
 /* Below the space for the controls alone, drop the decoration.
