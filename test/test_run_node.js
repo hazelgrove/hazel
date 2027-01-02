@@ -361,9 +361,10 @@ test('under dune, logs are kept outside the build context', () => {
 test('dune reruns the suite when a setting that changes its result does', () => {
   const rules = fs.readFileSync(path.join(__dirname, 'dune'), 'utf8')
     .split(/^(?=\()/m)
-    .filter((stanza) => stanza.includes('%{dep:run_node.sh}'));
-  // runtest, test-quick and test-perf, whose one process has no shards.
-  assert.equal(rules.length, 3);
+    .filter((stanza) => stanza.includes('%{dep:run_node.sh}')
+      || stanza.includes('%{dep:small_stack.bc.js}'));
+  // Full and quick runs of both programs, plus the unsharded test-perf.
+  assert.equal(rules.length, 5);
   for (const rule of rules) {
     const suite = rule.includes('(alias test-perf)')
       ? [] : ['HAZEL_TEST_SHARD', 'QCHECK_SEED', 'QCHECK_COUNT', 'QCHECK_LONG',

@@ -3731,6 +3731,36 @@ let shrink_and_convert_group = {
           )
         )
       ),
+      /* Filter(Residue) must be rejected before descending into its body. */
+      test_case(
+        "Filter(Residue) fails before inspecting its body",
+        `Quick,
+        () => {
+          let bad: MenhirParser.Conversion.IndicatedG.exp = {
+            annotation: false,
+            term:
+              Filter(
+                Residue(0, (Eval, One)),
+                {
+                  annotation: false,
+                  term:
+                    Closure(
+                      Environment.empty,
+                      {
+                        annotation: false,
+                        term: Var("x"),
+                      },
+                    ),
+                },
+              ),
+          };
+          check_raises("raises", Failure("Residue not supported"), () =>
+            ignore(
+              MenhirParser.Conversion.Exp.of_core(bad): MenhirParser.AST.exp,
+            )
+          );
+        },
+      ),
     ]
     @ QuickAndSlow.law(
         ~quick=20,

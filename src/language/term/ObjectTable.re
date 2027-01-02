@@ -9,22 +9,14 @@ let on_js =
   | Other(_) => false
   };
 
-type t('k, 'a) = Lazy.t(option(Js.Unsafe.any));
+/* A lookup before the first insertion always misses. Keep the map itself
+   here so that a hit needs neither Lazy.force nor a backend check. */
+type t('k, 'a) = ref(option(Js.Unsafe.any));
 
-let create = (): t('k, 'a) =>
-  lazy(
-    on_js
-      ? Some(
-          Js.Unsafe.new_obj(
-            Js.Unsafe.get(Js.Unsafe.global, "WeakMap"),
-            [||],
-          ),
-        )
-      : None
-  );
+let create = (): t('k, 'a) => ref(None);
 
 let find = (table: t('k, 'a), key: 'k): option('a) =>
-  switch (Lazy.force(table)) {
+  switch (table^) {
   | None => None
   | Some(table) =>
     let found: Js.Optdef.t('a) =
@@ -33,16 +25,26 @@ let find = (table: t('k, 'a), key: 'k): option('a) =>
   };
 
 let set = (table: t('k, 'a), key: 'k, a: 'a): unit =>
-  switch (Lazy.force(table)) {
-  | None => ()
-  | Some(table) =>
+  if (on_js) {
+    let map =
+      switch (table^) {
+      | Some(map) => map
+      | None =>
+        let map =
+          Js.Unsafe.new_obj(
+            Js.Unsafe.get(Js.Unsafe.global, "WeakMap"),
+            [||],
+          );
+        table := Some(map);
+        map;
+      };
     ignore(
       Js.Unsafe.meth_call(
-        table,
+        map,
         "set",
         [|Js.Unsafe.inject(key), Js.Unsafe.inject(a)|],
-      ),
-    )
+      ): Js.Unsafe.any,
+    );
   };
 
 let find_or_add = (table: t('k, 'a), key: 'k, compute: unit => 'a): 'a =>

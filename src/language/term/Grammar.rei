@@ -287,6 +287,24 @@ and filter('a) = {
   act: FilterAction.t,
 };
 let map_known: (typ_t('a) => typ_t('b), known('a)) => known('b);
+/* A definition, filter or sequence has the rest of the program as its
+   body. Menhir has the same structure in a different representation. */
+let program_body: exp_t('a) => option(exp_t('a));
+/* Enter through the last expression, run [leaf] on the non-chain tail, then
+   finish each line in reverse order with its already-folded body answer.
+   Stop before any known suffix. */
+let fold_program:
+  (
+    ~body_of: 'a => option('a),
+    ~find: 'a => option('b)=?,
+    ~enter: 'a => 'frame,
+    ~leaf: 'a => 'b,
+    ~finish: ('frame, 'b) => 'b,
+    'a
+  ) =>
+  'b;
+/* Use the supplied mapper only for the body returned by [body_of]. */
+let map_program: (~body_of: 'a => option('a), ('a => 'b, 'a) => 'b, 'a) => 'b;
 let map_exp_annotation: ('a => 'b, exp_t('a)) => exp_t('b);
 let map_any_annotation: ('a => 'b, any_t('a)) => any_t('b);
 let map_pat_annotation: ('a => 'b, pat_t('a)) => pat_t('b);
