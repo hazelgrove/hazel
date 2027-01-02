@@ -378,6 +378,9 @@ let find_scroll_container =
  * opted out of culling (CodeWithStatics `cull-scope`, CellEditor ~cull). */
 let viewports = PhysMemo.create();
 
+let pane_width = (el: Js.t(Dom_html.element)): int =>
+  Js.Optdef.get(Js.Unsafe.get(el, "clientWidth"), () => 0);
+
 let code_viewport_geometry =
     (~scrolled: option(Js.t(Dom_html.element))=?, ())
     : option((float, float)) =>
@@ -390,9 +393,11 @@ let code_viewport_geometry =
   ) {
   | None => None
   | Some(code) =>
-    /* A scroll can arrive in the resize frame. Only the origin is
-       reused until the layout pass. Read the scrolling pane's current
-       height along with its scroll position for the first paint. */
+    /* A scroll can arrive in the resize frame. Reuse the origin only while
+       the pane's clientWidth and scrollHeight are unchanged, so wrapping or
+       growth above the code remeasures on the next scroll. `viewport` reads
+       pane##.clientHeight here already, so checking clientWidth and
+       scrollHeight forces no layout that is not forced today. */
     let viewport = (pane, top) => (
       Float.max(0., top),
       float_of_int(pane##.clientHeight),
@@ -400,7 +405,11 @@ let code_viewport_geometry =
     let last =
       PhysMemo.find_or_add(viewports, code, ~compute=() => ref(None));
     switch (scrolled, last^) {
-    | (Some(pane), Some((owner, origin))) when phys_equal(pane, owner) =>
+    | (Some(pane), Some((owner, origin, width, scroll_height)))
+        when
+          phys_equal(pane, owner)
+          && Int.equal(pane_width(pane), width)
+          && Int.equal(pane##.scrollHeight, scroll_height) =>
       Some(viewport(pane, Js.to_float(pane##.scrollTop) -. origin))
     | (Some(_), Some(_))
     | (Some(_), None)
@@ -416,7 +425,12 @@ let code_viewport_geometry =
             Js.to_float(pane##.top)
             -. Js.to_float(AfterLayout.bounds(code)##.top);
           last :=
-            Some((container, Js.to_float(container##.scrollTop) -. top));
+            Some((
+              container,
+              Js.to_float(container##.scrollTop) -. top,
+              pane_width(container),
+              container##.scrollHeight,
+            ));
           viewport(container, top);
         },
       );
