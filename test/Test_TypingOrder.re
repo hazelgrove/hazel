@@ -1427,7 +1427,10 @@ let only_number_changed = (~root, ~start, z, ~change) => {
   let tokens = reading(~root, before).tokens;
   List.exists(tokens, ~f=t =>
     Option.exists(change(t), ~f=rest =>
-      Option.is_some(adjacent_operator(tokens, t))
+      (
+        Token.is_fraction(t.word)
+        || Option.is_some(adjacent_operator(tokens, t))
+      )
       && with_remainder(before, t.tile, rest, z)
     )
   );
@@ -2145,24 +2148,42 @@ let observe = (~root, before: Zipper.t, a: Action.t, z: Zipper.t) => {
   z;
 };
 
-/* A later edit elsewhere still prints !=.2. Supply a leading zero
-   for the comparison only when the very same operator and fraction
-   survive together unchanged. The rest must still read as printed. */
-let spell_kept_fractions = (~root, before, code) => {
-  let pairs = z => {
-    let tokens = reading(~root, Zipper.unselect_and_zip(z)).tokens;
-    List.filter_map(tokens, ~f=t =>
-      Token.is_fraction(t.word)
-        ? Option.map(adjacent_operator(tokens, t), ~f=op =>
-            (op.tile, op.word, t.tile, t.word)
-          )
-        : None
-    );
-  };
-  let old = lazy(pairs(before));
+/* A later edit elsewhere (or formatting, or editing the operator) still
+   prints `.2`. Supply a leading zero for the comparison only when the
+   same fraction tile survives unchanged, or a space deletion merged it
+   with the digits right after it. The rest must still read as printed. */
+let spell_kept_fractions = (~root, ~action, before: Zipper.t, code) => {
+  let fractions = z =>
+    reading(~root, Zipper.unselect_and_zip(z)).tokens
+    |> List.filter_map(~f=(t: Reading.token) =>
+         Token.is_fraction(t.word) ? Some((t.tile, t.word)) : None
+       );
+  let merged =
+    switch (action) {
+    | Action.Destruct(Local(side, ByChar))
+        when Selection.is_empty(before.selection) =>
+      let at = offset(before);
+      let i = Util.Direction.equal(side, Left) ? at - 1 : at;
+      let tokens = reading(~root, Zipper.unselect_and_zip(before)).tokens;
+      let left =
+        List.find(tokens, ~f=(t: Reading.token) =>
+          Reading.stop(t) == i && Token.is_fraction(t.word)
+        );
+      let right = List.find(tokens, ~f=(t: Reading.token) => t.at == i + 1);
+      switch (left, right) {
+      | (Some(l), Some(r)) when Token.is_fraction(l.word ++ r.word) => [
+          (r.tile, l.word ++ r.word),
+        ]
+      | (Some(_) | None, Some(_) | None) => []
+      };
+    /* Only deleting a single space between two tokens can merge a kept
+       fraction with the digits after it. */
+    | _ => []
+    };
+  let old = lazy(merged @ fractions(before));
   let kept =
-    List.filter_map(pairs(code), ~f=((_, _, id, _) as pair) =>
-      List.mem(Lazy.force(old), pair, ~equal=Poly.equal) ? Some(id) : None
+    List.filter_map(fractions(code), ~f=((id, _) as frac) =>
+      List.mem(Lazy.force(old), frac, ~equal=Poly.equal) ? Some(id) : None
     );
   Zipper.MapPiece.go(
     fun
@@ -2240,7 +2261,8 @@ let action_sequence = ((root, text, actions)) => {
                 Key(offset(before_code), side),
                 code_raw,
               )
-            | Action.Insert(s) when Selection.is_empty(before_code.selection) =>
+            | Action.Insert(s)
+            | Action.Paste(s) when Selection.is_empty(before_code.selection) =>
               let at = offset(before_code);
               only_number_changed(
                 ~root, ~start=before_code, code_raw, ~change=t =>
@@ -2259,7 +2281,8 @@ let action_sequence = ((root, text, actions)) => {
             | _ => false
             };
           if (!preserved) {
-            let spelled = spell_kept_fractions(~root, before_code, marked);
+            let spelled =
+              spell_kept_fractions(~root, ~action=a, before_code, marked);
             if (phys_equal(spelled, marked)) {
               fail(what);
             };
@@ -5633,18 +5656,21 @@ let tests = [
         "action sequences keep shortened fractions through later edits",
         `Quick,
         () => {
+          let left = Action.Move(Local(Left, ByChar));
           let right = Action.Move(Local(Right, ByChar));
           let back = Action.Destruct(Local(Left, ByChar));
-          let cut = [
-            Action.Move(Point(Util.Point.mk(~row=0, ~col=4), None)),
-            back,
-          ];
-          let check = more =>
+          let check_from = (text, col, more) => {
+            let cut = [
+              Action.Move(Point(Util.Point.mk(~row=0, ~col), None)),
+              back,
+            ];
             Alcotest.(check(bool))(
               "preserved decimal",
               true,
-              action_sequence((Exp, "a!=1.2", cut @ more)),
+              action_sequence((Exp, text, cut @ more)),
             );
+          };
+          let check = more => check_from("a!=1.2", 4, more);
           check([right, right, Insert("2"), back, back]);
           check([right, right, back]);
           check([right, Insert("1"), back]);
@@ -5655,6 +5681,16 @@ let tests = [
             Move(Local(Left, ByToken)),
             Insert("x"),
           ]);
+          check([Format(Spacing), right, right, Insert("3"), back]);
+          check([Format(Pretty)]);
+          check([left, Insert("=")]);
+          check([left, back]);
+          check([right, Paste("1")]);
+          check([right, right, Paste("1")]);
+          check([right, right, Paste("12")]);
+          check_from("a++1.2", 4, [left, back]);
+          check_from("a+1.2", 3, [left, Insert("+")]);
+          check_from("a!=1.2 1", 4, [right, right, right, back]);
         },
       ),
     ],
