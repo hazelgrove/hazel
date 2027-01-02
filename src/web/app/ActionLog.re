@@ -33,6 +33,8 @@ module Entry = {
     switch (sexp) {
     | List([v, entry]) when Int.t_of_sexp(v) == ExportFormat.version =>
       [%of_sexp: (float, Action.t)](entry)
+    /* Sexplib represents arbitrary input. Only the two-element list above
+       pairs an entry with the required version. */
     | _ => raise(ExportFormat.Refused)
     };
 
