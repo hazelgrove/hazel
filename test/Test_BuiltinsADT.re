@@ -96,4 +96,65 @@ let of_atom_compare_tests = {
   ];
 };
 
-let tests = ("BuiltinsADT", invert_ord_tests @ of_atom_compare_tests);
+let shortcut_label_tests = [
+  test_case(
+    "Shortcut.label_of_chord renders special keys and literal +",
+    `Quick,
+    () => {
+      let prev = Util.Os.is_mac^;
+      Exn.protect(
+        ~finally=() => Util.Os.is_mac := prev,
+        ~f=
+          () => {
+            Util.Os.is_mac := false;
+            List.iter(
+              ~f=
+                ((chord, expected)) =>
+                  check(
+                    string,
+                    "PC " ++ chord,
+                    expected,
+                    BuiltinsADT.Shortcut.label_of_chord(chord),
+                  ),
+              [
+                ("ctrl+up", {js|Ctrl+↑|js}),
+                ("alt+down", {js|Alt+↓|js}),
+                ("shift+enter", {js|Shift+↩|js}),
+                ("ctrl+escape", "Ctrl+Esc"),
+                ("alt+backspace", {js|Alt+⌫|js}),
+                ("shift+tab", {js|Shift+⇥|js}),
+                ("ctrl+space", {js|Ctrl+␣|js}),
+                ("alt+left", {js|Alt+←|js}),
+                ("alt+right", {js|Alt+→|js}),
+                ("ctrl++", "Ctrl++"),
+              ],
+            );
+            Util.Os.is_mac := true;
+            List.iter(
+              ~f=
+                ((chord, expected)) =>
+                  check(
+                    string,
+                    "Mac " ++ chord,
+                    expected,
+                    BuiltinsADT.Shortcut.label_of_chord(chord),
+                  ),
+              [
+                ("cmd+up", {js|⌘↑|js}),
+                ("ctrl+down", {js|⌃↓|js}),
+                ("alt+enter", {js|⌥↩|js}),
+                ("shift+escape", {js|⇧Esc|js}),
+                ("cmd+backspace", {js|⌘⌫|js}),
+                ("cmd++", {js|⌘+|js}),
+              ],
+            );
+          },
+      );
+    },
+  ),
+];
+
+let tests = (
+  "BuiltinsADT",
+  invert_ord_tests @ of_atom_compare_tests @ shortcut_label_tests,
+);

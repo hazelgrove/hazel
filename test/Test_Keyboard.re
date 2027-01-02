@@ -1277,6 +1277,15 @@ let key_helpers = () => {
         Key.show_key(D("Unidentified")),
         Key.show_key(unidentified.key),
       );
+      let alt_gr = press(~ctrl=true, ~alt=true, ~alt_gr=true, "@");
+      check(
+        bool,
+        "AltGr strips ctrl and alt and types a character",
+        true,
+        Poly.equal(alt_gr.ctrl, Key.Up)
+        && Poly.equal(alt_gr.alt, Key.Up)
+        && Key.types_character(alt_gr),
+      );
     },
   );
 };

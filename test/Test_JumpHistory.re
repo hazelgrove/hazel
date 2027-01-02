@@ -872,10 +872,90 @@ let tutorial_and_documentation =
     );
   });
 
+let return_goal_edge_cases = () => {
+  /* Completely unrelated program has no surviving pieces -> None. */
+  let before_z = Test_Editing.mk_zipper("1 + ab¦c");
+  let unrelated = Test_Editing.mk_zipper("9 * xy¦z");
+  check(
+    bool,
+    "unrelated program has no return goal",
+    true,
+    Option.is_none(
+      CaretPreserving.return_goal(
+        ~before=before_z.relatives,
+        ~caret=before_z.caret,
+        unrelated,
+      ),
+    ),
+  );
+  /* Program containing a projector piece exercises Projector(_) keying. */
+  let proj_use = checked("let x = ^^fold(1) in x");
+  let proj_binder = apply(proj_use, definition);
+  let proj_back = back_preserves_program(proj_binder);
+  same_place(
+    "Back works when program contains a projector",
+    proj_use,
+    proj_back,
+  );
+  /* Deleting both immediate neighbours steps outward to the next surviving
+     right token (Outer caret). */
+  let m = start(Test_Editing.mk_zipper("1 + 2¦ + 3"));
+  let away = jump(m, 0);
+  let edited =
+    go(
+      away,
+      [
+        edit(Move(Start)),
+        edit(Move(Local(Right, ByToken))),
+        edit(Move(Local(Right, ByToken))),
+        edit(Move(Local(Right, ByToken))),
+        edit(Move(Local(Right, ByToken))),
+        edit(Destruct(Local(Right, ByToken))),
+        edit(Destruct(Local(Right, ByToken))),
+        edit(Move(Start)),
+      ],
+    );
+  let returned = back_preserves_program(edited);
+  check(
+    string,
+    "Back steps outward past deleted neighbours to surviving right token",
+    "1 + ?¦+ 3",
+    Test_Editing.printer(zipper(returned)),
+  );
+  /* Shortening the token that held an Inner caret lands at its new end. */
+  let shrunk_start = start(Test_Editing.mk_zipper("abcd¦ef + 1"));
+  let shrunk_away = jump(shrunk_start, 0);
+  let shrunk_edited =
+    go(
+      shrunk_away,
+      [
+        edit(Move(Start)),
+        edit(Move(Local(Right, ByToken))),
+        edit(Destruct(Local(Left, ByChar))),
+        edit(Destruct(Local(Left, ByChar))),
+        edit(Destruct(Local(Left, ByChar))),
+        edit(Destruct(Local(Left, ByChar))),
+        edit(Move(End)),
+      ],
+    );
+  let shrunk_back = back_preserves_program(shrunk_edited);
+  check(
+    string,
+    "Back clamps Inner caret when the token has shortened",
+    "ab¦ + 1",
+    Test_Editing.printer(zipper(shrunk_back)),
+  );
+};
+
 let tests = (
   "Jump history",
   [
     test_case("nearest surviving neighbour", `Quick, nearest),
+    test_case(
+      "return_goal handles empty overlap, projectors, deleted neighbours, and shrunk tokens",
+      `Quick,
+      return_goal_edge_cases,
+    ),
     test_case("bounded at fifty", `Quick, bounded),
     test_case("branch from a selected token", `Quick, branching),
     test_case(

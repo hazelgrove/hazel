@@ -159,6 +159,99 @@ let text_area = () => {
   );
 };
 
+let color_text_and_null_targets = () => {
+  /* Events with no target never match probe, text projector, or dropdown. */
+  let no_target: Js.t(Js_of_ocaml.Dom_html.event) =
+    Js.Unsafe.obj([|("target", Js.Unsafe.inject(Js.null))|]);
+  check(
+    bool,
+    "null target is not probe",
+    false,
+    JsUtil.from_probe(no_target),
+  );
+  check(
+    bool,
+    "null target is not text projector",
+    false,
+    JsUtil.from_text_projector(no_target),
+  );
+  check(
+    bool,
+    "null target is not dropdown",
+    false,
+    JsUtil.from_dropdown(no_target),
+  );
+  /* Without a browser document, run_in_color_text returns false. */
+  check(
+    bool,
+    "run_in_color_text without document",
+    false,
+    JsUtil.run_in_color_text("undo"),
+  );
+  let ran = ref([]);
+  let with_document = (activeElement, f) => {
+    let prev = Js.Unsafe.get(Js.Unsafe.global, "document");
+    let doc =
+      Js.Unsafe.obj([|
+        ("activeElement", activeElement),
+        (
+          "execCommand",
+          Js.Unsafe.inject(
+            Js.wrap_callback(cmd => {
+              ran := ran^ @ [Js.to_string(cmd)];
+              Js._true;
+            }),
+          ),
+        ),
+      |]);
+    Js.Unsafe.set(Js.Unsafe.global, "document", doc);
+    Exn.protect(~f, ~finally=() =>
+      Js.Unsafe.set(Js.Unsafe.global, "document", prev)
+    );
+  };
+  let el = matches =>
+    Js.Unsafe.inject(
+      Js.some(
+        Js.Unsafe.obj([|
+          (
+            "matches",
+            Js.Unsafe.inject(
+              Js.wrap_callback(sel =>
+                Js.bool(String.equal(Js.to_string(sel), matches))
+              ),
+            ),
+          ),
+        |]),
+      ),
+    );
+  with_document(Js.Unsafe.inject(Js.null), () =>
+    check(
+      bool,
+      "null activeElement",
+      false,
+      JsUtil.run_in_color_text("undo"),
+    )
+  );
+  with_document(el(".code-editor"), () =>
+    check(
+      bool,
+      "non-color activeElement",
+      false,
+      JsUtil.run_in_color_text("undo"),
+    )
+  );
+  check(list(string), "no execCommand when unfocused", [], ran^);
+  with_document(el(".cp-text"), () =>
+    check(
+      bool,
+      "color text activeElement runs command",
+      true,
+      JsUtil.run_in_color_text("undo"),
+    )
+  );
+  check(list(string), "execCommand received undo", ["undo"], ran^);
+};
+
 let tests = [
   (
     "UndoKeys",
@@ -167,6 +260,11 @@ let tests = [
       test_case("in a projector's text or a dropdown", `Quick, in_text),
       test_case("hotkeys-js hears those", `Quick, hotkeys_hear),
       test_case("the keys a text area keeps", `Quick, text_area),
+      test_case(
+        "color text undo and null event targets",
+        `Quick,
+        color_text_and_null_targets,
+      ),
     ],
   ),
 ];
