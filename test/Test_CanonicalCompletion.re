@@ -2411,6 +2411,85 @@ let definition_openers = {
         },
       ),
       test_case(
+        "delete two nested empty lets in derivation inner-then-outer matches fresh",
+        `Quick,
+        () => {
+          let fresh =
+            complete_acts(
+              Test_Editing.string_to_ltr_actions("of_prop  =  = in in end"),
+            );
+          let z =
+            Test_Editing.perform(
+              Zipper.init(),
+              [
+                Action.Paste("of_prop let = let = in in end"),
+                Move(Start),
+                Move(Local(Right, ByToken)),
+                Move(Local(Right, ByToken)),
+                Move(Local(Right, ByToken)),
+                Move(Local(Right, ByToken)),
+              ],
+            )
+            |> delete_next_keyword("let");
+          let deleted =
+            Test_Editing.perform(z, [Move(Start)])
+            |> delete_next_keyword("let")
+            |> complete_zipper;
+          check(
+            list(string),
+            "same insertions as fresh text",
+            insertion_texts(fresh),
+            insertion_texts(deleted),
+          );
+          check(
+            string_testable,
+            "same sorts outside folds",
+            sorts_outside_folds(fresh.completed_seg),
+            sorts_outside_folds(deleted.completed_seg),
+          );
+        },
+      ),
+      test_case(
+        "delete two adjacent empty lets in derivation second-then-first matches fresh",
+        `Quick,
+        () => {
+          let fresh =
+            complete_acts(
+              Test_Editing.string_to_ltr_actions("of_prop  = in  = in end"),
+            );
+          let z =
+            Test_Editing.perform(
+              Zipper.init(),
+              [
+                Action.Paste("of_prop let = in let = in end"),
+                Move(Start),
+                Move(Local(Right, ByToken)),
+                Move(Local(Right, ByToken)),
+                Move(Local(Right, ByToken)),
+                Move(Local(Right, ByToken)),
+                Move(Local(Right, ByToken)),
+              ],
+            )
+            |> delete_next_keyword("let");
+          let deleted =
+            Test_Editing.perform(z, [Move(Start)])
+            |> delete_next_keyword("let")
+            |> complete_zipper;
+          check(
+            list(string),
+            "same insertions as fresh text",
+            insertion_texts(fresh),
+            insertion_texts(deleted),
+          );
+          check(
+            string_testable,
+            "same sorts outside folds",
+            sorts_outside_folds(fresh.completed_seg),
+            sorts_outside_folds(deleted.completed_seg),
+          );
+        },
+      ),
+      test_case(
         "delete two adjacent empty lets matches fresh",
         `Quick,
         () => {

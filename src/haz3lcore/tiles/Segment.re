@@ -2802,12 +2802,9 @@ let definition_has_content =
     | Secondary(_) => false
     | Projector({ id, syntax, _ }) =>
       kept(id) && has_seg(~check_kept=false, Piece.unparenthesize(syntax))
-    | Tile(t) when Tile.is_tuple_label_eq(t) => false
+    | Tile(t) when Tile.has_label_of(t, TupleLabeled) => false
     | Tile({ form: Tok(word), _ })
-        when
-          Token.is_hole(word)
-          || String.equal(word, "in")
-          || String.equal(word, "=") =>
+        when Token.is_hole(word) || String.equal(word, "in") =>
       false
     | Tile(t) when Tile.is_definition_form(t) =>
       List.exists(t.children, ~f=has_seg(~check_kept))
