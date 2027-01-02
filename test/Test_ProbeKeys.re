@@ -266,6 +266,109 @@ let actions_in_probe = () => {
   is("rebound", nothing, press(~in_probe=true, "ctrl+s"));
 };
 
+let probe_controls_show_active_shortcuts = () =>
+  Test_Keyboard.on(
+    PC,
+    () => {
+      let globals = overrides =>
+        Web.Globals.Model.init(
+          ~settings={
+            ...Web.Settings.Model.init,
+            shortcut_overrides: overrides,
+          },
+          (),
+        );
+      let html = node => node |> H.unsafe_convert_exn |> H.to_string_html;
+      let rebound =
+        globals([
+          (A.label(Probe), Some("ctrl+j")),
+          (A.label(AutoProbe), Some("alt+q")),
+        ]);
+      let toggle_html =
+        Web.ProbeControls.auto_probe_toggle(~globals=rebound, ~is_new=false)
+        |> html;
+      check(
+        bool,
+        "Auto Probe toggle shows rebound shortcut",
+        true,
+        String.is_substring(toggle_html, ~substring="Alt+Q"),
+      );
+      let panel_html =
+        Virtual_dom.Vdom.Node.div(
+          Web.ProbeControls.quick_ref_panel(
+            ~globals=rebound,
+            ~context_clss=[],
+            [
+              AddProbe,
+              AutoProbe,
+              SamplesToggle,
+              Console,
+              IconEmpty,
+              IconPinHidden,
+              IconOutsideFocus,
+              Legend,
+            ],
+          ),
+        )
+        |> html;
+      check(
+        bool,
+        "Quick Reference shows rebound Probe shortcut",
+        true,
+        String.is_substring(panel_html, ~substring="Ctrl+J"),
+      );
+      let unbound = globals([(A.label(Probe), None)]);
+      let unbound_html =
+        Virtual_dom.Vdom.Node.div(
+          Web.ProbeControls.quick_ref_panel(
+            ~globals=unbound,
+            ~context_clss=[],
+            [AddProbe],
+          ),
+        )
+        |> html;
+      check(
+        bool,
+        "Quick Reference omits Probe badge when unbound",
+        false,
+        String.is_substring(unbound_html, ~substring="Ctrl+P"),
+      );
+    },
+  );
+
+let works_in_probe_classification = () => {
+  let editor_only =
+    List.filter(A.all, ~f=a => !A.works_in_probe(a)) |> List.map(~f=A.label);
+  let expected =
+    List.map(
+      [
+        A.TydiAssistant,
+        GoToDefinition,
+        GoToPreviousProblem,
+        GoToNextProblem,
+        SelectCurrentTerm,
+        SelectAll,
+        ToggleSelectionFocus,
+        SetSelectionFocusLeft,
+        SetSelectionFocusRight,
+        ExtendSelectionLeftByToken,
+        ExtendSelectionRightByToken,
+        Fold,
+        Statics,
+        Livelit,
+        Introduce,
+        ApplyCompletion,
+      ],
+      ~f=A.label,
+    );
+  check(
+    list(string),
+    "only caret/selection actions are excluded in probes",
+    expected,
+    editor_only,
+  );
+};
+
 let tests = [
   (
     "ProbeKeys",
@@ -294,6 +397,16 @@ let tests = [
         "the palette runs what makes sense in a probe",
         `Quick,
         actions_in_probe,
+      ),
+      test_case(
+        "probe controls reflect active shortcut overrides",
+        `Quick,
+        probe_controls_show_active_shortcuts,
+      ),
+      test_case(
+        "works_in_probe classifies every action",
+        `Quick,
+        works_in_probe_classification,
       ),
     ],
   ),
