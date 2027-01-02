@@ -991,6 +991,20 @@ let from = (selector: string, evt: Js.t(#Dom_html.event)): bool =>
 
 let from_probe = evt => from(probe_selector, evt);
 
+/* The probed term id when a probe element (or a descendant) holds DOM focus. */
+let focused_probe_id = (): option(Id.t) => {
+  open OptUtil.Syntax;
+  let* document = Js.Optdef.to_option(Js.Unsafe.global##.document);
+  let* active = Js.Opt.to_option(document##.activeElement);
+  let* probe =
+    Js.Opt.to_option(
+      Js.Unsafe.coerce(active)##closest(Js.string(probe_selector)),
+    );
+  let* attr =
+    Js.Opt.to_option(probe##getAttribute(Js.string("data-probe-id")));
+  Id.of_string(Js.to_string(attr));
+};
+
 /* A color's text field: what is typed there is in the program only once it is
    entered. */
 let color_text_selector = ".cp-text";

@@ -99,7 +99,10 @@ module Update = {
    * waits for. */
   let reads_term_info = (action: Action.t): bool =>
     switch (action) {
-    | Probe(ToggleManual | ToggleAuto | ToggleStatics | StepInto(_) | Pin(_))
+    | Probe(
+        ToggleManual | ToggleAt(_) | ToggleAuto | ToggleStatics | StepInto(_) |
+        Pin(_),
+      )
     | Introduce
     | Select(Term(Current) | Smart(_))
     | Move(Goal(BindingSiteOfIndicatedVar))
@@ -344,7 +347,17 @@ module Selection = {
            ~action=action(Project(SetIndicated(Specific(Fold)))),
            Fold,
          ),
-         of_shortcut(~action=action(Probe(ToggleManual)), Probe),
+         of_shortcut(
+           ~action=
+             Ui_effect.bind(
+               Ui_effect.of_sync_fun(JsUtil.focused_probe_id, ()),
+               ~f=
+                 fun
+                 | Some(id) => action(Probe(ToggleAt(id)))
+                 | None => action(Probe(ToggleManual)),
+             ),
+           Probe,
+         ),
          of_shortcut(~action=action(Probe(ToggleStatics)), Statics),
          of_shortcut(
            ~action=action(Project(SetIndicated(ChooseLivelit))),

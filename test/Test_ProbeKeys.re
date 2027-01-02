@@ -266,6 +266,85 @@ let actions_in_probe = () => {
   is("rebound", nothing, press(~in_probe=true, "ctrl+s"));
 };
 
+/* Clicking a probe on an unspaced binary expression like `1+2` lands the
+   caret after `+` (indicating `2`). Pressing the configured Probe shortcut
+   must still toggle the focused probe on `1+2`, not replace it with `2`. */
+let focused_probe_toggle_preserves_id = () => {
+  let z0 =
+    PersistentZipper.parse_text(
+      ~source="focused_probe_toggle",
+      ~root=Exp,
+      "^^probe(1+2)",
+    )
+    |> Option.value_exn;
+  let (probe_id, _) = List.hd_exn(z0.refractors.manuals);
+  let z1 = Move.jump_to_tile(z0, probe_id) |> Option.value_exn;
+  let model =
+    Web.CodeEditable.Model.mk(Editor.Model.mk(z1, ~root=Exp))
+    |> Web.CodeEditable.Update.calculate(
+         ~settings=Language.CoreSettings.on,
+         ~is_edited=true,
+         ~stitch=Fun.id,
+         ~dynamics=Language.Dynamics.Map.empty,
+         ~is_dynamic_term=true,
+       );
+  let actions = ref([]);
+  let cursor =
+    Web.CodeEditable.Selection.get_cursor_info(
+      ~inject=
+        a => Ui_effect.of_sync_fun(() => actions := actions^ @ [a], ()),
+      ~selection=(),
+      model,
+    );
+  let probe_action =
+    List.find_exn(cursor.contextual_actions, ~f=(a: Web.ContextualAction.t) =>
+      Poly.equal(a.id, A.Probe)
+    );
+  let active = {
+    let closest = selector =>
+      String.equal(Js.to_string(selector), ".live-offside[tabindex]")
+        ? Js.some(
+            Js.Unsafe.obj([|
+              (
+                "getAttribute",
+                Js.Unsafe.inject(
+                  Js.wrap_callback(name =>
+                    String.equal(Js.to_string(name), "data-probe-id")
+                      ? Js.some(Js.string(Util.Id.to_string(probe_id)))
+                      : Js.null
+                  ),
+                ),
+              ),
+            |]),
+          )
+        : Js.null;
+    Js.Unsafe.obj([|
+      ("closest", Js.Unsafe.inject(Js.wrap_callback(closest))),
+    |]);
+  };
+  let doc = Js.Unsafe.obj([|("activeElement", Js.Unsafe.inject(active))|]);
+  Test_BrowserCheck.with_global("document", Some(doc), () =>
+    Virtual_dom.Vdom.Effect.Expert.handle_non_dom_event_exn(
+      Option.value_exn(probe_action.update_action),
+    )
+  );
+  let after =
+    List.fold(actions^, ~init=model, ~f=(m, a) =>
+      Web.CodeEditable.Update.update(
+        ~settings=Web.Globals.Model.init().settings,
+        a,
+        m,
+      ).
+        model
+    );
+  check(
+    int,
+    "focused probe on 1+2 is removed, not replaced by operand probe",
+    0,
+    List.length(after.editor.state.zipper.refractors.manuals),
+  );
+};
+
 let tests = [
   (
     "ProbeKeys",
@@ -294,6 +373,11 @@ let tests = [
         "the palette runs what makes sense in a probe",
         `Quick,
         actions_in_probe,
+      ),
+      test_case(
+        "focused probe shortcut removes the focused probe on 1+2",
+        `Quick,
+        focused_probe_toggle_preserves_id,
       ),
     ],
   ),

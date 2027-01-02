@@ -114,6 +114,8 @@ module QueryParams: {
 };
 /** Whether an event comes from a focused probe, or from something in it. */
 let from_probe: Js_of_ocaml.Js.t(#Js_of_ocaml.Dom_html.event) => bool;
+/** The id of the focused probe, if a probe element holds DOM focus. */
+let focused_probe_id: unit => option(Id.t);
 /** Whether an event comes from the text field of a projector. */
 let from_text_projector:
   Js_of_ocaml.Js.t(#Js_of_ocaml.Dom_html.event) => bool;
