@@ -497,18 +497,55 @@ let import_all_keeps_what_the_file_lacks =
     check(bool, "the edit is stored", true, in_store(Documentation));
   });
 
+let with_undo_and_redo = () => {
+  let m = run_all(open_in(Documentation), [paste, slide(1), paste, undo]);
+  check(bool, "something to undo", false, List.is_empty(m.undo_stack));
+  check(bool, "something to redo", false, List.is_empty(m.redo_stack));
+  m;
+};
+
 /* An undo entry does not hold what the store had, so an import cannot be
    undone in part: there is nothing left to undo or redo. */
 let import_all_ends_the_undo_history =
   with_clean_store(() => {
     let file = file_without_documentation();
-    let m =
-      run_all(open_in(Documentation), [paste, slide(1), paste, undo]);
-    check(bool, "something to undo", false, List.is_empty(m.undo_stack));
-    check(bool, "something to redo", false, List.is_empty(m.redo_stack));
+    let m = with_undo_and_redo();
     let m = run(m, Globals(FinishImportAll(Some(file))));
     check(int, "undo", 0, List.length(m.undo_stack));
     check(int, "redo", 0, List.length(m.redo_stack));
+  });
+
+let rejected_import_keeps_history =
+  with_clean_store(() => {
+    module Js = Js_of_ocaml.Js;
+    let file =
+      {
+        ...Test_LivePage.small_export(Off),
+        settings: "(",
+      }
+      |> Export.yojson_of_all
+      |> Yojson.Safe.to_string;
+    let before = with_undo_and_redo();
+    let alerted = ref(false);
+    let alert = Js.wrap_callback(_ => alerted := true);
+    let after =
+      FakePage.with_props(
+        FakePage.window, [("alert", Js.Unsafe.inject(alert))], () =>
+        run(before, Globals(FinishImportAll(Some(file))))
+      );
+    check(bool, "rejection alert", true, alerted^);
+    check(
+      bool,
+      "undo preserved",
+      true,
+      phys_equal(before.undo_stack, after.undo_stack),
+    );
+    check(
+      bool,
+      "redo preserved",
+      true,
+      phys_equal(before.redo_stack, after.redo_stack),
+    );
   });
 
 /* A share link named like a scratchpad leaves that one alone. */
@@ -1840,6 +1877,10 @@ let tests = (
     quick(
       "Import All ends the undo history",
       import_all_ends_the_undo_history,
+    ),
+    quick(
+      "a rejected import keeps undo and redo",
+      rejected_import_keeps_history,
     ),
     quick(
       "a share link keeps the scratchpad",
