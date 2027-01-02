@@ -2653,5 +2653,38 @@ let y : O.I.T = ? in y|},
         ~f=no_errors,
       )
     }),
+    test_case(
+      "a named arrow parameter does not hoist an outer implicit typfun",
+      `Quick,
+      () => {
+        let src = "let f : a -> a = let g : (a : { type T; let x : T }) -> a.T = fun m -> m.x in fun x -> x in f";
+        let (_, elab) =
+          Statics.mk(
+            CoreSettings.on,
+            Builtins.ctx_init(Some(Int)),
+            parse_exp(src),
+          );
+        let is_inside_let =
+          switch (elab.term) {
+          | Let(
+              _,
+              {
+                term:
+                  Let(
+                    _,
+                    _,
+                    { term: Asc({ term: TypFun(_), _ }, _) | TypFun(_), _ },
+                  ),
+                _,
+              },
+              _,
+            ) =>
+            true
+          /* Any other elaboration hoisted the typfun outside let g. */
+          | _ => false
+          };
+        check(bool, src, true, is_inside_let);
+      },
+    ),
   ],
 );

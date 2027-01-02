@@ -628,6 +628,9 @@ and compute_names_in = (part: Any.t): Names.t => {
     | Var(x) => add(Names.singleton(x))
     | Path(Select(base, _, _)) =>
       List.iter(TypWalk.path_types(base), ~f=t => add(names_in(Typ(t))))
+    | Path(Narrow(base, ty)) =>
+      List.iter(TypWalk.path_types(base), ~f=t => add(names_in(Typ(t))));
+      add(names_in(Typ(ty)));
     | Path(_)
     | ProdProjection(_) => ignore(continue(t): Typ.t)
     | Poly(tp, body)
