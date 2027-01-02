@@ -109,13 +109,6 @@ module M: Projector = {
     | Shift => "Shift"
     };
 
-  /* Canonical order, so the same chord always reads the same way. */
-  let ordered_mods = (mods: list(S.key_mod)): list(S.key_mod) =>
-    List.filter(
-      ~f=m => List.mem(mods, m, ~equal=S.equal_key_mod),
-      S.all_key_mods,
-    );
-
   /* One description of the caps, so the rendered widget and the width the
      editor reserves for it cannot disagree — they did, and a 3-character cap
      like F12 pushed the clear button onto a second line. */
@@ -125,7 +118,7 @@ module M: Projector = {
     | Bound(mods, key) =>
       List.map(
         ~f=m => (mod_symbol(m), "kbd-mod", mod_tooltip(m)),
-        ordered_mods(mods),
+        S.canonical_mods(mods),
       )
       @ [(S.symbol(key), "", "")]
     };

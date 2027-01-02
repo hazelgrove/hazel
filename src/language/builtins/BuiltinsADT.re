@@ -686,7 +686,9 @@ module Shortcut = {
     | Unbound
     | Bound(list(key_mod), string);
 
-  /* Canonical order both in the recorder and in resolved chords. */
+  /* All abstract modifier constructors; portable ones come first so
+     canonical_mods prefers their tooltips when a chord repeats a physical
+     modifier. */
   let all_key_mods = [Meta, Meta2, Ctrl, Alt, Shift];
 
   let name_of_key_mod = (m: key_mod): string =>
@@ -777,13 +779,16 @@ module Shortcut = {
      and display compare resolved chords directly. */
   let physical_mods = ["cmd", "ctrl", "alt", "shift"];
 
+  let canonical_mods = (mods: list(key_mod)): list(key_mod) =>
+    List.filter_map(physical_mods, ~f=phys =>
+      List.find(all_key_mods, ~f=m =>
+        String.equal(string_of_key_mod(m), phys)
+        && List.mem(mods, m, ~equal=equal_key_mod)
+      )
+    );
+
   let string_of_chord = (mods: list(key_mod), key: string): string => {
-    let resolved = List.map(~f=string_of_key_mod, mods);
-    let ordered =
-      List.filter(
-        ~f=m => List.mem(resolved, m, ~equal=String.equal),
-        physical_mods,
-      );
+    let ordered = List.map(~f=string_of_key_mod, canonical_mods(mods));
     String.concat(~sep="+", ordered @ [key]);
   };
 
