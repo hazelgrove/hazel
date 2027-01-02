@@ -78,6 +78,7 @@ let temp: term => t;
 let unsettled: t;
 
 let all_ids_temp: t => t;
+let all_ids: t => list(Id.t);
 
 let replace_temp: t => t;
 
@@ -274,7 +275,8 @@ let names_of: t => list(IdTagged.IdTag.called);
    bound type shown beside it may be. One that stands for an ill-kinded
    type (ill_kinded) no longer says for which. Terms held in a multi-hole as the user
    wrote them keep theirs. */
-let forget_tokens: t => t;
+/* Report just the broken fragments whose tokens are still shown. */
+let forget_tokens: (~on_multi: t => unit=?, t) => t;
 
 /* [ty] without the projectors (a fold, say) wrapping any part of it: a
    projector is how the editor shows a written type, not part of the type

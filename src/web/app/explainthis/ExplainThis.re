@@ -575,6 +575,15 @@ type decision_deduction = {
 
 type info_deduction = option(DrvGrading.VerifiedTree.info);
 
+/* The student's term can itself contain backticks. Quote it as one
+   Markdown code span so it cannot create emphasis or links. */
+let deduction_term = term => {
+  let shown = ErrorPrint.Print.term(Drv(term));
+  let ticks = String.count(shown, ~f=Char.equal('`'));
+  let fence = String.make(ticks + 1, '`');
+  fence ++ " " ++ shown ++ " " ++ fence;
+};
+
 let decide_deduction =
     (
       ~globals: Globals.t,
@@ -604,20 +613,30 @@ let decide_deduction =
       } else {
         "❓ Correct until stop at a hole";
       }
-    | Some({ res: Incorrect(failure), _ }) =>
+    | Some({ res: Incorrect(failure), rule }) =>
+      let selected =
+        switch (rule) {
+        | Some({ rule, _ }) => "`" ++ Rule.show(rule) ++ "`"
+        | None => "This rule"
+        };
+
       (
         switch (failure) {
         | Mismatch(expected, actual) =>
           Printf.sprintf(
-            "Expected %d premises, but found %d",
+            "%s requires %d %s, but found %d. Check the rule or the premises.",
+            selected,
             expected,
+            expected == 1 ? "premise" : "premises",
             actual,
           )
-        | FailMatch((spec, _) as specced) =>
+        | FailMatch((spec, actual) as specced) =>
           Printf.sprintf(
-            "Could not match %s against expected form %s",
+            "%s requires %s here. You wrote %s at this %s. Check the rule or the conclusion and premises.",
+            selected,
+            deduction_term(spec),
+            deduction_term(actual),
             RuleVerify.show_linked(specced),
-            spec |> Drv.Any.cls_of |> Drv.Any.show_cls,
           )
         | NotEqual(specced1, specced2) =>
           Printf.sprintf(
@@ -677,7 +696,7 @@ let decide_deduction =
           )
         }
       )
-      |> sprintf("❌ %s")
+      |> sprintf("❌ %s");
     };
   {
     group,
