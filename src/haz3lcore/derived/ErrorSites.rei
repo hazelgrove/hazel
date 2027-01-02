@@ -3,6 +3,30 @@
    parentheses are drawn alongside the tuple's own mark, and the mark on a
    projection's label is drawn on its projection. */
 
+/* At the indicated pattern, the coverage mark on its binding form. */
+let binder_mark:
+  (~info_map: Language.Statics.Map.t, Language.Id.t) =>
+  option(Language.Mark.t);
+
+/* A measured term, optionally restricted to its opening keyword. */
+type target = (Language.Id.t, option(Measured.measurement));
+let target:
+  (
+    ~coverage: bool,
+    ~info_map: Language.Statics.Map.t,
+    ~measured: Measured.t,
+    Language.Id.t
+  ) =>
+  option(target);
+let targets:
+  (
+    ~coverage: bool=?,
+    ~info_map: Language.Statics.Map.t,
+    ~measured: Measured.t,
+    list(Language.Id.t)
+  ) =>
+  list(target);
+
 let located:
   (~info_map: Language.Statics.Map.t, ~measured: Measured.t, Language.Id.t) =>
   option(Language.Id.t);

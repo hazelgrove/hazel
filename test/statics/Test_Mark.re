@@ -32,7 +32,7 @@ let ordered = (): list(Mark.t) => [
   BadLabel(hole_any()),
   InvalidLabel("b", ["a"]),
   UnexpectedLabelSort("a"),
-  TPatNotAVar(NotCapitalized),
+  TPatNotAVar(Other),
   TypFreeTypeVariable("a"),
   TypVariableCalled({
     name: "a",
@@ -165,7 +165,15 @@ let highest_tests = [
 let syntax_error_tests = [
   test_case("A bad token or multi-hole on top is a syntax error", `Quick, () => {
     List.iter(
-      [Sort.Exp, Sort.Pat, Sort.Label, Sort.Sig, Sort.MPat],
+      [
+        Sort.Exp,
+        Sort.Pat,
+        Sort.Label,
+        Sort.Sig,
+        Sort.MPat,
+        Sort.TPat,
+        Sort.Mod,
+      ],
       ~f=sort => {
         let s = Sort.show(sort);
         check(
@@ -226,17 +234,7 @@ let syntax_error_tests = [
     },
   ),
   test_case("Other sorts never report syntax errors", `Quick, () =>
-    List.iter(
-      [
-        Sort.Drv(Jdmt),
-        Sort.Any,
-        /* TPat -> false is current behavior, tracked as a potential bug in
-           #3336; not enshrined as permanent spec. */
-        Sort.TPat,
-        Sort.Rul,
-        Sort.Mod,
-      ],
-      ~f=sort =>
+    List.iter([Sort.Drv(Jdmt), Sort.Any, Sort.Rul], ~f=sort =>
       check(
         bool,
         Sort.show(sort),
