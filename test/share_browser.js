@@ -14,7 +14,7 @@ async function check(url) {
       return dialog.accept();
     });
     const tokens = page.locator("#active-code-editor .token");
-    await page.goto(new URL("?share=3%3A999&name=Example", url).href);
+    await page.goto(new URL("?n=3&name=Example&share=999", url).href);
     await tokens.first().waitFor();
     await page.waitForURL(address => !address.search, {timeout: 10000});
     assert.deepEqual(await tokens.allTextContents(), ["999"]);

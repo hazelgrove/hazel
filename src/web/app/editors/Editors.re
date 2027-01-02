@@ -174,43 +174,44 @@ module Store = {
     ConfigurationMode.StoreConfig.load()
     |> ConfigurationMode.Model.unpersist(~settings);
 
-  let has_share = () => JsUtil.QueryParams.has_param("share");
-  let share_fields = ["name", "share"];
-  let clear_share = () => JsUtil.QueryParams.remove_params(share_fields);
+  let clear_share = () =>
+    JsUtil.QueryParams.remove_params(ScratchMode.share_fields);
 
-  let load = (~settings, ~instructor_mode) => {
+  let load_saved = (~settings, ~instructor_mode) => {
+    let mode = StoreMode.load();
+    switch (mode) {
+    | Scratch => Model.Scratch(load_scratch(~settings))
+    | Documentation => Model.Documentation(load_documentation(~settings))
+    | Tutorial =>
+      Model.Tutorial(
+        TutorialsMode.Store.load()
+        |> TutorialsMode.Model.unpersist(~settings, ~instructor_mode),
+      )
+    | Exercises =>
+      Model.Exercises(
+        ExercisesMode.Store.load(~settings, ~instructor_mode)
+        |> ExercisesMode.Model.unpersist(~settings, ~instructor_mode),
+      )
+    | Config => Model.Config(load_config(~settings))
+    };
+  };
+
+  let load = (~settings, ~instructor_mode) =>
     /* A link that can be read stays in the address: Main takes it out once
        the scratchpad it opened is saved. */
     switch (ScratchMode.read_share()) {
-    | Some((name, text)) =>
+    | Program({ name, text }) =>
       Model.Scratch(
         load_scratch(~settings)
         |> ScratchMode.add_shared(~settings, ~name, ~text),
       )
-    | None =>
-      if (has_share()) {
-        open Js_of_ocaml;
-        clear_share();
-        Dom_html.window##alert(Js.string("This share link is incomplete."));
-      };
-      let mode = StoreMode.load();
-      switch (mode) {
-      | Scratch => Model.Scratch(load_scratch(~settings))
-      | Documentation => Model.Documentation(load_documentation(~settings))
-      | Tutorial =>
-        Model.Tutorial(
-          TutorialsMode.Store.load()
-          |> TutorialsMode.Model.unpersist(~settings, ~instructor_mode),
-        )
-      | Exercises =>
-        Model.Exercises(
-          ExercisesMode.Store.load(~settings, ~instructor_mode)
-          |> ExercisesMode.Model.unpersist(~settings, ~instructor_mode),
-        )
-      | Config => Model.Config(load_config(~settings))
-      };
+    | Incomplete =>
+      open Js_of_ocaml;
+      clear_share();
+      Dom_html.window##alert(Js.string("This share link is incomplete."));
+      load_saved(~settings, ~instructor_mode);
+    | No_link => load_saved(~settings, ~instructor_mode)
     };
-  };
 
   let save = (~autosave=false, model: Model.t) => {
     switch (model) {
@@ -236,16 +237,17 @@ module Store = {
      then, and if the write fails, a reload opens the link again. Another
      link may be in the address by then, from Share: that one stays. */
   let link_followed = model =>
-    if (has_share()) {
-      let share = () =>
-        List.map(share_fields, ~f=JsUtil.QueryParams.get_param);
-      let followed = share();
+    switch (ScratchMode.read_share()) {
+    | Program(_) =>
+      let followed = JsUtil.QueryParams.query();
       save(model);
       HazelDB.when_all_saved(() =>
-        if (List.equal(Option.equal(String.equal), share(), followed)) {
+        if (String.equal(JsUtil.QueryParams.query(), followed)) {
           clear_share();
         }
       );
+    | Incomplete
+    | No_link => ()
     };
 
   /* What leaves the screen is saved. Autosave covers only what is on screen,

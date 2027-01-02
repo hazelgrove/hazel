@@ -942,69 +942,6 @@ let on_page_leave = (f: unit => unit): unit => {
 };
 
 module QueryParams = {
-  let get_arguments = (url: Url.url): list((string, string)) =>
-    switch (url) {
-    | Http({ hu_arguments, _ }) => hu_arguments
-    | Https({ hu_arguments, _ }) => hu_arguments
-    | File({ fu_arguments, _ }) => fu_arguments
-    };
-
-  let set_arguments = (url: Url.url, args: list((string, string))): Url.url =>
-    switch (url) {
-    | Http(u) =>
-      Http({
-        ...u,
-        hu_arguments: args,
-      })
-    | Https(u) =>
-      Https({
-        ...u,
-        hu_arguments: args,
-      })
-    | File(u) =>
-      File({
-        ...u,
-        fu_arguments: args,
-      })
-    };
-
-  let get_param = (name: string): option(string) => {
-    let q_opt =
-      Url.Current.get()
-      |> Option.map(~f=url =>
-           url
-           |> get_arguments
-           |> List.find(~f=((k, _)) => String.equal(k, name))
-         );
-    switch (q_opt) {
-    | Some(Some((_, v))) => Some(v)
-    | _ => None
-    };
-  };
-
-  let set_param = (name: string, value: option(string)) => {
-    Url.Current.get()
-    |> Option.iter(~f=url => {
-         let others =
-           get_arguments(url)
-           |> List.filter(~f=((k, _)) => !String.equal(k, name));
-         let args =
-           switch (value) {
-           | Some(value) => [(name, value), ...others]
-           | None => others
-           };
-
-         let new_url = set_arguments(url, args);
-         let href = Url.string_of_url(new_url);
-
-         Dom_html.window##.history##pushState(
-           Js.null,
-           Js.string(""),
-           Js.some(Js.string(href)),
-         );
-       });
-  };
-
   /* Keep the raw page and fragment, including any escapes and the #. */
   let parts = () => {
     let href = Js.to_string(Dom_html.window##.location##.href);
@@ -1019,8 +956,12 @@ module QueryParams = {
     };
   };
 
-  /* A cut can leave the key without even an equals sign. get_param
-     ignores such flags, but we still need to notice and remove them. */
+  let query = () => {
+    let (_, query, _) = parts();
+    query;
+  };
+
+  /* A cut can leave the key without even an equals sign. */
   let key_of_param = param => {
     let key =
       switch (String.lsplit2(param, ~on='=')) {
@@ -1030,36 +971,54 @@ module QueryParams = {
     Url.urldecode(key);
   };
 
-  let has_param = name => {
-    let (_, query, _) = parts();
-    String.split(query, ~on='&')
-    |> List.exists(~f=param => String.equal(name, key_of_param(param)));
-  };
-
   /* Re-encoding the query would drop bare flags and rewrite escapes. */
-  let remove_params = (names: list(string)): unit => {
+  let update_query =
+      (~push: bool, ~remove: list(string), ~prepend: option(string)=?, ())
+      : unit => {
     let (page, query, fragment) = parts();
     let kept =
       String.split(query, ~on='&')
       |> List.filter(~f=param =>
-           !List.mem(names, key_of_param(param), ~equal=String.equal)
+           !String.is_empty(param)
+           && !List.mem(remove, key_of_param(param), ~equal=String.equal)
          );
+    let fields =
+      switch (prepend) {
+      | Some(prefix) => [prefix, ...kept]
+      | None => kept
+      };
     let href =
       page
-      ++ (List.is_empty(kept) ? "" : "?" ++ String.concat(~sep="&", kept))
+      ++ (
+        List.is_empty(fields) ? "" : "?" ++ String.concat(~sep="&", fields)
+      )
       ++ fragment;
     /* A sandboxed frame may not change its address. */
     let history = Dom_html.window##.history;
     try(
-      history##replaceState(
-        history##.state,
-        Js.string(""),
-        Js.some(Js.string(href)),
-      )
+      if (push) {
+        history##pushState(
+          Js.null,
+          Js.string(""),
+          Js.some(Js.string(href)),
+        );
+      } else {
+        history##replaceState(
+          history##.state,
+          Js.string(""),
+          Js.some(Js.string(href)),
+        );
+      }
     ) {
     | Js_error.Exn(_) => ()
     };
   };
+
+  let remove_params = (names: list(string)): unit =>
+    update_query(~push=false, ~remove=names, ());
+
+  let push_params = (~remove: list(string), ~prepend: option(string)): unit =>
+    update_query(~push=true, ~remove, ~prepend?, ());
 };
 
 /* Navigate between the probe elements of a cell in document order.
