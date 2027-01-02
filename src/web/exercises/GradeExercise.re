@@ -8,7 +8,7 @@ type report = {
   overall: Grading.score,
 };
 
-let evaluate_term = (term: Exp.t): option(Exp.t) => {
+let evaluate = (term: Exp.t) => {
   let evaluated =
     term
     |> CachedStatics.init_from_term(~settings, ~is_dynamic_term=false)
@@ -19,8 +19,20 @@ let evaluate_term = (term: Exp.t): option(Exp.t) => {
        );
   switch (evaluated) {
   | StepLimitExceeded => None
-  | LimitedCompleted((result, _)) => Some(result)
+  | LimitedCompleted(result) => Some(result)
   };
+};
+
+/* The CLI and the source tests grade the same stitched cells. */
+let grade_code = (eds: CodeExercise.eds) => {
+  let stitched_tests =
+    CodeExercise.stitch_term(eds)
+    |> CodeExercise.map_stitched((_, item: CodeExercise.TermItem.t) =>
+         Option.map(evaluate(item.term), ~f=((_, state)) =>
+           EvaluatorState.get_tests(state) |> TestResults.mk_results
+         )
+       );
+  CodeGrading.GradingReport.mk(eds, ~stitched_tests);
 };
 
 /* Count (correct, total) nodes across every tree in the verified proof.
@@ -51,13 +63,12 @@ let score_of_verified_tree =
 };
 
 let grade_derivation =
-    (
-      spec: DerivationExercise.spec,
-      persistent_state: DerivationExercise.persistent_state,
-    )
-    : report => {
+    (spec: DerivationExercise.spec, saved: DerivationExercise.Saved.t): report => {
   let zipper_spec: DerivationExercise.spec =
-    DerivationExercise.of_persistent(persistent_state);
+    DerivationExercise.unpersist(
+      DerivationExercise.students_part(saved),
+      ~spec,
+    );
   let editors: DerivationExercise.eds =
     DerivationExercise.mapi(zipper_spec, pos =>
       Editor.Model.mk(~root=DerivationExercise.root_of_pos(pos))
@@ -66,7 +77,7 @@ let grade_derivation =
   let stitched_results: DerivationExercise.stitched(option(Exp.t)) =
     DerivationExercise.map_stitched(
       (_, term_item: DerivationExercise.TermItem.t) =>
-        evaluate_term(term_item.term),
+        Option.map(evaluate(term_item.term), ~f=fst),
       stitched,
     );
   let verified = DrvGrading.VerifiedTree.mk(editors, ~stitched_results);
@@ -89,8 +100,7 @@ let grade_derivation =
 let grade_theorem = (spec: TheoremExercise.spec, persistent_state): report => {
   let max = float_of_int(spec.max_points);
   let { prelude, lemmas, theorem }: TheoremExerciseMode.Model.cells =
-    TheoremExerciseMode.Model.unpersist(~settings, spec, persistent_state).
-      cells;
+    TheoremExerciseMode.Model.unpersist(spec, persistent_state).cells;
   let term = (cell: CellEditor.Model.t) =>
     MakeTerm.from_zip_for_sem(cell.editor.editor.state.zipper, ~root=Exp).
       term;

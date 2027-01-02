@@ -83,8 +83,11 @@ let find_tvar_refs =
   Id.Map.fold(
     nodes(info_map), ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
     switch (info) {
-    | InfoTyp({ user_term: { term: Var(n), _ }, _ } as ti)
-        when String.equal(TyVar.written(n), name) => [
+    | InfoTyp({ user_term, _ } as ti)
+        when
+          Option.exists(Typ.var_of(user_term), ~f=n =>
+            String.equal(TyVar.written(n), name)
+          ) => [
         (id, ti),
         ...acc,
       ]
@@ -145,6 +148,49 @@ let test_let_binding_to_refs =
               has_id(ids, ref_id),
             ),
         refs,
+      );
+    },
+  );
+
+/* With the caret on any of the binder, the quoted use and the other use, all
+   three are highlighted. */
+let test_quoted_use = sort =>
+  test_case(
+    "Derivation: highlight the binding and both uses for of_alfa_" ++ sort,
+    `Quick,
+    () => {
+      let prefix = "let $f = 1 in of_alfa_" ++ sort ++ " ";
+      let editor =
+        Test_ProblemCollection.editor_of_src(prefix ++ "$f end + $f");
+      let info_map =
+        Test_ProblemCollection.statics_of_editor(editor).info_map;
+      let at = column =>
+        Test_Indication.(
+          perform(
+            editor.state.zipper,
+            [Haz3lcore.Action.Move(Start)] @ mv_r(column),
+          )
+        )
+        |> Haz3lcore.Indicated.ci_of(_, info_map)
+        |> Option.value_exn;
+      let quote = String.length(prefix) + 1;
+      let sites = [at(5), at(quote), at(quote + 9)];
+      let sorted = ids =>
+        List.map(ids, ~f=Id.to_string) |> List.sort(~compare=String.compare);
+      let expected = sorted(List.map(sites, ~f=Info.id_of));
+      check(
+        int,
+        "distinct sites",
+        3,
+        List.length(List.dedup_and_sort(expected, ~compare=String.compare)),
+      );
+      List.iter(sites, ~f=site =>
+        check(
+          list(string),
+          "highlighted sites",
+          expected,
+          sorted(highlight_ids(info_map, site)),
+        )
       );
     },
   );
@@ -376,11 +422,14 @@ let find_ctr_def =
     | None =>
       switch (info) {
       | InfoTyp({
-          user_term: { term: Var(n), _ },
+          user_term,
           expects: ConstructorExpected(_, _) | VariantExpected(_),
           _,
         })
-          when String.equal(TyVar.written(n), name) =>
+          when
+            Option.exists(Typ.var_of(user_term), ~f=n =>
+              String.equal(TyVar.written(n), name)
+            ) =>
         Some((id, info))
       | _ => None
       }
@@ -608,6 +657,170 @@ let test_ctr_at_result_type = (name, program) =>
         )
       );
     },
+  );
+
+let read_repo = (rel: string): string =>
+  In_channel.read_all(Test_BrowserCheck.repo_path(rel));
+
+/* Read the simple class rules used for sort colors, including shared selectors. */
+let css = file =>
+  read_repo("src/web/www/" ++ file)
+  |> Str.global_replace(Str.regexp("/\\*\\([^*]\\|\\*+[^*/]\\)*\\*+/"), "");
+
+let css_rules = file =>
+  css(file)
+  |> String.split(~on='}')
+  |> List.filter_map(~f=String.lsplit2(~on='{'))
+  |> List.concat_map(~f=((selector, body)) => {
+       let props =
+         String.split(body, ~on=';')
+         |> List.filter_map(~f=String.lsplit2(~on=':'))
+         |> List.map(~f=((name, value)) =>
+              (String.strip(name), String.strip(value))
+            );
+       String.split(selector, ~on=',')
+       |> List.map(~f=s => (String.strip(s), props));
+     });
+
+let lookup = (entries, name) =>
+  List.Assoc.find_exn(entries, name, ~equal=String.equal);
+
+/* Every sort uses its own token color, except hypotheses which share Pat's. */
+let check_sort_colors = (rules, theme, sort) => {
+  let cls = Sort.class_of(sort);
+  let props = lookup(rules, "." ++ cls);
+  let token = cls == "Hyp" ? "pat" : String.lowercase(cls);
+  check(
+    string,
+    cls ++ " token",
+    "var(--token-" ++ token ++ ")",
+    lookup(props, "--sort-token"),
+  );
+  List.iter(
+    ["--sort-token", "--sort-shard", "--sort-line"],
+    ~f=role => {
+      let value = lookup(props, role);
+      let name =
+        String.chop_prefix_exn(value, ~prefix="var(")
+        |> String.chop_suffix_exn(~suffix=")");
+      check(
+        bool,
+        cls ++ " " ++ role ++ " uses " ++ name,
+        true,
+        String.is_substring(theme, ~substring=" " ++ name ++ ": "),
+      );
+    },
+  );
+};
+
+/* Follow the highlight border from the imported editor rule to the theme. */
+let test_every_sort_is_bound =
+  test_case(
+    "Highlight borders use each sort's token color",
+    `Quick,
+    () => {
+      let imports =
+        css("style.css")
+        |> String.split(~on=';')
+        |> List.map(~f=String.strip);
+      List.iter(["style/sorts.css", "style/editor.css"], ~f=file =>
+        check(
+          bool,
+          "imports " ++ file,
+          true,
+          List.mem(
+            imports,
+            "@import \"" ++ file ++ "\"",
+            ~equal=String.equal,
+          ),
+        )
+      );
+      let highlight =
+        lookup(css_rules("style/editor.css"), ".var-highlight");
+      check(
+        string,
+        "highlight border",
+        "var(--sort-token)",
+        lookup(highlight, "border-bottom-color"),
+      );
+      List.iter(
+        Sort.all,
+        ~f=
+          check_sort_colors(
+            css_rules("style/sorts.css"),
+            css("style/theme-generated.css"),
+          ),
+      );
+    },
+  );
+
+/* The info a comment or whitespace gets from its neighbour, of sort [sort]. */
+let secondary_of_sort = (sort: Sort.t): Info.t =>
+  Secondary({
+    id: Id.mk(),
+    cls: Secondary(Comment),
+    sort,
+    ctx: Ctx.empty,
+  });
+
+/* Regression: the highlight's class came from Sort.to_string, which names Drv
+   sorts ALFAExp, DrvPat, ..., classes sorts.css doesn't bind. Info.class_of,
+   for its part, used Sort.show on a comment's borrowed Drv sort (Drv(Exp)). */
+let test_sort_class_is_bound =
+  test_case("Highlight's sort class is one sorts.css binds", `Quick, () =>
+    List.iter(
+      ~f=
+        sort => {
+          check(
+            bool,
+            "highlight of " ++ Sort.show(sort) ++ " has a bound sort class",
+            true,
+            List.exists(
+              ~f=String.equal(Sort.class_of(sort)),
+              Web.VarHighlight.sort_classes(Some(secondary_of_sort(sort))),
+            ),
+          )
+        },
+      Sort.all,
+    )
+  );
+
+/* Regression: a projector wrapper's sort class came from Sort.show, which
+   names Drv sorts Drv(Exp), ..., classes no stylesheet can match. */
+let test_projector_sort_class_is_bound =
+  test_case("Projector's sort class is one sorts.css binds", `Quick, () =>
+    List.iter(
+      ~f=
+        sort => {
+          let classes =
+            Web.ProjectorView.projector_clss(
+              ~id=Id.mk(),
+              {
+                kind: Fold,
+                sort,
+                indication: None,
+                selected: false,
+                error: false,
+                warning: false,
+                editor_active: false,
+              },
+            );
+          check(
+            bool,
+            "projector of " ++ Sort.show(sort) ++ " has a bound sort class",
+            true,
+            List.exists(~f=String.equal(Sort.class_of(sort)), classes),
+          );
+        },
+      Sort.all,
+    )
+  );
+
+/* Regression: an id statics doesn't know was classed Any, which sorts.css
+   colors as an error. It should get no sort color. */
+let test_unknown_id_has_no_sort_class =
+  test_case("Highlight of an unknown id has no sort class", `Quick, () =>
+    check(list(string), "no class", [], Web.VarHighlight.sort_classes(None))
   );
 
 let test_ctr_def_named_like_its_type =
@@ -1297,8 +1510,10 @@ let test_sig_module_highlight =
       let root =
         having("path from B", info =>
           switch (info) {
-          | InfoTyp({ user_term: { term: Var(x), _ }, _ }) =>
-            String.equal(TyVar.written(x), "B")
+          | InfoTyp({ user_term, _ }) =>
+            Option.exists(Typ.var_of(user_term), ~f=x =>
+              String.equal(TyVar.written(x), "B")
+            )
           | _ => false
           }
         );
@@ -1325,17 +1540,14 @@ let recursive_label =
           Id.Map.fold(
             nodes(m), ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
             switch (info) {
-            | InfoTyp({
-                user_term:
-                  {
-                    term: ProdProjection(_, { term: Label("item"), _ }),
-                    _,
-                  },
-                _,
-              }) => [
-                Statics.Map.binding_site_of(m, info),
-                ...acc,
-              ]
+            | InfoTyp({ user_term, _ }) =>
+              switch (Typ.written_term(user_term)) {
+              | ProdProjection(_, { term: Label("item"), _ }) => [
+                  Statics.Map.binding_site_of(m, info),
+                  ...acc,
+                ]
+              | _ => acc
+              }
             /* Only the two uses of item, not the declaring label. */
             | _ => acc
             }
@@ -1370,10 +1582,18 @@ let recursive_label =
 let tests = (
   "VarHighlight",
   [
+    test_every_sort_is_bound,
+    test_sort_class_is_bound,
+    test_projector_sort_class_is_bound,
+    test_unknown_id_has_no_sort_class,
     test_sig_module_highlight,
     test_value_member_highlight,
     test_let_ref_to_binding,
     test_let_binding_to_refs,
+    test_quoted_use("exp"),
+    test_quoted_use("pat"),
+    test_quoted_use("typ"),
+    test_quoted_use("tpat"),
     test_fun_param,
     test_match_case,
     test_match_ref_to_binding,

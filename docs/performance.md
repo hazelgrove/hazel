@@ -296,6 +296,11 @@ exposes a walk of the expression per binder as quadratic growth. Keeping
 either fixed would hide that product. Families that grow a value while
 keeping the text size fixed can measure just evaluation (`eval_only`).
 
+The `actions on a long list` family starts one token inside a multiline
+list and measures moving and extending a selection to the opposite end.
+It also measures Select All, including collecting the selected IDs, and
+checks them against the source. Loading and syntax setup are outside the count.
+
 The `spaces before an operator` family measures formatting alone, with one
 piece per space between `1` and `+2`. The three hole chains (expression,
 pattern and binder) measure just the Menhir parse.
@@ -319,6 +324,13 @@ The same limit applies to saving and looking up the first occurrence of
 And reading `n` definitions that all lack their `in`, as after an edit, must
 grow like `n`: the families hold finished programs only.
 
+The runner also isolates pattern coverage from the rest of statics. For
+each of `n` constructors it checks two arms, `(Ci(true), Ci(_))` and
+`(Ci(false), Ci(_))`. Rebuilding the second column's table for every
+first constructor would make this quadratic.
+To print the block count for one size after building the scaling bundle, run
+`node -r ./bench/scaling/count_work.js _build/default/bench/scaling/scaling.bc.js --coverage 128`.
+
 **The growth rate** is the `k` for which `a + b * n^k` passes through the last
 three sizes. Including the fixed cost `a` lets small programs show their growth.
 The fit compares successive increases. A final increase of at most 1% counts
@@ -328,9 +340,10 @@ every other size (two quadruplings), keeping the exponent of the last
 doubling alone as a lower bound. Where the counts also fall from one size to
 the next by as much as they rose before, only the last doubling counts.
 A stage fails when `k` exceeds its expected exponent by more than
-`tolerance`. The default exponent is 1 for linear growth. The fixed-width probe redraw expects constant work. Even edits still
-redo statics and the syntax cache for the whole program. A stage far past
-its limit stops the family early to catch exponential growth quickly.
+`tolerance`. The default exponent is 1 for linear growth. The fixed-width
+probe redraw expects constant work. The general editor families include a
+whole statics and syntax refresh after edits. A stage far past its limit
+stops the family early to catch exponential growth quickly.
 
 Run `dune build @scaling` for all families. To see each count for particular
 families, name them on the command line.
@@ -340,6 +353,32 @@ dune build ./bench/scaling/scaling.bc.js
 node bench/scaling/run.js _build/default/bench/scaling/scaling.bc.js \
   "let chain" "nested lets"
 ```
+
+### Checking one edited definition
+
+Each key must cost at most 105% of a whole check in V8 blocks. The
+`--keys` cases insert `2`, insert `3` and delete `3` after the literal in
+the first or last definition of `EditorWork.let_chain(500)` and a module
+of 400 independent integer bindings ending in `M.x399`. Each key in a last
+definition must save work. The same goes for the first definition of
+`Families.function_chain(500)`. Run just those cases with
+
+```sh
+dune build ./bench/scaling/scaling.bc.js
+node bench/scaling/run.js _build/default/bench/scaling/scaling.bc.js --keys
+```
+
+Each engine starts in its own process. The cold check populates its own
+memos and is reported separately. Counting each following check starts after
+the editor has read the changed semantic term and includes assembly of
+the Info map and elaboration. The limit applies separately to each edit.
+`@test-perf` includes these checks.
+
+The scaling driver also switches Auto Probe from Off to All on 128 and
+512 lines of the form `let x0 = 1 in`, ending in `0`. It checks that each
+size produces at least as many probes as definitions. The second statics
+pass, including indexing the changed probes, may use at most six times as
+many blocks for four times as many definitions.
 
 ### When it fails
 

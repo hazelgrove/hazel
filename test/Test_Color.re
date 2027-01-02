@@ -295,6 +295,7 @@ let hex_parses = () => {
     C.oklch_of_css(s)
     |> Option.value_map(~default="unparsed", ~f=C.hex_of_oklch);
   eq("#rrggbb", "#3366cc", hex("#3366cc"));
+  eq("22 hash in a color box", "#aabbcc", hex("#abc"));
   eq("shorthand expands", "#3366cc", hex("#36c"));
   eq("no hash", "#3366cc", hex("3366cc"));
   eq("uppercase", "#3366cc", hex("#3366CC"));

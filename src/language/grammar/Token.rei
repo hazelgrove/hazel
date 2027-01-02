@@ -21,6 +21,12 @@ let of_list: list(string) => string;
 let empty: string;
 let space: string;
 let linebreak: string;
+let comment: t => option(Secondary.secondary_content);
+let is_block: t => bool;
+/* Only a matched block lets code follow on the same line. */
+let ends_line: Secondary.secondary_content => bool;
+let comment_close: t => string;
+let is_comment_close: t => bool;
 let is_comment: string => bool;
 let is_comment_delim: string => bool;
 let is_secondary: string => bool;
@@ -38,8 +44,11 @@ let is_quoted_label: string => bool;
 let label_delim: string;
 let is_quoted_label_delim: string => bool;
 let label_quote: string => string;
-let closing_stringlit_or_comment: (string, t) => bool;
+let is_quoted: t => bool;
+let closing_quote: (string, t) => bool;
 let is_string_or_comment: string => bool;
+let in_code: string => string;
+let is_quote_delim: string => bool;
 let is_string_or_comment_delim: string => bool;
 /* Number of leading ASCII spaces in one line of a token's text. */
 let leading_spaces: t => int;
@@ -53,6 +62,9 @@ let shift_continuation_rows: (int, t) => t;
 /* Where grapheme offset k of `before` lands in `after`, when the two
    differ only in the leading spaces of their lines. */
 let realign_offset: (~before: t, ~after: t, int) => int;
+/* If the parser had to close a string, quoted label or comment at EOF,
+   return the text before its opener and the missing delimiter. */
+let unclosed_at_end: t => option((t, string));
 /* Source indentation is recomputed for code, but leading whitespace inside
    a comment is content: a continuation row loses only as much as the row
    its comment opened on, so it keeps its place relative to the `#`. Scan
@@ -77,8 +89,11 @@ let is_potential_operand: string => bool;
 let is_potential_operator: string => bool;
 let operator_extends: (~delimiter: t, t) => bool;
 let begins_with_potential_operator: string => bool;
+let int_value: string => option(Util.Bigint.t);
 let is_int: string => bool;
 let is_float: string => bool;
+let has_negative_exponent: t => bool;
+let operand_edge: (Util.Direction.t, t) => t;
 let is_livelit: string => bool;
 let parse_livelit: string => string;
 let is_var: string => bool;
@@ -93,6 +108,7 @@ let quote_label_when_necessary: string => string;
 let base_typs: list(string);
 let is_base_typ: string => bool;
 let is_typ_var: string => bool;
+let is_tpat_var: string => bool;
 let listlit_lbl: list(string);
 let empty_list: string;
 let is_empty_list: string => bool;

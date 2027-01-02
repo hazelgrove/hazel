@@ -30,47 +30,7 @@ let roundtrip = (z: Zipper.t): (string, string) => {
   (t1, t2);
 };
 
-let kv = (name: string, body: string): string =>
-  "@" ++ name ++ "\n" ++ body ++ "\n\n";
-
-let decode_spec = (spec: Web.Tutorial.spec): string =>
-  Web.Tutorial.(
-    let code = MarkerParse.to_text(spec.your_impl);
-    let test = MarkerParse.to_text(spec.hidden_tests.tests);
-    let flags =
-      (spec.wrapper ? ["wrapper"] : [])
-      @ (spec.show_report ? ["show_report"] : [])
-      @ ["version=" ++ string_of_int(spec.version)]
-      @ ["id=" ++ Id.to_string(spec.id)];
-    kv("title", spec.title)
-    ++ kv("flags", String.concat(~sep=" ", flags))
-    ++ kv("prompt", spec.prompt)
-    ++ (
-      String.equal(spec.display_hint, "")
-        ? "" : kv("hint", spec.display_hint)
-    )
-    ++ (
-      switch (spec.task_reference) {
-      | None => ""
-      | Some(reference) => kv("reference", reference)
-      }
-    )
-    ++ (
-      List.is_empty(spec.hidden_tests.hints)
-        ? "" : kv("hints", String.concat(~sep="\n", spec.hidden_tests.hints))
-    )
-    ++ kv("code", String.strip(code))
-    ++ (
-      switch (spec.solution) {
-      | None => ""
-      | Some(solution) =>
-        kv("solution", String.strip(MarkerParse.to_text(solution)))
-      }
-    )
-    ++ "@test\n"
-    ++ String.strip(test)
-    ++ "\n"
-  );
+let decode_spec = Web.TutorialText.to_text;
 
 let title_of = (spec: Web.Tutorial.spec): string => Web.Tutorial.(spec.title);
 

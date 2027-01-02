@@ -3,36 +3,9 @@ open Util;
 open Haz3lcore;
 open Language;
 
-/* Line-based probe testing infrastructure.
- *
- * Tests probes by line number. Assumes at most one probed term ending per line.
- *
- * Usage:
- *   probe_line_test(
- *     "test name",
- *     {|let x = ^^probe(1 + 2)
- *       in x|},
- *     [(0, ["3"])],  // Line 0 has probe with value "3"
- *   )
- *
- * Known limitations / cases not pursued:
- *
- * - Parens inside probe: ^^probe((expr)) loses the ID due to parens stripping
- *   during elaboration. Parens *outside* probe are fine.
- *
- * - TypFun: Hits `[failure] patterns should be handled separately in substitution`
- *   - a polymorphism evaluation bug, not a probe issue.
- *
- * - Fun with ascription: Function values get Fold projectors automatically
- *   applied in output. The ID preservation is in place but untested.
- *
- * - Floats: Printed representation varies (4. vs 4.0) - didn't bother
- *
- * - Test expressions: Always return unit - didn't bother
- *
- * - Multiple probed terms ending on same line: Not supported. Use multi-line
- *   constructs (lists, lets) to ensure probed terms end on different lines.
- */
+/* Compare by the first line of each probed term. A probe on an untaken
+   branch has an empty list. A missing probe has no row. Probes sharing a
+   line are pooled, so use separate lines to distinguish their values. */
 
 /* Convert a sample value to a string for comparison */
 let format_sample_value = (value: Exp.t): string => {
@@ -58,7 +31,7 @@ let format_sample_value = (value: Exp.t): string => {
 let get_samples_by_line = (code: string): IntMap.t(list(string)) => {
   /* Parse to zipper */
   switch (Parser.to_zipper(~root=Exp, code)) {
-  | None => IntMap.empty
+  | None => fail("Failed to parse: " ++ code)
   | Some(z) =>
     let MakeTerm.{ term, term_data, _ } =
       MakeTerm.from_zip_for_sem(z, ~root=Exp);
@@ -83,84 +56,56 @@ let get_samples_by_line = (code: string): IntMap.t(list(string)) => {
         Id.Map.empty,
       );
 
-    /* Build map from line number to samples using TermData */
+    /* Include unevaluated targets, and keep unexpected samples visible. */
+    let all =
+      Id.Map.merge_skewed(
+        probes,
+        Id.Map.map(targets, ~f=_ => []),
+        ~combine=(~key as _, samples, _) =>
+        samples
+      );
     Sample.Map.fold(
-      (probe_id, samples, acc) => {
-        switch (TermData.extreme_measures(probe_id, term_data, measured)) {
+      (id, samples, acc) => {
+        switch (TermData.extreme_measures(id, term_data, measured)) {
+        | None => fail("probe has no source location in " ++ code)
         | Some((start, _)) =>
-          let line = start.row;
-          let formatted_values =
-            List.map(
-              ~f=(s: Sample.t) => format_sample_value(s.value),
-              samples,
+          let values =
+            List.map(samples, ~f=(s: Sample.t) =>
+              format_sample_value(s.value)
             );
           let existing =
-            IntMap.find_opt(line, acc) |> Option.value(~default=[]);
-          IntMap.add(line, existing @ formatted_values, acc);
-        | None => acc
+            IntMap.find_opt(start.row, acc) |> Option.value(~default=[]);
+          IntMap.add(start.row, existing @ values, acc);
         }
       },
-      probes,
+      all,
       IntMap.empty,
     );
   };
 };
 
-/* Main test function: check that probes on specified lines have expected values */
-let probe_line_test =
-    (name: string, code: string, expected: list((int, list(string)))) => {
+let check_rows = (testable, observe, name, code, expected) =>
   test_case(
     name,
     `Quick,
     () => {
-      let actual_by_line = get_samples_by_line(code);
-
-      List.iter(
-        ~f=
-          ((line, expected_values)) => {
-            let actual_values =
-              IntMap.find_opt(line, actual_by_line)
-              |> Option.value(~default=[]);
-            check(
-              list(string),
-              sprintf("Line %d", line),
-              expected_values,
-              actual_values,
-            );
-          },
-        expected,
+      let rows =
+        get_samples_by_line(code)
+        |> IntMap.bindings
+        |> List.map(~f=((line, samples)) => (line, observe(samples)));
+      let ordered =
+        List.sort(~compare=((i, _), (j, _)) => Int.compare(i, j));
+      check(
+        list(pair(int, testable)),
+        code,
+        ordered(expected),
+        ordered(rows),
       );
     },
   );
-};
 
-/* Test function: check that probes on specified lines have expected sample COUNTS */
-let probe_count_test =
-    (name: string, code: string, expected: list((int, int))) => {
-  test_case(
-    name,
-    `Quick,
-    () => {
-      let actual_by_line = get_samples_by_line(code);
-
-      List.iter(
-        ~f=
-          ((line, expected_count)) => {
-            let actual_values =
-              IntMap.find_opt(line, actual_by_line)
-              |> Option.value(~default=[]);
-            check(
-              int,
-              sprintf("Line %d sample count", line),
-              expected_count,
-              List.length(actual_values),
-            );
-          },
-        expected,
-      );
-    },
-  );
-};
+let probe_line_test = check_rows(list(string), Fn.id);
+let probe_count_test = check_rows(int, List.length);
 
 /* ===== Test Groups ===== */
 
@@ -396,8 +341,9 @@ in x + y|},
   probe_line_test(
     "Probes in both if branches",
     {|let x = true
-in if x then ^^probe(1) else ^^probe(2)|},
-    [(1, ["1"])],
+in if x then ^^probe(1)
+else ^^probe(2)|},
+    [(1, ["1"]), (2, [])],
   ),
   probe_line_test(
     "Outer probe on if with inner probe",
@@ -585,6 +531,119 @@ in ^^probe(b + 1)|},
   ),
 ];
 
+/* Two functions that call each other down to zero, and the ways to write their
+   binder. Only a tuple of functions is recursive (Statics, `fn_vars`), so no
+   list or deeper tuple. */
+let gen_countdown = {
+  open QCheck.Gen;
+  let written = name =>
+    oneof_list([name, "(" ++ name ++ ")", "(" ++ name ++ " : Int -> Bool)"]);
+  let* e = written("e");
+  let* o = written("o");
+  let pair = "(" ++ e ++ ", " ++ o ++ ")";
+  let* binder =
+    oneof_list([
+      pair,
+      "(" ++ pair ++ ")",
+      "^^fold(" ++ pair ++ ")",
+      pair ++ " : ?",
+      pair ++ " : (Int -> Bool, Int -> Bool)",
+      "(a=" ++ e ++ ", b=" ++ o ++ ") : (a=?, b=?)",
+    ]);
+  let+ depth = int_range(0, 5);
+  (depth, Programs.mutual_recursion(~binder, depth));
+};
+
+/* Every pattern written in the binder is sampled once, however many calls take
+   the functions out of it. */
+let binder_sampled_once = (samples, binder: list(Pat.t)) => {
+  let counts = List.map(binder, ~f=p => List.length(samples(p)));
+  List.for_all(counts, ~f=Int.equal(1))
+  || QCheck.Test.fail_reportf(
+       "binder_sampled_once: the patterns of the binder have [%s] samples, expected 1 each",
+       List.map(counts, ~f=Int.to_string) |> String.concat(~sep=", "),
+     );
+};
+
+/* Starting at e, successive calls alternate between the two parameters. */
+let calls_sample_arguments = (samples, depth, parameters: list(Pat.t)) => {
+  let (even_calls, odd_calls) =
+    List.init(depth + 1, ~f=i => depth - i)
+    |> List.partition_tf(~f=n => (depth - n) mod 2 == 0);
+  let check_calls = (name, p, calls) => {
+    let seen =
+      List.rev_map(samples(p), ~f=(s: Sample.t) =>
+        format_sample_value(s.value)
+      );
+    let expected = List.map(calls, ~f=Int.to_string);
+    List.equal(String.equal, seen, expected)
+    || QCheck.Test.fail_reportf(
+         "calls_sample_arguments: %s saw [%s], expected [%s]",
+         name,
+         String.concat(~sep=", ", seen),
+         String.concat(~sep=", ", expected),
+       );
+  };
+  switch (List.rev(parameters)) {
+  | [e, o] =>
+    check_calls("e", e, even_calls) && check_calls("o", o, odd_calls)
+  | _ => QCheck.Test.fail_report("Expected two countdown parameters")
+  };
+};
+
+/* The patterns written in the binder of the program's `let`, and the parameters
+   of the functions it defines */
+let countdown_patterns = (prog: Exp.t): (list(Pat.t), list(Pat.t)) =>
+  switch (prog.term) {
+  | Let(binder, definition, _) =>
+    let patterns = ref([]);
+    let parameters = ref([]);
+    let _ =
+      Pat.map_term(
+        ~f_pat=
+          (continue, p) => {
+            patterns := [p, ...patterns^];
+            continue(p);
+          },
+        binder,
+      );
+    let _ =
+      Exp.map_term(
+        ~f_exp=
+          (continue, e) => {
+            switch (e.term) {
+            | Fun(p, _, _, _) => parameters := [p, ...parameters^]
+            /* Only a function has a parameter. */
+            | _ => ()
+            };
+            continue(e);
+          },
+        definition,
+      );
+    (patterns^, parameters^);
+  /* gen_countdown writes a `let` at the top. */
+  | _ => failwith("a countdown without its let")
+  };
+
+let check_countdown = ((depth, source)) => {
+  open Test_Evaluator_Prelude;
+  let prog = Programs.parse(source);
+  let (binder, parameters) = countdown_patterns(prog);
+  let probes = {
+    all: false,
+    own: List.map(binder @ parameters, ~f=Pat.rep_id),
+  };
+  let (info, elab) = statics_with_probes(probes, prog);
+  let eval_info = eval_info_with_probes(probes, prog, info);
+  let (_, state) =
+    Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, elab);
+  let map = EvaluatorState.get_probes(state);
+  let samples = p =>
+    Id.Map.find(map, Pat.rep_id(p)) |> Option.value(~default=[]);
+  calls_sample_arguments(samples, depth, parameters)
+  && binder_sampled_once(samples, binder);
+};
+
 let recursion_tests = [
   probe_line_test(
     "Factorial recursive probe",
@@ -735,6 +794,24 @@ a(3) + b(2)|},
 f(5)|},
     [(1, ["0", "5", "16"]), (2, ["1", "8"])],
   ),
+  /* Exercise the editor's probe targets separately, on the pair and on a name. */
+  probe_count_test(
+    "Probed tuple binder of mutually recursive functions samples once",
+    Programs.mutual_recursion(~binder="^^probe((e, o))", 4),
+    [(0, 1)],
+  ),
+  probe_count_test(
+    "Probed name in a recursive tuple binder samples once",
+    Programs.mutual_recursion(~binder="(^^probe(e), o)", 4),
+    [(0, 1)],
+  ),
+  ...QuickAndSlow.law(
+       ~quick=3,
+       ~count=200,
+       "The binder of two recursive functions samples once, each parameter sees its own arguments in order",
+       QCheck.make(~print=snd, gen_countdown),
+       check_countdown,
+     ),
 ];
 
 let ascription_tests = [

@@ -1665,7 +1665,7 @@ let history = d => {
   let text = fmt("{module K:View; type T=%s.S}", path(d, "K"));
   let shared = Show.read(fst(first), text);
   List.iter([first, second, first], ~f=((ctx, expected)) =>
-    switch (shared.term) {
+    switch (Typ.written_term(shared)) {
     | Sig(s) =>
       switch (Typ.sig_member(~ctx, s, TypeRoot("T"))) {
       | Manifest(ty)
@@ -1842,7 +1842,13 @@ let instantiated_hole = d => {
     let waiting =
       switch (result.term) {
       | Dot(_) => !d.other_first
-      | BinOp(Poly(_), _, _) => d.other_first
+      /* The hole is in a type argument. Both module values are finished,
+         so an impossible comparison must keep its operation and reason. */
+      | DynamicErrorHole(
+          { term: BinOp(Poly(Equals), _, _), _ },
+          Incomparable,
+        ) =>
+        d.other_first
       | _ => false
       };
     (source, answer, waiting);
@@ -3114,12 +3120,13 @@ module Abstract = {
       fail(source, "the hiding law excludes unknowns");
     };
     let c = clean(source);
-    /* Even with no written ?, fun y -> y can have an unknown
+    /* Even with no written hole, fun y -> y can have an unknown
        domain. Inspect the inferred types before runtime erasure. */
     Id.Map.iter(c.infos, ~f=(info: Info.t) =>
       switch (info) {
+      | InfoTyp({ user_term: ty, _ })
       | InfoExp({ elab_syn_ty: ty, _ })
-      | InfoPat({ ty, _ }) when Typ.has_unknown(ty) =>
+      | InfoPat({ ty, _ }) when Test_TypeSafety.needs_runtime_checks(ty) =>
         fail(source, "unknown in the inferred type " ++ Typ.pretty_print(ty))
       | _ => ()
       }
@@ -3379,7 +3386,7 @@ module Abstract = {
     let (ctx, ty) = at_it(c);
     let text = inspect(ctx, ty);
     reads(c.source, ctx, ty, text);
-    if (Typ.has_unknown(ty)
+    if (Test_TypeSafety.needs_runtime_checks(ty)
         || !Typ.equal_up_to_aliases(ctx, ty, Show.read(ctx, sel))) {
       fail(
         c.source,
@@ -4437,37 +4444,78 @@ module Abstract = {
     ignore(reject(bad));
   };
 
-  /* Supply the same list of arguments either together or one at a time. */
+  /* Supply the same list of arguments either together or one at a time,
+     including nested labeled tuple parameters and mixed projection/name calls. */
   let applications = (~curried, e) => {
-    let n = 1 + List.length(e.d.inside);
-    let entries = List.init(n, ~f=i => i);
-    let group = xs =>
-      "(" ++ String.concat(~sep=curried ? ")(" : ",", xs) ++ ")";
-    let labeled = (i, x) => e.d.shadow ? fmt("a%d=%s", i, x) : x;
     let (binding, name) =
       e.d.int_ ? ("module Make", "Make") : ("let make", "make");
-    let params = List.map(entries, ~f=i => labeled(i, fmt("x%d:Id", i)));
-    let pre =
-      scope(e, e.repr, false)
-      ++ fmt(
-           "module B:Id=%s in %s@<t>%s:Id=%s in ",
-           implementation(e, e.repr, true),
-           binding,
-           group(params),
-           implementation(e, e.repr, false),
-         );
-    let arg = i => i % 2 == 0 ? "A" : "B";
-    let args = List.map(entries, ~f=i => labeled(i, arg(i)));
-    let call = xs => name ++ "@<Int>" ++ group(xs);
-    let direct = call(List.map(entries, ~f=arg));
-    let spelled = call(!curried && e.d.shadow ? List.rev(args) : args);
-    let changed =
-      List.map(entries, ~f=j =>
-        call(List.map(entries, ~f=i => arg(i == j ? i + 1 : i)))
-      );
-    let via = curried ? spelled : name ++ "@<Int>(p)";
-    let pre = curried ? pre : pre ++ fmt("let p=%s in ", group(args));
-    (pre, direct, spelled, via, changed);
+    if (!curried && e.d.other_first) {
+      let inner = (a, b) =>
+        e.d.shadow ? fmt("(i=%s,j=%s)", a, b) : fmt("(%s,%s)", a, b);
+      let outer = (o, z) =>
+        e.d.shadow ? fmt("(o=%s,z=%s)", o, z) : fmt("(%s,%s)", o, z);
+      let params = outer(inner("x0:Id", "x1:Id"), "x2:Id");
+      let call = args => name ++ "@<Int>" ++ args;
+      let direct = call("((A,B),A)");
+      let spelled =
+        call(
+          e.d.shadow ? "(z=A,o=(j=B,i=A))" : outer(inner("A", "B"), "A"),
+        );
+      let via =
+        if (fst(e.table)) {
+          e.d.shadow
+            ? snd(e.table)
+                ? call("(o=p.o,z=A)") : call("(o=(i=p.o.i,j=o.j),z=p.z)")
+            : call("(o,A)");
+        } else {
+          call("(p)");
+        };
+      let changed = [
+        call("((B,B),A)"),
+        call("((A,A),A)"),
+        call("((A,B),B)"),
+      ];
+      let pre =
+        scope(e, e.repr, false)
+        ++ fmt(
+             "module B:Id=%s in %s@<t>%s:Id=%s in let o=%s in let p=%s in ",
+             implementation(e, e.repr, true),
+             binding,
+             params,
+             implementation(e, e.repr, false),
+             inner("A", "B"),
+             outer("o", "A"),
+           );
+      (pre, direct, spelled, via, changed);
+    } else {
+      let n = 1 + List.length(e.d.inside);
+      let entries = List.init(n, ~f=i => i);
+      let group = xs =>
+        "(" ++ String.concat(~sep=curried ? ")(" : ",", xs) ++ ")";
+      let labeled = (i, x) => e.d.shadow ? fmt("a%d=%s", i, x) : x;
+      let params = List.map(entries, ~f=i => labeled(i, fmt("x%d:Id", i)));
+      let pre =
+        scope(e, e.repr, false)
+        ++ fmt(
+             "module B:Id=%s in %s@<t>%s:Id=%s in ",
+             implementation(e, e.repr, true),
+             binding,
+             group(params),
+             implementation(e, e.repr, false),
+           );
+      let arg = i => i % 2 == 0 ? "A" : "B";
+      let args = List.map(entries, ~f=i => labeled(i, arg(i)));
+      let call = xs => name ++ "@<Int>" ++ group(xs);
+      let direct = call(List.map(entries, ~f=arg));
+      let spelled = call(!curried && e.d.shadow ? List.rev(args) : args);
+      let changed =
+        List.map(entries, ~f=j =>
+          call(List.map(entries, ~f=i => arg(i == j ? i + 1 : i)))
+        );
+      let via = curried ? spelled : name ++ "@<Int>(p)";
+      let pre = curried ? pre : pre ++ fmt("let p=%s in ", group(args));
+      (pre, direct, spelled, via, changed);
+    };
   };
 
   /* Naming the arguments and supplying labels gives the same readable hidden type. */
@@ -4863,9 +4911,20 @@ module Abstract = {
   let parameter_groups =
     law(
       ~aims=[
-        ("three parameters", e => List.length(e.d.inside) == 2),
-        ("two parameters", e => List.length(e.d.inside) == 1),
+        (
+          "three parameters",
+          e => !e.d.other_first && List.length(e.d.inside) == 2,
+        ),
+        (
+          "two parameters",
+          e => !e.d.other_first && List.length(e.d.inside) == 1,
+        ),
         ("labels", e => e.d.shadow),
+        ("nested tuple parameters", e => e.d.other_first),
+        (
+          "mixed projection call",
+          e => e.d.other_first && e.d.shadow && fst(e.table),
+        ),
       ],
       "curried and uncurried calls agree exactly on the same arguments",
       e =>
@@ -5258,7 +5317,43 @@ module Computed = {
   };
 };
 
+let spell_box =
+    (~direct, ~with_function, (route, hide, int_, named)): Computed.spelled => {
+  let (rep, x, read) =
+    int_ ? ("Int", "3", "t") : ("Bool", "true", "if t then 3 else 0");
+  let types = "type F(a)=[a]; type V=F(T); type U=+Nil+Cons(T,U)";
+  let read_item = item => with_function ? "; " ++ item : "";
+  let signature = head =>
+    fmt(
+      "{type %s; %s; let x:T; let u:U%s}",
+      head,
+      types,
+      read_item("let read:T -> Int"),
+    );
+  let s = signature(hide ? "T" : "T=" ++ rep);
+  let body =
+    fmt(
+      "{type T=%s; %s; let x=%s; let u=Cons(%s,Nil)%s}",
+      rep,
+      types,
+      x,
+      x,
+      read_item(fmt("let read(t:T)=%s", read)),
+    );
+  let (pre, argument) = named ? ("type H=" ++ s ++ " in ", "H") : ("", s);
+  let box = Programs.computed_box(~direct, ~argument, ~body, route);
+  {
+    hides: hide,
+    x,
+    types: pre ++ box.intro,
+    box,
+    leaf: t => signature("T=" ++ t),
+  };
+};
+
 let computed_signatures = {
+  let spelled = (~direct, ((_, with_function, _), route, hide, int_, named)) =>
+    spell_box(~direct, ~with_function, (route, hide, int_, named));
   /* Each property, and whether S has a member that is a function */
   let properties =
     Computed.[
@@ -5290,40 +5385,6 @@ let computed_signatures = {
     and+ int_ = bool
     and+ named = bool;
     (property, route, hide, int_, named);
-  };
-  let spelled =
-      (~direct, ((_, with_function, _), route, hide, int_, named))
-      : Computed.spelled => {
-    let (rep, x, read) =
-      int_ ? ("Int", "3", "t") : ("Bool", "true", "if t then 3 else 0");
-    let types = "type F(a)=[a]; type V=F(T); type U=+Nil+Cons(T,U)";
-    let read_item = item => with_function ? "; " ++ item : "";
-    let signature = head =>
-      fmt(
-        "{type %s; %s; let x:T; let u:U%s}",
-        head,
-        types,
-        read_item("let read:T -> Int"),
-      );
-    let s = signature(hide ? "T" : "T=" ++ rep);
-    let body =
-      fmt(
-        "{type T=%s; %s; let x=%s; let u=Cons(%s,Nil)%s}",
-        rep,
-        types,
-        x,
-        x,
-        read_item(fmt("let read(t:T)=%s", read)),
-      );
-    let (pre, argument) = named ? ("type H=" ++ s ++ " in ", "H") : ("", s);
-    let box = Programs.computed_box(~direct, ~argument, ~body, route);
-    {
-      hides: hide,
-      x,
-      types: pre ++ box.intro,
-      box,
-      leaf: t => signature("T=" ++ t),
-    };
   };
   QuickAndSlow.law(
     ~quick=2,
@@ -5388,9 +5449,9 @@ let signature_clients =
         "a comment between two members",
         "{\n  "
         ++ first
-        ++ "\n  # c # "
+        ++ " "
         ++ Haz3lcore.Token.concave_hole_marker
-        ++ "\n  let y = x + 1\n}",
+        ++ "\n  # c \n  let y = x + 1\n}",
         printed,
       );
     | Captured(path) => Test_ModuleDisplay.check_call((source, path, ""))
@@ -5491,6 +5552,56 @@ let members_of_a_name =
     },
   );
 
+/* Changing A from P to Q and undoing it changes the first name of
+   R.N.B, even when the binders and the whole of R are reused. */
+let first_name_after_edit =
+  Alcotest.test_case(
+    "A shared submodule follows the current definition of its alias",
+    `Quick,
+    () => {
+      let bind = (ctx, name) =>
+        Typ.bind_var(
+          ctx,
+          ~name,
+          ~id=Id.mk(),
+          ~typ=Typ.temp(Unknown(Internal)),
+          (),
+        );
+      let (ctx, p) = bind(Ctx.empty, "P");
+      let (ctx, q) = bind(ctx, "Q");
+      let (ctx, a) = bind(ctx, "A");
+      let (ctx, r) = bind(ctx, "R");
+      let path = x => Typ.temp(Var(x));
+      let alias = x =>
+        Ctx.note_known(
+          Ctx.TyVarMap.set(
+            Ctx.TyVarMap.empty,
+            ~key=a,
+            ~data=Known.at(path(x)),
+          ),
+          ctx,
+        );
+      let before = alias(p);
+      let after = alias(q);
+      let n = Known.members([("B", Known.at(path(a)))]);
+      let k = Known.members([("N", n)]);
+      let check = (ctx, x) => {
+        let names = Path.bind(~ctx, ~scope=ctx, [(r, k)]);
+        let found =
+          Ctx.TyVarMap.find(names, r)
+          |> Option.value_map(~default=[], ~f=Known.paths);
+        let typ =
+          Alcotest.testable(Fmt.of_to_string(Typ.show), Typ.fast_equal);
+        Alcotest.(
+          check(list(typ), "first name of R.N.B", [path(x)], found)
+        );
+      };
+      check(before, p);
+      check(after, q);
+      check(before, p);
+    },
+  );
+
 let tests = {
   Abstract.(
     "Module name laws",
@@ -5516,6 +5627,7 @@ let tests = {
           projected_sibling,
           siblings_in_two_modules,
           members_of_a_name,
+          first_name_after_edit,
           entry_of_a_parameter,
         ],
       ],

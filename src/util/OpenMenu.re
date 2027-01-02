@@ -29,30 +29,70 @@ type owner = {
 let equal_owner = (a: owner, b: owner): bool =>
   Id.equal(a.probe, b.probe) && String.equal(a.element, b.element);
 
-/* The menu's state is a Menu's; a sample's menu makes no use of it. */
-let current: ref(option((owner, Menu.state))) = ref(None);
+/* Capture can change both the live sample and the drawer's scroll range.
+ * Only its first displayed layout tells us where the click landed. */
+type anchor =
+  | Client(float, float)
+  | Local(float, float);
+
+type entry = {
+  owner,
+  state: Menu.state,
+  anchor: option(anchor),
+};
+
+let current: ref(option(entry)) = ref(None);
 
 let redraw: ref(unit => Effect.t(unit)) = ref(() => Effect.Ignore);
 
 let state = (owner: owner): Menu.t =>
   switch (current^) {
-  | Some((o, state)) when equal_owner(o, owner) => Some(state)
+  | Some(e) when equal_owner(e.owner, owner) => Some(e.state)
   | Some(_)
   | None => None
   };
 
 let is_open = (owner: owner): bool => Menu.is_open(state(owner));
 
-let of_probe = (probe: Id.t): option((string, Menu.state)) =>
+let local_anchor = (~origin as (left, top), element) =>
   switch (current^) {
-  | Some((o, state)) when Id.equal(o.probe, probe) =>
-    Some((o.element, state))
+  | Some(e) when String.equal(e.owner.element, element) =>
+    switch (e.anchor) {
+    | Some(Client(x, y)) =>
+      let (dx, dy) = (x -. left, y -. top);
+      current :=
+        Some({
+          ...e,
+          anchor: Some(Local(dx, dy)),
+        });
+      Some((dx, dy));
+    | Some(Local(x, y)) => Some((x, y))
+    | None => None
+    }
   | Some(_)
   | None => None
   };
 
-let set = (owner: owner, menu: Menu.t): unit =>
-  current := Option.map(~f=state => (owner, state), menu);
+let of_probe = (probe: Id.t): option((string, Menu.state)) =>
+  switch (current^) {
+  | Some(e) when Id.equal(e.owner.probe, probe) =>
+    Some((e.owner.element, e.state))
+  | Some(_)
+  | None => None
+  };
+
+let set = (~anchor=None, owner: owner, menu: Menu.t): unit =>
+  current :=
+    Option.map(
+      ~f=
+        state =>
+          {
+            owner,
+            state,
+            anchor,
+          },
+      menu,
+    );
 
 /* The menu that was open when the latest press began, if that was in its cell:
  * in another cell, the same menu is still to be opened. A press outside a menu
@@ -60,9 +100,9 @@ let set = (owner: owner, menu: Menu.t): unit =>
  * sample would then open it again. */
 let at_press: ref(option(owner)) = ref(None);
 let press = (~in_its_cell: bool): unit =>
-  at_press := in_its_cell ? Option.map(~f=fst, current^) : None;
+  at_press := in_its_cell ? Option.map(~f=e => e.owner, current^) : None;
 
-let toggle = (owner: owner): Effect.t(unit) =>
+let toggle = (~anchor=?, owner: owner): Effect.t(unit) =>
   Effect.bind(
     Effect.of_sync_fun(
       () => {
@@ -74,7 +114,11 @@ let toggle = (owner: owner): Effect.t(unit) =>
             current := None;
           };
         } else {
-          set(owner, Menu.opened);
+          set(
+            ~anchor=Option.map(anchor, ~f=((x, y)) => Client(x, y)),
+            owner,
+            Menu.opened,
+          );
         };
       },
       (),
@@ -86,11 +130,13 @@ let update = (owner: owner, action: Menu.action): Effect.t(unit) =>
   Effect.bind(
     Effect.of_sync_fun(
       () => {
-        let mine = is_open(owner);
-        if (mine) {
-          set(owner, Menu.update(action, state(owner)));
-        };
-        mine;
+        switch (current^) {
+        | Some(e) when equal_owner(e.owner, owner) =>
+          set(~anchor=e.anchor, owner, Menu.update(action, Some(e.state)));
+          true;
+        | Some(_)
+        | None => false
+        }
       },
       (),
     ),
@@ -102,7 +148,7 @@ let close = (owner: owner): Effect.t(unit) => update(owner, Close);
 
 let close_undrawn = (): unit =>
   switch (current^) {
-  | Some(({ element, _ }, _))
+  | Some({ owner: { element, _ }, _ })
       when Option.is_none(JsUtil.get_elem_in_selected_cell(element)) =>
     current := None
   | Some(_)

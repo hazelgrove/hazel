@@ -21,10 +21,16 @@ module Model: {
       ~ctx: Language.Ctx.t,
       ~settings: Language.CoreSettings.t,
       ~inline: bool=?,
+      ~width: int=?,
+      ~preserve: Haz3lcore.Zipper.t=?,
       ~root: Haz3lcore.Sort.t,
       Language.Exp.t
     ) =>
     t;
+  /* The syntax of every editor with dropped caches, until calculate
+     rebuilds it. */
+  let stale_syntax: Lazy.t(Haz3lcore.CachedSyntax.t);
+  let drop_caches: t => t;
   let get_statics: t => Haz3lcore.CachedStatics.t;
   let get_cursor_info: t => Cursor.cursor(Haz3lcore.Action.t);
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -47,6 +53,7 @@ module Update: {
     (
       ~settings: Language.CoreSettings.t,
       ~autoprobe_mode: Haz3lcore.AutoProbe.t=?,
+      ~tail_probe: bool=?,
       ~is_edited: bool,
       ~statics_mode: StaticsMode.t=?,
       ~ctx: Language.Ctx.t=?,

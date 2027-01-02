@@ -21,9 +21,12 @@ open Util;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   initial_step_count: int,
-  theorems: list((Id.t, string, Environment.t(Exp.t), Exp.t)),
+  theorems: JoinList.t((Id.t, string, Environment.t(Exp.t), Exp.t)),
   tests: TestMap.t,
-  probes: Sample.Map.t,
+  /* The expressions of the program at which an operation without a result was
+     tried, each with its first error. They need not reach the result. */
+  errors: Id.Map.t(InvalidOperationError.t),
+  probes: Sample.Log.t,
   /* In-flight observation spans (the trace fold's bracket stack).
    * Pushed at SpanOpen, enriched by CallEnter, popped+minted into
    * `probes` at SpanClose — see ObsTrace.fold_step, the only minting
@@ -36,7 +39,7 @@ type t = {
    * batch replay (ObsTrace.assemble ≡ probes, pinned by
    * Test_ObsTraceShadow) and future retention-mode queries. Transient:
    * handed on by enter and leave, cleared by clear_transient. Prepend order
-   * (newest first), like every other accumulator here. */
+   * (newest first). */
   obs_trace: list(ObsTrace.event),
   step_count: int,
   /* What a finished evaluation leaves for the next one. While it runs, the
@@ -59,6 +62,7 @@ type effect =
       samples: PatternMatch.sample_closures,
     })
   | RecordTheorem(Id.t, string, Environment.t(Exp.t), Exp.t)
+  | RecordError(InvalidOperationError.t)
   | RecordPrint(DHExp.t) /* Println for probes study */
   /* Scope of the next expression. RecordPatMatch supplies the bindings
      for the incremental reuse map. */
@@ -67,43 +71,44 @@ type effect =
 let empty: t = {
   initial_step_count: 0,
   tests: TestMap.empty,
-  probes: Sample.Map.empty,
+  errors: Id.Map.empty,
+  probes: Sample.Log.empty,
   obs_opens: [],
   obs_trace: [],
   step_count: 0,
-  theorems: [],
+  theorems: JoinList.empty,
   incr_eval: IncrEval.empty,
 };
 
+[@for_tests]
 let get_step_count = ({ step_count, _ }: t): int => step_count;
 
-let shift_sample = (delta: int, s: Sample.t): Sample.t => {
-  ...s,
-  step_start: s.step_start + delta,
-  step_end: s.step_end + delta,
-};
-
 /* Merge `ext` into `base`, shifting probe step bounds when the timelines
- * don't line up (base.step_count vs ext.initial_step_count). */
+ * don't line up (base.step_count vs ext.initial_step_count).
+ *
+ * [PERF] The evaluator appends at every level of a program, and `ext` holds
+ * nearly everything. So each part is joined from its smaller side; `@` or a
+ * fold over `ext` would make the time of a program grow with the square of its
+ * length. Only a shift goes through all of `ext`, which what is evaluated in
+ * the run at hand does not need. */
 let append = (base: t, ext: t): t => {
   let delta = base.step_count - ext.initial_step_count;
   let ext_probes =
-    delta == 0
-      ? ext.probes
-      : Id.Map.map(ext.probes, ~f=List.map(~f=shift_sample(delta)));
-  /* From the smaller side: the evaluator appends at every level of a program,
-     and `ext` holds nearly everything. */
-  let probes =
-    Id.Map.merge_skewed(
-      base.probes, ext_probes, ~combine=(~key as _, existing, samples) =>
-      samples @ existing
-    );
+    delta == 0 ? ext.probes : Sample.Log.shift_steps(delta, ext.probes);
   {
     ...base,
     step_count: base.step_count + (ext.step_count - ext.initial_step_count),
-    probes,
+    probes: Sample.Log.append(base.probes, ext_probes),
     tests: TestMap.append(base.tests, ext.tests),
-    theorems: ext.theorems @ base.theorems,
+    /* Nearly always the same empty map, and this runs at every level. */
+    errors:
+      phys_equal(ext.errors, base.errors)
+        ? base.errors
+        : Id.Map.merge_skewed(
+            base.errors, ext.errors, ~combine=(~key as _, first, _) =>
+            first
+          ),
+    theorems: JoinList.append(base.theorems, ext.theorems),
     /* ext's spans are balanced by the time it is appended (spans never
      * cross top-level segment boundaries); the base's in-flight opens
      * carry through. So does its trace: `ext` is a state to replay, whose
@@ -165,10 +170,15 @@ let record_event = (state: t, ev: ObsTrace.event): t => {
 
 let get_tests = ({ tests, _ }) => tests;
 
-let get_probes = ({ probes, _ }) => probes;
+let get_errors = ({ errors, _ }) => errors;
 
-let get_theorems = ({ theorems, _ }) => theorems;
+let get_probes = ({ probes, _ }) => Sample.Log.to_map(probes);
 
+let finalized_probes = ({ probes, _ }) => Sample.Log.finalize(probes);
+
+let get_theorems = ({ theorems, _ }) => JoinList.to_list_rev(theorems);
+
+[@for_tests]
 let get_incr_eval = ({ incr_eval, _ }: t) => incr_eval;
 
 let update =
@@ -198,7 +208,7 @@ let update =
   let add_theorem = ({ theorems, _ } as es, id, name, env, goal) => {
     {
       ...es,
-      theorems: theorems |> List.append([(id, name, env, goal)]),
+      theorems: JoinList.add_last(theorems, (id, name, env, goal)),
     };
   };
 
@@ -269,6 +279,37 @@ let update =
             step_count: state.step_count + 1,
           };
           (call_stack, state, next_env);
+        | RecordError(err) =>
+          /* The code of the library is not shown. What fails in it is an error
+             of the call in the program. */
+          let in_program = id =>
+            Option.is_some(EvalInfo.find_opt(id, eval_info));
+          let here = DHExp.rep_id(init);
+          let site =
+            in_program(here)
+              ? Some(here)
+              : List.find(call_stack, ~f=(frame: CallStack.frame) =>
+                  in_program(frame.id)
+                )
+                |> Option.map(~f=(frame: CallStack.frame) => frame.id);
+          let errors =
+            switch (site) {
+            | Some(site) =>
+              Id.Map.update(
+                state.errors,
+                site,
+                ~f=Option.value(~default=err),
+              )
+            | None => state.errors
+            };
+          (
+            call_stack,
+            {
+              ...state,
+              errors,
+            },
+            next_env,
+          );
         | RecordPrint(value) =>
           /* Print happens in a single step */
           let step = state.step_count;
@@ -328,6 +369,7 @@ let update_reuse_map_after_effects =
         | RecordTest(_)
         | RecordStackFrame(_)
         | RecordTheorem(_)
+        | RecordError(_)
         | RecordPrint(_) => reuse_map
         },
     ~init=reuse_map,

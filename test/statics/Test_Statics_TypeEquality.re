@@ -196,13 +196,13 @@ let rec is_written = ty =>
   };
 
 /* The definitions in front of a program with these types in it. */
-let print_defs_for = (defs, tys: list(typ)): string => {
+let print_defs_for = (~group=false, defs, tys: list(typ)): string => {
   let written =
     List.exists(defs, ~f=d => is_written(d.body))
     || List.exists(tys, ~f=is_written);
   let def = (i, { arity, body }) =>
     Printf.sprintf(
-      "type T%d%s = %s in ",
+      "type T%d%s = %s%s",
       i,
       arity == 0
         ? ""
@@ -212,21 +212,24 @@ let print_defs_for = (defs, tys: list(typ)): string => {
       | Open(entries) => print_sum(entries) ++ " + ?"
       | _ => print(body)
       },
+      group ? "; " : " in ",
     );
   (
     written
       ? "type Id(x) = x in type Const(x, y) = x in type Drop(u, v) = ? in type Box(t) = (x=Drop(t, Box(t))) in "
       : ""
   )
+  ++ (group ? "{ " : "")
   ++ String.concat(List.mapi(defs, ~f=def));
 };
 
-let source = ({ defs, left, right }) =>
+let source = (~group=false, { defs, left, right }) =>
   Printf.sprintf(
-    "%slet x : (%s, %s) = ? in 0",
-    print_defs_for(defs, [left, right]),
+    "%slet x : (%s, %s) = ?%s",
+    print_defs_for(~group, defs, [left, right]),
     print(left),
     print(right),
+    group ? " }" : " in 0",
   );
 
 /* The reference. */
@@ -399,7 +402,7 @@ let is_meet =
     )
     : bool => {
   let ctx = ref(ctx);
-  let expose = ty => Typ.term_of(Typ.head(ctx^, ty));
+  let expose = ty => Typ.written_term(Typ.head(ctx^, ty));
   let small = (ty: Typ.t) => {
     let count = ref(0);
     let f_typ = (continue, ty) => {
@@ -711,6 +714,24 @@ let one_family = (rs): case => {
     defs,
     left: use(defs, i, rs),
     right: use(defs, i, rs),
+  };
+};
+
+/* The same parameter travels through both families. Their other entries
+   are drawn by the usual type generator. */
+let mutually_recursive = rs => {
+  let side = j => {
+    let entry = typ(~params=1, ~arities=[], 1, rs);
+    {
+      arity: 1,
+      body: record(entry, Use(j, [Param(0)])),
+    };
+  };
+  let defs = [side(1), side(0)];
+  {
+    defs,
+    left: use(defs, 0, rs),
+    right: use(defs, below(2, rs), rs),
   };
 };
 
@@ -1094,10 +1115,10 @@ let two_with_entries = (rs): case => {
   below(2, rs) == 0 ? case : case_written_through(case, rs);
 };
 
-let show_case = c =>
+let show_case = (~group=false, c) =>
   Printf.sprintf(
     "%s\nreference: %s",
-    source(c),
+    source(~group, c),
     switch (reference(c)) {
     | Differ => "differ"
     | Same => "same"
@@ -1107,7 +1128,7 @@ let show_case = c =>
 
 let pair_of = (src: string): (Ctx.t, Typ.t, Typ.t) => {
   let (ctx, ty) = Test_Statics_TypeLoops.annotation(src);
-  switch (Typ.head(ctx, ty).term) {
+  switch (Typ.written_term(Typ.head(ctx, ty))) {
   | Prod([Unlabeled(left), Unlabeled(right)]) => (ctx, left, right)
   /* The program annotates a pair. */
   | _ => QCheck.Test.fail_report("the annotation is a pair")
@@ -1170,6 +1191,7 @@ let agrees =
       ~speed_level=`Quick,
       ~count=8,
       ~made=Any_two,
+      ~group=false,
       ~always=false,
       ~negative=false,
       name,
@@ -1186,11 +1208,11 @@ let agrees =
     ~speed_level,
     ~count,
     name,
-    QCheck.make(gen, ~print=show_case),
+    QCheck.make(gen, ~print=c => show_case(~group, c)),
     {
       let is_meet = is_meet(~limit, ~truncated);
       case => {
-        let (ctx, left, right) = pair_of(source(case));
+        let (ctx, left, right) = pair_of(source(~group, case));
         let there = Typ.meet(ctx, left, right);
         let back = Typ.meet(ctx, right, left);
         if (!Bool.equal(Option.is_some(there), Option.is_some(back))) {
@@ -1356,9 +1378,9 @@ let rec with_one_hole = (ty: typ, rs): typ => {
     );
   };
 };
-/* Two types, and the same with one part of a definition, or of one of the two,
-   replaced. */
-let two_and_one_hole = (rs): (case, case) => {
+/* Replace a part of one type, or a part of each payload of a definition.
+   A chosen part can already be a hole. */
+let two_with_less = (rs): (case, case) => {
   let gen =
     pick(
       [
@@ -1388,58 +1410,77 @@ let two_and_one_hole = (rs): (case, case) => {
     },
   );
 };
-/* To know less of a type never makes it another: with `?` for a part, two types
-   that met still do. Not where the limit is met, with arguments that grow:
-   there the reference gives up as well. */
-let still_meets = (~speed_level=`Quick, ~count=5, name) => {
-  let separate = QuickAndSlow.aim("no initial meet");
-  let exhausted = QuickAndSlow.aim("reference search exhausted");
+let judgment = case => {
+  let (ctx, left, right) = pair_of(source(case));
+  Typ.compare(ctx, left, right);
+};
+
+let separate = QuickAndSlow.aim("no initial meet");
+let originally_met = QuickAndSlow.aim(~minimum=1200, "pairs that met");
+let changed = QuickAndSlow.aim(~minimum=1000, "pairs that met and changed");
+let initially_stopped = QuickAndSlow.aim("stopped before adding holes");
+let both_stopped = QuickAndSlow.aim("both searches stopped");
+
+/* A whole type can always be replaced by a hole on either side. */
+let whole_hole_meets = (ctx, left, right) => {
+  let hole = Typ.temp(Unknown(Internal));
+  Typ.is_consistent(ctx, left, hole) && Typ.is_consistent(ctx, hole, right);
+};
+
+/* Replacing parts by holes cannot turn agreement into disagreement. */
+let agreement_survives_a_hole = ((case, less)) => {
+  let (ctx, left, right) = pair_of(source(case));
+  if (!whole_hole_meets(ctx, left, right)) {
+    QCheck.Test.fail_report("a whole type cannot be replaced by a hole");
+  };
+  switch (Typ.compare(ctx, left, right)) {
+  | No =>
+    QuickAndSlow.reach(separate);
+    true;
+  | Stopped =>
+    QuickAndSlow.reach(initially_stopped);
+    true;
+  | Yes(_) =>
+    QuickAndSlow.reach(originally_met);
+    if (!Poly.equal(case, less)) {
+      QuickAndSlow.reach(changed);
+    };
+    switch (judgment(less)) {
+    | Yes(_) => true
+    | No =>
+      QCheck.Test.fail_report(
+        "adding a hole changed agreement to disagreement",
+      )
+    | Stopped =>
+      switch (reference(less)) {
+      | Not_found =>
+        QuickAndSlow.reach(both_stopped);
+        true;
+      | Same
+      | Differ =>
+        QCheck.Test.fail_report("only Hazel stopped after adding a hole")
+      }
+    };
+  };
+};
+
+let still_meets = (~speed_level=`Quick, ~count=5, name) =>
   comparison(
-    ~aims=[separate, exhausted],
     ~speed_level,
     ~count,
+    ~aims=[
+      separate,
+      originally_met,
+      changed,
+      initially_stopped,
+      both_stopped,
+    ],
     name,
-    QCheck.make(two_and_one_hole, ~print=((case, less)) =>
+    QCheck.make(two_with_less, ~print=((case, less)) =>
       show_case(case) ++ "\nwith less known:\n" ++ show_case(less)
     ),
-    ((case, less)) => {
-      let compare = case => {
-        let (ctx, left, right) = pair_of(source(case));
-        Typ.compare(ctx, left, right);
-      };
-      let (ctx, left, right) = pair_of(source(case));
-      /* Taking away the whole of either side needs no unrolling. */
-      let hole = Typ.temp(Unknown(Internal));
-      if (!(
-            Typ.is_consistent(ctx, left, hole)
-            && Typ.is_consistent(ctx, hole, right)
-          )) {
-        QCheck.Test.fail_report("a whole type cannot be replaced by a hole");
-      };
-      switch (Typ.compare(ctx, left, right)) {
-      /* No original agreement for the hole to preserve. */
-      | No
-      | Stopped =>
-        QuickAndSlow.reach(separate);
-        true;
-      | Yes(_) =>
-        switch (compare(less)) {
-        | Yes(_) => true
-        | No => QCheck.Test.fail_report("a hole made the types disagree")
-        | Stopped =>
-          switch (reference(less)) {
-          /* Neither bounded search can decide this growing pair. */
-          | Not_found =>
-            QuickAndSlow.reach(exhausted);
-            true;
-          | Same
-          | Differ => QCheck.Test.fail_report("only Hazel stopped")
-          }
-        }
-      };
-    },
+    agreement_survives_a_hole,
   );
-};
 
 let compared = (name, defs, left, right, expected) =>
   test_case(
@@ -2045,6 +2086,39 @@ let tests = {
   let examples = [
     free_variables,
     asymmetric_precision,
+    test_case(
+      "a recursive pair first met inside another meet",
+      `Quick,
+      () => {
+        /* Z ignores its argument. B writes out one more step of A.
+           Comparing that step meets P and Q before the last field does. */
+        let compare = (q, same) => {
+          let (ctx, a, b) =
+            pair_of(
+              "type Z(a) = [Z(a)] in type P = [P] in type Q = "
+              ++ q
+              ++ " in "
+              ++ "type A(a) = (Z([a]), A(a), P) in "
+              ++ "type B(a) = (Z([a]), (Z([a]), B(a), Q), Q) in "
+              ++ "let x : (A(Int), B(Int)) = ? in 0",
+            );
+          List.iter(
+            [(a, b), (b, a)],
+            ~f=((l, r)) => {
+              check(
+                bool,
+                "equality",
+                same,
+                Typ.equal_up_to_aliases(ctx, l, r),
+              );
+              check(bool, "precision", same, Typ.is_more_precise(ctx, l, r));
+            },
+          );
+        };
+        compare("[Q]", true);
+        compare("[(Int, Q)]", false);
+      },
+    ),
     names_in_two_scopes,
     used_in_entry,
     /* 2254/F171. */
@@ -2608,6 +2682,19 @@ let tests = {
     compared(name, defs, left, right, expected),
   ];
   let comparisons = [
+    agrees(
+      ~group=true,
+      ~count=6,
+      "mutual type members agree with unrolling",
+      mutually_recursive,
+    ),
+    agrees(
+      ~group=true,
+      ~speed_level=`Slow,
+      ~count=200,
+      "mutual type members agree with unrolling, more",
+      mutually_recursive,
+    ),
     agrees(
       ~always=true,
       ~count=15,

@@ -11,7 +11,7 @@ let students : [Student] = (
   ]
 ) in
 
-# (benchmark) pivotTable #
+# (benchmark) pivotTable 
 let requires = [
   (enforced=("no"), "for all c in cs, c is in header(t1)"),
   (enforced=("no"), "for all c in cs, schema(t1)[c] is a categorical sort"),
@@ -26,9 +26,9 @@ let ensures = [
 ] in
 let pivot_table =
   fun (
-    t1 : [?],
+    t1 : [Any],
     cs : [String],
-    aggs : [(String, String, ? -> ?)]
+    aggs : [(String, String, Any -> Any)]
   ) ->
     let groups =
       fold_left(

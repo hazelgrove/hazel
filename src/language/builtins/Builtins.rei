@@ -10,3 +10,5 @@ let ctx_init: option(Operators.mode) => Ctx.t;
 let forms_init: BuiltinsUtil.forms;
 
 let env_init: Environment.t(Exp.t);
+/* Whether a syntax id belongs to a builtin implementation. */
+let contains_id: Util.Id.t => bool;

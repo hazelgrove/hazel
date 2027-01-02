@@ -9,7 +9,7 @@ let concat: list(list('a)) => list('a);
 let fold_right: (('a, 'b) => 'b, list('a), 'b) => 'b;
 let rev: list('a) => list('a);
 let incomplete_tiles: list(Piece.piece) => list(Piece.tile);
-let incomplete_tiles_deep: t => list(Piece.tile);
+let incomplete_tiles_deep: (~side: Util.Direction.t=?, t) => list(Piece.tile);
 let global_missing_shards: t => list(Tile.t);
 let convex_grout: list(Piece.piece) => list(Grout.t);
 let snoc: (list('a), 'a) => list('a);
@@ -27,6 +27,8 @@ let remold_tile: (Sort.t, Nib.Shape.t, Tile.t) => option(Tile.t);
 /* Whether a labeled-tuple `=` takes, as its label, an operand with this shape
    to its left */
 let label_fits_after: Nib.Shape.t => bool;
+/* A complete definition ending in in, or a written semicolon. */
+let ends_item: Piece.t => bool;
 /* A declaration already at signature sort starts an item, even after
    a missing separator on the same line. */
 let starts_declaration: Piece.t => bool;
@@ -38,25 +40,44 @@ let map_item_lines: (t, ~f: (bool, t) => t) => t;
 /* Whether the next token starts another item. The pieces preceding
    it, most recent first, can have a line break on either side of
    a missing semicolon. */
+let at_item: (Form.Expansion.place, t) => Form.Expansion.place;
+let after_form: (Form.Expansion.place, Tile.t) => Form.Expansion.place;
 let after_item_gap: (Form.Expansion.place, t) => bool;
 let skel: (~sort: Sort.t=?, list(Piece.t)) => Skel.t;
 module Trim: {
   type seg = t;
-  type t = Util.Aba.t(list(Secondary.t), Grout.t);
+  type t;
+  let grouts: t => list(Grout.t);
   let ws: t => seg;
+  let strip_grout: t => t;
   let regrout: (Nibs.shapes, t) => t;
   let to_seg: t => list(Piece.piece);
 };
+/* Includes a new wrapper of the very same whitespace or grout. */
+let shared_piece: (Piece.t, Piece.t) => bool;
 /* The first segment if the second has the same pieces, in memory. */
 let shared: (t, t) => t;
-/* ~deep=false when each child has already been regrouted. */
+/* ~deep=false when each child has already been regrouted.
+   An operand hole whose id satisfies [protect] stands as an operand. */
 let regrout:
-  (~deep: bool=?, (Nib.Shape.t, Nib.Shape.t), t) => list(Piece.piece);
+  (
+    ~deep: bool=?,
+    ~protect: Util.Id.t => bool=?,
+    (Nib.Shape.t, Nib.Shape.t),
+    t
+  ) =>
+  list(Piece.piece);
 let regrout_affix:
-  (~deep: bool=?, Util.Direction.t, t, Nib.Shape.t) =>
+  (
+    ~deep: bool=?,
+    ~protect: option(Util.Id.t => bool),
+    Util.Direction.t,
+    t,
+    Nib.Shape.t
+  ) =>
   (Trim.t, Nib.Shape.t, t);
 let split_by_matching: (Util.Id.t, t) => Util.Aba.t(t, Tile.t);
-let inner_regrout: list(t) => list(t);
+let inner_regrout: (~protect: Util.Id.t => bool=?, list(t)) => list(t);
 let reassemble: t => t;
 let is_open_case: Piece.t => bool;
 let place_inside:
@@ -96,17 +117,24 @@ let settle_reading:
     Sort.t
   ) =>
   (t, bool);
+
 let presplit_orphans: t => t;
-let ends_a_type: (~in_exp: bool, Tile.t) => bool;
+let starts_sum: t => bool;
+let ends_a_type: (~in_exp: bool, ~leading_plus: bool, Tile.t) => bool;
 let in_item: Sort.t => Sort.t;
 let next_sort: (Sort.t, Tile.t) => Sort.t;
 
-/* Whether a complete form is cut if it comes to stand at the place, because
-   one that ends earlier opens there: `let x == y = 1 in x` in a module */
-let is_cut_at: (Form.Expansion.place, Tile.t) => bool;
+/* Would the last delimiter come from an earlier operator? For an open
+   form, `following` is the rest of the slot. */
+let is_cut_by: (~following: t=?, FormLabel.t, Tile.t) => bool;
+let is_cut_at: (~following: t=?, Form.Expansion.place, Tile.t) => bool;
+
+/* The pieces following a token that opens a different form. */
+let release_children: (Sort.t, Tile.t) => t;
 let sort_after: (~skip_labels: bool, Sort.t, t) => Sort.t;
-/* Returns its input unchanged (physically) if no shard changed. */
-let rescan: t => t;
+/* Returns its input unchanged (physically) if no shard changed.
+   [fresh] means every token is new and none already share a tile. */
+let rescan: (~fresh: bool=?, t) => t;
 let set_free: (~opened: list(Util.Id.t), t, Sort.t) => t;
 let take_back: t => t;
 let trim_secondary: (Util.Direction.t, t) => t;
@@ -120,12 +148,19 @@ let sort_of: (Skel.t, t) => Sort.t;
 let root_id: (Skel.t, t) => Util.Id.t;
 let tiles: t => list(Tile.t);
 let deep_tile_complete: Piece.segment => bool;
+let complete_through_children: Tile.t => bool;
 let parenthesize: (~sort: Sort.t=?, t) => Piece.t;
+let refractor_target:
+  (~first: bool, ~file_end: unit => bool, t) => (t, Util.Id.t);
 let unparenthesize: t => t;
 let split_space_run: t => (list(Piece.t), t);
 let find_ctx: (t, Util.Id.t) => option((t, int, Piece.t));
 let map_deep: (t => t, Piece.segment) => t;
 let exists_deep: (~f: Piece.t => bool, t) => bool;
+let holes_before_comments: t => t;
+let closing_padding: t => t;
+let before_close: t => t;
+let without_owed_spaces_here: t => t;
 let without_owed_spaces: t => t;
 let map_indents: (~f: (Secondary.t, t) => t, t) => t;
 let skip_space: Piece.t => bool;
@@ -169,7 +204,7 @@ let to_string:
 let has_more_pieces: (~than: int, t) => bool;
 module SecondaryCollection: {
   type secondary_runs = Language.IdTagged.IdTag.secondary_runs;
-  type secondary_map = Util.Id.Map.t(secondary_runs);
+  type secondary_map = Stdlib.Hashtbl.t(Util.Id.t, secondary_runs);
   /* A segment as collection read it: its pieces as an array, and its
      skeleton at sort Exp unless it is nonconvex. */
   type level = {
@@ -179,6 +214,10 @@ module SecondaryCollection: {
   };
   /* By the id of a segment's first piece. */
   type levels = Stdlib.Hashtbl.t(Util.Id.t, level);
+  /* Collect just this level, leaving the children to their reader. */
+  let read: (~previous: levels=?, levels, t) => level;
+  let one_level:
+    (~previous: levels, ~levels: levels, t, secondary_map) => level;
   /* Adds every segment it reads to [levels]. */
   let collect: (~levels: levels, t) => secondary_map;
 };

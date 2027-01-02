@@ -19,10 +19,15 @@ type def = {
 type row = (expansion, Mold.t);
 let same_label_rank: (family, Sort.t) => int;
 let forms: list((family, def));
+/* Punctuation that cannot be part of a longer operator. */
+let is_separator: Token.t => bool;
+
 /* Whether typing, deletion and paste make one token of this string: the one
  * place that says where a run of symbols comes apart. */
 let is_potential_token: Token.t => bool;
 let tokens_of_run: string => list(Token.t);
+/* The quoted texts and runs from Language.QuotedText.split, as tokens. */
+let exposed_tokens: list(string) => list(Token.t);
 let is_annoying_delim: string => bool;
 /* Returns a list of all strings which are proper prefixes of
  * a non-leading alphanumeric concave delimiter of a compount form.
@@ -67,6 +72,11 @@ let remember: (Core.Hashtbl.t(Token.t, 'a), Token.t, 'a) => 'a;
 /* Entries in the atomic and base candidate tables, respectively. */
 let remembered_tokens: unit => (int, int);
 let base_molds: FormLabel.t => list(Mold.t);
+/* A delimiter of a multi-token form, and the ordinary words that
+   reassociation and molding can recognize in its absence. */
+let in_long_label: Token.t => bool;
+let is_ordinary_word: Token.t => bool;
+let same_word_molds: (Token.t, Token.t) => bool;
 let defs_of: family => list(def);
 let mold_of: (t, Sort.t) => Mold.t;
 let is_compound: (FormLabel.t, Sort.t) => bool;

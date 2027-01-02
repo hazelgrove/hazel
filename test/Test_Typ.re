@@ -315,7 +315,7 @@ let meet_tests = (
                 Alcotest.bool,
                 "Unknown(Hole(Invalid(\"T\")))",
                 true,
-                switch (Option.map(~f=Typ.term_of, met)) {
+                switch (Option.map(~f=Typ.written_term, met)) {
                 | Some(Unknown(Hole(Invalid("T")))) => true
                 | _ => false
                 },
@@ -384,6 +384,25 @@ let alias_cycle_tests = {
     "Typ alias cycles",
     [
       test_case(
+        "the same spelling at two binding sites is not a cycle",
+        `Quick,
+        () => {
+          let bind = (ctx, ty) => {
+            let id = Id.mk();
+            let x = TyVar.at("A", Binder(id));
+            (Ctx.extend_alias(ctx, x, id, ty), Typ.temp(Var(x)));
+          };
+          let (ctx, a) = bind(Ctx.empty, Typ.temp(Unknown(Internal)));
+          let (ctx, b) = bind(ctx, a);
+          check(
+            bool,
+            "a guard sees the hole through both aliases",
+            true,
+            StaticsBase.holds_of_definitions(ctx, ~holds=Typ.has_unknown, b),
+          );
+        },
+      ),
+      test_case(
         "a raw alias cycle is no type, and ends",
         `Quick,
         () => {
@@ -401,6 +420,16 @@ let alias_cycle_tests = {
                  Var(TyVar.of_written("A")) |> Typ.temp,
                );
           let var_a = Var(TyVar.of_written("A")) |> Typ.temp;
+          check(
+            bool,
+            "a cycle with no hole reaches no hole",
+            false,
+            StaticsBase.holds_of_definitions(
+              ctx,
+              ~holds=Typ.has_unknown,
+              var_a,
+            ),
+          );
           check_stuck("normalize", Typ.normalize(ctx, var_a));
           check_stuck("head", Typ.head(ctx, var_a));
         },
@@ -416,7 +445,7 @@ let alias_cycle_tests = {
             |> TypeDecl.bind(ctx);
           let ctx = alias(Ctx.empty, "A", "B") |> alias(_, "B", "A");
           let a = Typ.resolve_vars(ctx, F.Typ.var("A"));
-          switch (Typ.normalize(ctx, a).term) {
+          switch (Typ.written_term(Typ.normalize(ctx, a))) {
           | Unknown(Hole(Invalid("B"))) => ()
           | _ => fail("A should still refer to the unbound B")
           };
@@ -426,18 +455,20 @@ let alias_cycle_tests = {
   );
 };
 
+/* As statics binds an alias: named by its site, its definition read
+   where the earlier aliases are in scope. */
+let bind_alias = (ctx, name, id, ty) =>
+  Typ.bind_named(
+    ctx,
+    ~name=TyVar.at(name, Binder(id)),
+    IdTagged.fast_copy(id, IdTagged.FreshGrammar.TPat.var(name)),
+    Singleton(Typ.resolve_vars(ctx, ty)),
+  );
+
 /* Typ.normalize of a type whose binder is named as something in ctx. */
 let normalize_binder_tests = {
   module F = IdTagged.FreshGrammar;
-  /* As statics binds an alias: named by its site, its definition read
-     where the earlier aliases are in scope. */
-  let alias = (ctx, name, id, ty) =>
-    Typ.bind_named(
-      ctx,
-      ~name=TyVar.at(name, Binder(id)),
-      IdTagged.fast_copy(id, F.TPat.var(name)),
-      Singleton(Typ.resolve_vars(ctx, ty)),
-    );
+  let alias = bind_alias;
   let read = Typ.resolve_vars;
   (
     "Typ.normalize under binders",
@@ -594,7 +625,7 @@ let closed_entry_tests = {
   let types = List.map(entries, ~f=e => F.Typ.prod_entries([e, last]));
   let pairs = List.cartesian_product(types, types);
   let first = (ty: Typ.t) =>
-    switch (ty.term) {
+    switch (Typ.written_term(ty)) {
     | Prod([e, _]) => e
     | _ => fail("expected a type of two entries")
     };
@@ -913,7 +944,8 @@ let bind_tvar_tests = {
   let arrow = (t1, t2) => Arrow(t1, t2) |> Typ.temp;
   let var = x => Var(x) |> Typ.temp;
   let t = written("T");
-  let var_at = (id, x) => IdTagged.mk_internal([id], Var(x): Typ.term);
+  let var_at = (id, x) =>
+    Grammar.typ(IdTagged.mk_internal([id], Var(x): Typ.term));
   let poly_at = (id, x, body) =>
     Poly(IdTagged.mk_internal([id], Var(x): TPat.term), body) |> Typ.temp;
   /* A binder at [binder] renamed apart from `T`, used at [use] beside `T`:
@@ -1051,7 +1083,7 @@ let bind_tvar_tests = {
               Var(written("A")) |> TPat.temp,
               poly_at(binder, written("B"), var(written("A"))),
             );
-          switch (Typ.term_of(renamed)) {
+          switch (Typ.written_term(renamed)) {
           | Poly(tp, _) =>
             check(testable_id, "binder id", binder, TPat.rep_id(tp));
             check(
@@ -1150,15 +1182,19 @@ let bind_tvar_tests = {
             "T -> [T], with T unbound, is ? -> [?]",
             true,
             switch (
-              Typ.term_of(
+              Typ.written_term(
                 Typ.forget_tokens(arrow(token, Typ.temp(List(token)))),
               )
             ) {
-            | Arrow(
-                { term: Unknown(Internal), _ },
-                { term: List({ term: Unknown(Internal), _ }), _ },
-              ) =>
-              true
+            | Arrow(a, b) =>
+              switch (Typ.written_term(a), Typ.written_term(b)) {
+              | (Unknown(Internal), List(c)) =>
+                switch (Typ.written_term(c)) {
+                | Unknown(Internal) => true
+                | _ => false
+                }
+              | _ => false
+              }
             | _ => false
             },
           );
@@ -1256,7 +1292,7 @@ let bind_tvar_tests = {
             );
           let hole = x => around(var(x));
           let same_exp = (t1: Typ.t, t2: Typ.t) =>
-            switch (t1.term, t2.term) {
+            switch (Typ.written_term(t1), Typ.written_term(t2)) {
             | (
                 Unknown(Hole(MultiHole([Exp(e1)]))),
                 Unknown(Hole(MultiHole([Exp(e2)]))),
@@ -1335,7 +1371,7 @@ let bind_tvar_tests = {
           let (first, m1) = bind(ctx1);
           let (second, m2) = bind(first);
           let inside = (ty: Typ.t) =>
-            switch (ty.term) {
+            switch (Typ.written_term(ty)) {
             | Unknown(Hole(MultiHole([Exp({ term: Asc(_, t), _ })]))) => t
             | _ => fail("lost the annotation inside the hole")
             };
@@ -1385,7 +1421,7 @@ let bind_tvar_tests = {
               Typ.map_term(
                 ~f_typ=
                   (continue, ty) => {
-                    switch (ty.term) {
+                    switch (Typ.written_term(ty)) {
                     | Var(x) => found := [x, ...found^]
                     | _ => ()
                     };
@@ -1777,7 +1813,7 @@ let bind_tvar_tests = {
                 poly_at(binder, b, arrow(var(b), var(a))),
               ),
             );
-          switch (Typ.term_of(renamed)) {
+          switch (Typ.written_term(renamed)) {
           | Poly(tp, _) =>
             check(testable_id, "binder id", binder, TPat.rep_id(tp));
             check(
@@ -2023,7 +2059,7 @@ let references = (ty: Typ.t): list(reference) => {
         body,
       );
     };
-    switch (IdTagged.term_of(ty)) {
+    switch (IdTagged.term_of(Grammar.written(ty))) {
     | Var(var) => [
         {
           id: Typ.rep_id(ty),
@@ -2041,7 +2077,8 @@ let references = (ty: Typ.t): list(reference) => {
     | Poly(tp, body)
     | Rec(tp, body) => under(tp, body)
     | Unknown(
-        Hole(Invalid(_) | EmptyHole | MultiHole(_)) | SynSwitch | Erased(_) |
+        Hole(Invalid(_) | EmptyHole | MultiHole(_)) | Dynamic | SynSwitch |
+        Erased(_) |
         Internal,
       )
     | Atom(_)
@@ -2196,11 +2233,7 @@ let written_apart_tests = {
           let keep = (~exposed as _, _) => kept := true;
           let written = ty =>
             ignore(
-              WrittenNames.apart(
-                ~functions=_ => None,
-                ~keep,
-                Typ(in_a_long_type(ty)),
-              ): Any.t,
+              WrittenNames.apart(~keep, Typ(in_a_long_type(ty))): Any.t,
             );
           written(arrow(one, one));
           check(bool, "nothing has its name", false, kept^);
@@ -2389,18 +2422,20 @@ let show_vars_in_tests = {
   );
 };
 
+/* A type compared to itself has no differences. */
+let diff_identity = typ => List.is_empty(Typ.diff(typ, typ));
+
 let diff_tests = (
   "Typ.diff",
-  [
-    QCheck_alcotest.to_alcotest(
-      QCheck.Test.make(
-        ~name="diff identity",
-        ~count=1000,
-        QCheck_Util.arb_typ(~minimal_idents=true, 7),
-        typ =>
-        List.is_empty(Typ.diff(typ, typ))
-      ),
-    ),
+  QuickAndSlow.law(
+    ~quick=40,
+    ~count=1000,
+    ~slow_cases=QCheck_Util.arb_typ_full(),
+    "diff identity",
+    QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ()),
+    diff_identity,
+  )
+  @ [
     test_case(
       "diff pairs repeated signature names in order within each namespace",
       `Quick,
@@ -3101,7 +3136,7 @@ let sig_tests = {
             option(typ),
             "x projects to Int",
             Some(ti),
-            switch (Option.map(~f=Typ.term_of, Typ.meet(ctx, s, s))) {
+            switch (Option.map(~f=Typ.written_term, Typ.meet(ctx, s, s))) {
             | Some(Sig(s)) => Sig.find_value(Typ.sig_members(s), "x")
             | _ => None
             },
@@ -3277,7 +3312,7 @@ let sig_tests = {
             option(typ),
             "read independently, x is Int",
             Some(ti),
-            switch (Typ.term_of(closed)) {
+            switch (Typ.written_term(closed)) {
             | Sig(s) => Sig.find_value(Typ.sig_members(s), "x")
             | _ => None
             },
@@ -3916,8 +3951,11 @@ let recursive_def_tests = {
           let alias = F.TPat.var("T");
           let loop =
             switch (Typ.recursive_def(alias, F.Typ.var("T"))) {
-            | Recursive({ term: Rec(binder, _), _ }) => Some(binder)
-            | Recursive(_)
+            | Recursive(t) =>
+              switch (Typ.written_term(t)) {
+              | Rec(binder, _) => Some(binder)
+              | _ => None
+              }
             | Plain => None
             };
           check(
@@ -4183,9 +4221,97 @@ let forgotten_tests = {
   );
 };
 
+let bind_alias = (ctx, name, id, ty) =>
+  Typ.bind_named(
+    ctx,
+    ~name=TyVar.at(name, Binder(id)),
+    IdTagged.fast_copy(id, IdTagged.FreshGrammar.TPat.var(name)),
+    Singleton(Typ.resolve_vars(ctx, ty)),
+  );
+
 let normalize_tests = (
   "Typ.normalize",
   IdTagged.FreshGrammar.Typ.[
+    test_case(
+      "A lookup follows a rebound alias through the same path",
+      `Quick,
+      () => {
+        let site = Id.mk();
+        let b = Id.mk();
+        let member_id = Id.mk();
+        let binder = Id.mk();
+        let path = Typ.project(var("M"), ["T"]);
+        let a = var("A");
+        let scope = (base, ty) => {
+          let ctx = bind_alias(Ctx.empty, "B", b, base);
+          let (ctx, _) =
+            Typ.bind_var(
+              ctx,
+              ~name="M",
+              ~id=site,
+              ~typ=
+                cs([
+                  Sig.type_item(
+                    ~id=member_id,
+                    "T",
+                    Typ.resolve_vars(ctx, ty),
+                  ),
+                ]),
+              (),
+            );
+          bind_alias(ctx, "A", binder, path);
+        };
+        let check_head = (what, ctx, expected) =>
+          check(
+            typ,
+            what,
+            expected,
+            Typ.head(ctx, Typ.resolve_vars(ctx, a)),
+          );
+        let named = var("B");
+        let ctx = scope(int(), named);
+        check_head("first", ctx, int());
+        check_head("shadow B", bind_alias(ctx, "B", Id.mk(), bool()), int());
+        check_head("edit B", scope(bool(), named), bool());
+        check_head("edit M.T", scope(int(), bool()), bool());
+        check_head("return to the first scope", ctx, int());
+        /* A type of the same name cannot provide a path's value. */
+        let both = bind_alias(ctx, "M", Id.mk(), bool());
+        check(
+          typ,
+          "M as a type",
+          bool(),
+          Typ.head(both, Typ.resolve_vars(both, var("M"))),
+        );
+        check_head("M as a path root", both, int());
+      },
+    ),
+    test_case(
+      "An unresolved link can become a type in the next scope",
+      `Quick,
+      () => {
+        let a = Id.mk();
+        let rhs = var("B");
+        let read = before => {
+          let ctx = bind_alias(before, "A", a, rhs);
+          Typ.head(ctx, Typ.resolve_vars(ctx, var("A")));
+        };
+        check(
+          Alcotest.bool,
+          "missing B",
+          true,
+          Typ.is_unknown(Ctx.empty, read(Ctx.empty)),
+        );
+        let before = bind_alias(Ctx.empty, "B", Id.mk(), int());
+        check(typ, "insert B before A", int(), read(before));
+        check(
+          Alcotest.bool,
+          "removed B",
+          true,
+          Typ.is_unknown(Ctx.empty, read(Ctx.empty)),
+        );
+      },
+    ),
     test_case(
       "The names of a module member follow siblings and external aliases once",
       `Quick,
@@ -4414,7 +4540,7 @@ let type_function_tests = {
           bool,
           "an error, which is `?`",
           true,
-          Typ.is_unknown(
+          Typ.written_unknown(
             Typ.head(ctx, parse("(abs a, b -> (a, b))((Int, Bool))")),
           ),
         )
@@ -4574,8 +4700,12 @@ let type_function_tests = {
           "a sum",
           true,
           switch (
-            Typ.normalize(ctx, Typ.resolve_vars(ctx, parse("Option(Int)"))).
-              term
+            Typ.written_term(
+              Typ.normalize(
+                ctx,
+                Typ.resolve_vars(ctx, parse("Option(Int)")),
+              ),
+            )
           ) {
           | Sum(_) => true
           /* The alias must expand to a sum, so any other form is a failure. */
@@ -4591,8 +4721,12 @@ let type_function_tests = {
           switch (Typ.get_sum_constructors(ctx, nu_at("Bool"))) {
           | Some(sm) =>
             switch (ConstructorMap.get_entry("Cons", sm)) {
-            | Some(Some({ term: Prod([_, Unlabeled(tail)]), _ })) =>
-              Typ.fast_equal(tail, nu_at("(Int, Bool)"))
+            | Some(Some(ty)) =>
+              switch (Typ.written_term(ty)) {
+              | Prod([_, Unlabeled(tail)]) =>
+                Typ.fast_equal(tail, nu_at("(Int, Bool)"))
+              | _ => false
+              }
             /* `Cons` must carry a pair ending in the family, so any other
                payload is a failure. */
             | _ => false
@@ -4660,6 +4794,7 @@ let ids_of_typ = (t: Typ.t): list(Id.t) => {
   found^;
 };
 
+let embed = e => Typ.fresh(Unknown(Hole(MultiHole([Exp(e)]))));
 let id_refresh_tests = {
   module F = IdTagged.FreshGrammar;
   let id_list = list(testable_id);
@@ -4719,29 +4854,112 @@ let id_refresh_tests = {
           );
         },
       ),
-      /* (a=Int) -> (a=Int), one singleton product twice, its = holding the
+      test_case(
+        "show_vars_in gives each occurrence of an embedded expression its own ids",
+        `Quick,
+        () => {
+          let p = embed(F.Exp.tuple([F.Exp.var("a"), F.Exp.var("b")]));
+          let ty = F.Typ.arrow(p, p);
+          let (shown, _) = Typ.show_vars_in([ty], ty);
+          let ids = ids_of_typ(shown);
+          check(int, "all nine nodes", 9, List.length(ids));
+          check(
+            int,
+            "distinct ids",
+            9,
+            List.length(List.dedup_and_sort(ids, ~compare=Id.compare)),
+          );
+          let original = [Typ.rep_id(ty), ...ids_of_typ(p)];
+          check(
+            list(int),
+            "every original id appears once",
+            List.map(original, ~f=_ => 1),
+            List.map(original, ~f=id => List.count(ids, ~f=Id.equal(id))),
+          );
+        },
+      ),
+      test_case(
+        "a singleton tuple inside a type hole owns its own =, also in a pattern",
+        `Quick,
+        () => {
+          let ann = IdTagged.IdTag.fresh();
+          let pat =
+            F.Pat.(tuple_entries(~ann, [labeled(~ann, "a", var("x"))]));
+          let exp =
+            F.Exp.(tuple_entries(~ann, [labeled(~ann, "a", var("y"))]));
+          let proof = embed(F.Exp.let_(pat, exp, F.Exp.var("x")));
+          let (shown, repeats) = Typ.uniquify_ids(proof);
+          let owns = (node, entries) =>
+            check(
+              id_list,
+              "the tuple and its =",
+              IdTagged.ids(node),
+              TupleEntry.eq_ids(entries),
+            );
+          switch (Typ.written_term(shown)) {
+          | Unknown(
+              Hole(
+                MultiHole([
+                  Exp({
+                    term:
+                      Let(
+                        { term: Tuple(ps), _ } as p,
+                        { term: Tuple(es), _ } as e,
+                        _,
+                      ),
+                    _,
+                  }),
+                ]),
+              ),
+            ) =>
+            owns(p, ps);
+            owns(e, es);
+            check(
+              bool,
+              "the two tuples apart",
+              false,
+              Id.equal(IdTagged.rep_id(p), IdTagged.rep_id(e)),
+            );
+            check(int, "only one id replaced", 1, Id.Map.length(repeats));
+          /* Fixture embeds a let with two tuples in a hole; renaming preserves its constructors. */
+          | _ => fail("expected an expression with two tuples")
+          };
+        },
+      ),
+      /* (a=(b=Int, c=Int)) twice, its outer = holding the
          product's ids as a printed singleton's does */
       test_case(
         "uniquify_ids keeps a singleton product's = on its product's ids",
         `Quick,
         () => {
           let tag = IdTagged.IdTag.fresh();
-          let single = () =>
+          let single = () => {
+            let inner =
+              F.Typ.(
+                prod_entries([labeled("b", int()), labeled("c", int())])
+              );
             F.Typ.prod_entries(
               ~ann=tag,
-              [F.Typ.labeled(~ann=tag, "a", F.Typ.int())],
+              [F.Typ.labeled(~ann=tag, "a", inner)],
             );
+          };
           let (ty, _) = Typ.uniquify_ids(F.Typ.arrow(single(), single()));
+          check(
+            int,
+            "only the two outer pairs repeat",
+            4,
+            List.length(repeated_ids(ty)),
+          );
           let eq_owned =
-            switch (ty.term) {
+            switch (Typ.written_term(ty)) {
             | Arrow(t1, t2) =>
               List.map([t1, t2], ~f=(t: Typ.t) =>
-                switch (t.term) {
+                switch (Typ.written_term(t)) {
                 | Prod(entries) =>
                   List.equal(
                     Id.equal,
                     TupleEntry.eq_ids(entries),
-                    IdTagged.ids(t),
+                    Typ.ids(t),
                   )
                 | _ => fail("expected a product")
                 }
@@ -4758,10 +4976,10 @@ let id_refresh_tests = {
             Alcotest.bool,
             "the two products apart",
             false,
-            switch (ty.term) {
+            switch (Typ.written_term(ty)) {
             | Arrow(t1, t2) =>
-              List.exists(IdTagged.ids(t1), ~f=id =>
-                List.mem(IdTagged.ids(t2), id, ~equal=Id.equal)
+              List.exists(Typ.ids(t1), ~f=id =>
+                List.mem(Typ.ids(t2), id, ~equal=Id.equal)
               )
             | _ => fail("expected an arrow")
             },
@@ -4859,7 +5077,7 @@ let own_binder_tests = {
       Typ.map_term(
         ~f_typ=
           (continue, ty) =>
-            switch (ty.term) {
+            switch (Typ.written_term(ty)) {
             | Var(x) =>
               let index =
                 List.findi(bound, ~f=(_, y) =>
@@ -5028,7 +5246,7 @@ let member_site_tests = {
       Typ.map_term(
         ~f_typ=
           (continue, ty) =>
-            switch (ty.term) {
+            switch (Typ.written_term(ty)) {
             | Var(x) =>
               let site =
                 switch (TyVar.site(x)) {
@@ -5168,7 +5386,7 @@ let binder_property_tests = {
   };
   let value = (name, ty) => W.Sig.sig_let(W.Pat.asc(W.Pat.var(name), ty));
   let children = (ty: Typ.t): list(Typ.t) =>
-    switch (ty.term) {
+    switch (Typ.written_term(ty)) {
     | Poly(_, body)
     | Rec(_, body)
     | List(body)
@@ -5267,9 +5485,9 @@ let binder_property_tests = {
       )
     );
   let rec shrink = (ty: Typ.t): list(Typ.t) => {
-    let (_, rewrap) = Typ.unwrap(ty);
+    let (_, rewrap) = Typ.unwrap_written(ty);
     let under =
-      switch (ty.term) {
+      switch (Typ.written_term(ty)) {
       | Poly(tp, body) =>
         List.map(shrink(body), ~f=body => rewrap(Poly(tp, body)))
       | Rec(tp, body) =>
@@ -5330,7 +5548,7 @@ let binder_property_tests = {
     /* [bound]: the names in scope, the innermost first. [members]: the type
        members of each signature around, the innermost first. */
     let rec go = (bound, members, ty: Typ.t) =>
-      switch (ty.term) {
+      switch (Typ.written_term(ty)) {
       | Poly(tp, body)
       | Rec(tp, body) =>
         go([(TPat.tyvar_of_utpat(tp), number()), ...bound], members, body)
@@ -5913,7 +6131,7 @@ module PrecisionLaw = {
      it is with two labels, and for the comparison it is not. */
   let repeats_a_label =
     Typ.somewhere(t =>
-      switch (t.term) {
+      switch (Typ.written_term(t)) {
       | Prod(entries) =>
         List.exists(entries, ~f=TupleEntry.has_repeated_label(entries))
       /* No other form has entries. */
@@ -6064,7 +6282,7 @@ module PrecisionLaw = {
     );
 
   let has_form = (pred, ty) =>
-    Typ.somewhere(t => pred(Typ.term_of(t)), ty);
+    Typ.somewhere(t => pred(Typ.written_term(t)), ty);
 
   let aim_sig = QuickAndSlow.aim(~minimum=10, "contains a signature");
   let aim_rec = QuickAndSlow.aim(~minimum=10, "contains a rec type");
@@ -6188,7 +6406,11 @@ module PrecisionLaw = {
   let has_blocked_proj = ty =>
     has_form(
       fun
-      | ProdProjection({ term: Var(_), _ }, _) => true
+      | ProdProjection(ty, _) =>
+        switch (Typ.written_term(ty)) {
+        | Var(_) => true
+        | _ => false
+        }
       /* Only projections from a variable count as blocked here. */
       | _ => false,
       ty,
@@ -6269,7 +6491,7 @@ module G : S -> S = fun m -> m in let x : ? = ? in x|},
     Typ.map_term(
       ~f_typ=
         (continue, t: Typ.t) =>
-          switch (t.term) {
+          switch (Typ.written_term(t)) {
           | Var(x) when String.equal(TyVar.written(x), "Q") => ty
           /* Every other part of the form stays. */
           | _ => continue(t)
@@ -6289,7 +6511,7 @@ module G : S -> S = fun m -> m in let x : ? = ? in x|},
       Typ.map_term(
         ~f_typ=
           (continue, t) =>
-            switch (t.term) {
+            switch (Typ.written_term(t)) {
             /* Of the names in a type that was read only these have no place. */
             | Var(x) when Option.is_none(TyVar.site(x)) => t
             /* Any other form is a part. */
@@ -6455,7 +6677,157 @@ module G : S -> S = fun m -> m in let x : ? = ? in x|},
   );
 };
 
+/* A type that holds a node of each module sort: a hole holding
+   `module M : { let x } = { let x = 1 } in true`. */
+let temp_ids_tests = {
+  let x = Pat.fresh(Var("x"));
+  let ty: Typ.t =
+    embed(
+      ModuleExp(
+        Asc(
+          MPat.fresh(Var("M")),
+          Typ.fresh(Sig(Open([Sig.fresh(SigLet(x))]))),
+        )
+        |> MPat.fresh,
+        Module([Mod.fresh(ModLet(x, Exp.fresh(Atom(Int(Bigint.one)))))])
+        |> Exp.fresh,
+        Exp.fresh(Atom(Bool(true))),
+      )
+      |> Exp.fresh,
+    );
+  /* Whether each node's id is the temporary one. */
+  let temporary = (ty: Typ.t): list(bool) => {
+    let found = ref([]);
+    let see = ({ ids, _ }: IdTagged.IdTag.t) =>
+      found := List.map(ids, ~f=Id.equal(Id.invalid)) @ found^;
+    ignore(Grammar.map_typ_annotation(see, ty));
+    List.dedup_and_sort(found^, ~compare=Bool.compare);
+  };
+  (
+    "Typ.all_ids_temp",
+    [
+      test_case(
+        "A module name is still a module name after its id changes",
+        `Quick,
+        () => {
+          let p = MPat.to_pat(MPat.fresh(Var("m")));
+          let ty = Typ.fresh(Unknown(Hole(MultiHole([Pat(p)]))));
+          let marked = (t: Typ.t) =>
+            switch (Typ.written_term(t)) {
+            | Unknown(Hole(MultiHole([Pat(p)]))) => MPat.names_module(p)
+            /* Fixture wraps one pattern in a type hole; renaming preserves that shape. */
+            | _ => fail("lost pattern")
+            };
+          let temp = Typ.all_ids_temp(ty);
+          check(bool, "copy", true, marked(Exp.replace_all_ids_typ(ty)));
+          check(bool, "temporary", true, marked(temp));
+          check(bool, "restored", true, marked(Typ.replace_temp(temp)));
+          switch (
+            Typ.written_term(
+              fst(Typ.uniquify_ids(Typ.fresh(Arrow(ty, ty)))),
+            )
+          ) {
+          | Arrow(a, b) =>
+            check(bool, "both occurrences", true, marked(a) && marked(b))
+          /* Input is an Arrow directly; uniquify_ids must preserve the outer constructor. */
+          | _ => fail("lost arrow")
+          };
+        },
+      ),
+      test_case(
+        "A label or signature hole keeps its filling site when its id changes",
+        `Quick,
+        () => {
+          let item = Sig.fresh(EmptyHole);
+          let sig_ = Typ.fresh(Sig(Open([item])));
+          let hole_label = IdTagged.FreshGrammar.Label.invalid("!");
+          let prod =
+            IdTagged.FreshGrammar.Typ.(
+              prod_entries([labeled'(hole_label, int())])
+            );
+          List.iter(
+            [(sig_, Sig.rep_id(item)), (prod, Label.rep_id(hole_label))],
+            ~f=((original, written)) => {
+              let check_site = (name, ~temp=false, ty: Typ.t) => {
+                let inspect = hole => {
+                  check(
+                    bool,
+                    name ++ " has temporary id",
+                    temp,
+                    IdTagged.is_temp(hole),
+                  );
+                  check(
+                    bool,
+                    name ++ " site",
+                    true,
+                    Option.equal(
+                      Id.equal,
+                      Some(written),
+                      IdTagged.place(hole),
+                    ),
+                  );
+                  check(
+                    bool,
+                    name ++ " occurrence",
+                    false,
+                    List.mem(
+                      IdTagged.own_ids(IdTagged.ids(hole)),
+                      written,
+                      ~equal=Id.equal,
+                    ),
+                  );
+                  IdTagged.rep_id(hole);
+                };
+                switch (Typ.written_term(ty)) {
+                | Sig(Open([hole])) => inspect(hole)
+                | Prod([Labeled(_, hole, _)]) => inspect(hole)
+                | _ => fail("lost signature or label hole")
+                };
+              };
+              let temp = Typ.all_ids_temp(original);
+              ignore(check_site("temporary", ~temp=true, temp): Id.t);
+              let restored = Typ.replace_temp(temp);
+              let first = check_site("restored", restored);
+              let pair = Typ.fresh(Arrow(restored, restored));
+              switch (Typ.written_term(fst(Typ.uniquify_ids(pair)))) {
+              | Arrow(left, right) =>
+                let a = check_site("left", left);
+                let b = check_site("right", right);
+                check(bool, "distinct", false, Id.equal(a, b));
+                check(
+                  bool,
+                  "kept one",
+                  true,
+                  Id.equal(first, a) || Id.equal(first, b),
+                );
+              /* pair is an Arrow directly; uniquify_ids must preserve the outer constructor. */
+              | _ => fail("lost arrow")
+              };
+            },
+          );
+        },
+      ),
+      test_case(
+        "reaches modules, signatures and module patterns, as replace_temp does",
+        `Quick,
+        () => {
+          check(list(bool), "none at first", [false], temporary(ty));
+          let temp = Typ.all_ids_temp(ty);
+          check(list(bool), "then all", [true], temporary(temp));
+          check(
+            list(bool),
+            "and none again",
+            [false],
+            temporary(Typ.replace_temp(temp)),
+          );
+        },
+      ),
+    ],
+  );
+};
+
 let tests = [
+  temp_ids_tests,
   explicit_unlabel_tests,
   id_refresh_tests,
   binder_property_tests,

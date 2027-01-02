@@ -37,9 +37,15 @@ type t = {
 
 module Settings = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
+  type input =
+    | Pointer
+    | Focus;
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type highlight =
     | NoHighlight
-    | One(Id.t)
+    /* Show the most recently entered link. Keep the other input's term
+       while it is still active so it can take over on leave. */
+    | One(input, Id.t, option(Id.t))
     | All;
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -52,8 +58,9 @@ module Settings = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type highlight_action =
     | Toggle
-    | Hover(Id.t)
-    | UnsetHover;
+    | Enter(input, Id.t)
+    | Leave(input)
+    | Clear;
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =

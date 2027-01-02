@@ -241,17 +241,15 @@ let census = () => {
   );
 };
 
-/* A copy with every unknown's provenance changed: new objects, the same
+/* A copy with every hole's provenance changed: new objects, the same
    hash, so a remembered answer is what it gets. */
 let twin = (ty: Typ.t): Typ.t =>
   Typ.map_term(
     ~f_typ=
       (continue, t: Typ.t) =>
-        switch (t.term) {
-        | Unknown(_) => {
-            ...t,
-            term: Unknown(Internal),
-          }
+        switch (Typ.written_term(t)) {
+        | Unknown(Dynamic) => continue(t)
+        | Unknown(_) => Typ.with_term(t, Unknown(Internal))
         | _ => continue(t)
         },
     ty,
@@ -272,11 +270,9 @@ let near_miss = (n: int, ty: Typ.t): option(Typ.t) => {
       Typ.map_term(
         ~f_typ=
           (go, t: Typ.t) =>
-            switch (t.term) {
-            | Atom(c) when is_here() => {
-                ...t,
-                term: Atom(Atom.equal_cls(c, Int) ? String : Int),
-              }
+            switch (Typ.written_term(t)) {
+            | Atom(c) when is_here() =>
+              Typ.with_term(t, Atom(Atom.equal_cls(c, Int) ? String : Int))
             /* A hole's contents are provenance, which a key leaves out. */
             | Unknown(_) => t
             /* Look for a place in every part. */
@@ -300,9 +296,7 @@ let near_miss = (n: int, ty: Typ.t): option(Typ.t) => {
   places == 0 ? None : Some(fst(change(1 + n % places)));
 };
 
-/* consistent_by_hash's question, asked with no memo */
-let consistent_directly = (x, y) =>
-  Ascriptions.unrolled_consistent(x, Ascriptions.head_of(y));
+let consistent_directly = Ascriptions.consistent_directly;
 
 /* An open signature, a projector, an expression literal or unparsed
    binder or label anywhere in the type rules out a structural key.
@@ -317,7 +311,7 @@ let needs_direct_check = ty => {
     Typ.map_term(
       ~f_typ=
         (go, t: Typ.t) =>
-          switch (t.term) {
+          switch (Typ.written_term(t)) {
           | Projector(_)
           | Path(Literal(_))
           | Sig(Open(_)) => note(t)
@@ -434,12 +428,14 @@ let family = arg => {
 };
 
 /* A surviving type and a fresh copy must still share a key after the
-   name tables turn over, including at cast sites. */
+   name tables turn over, including at cast sites. A copy has the holes of
+   the original: a signature or label hole elsewhere is another unknown. */
 let same_after_release = steps => {
   let site = Sig.fresh(EmptyHole);
+  let label_hole = QCheck_Util.fresh_label_hole();
   let copy = () =>
     arrow(
-      QCheck_Util.shared_typ(steps),
+      QCheck_Util.shared_typ(~label_hole=() => label_hole, steps),
       t(Sig(Closed(ClosedSig.of_items([site])))),
     );
   let live = copy();
@@ -590,8 +586,18 @@ let tests = (
               ty_int(),
             ),
           ]);
+        /* Even if a pending extension has an unknown head, filling its
+           label hole can still change the fields. */
+        let pending = t(ProdExtension(named, hole));
         List.iter(
-          [(named, hole), (hole, named), (hole, hole)], ~f=((a, b)) =>
+          [
+            (named, hole),
+            (hole, named),
+            (hole, hole),
+            (pending, named),
+            (named, pending),
+          ],
+          ~f=((a, b)) =>
           check(
             bool,
             Typ.pretty_print(a) ++ " and " ++ Typ.pretty_print(b),
@@ -660,6 +666,11 @@ let tests = (
       "a constructor with and without a payload",
       sum([("A", Some(ty_int())), ("B", None)]),
       sum([("A", None), ("B", None)]),
+    ),
+    same(
+      "two copies of a type",
+      arrow(ty_int(), ty_bool()),
+      arrow(ty_int(), ty_bool()),
     ),
     same(
       "a copy with every id replaced",

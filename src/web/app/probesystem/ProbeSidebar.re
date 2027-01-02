@@ -509,9 +509,7 @@ let probearium =
   let z = editor.editor.state.zipper;
   let indicated_id = Indicated.index(z);
   let indicated_has_manual =
-    Option.exists(indicated_id, ~f=id =>
-      List.exists(~f=((rid, _)) => rid == id, z.refractors.manuals)
-    );
+    Option.exists(indicated_id, ~f=Zipper.has_manual(z));
   let indicated_has_probe =
     indicated_has_manual
     || Option.exists(indicated_id, ~f=id =>

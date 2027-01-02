@@ -131,7 +131,7 @@ let hidden_numbered = (ctx, ty: Typ.t, known): Typ.t => {
       List.length(seen^) - 1;
     };
   let rec go = (ty: Typ.t): Typ.t =>
-    switch (ty.term) {
+    switch (Typ.written_term(ty)) {
     | Path(Select(_, TypeStep, _)) =>
       let ty = TypWalk.map_path_types(go, ty);
       List.is_empty(TypWalk.hidden_in(ty))

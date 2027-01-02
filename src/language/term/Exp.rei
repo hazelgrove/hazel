@@ -61,7 +61,8 @@ let hole: list(TermBase.Any.t) => term;
 let rep_id: t => Id.t;
 let term_of: t => term;
 let unwrap: t => (term, term => t);
-let strip_projectors: t => t;
+/* One transparent layer, for walks from a child to its parent. */
+let unwrap_once: t => option(t);
 /* What is under any Parens and Projector layers, and a function that puts
    those layers back around a replacement. */
 let split_wrappers: t => (t, t => t);
@@ -78,6 +79,7 @@ let info_ids: t => list(Id.t);
 let is_fun: t => bool;
 /* Whether the term is itself a module (not looking through parens). */
 let is_module: t => bool;
+let module_items: t => option(list(TermBase.Mod.t));
 let ctr_name: t => option(Constructor.t);
 let is_deferral: t => bool;
 /* Which of the arguments left it takes; None if it is no deferral or is not
@@ -86,9 +88,11 @@ let deferral_number: t => option(int);
 /* The arguments of a partial application with a number for each deferral: in the
    order they are in, unless they have theirs. A stray `_` is given, not left */
 let number_deferrals: list(TupleEntry.t(t)) => list(TupleEntry.t(t));
-let get_num_of_functions: t => option(int);
+let mentions: (list(Var.t), t) => bool;
 let replace_all_ids: t => t;
 let replace_all_ids_typ: Typ.t => Typ.t;
+/* Give each pattern a new occurrence, keeping binding sites and types. */
+let freshen_pattern: Pat.t => Pat.t;
 let value_path: t => list(t);
 let get_fn_name: t => option(Var.t);
 let map_fn_name: (option(Var.t) => option(Var.t), t) => t;
@@ -105,10 +109,6 @@ let tpat_binder: t => option(TPat.t);
    closure's environment is not looked into, and a binder the walk does not
    track can make a bound name show up as free. */
 let free_vars: t => list(Var.t);
-/* Also report the fixed labels above each written module path in a
-   signature, with the root when it is free. */
-let free_vars_with_paths:
-  (~path: (list(Var.t), option(Var.t)) => unit, t) => list(Var.t);
 
 /* The types stored on constructors, which map_term leaves out. */
 let map_constructor_typ: (Typ.t => Typ.t, t) => t;
@@ -118,3 +118,9 @@ let map_constructor_pat_typ: (Typ.t => Typ.t, Pat.t) => Pat.t;
    Grammar.map_exp_annotation goes through, but those of a type object once, in
    however many places it is. And of each constructor of a sum type. */
 let each_tag: (IdTagged.IdTag.t => unit, t) => unit;
+
+/* The rest of a binding, sequence or filter that gives the form its value. */
+let value_rest: t => option(t);
+/* For read-only map_term visitors. In place of continue(e), call
+   visit(continue, e). Call finish() after walking the root. */
+let pending_lines: unit => ((t => t, t) => t, unit => unit);

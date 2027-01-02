@@ -11,6 +11,13 @@ module Shape = {
     Concave(p);
   };
 
+  /* Does an incoming operator take the operand to the right of this nib? */
+  let right_takes_operand = (~right, shape: t) =>
+    switch (shape) {
+    | Concave(left) => Precedence.right_takes_operand(~left, ~right)
+    | Convex => false
+    };
+
   let fits = (l: t, r: t) =>
     switch (l, r) {
     | (Convex, Concave(_))

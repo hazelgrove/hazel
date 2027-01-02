@@ -5,12 +5,12 @@ open Example;
 let labeled_example_1 = {
   sub_id: Label1,
   term: mk_example("(x=1)"),
-  message: "A labeled expression within a singleton tuple, where the element 1 is assigned the label 'x'.",
+  message: "A labeled expression within a singleton tuple, where the element `1` is assigned the label `x`.",
 };
 let labeled_example_2 = {
   sub_id: Label2,
   term: mk_example("(1, 2, y=3)"),
-  message: "A tuple with first element 1, second element 2, and third element 3 with the label 'y'.",
+  message: "A tuple with first element `1`, second element `2`, and third element `3` with the label `y`.",
 };
 
 let lab = exp("x");

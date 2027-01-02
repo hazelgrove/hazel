@@ -16,7 +16,7 @@ let gradebook : [GradebookEntry] = (
   ]
 ) in
 
-# (benchmark) groupBy #
+# (benchmark) groupBy 
 let requires = [] in
 let ensures = [
   (enforced=("static"), "schema(r1) is equal to schema(t1)"),
@@ -24,9 +24,9 @@ let ensures = [
   (enforced=("static"), "schema(t2) is equal to schema(r3)"),
   (enforced=("no"), "nrows(t2) is equal to length(removeDuplicates(ks)), where ks is the results of applying key to each row of t1. ks can be defined with select and getColumn.")
 ] in
-# group_by is benchmark-style higher-order: B2T2 itself passes the key, #
-# projection, and aggregation as functions, so it needs only projection and #
-# tuple construction at the callsite #
+# group_by is benchmark-style higher-order: B2T2 itself passes the key, 
+# projection, and aggregation as functions, so it needs only projection and 
+# tuple construction at the callsite 
 let group_by =
   typfun r1 ->
     typfun r3 ->
@@ -63,7 +63,7 @@ test
       if r.age <= 12
       then "kid"
       else if r.age <= 18 then "teenager" else "adult" in
-  group_by@<GradebookEntry>@<?>@<String>@<Int>(
+  group_by@<GradebookEntry>@<Any>@<String>@<Int>(
     gradebook,
     abstract_age,
     fun r -> r.final,

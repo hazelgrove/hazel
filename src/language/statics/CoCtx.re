@@ -33,30 +33,62 @@ type entry = {
   expected_ty: Typ.t,
 };
 
-/* Each co-context entry is a list of the uses of a variable
-   within some scope, including their type demands */
+/* A hole can still use any binder. Leaving a scope removes the names
+   it binds from uses, but never clears has_hole. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
-type t = VarMap.t_(list(entry));
+type uses = VarMap.t_(list(entry));
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type t = {
+  uses,
+  has_hole: bool,
+};
 
-let empty: t = VarMap.empty;
+let empty = {
+  uses: VarMap.empty,
+  has_hole: false,
+};
+let hole = {
+  ...empty,
+  has_hole: true,
+};
+
+/* The finish sees every use in order, including synthetic uses for exports. */
+let equal = (a: t, b: t) => {
+  let use = (a, b) =>
+    Id.equal(a.id, b.id)
+    && FloatLitBits.same_type(a.expected_ty, b.expected_ty);
+  phys_equal(a, b)
+  || Bool.equal(a.has_hole, b.has_hole)
+  && List.equal(
+       ((x, xs), (y, ys)) =>
+         String.equal(x, y) && List.equal(use, xs, ys),
+       a.uses,
+       b.uses,
+     );
+};
 
 let mk = (ctx_before: Ctx.t, ctx_after, co_ctx: t): t =>
-  switch (co_ctx) {
-  | [] => []
+  switch (co_ctx.uses) {
+  | [] => co_ctx
   | [_, ..._] =>
     let added_bindings = Ctx.added_bindings(ctx_after, ctx_before);
-    VarMap.filter(
-      ((name, _)) => Option.is_none(Ctx.lookup_var(added_bindings, name)),
-      co_ctx,
-    );
+    {
+      ...co_ctx,
+      uses:
+        VarMap.filter(
+          ((name, _)) =>
+            Option.is_none(Ctx.lookup_var(added_bindings, name)),
+          co_ctx.uses,
+        ),
+    };
   };
 
 /* Use union when the caller needs all the use sites of each name.
    Names in reverse order of first use, each name's uses in source order.
    Index the groups for this union only. Looking up each name in the list
    would take quadratic work at every let around a module's exports. */
-let union = (co_ctxs: list(t)): t =>
-  switch (List.concat(co_ctxs)) {
+let group_uses = bindings =>
+  switch (bindings) {
   | ([] | [_]) as ctx => ctx
   | [_, _, ..._] as bindings =>
     module Index = Stdlib.Hashtbl;
@@ -79,13 +111,26 @@ let union = (co_ctxs: list(t)): t =>
     );
   };
 
+let union = (co_ctxs: list(t)): t => {
+  /* As in List.concat, append to the right. Appending [] keeps the
+     original list for IncrEval.project even when a later child is a hole. */
+  let (uses, has_hole) =
+    List.fold_right(co_ctxs, ~init=([], false), ~f=(c, (rest, hole)) =>
+      (List.append(c.uses, rest), c.has_hole || hole)
+    );
+  {
+    uses: group_uses(uses),
+    has_hole,
+  };
+};
+
 /* For Info.program, collect just the names with empty use lists, sharing
    the very same list tail across successive calls so IncrEval.project
    can recognize it by physical equality. */
 let program_names = (extra: t) => {
   module Index = Stdlib.Hashtbl;
   let seen = Index.create(16);
-  let names: ref(t) = ref([]);
+  let names = ref([]);
   let item = ref(0);
   (local: t) => {
     incr(item);
@@ -101,8 +146,8 @@ let program_names = (extra: t) => {
           decr(missing);
         }
       };
-    List.iter(extra, ~f=visit);
-    List.iter(local, ~f=visit);
+    List.iter(extra.uses, ~f=visit);
+    List.iter(local.uses, ~f=visit);
     if (missing^ != 0) {
       names :=
         List.filter(
@@ -116,21 +161,27 @@ let program_names = (extra: t) => {
           },
         );
     };
-    names^;
+    {
+      uses: names^,
+      has_hole: extra.has_hole || local.has_hole,
+    };
   };
 };
 
-let singleton = (name, id, expected_ty): t => [
-  (
-    name,
-    [
-      {
-        id,
-        expected_ty,
-      },
-    ],
-  ),
-];
+let singleton = (name, id, expected_ty): t => {
+  uses: [
+    (
+      name,
+      [
+        {
+          id,
+          expected_ty,
+        },
+      ],
+    ),
+  ],
+  has_hole: false,
+};
 
 let meet: (Ctx.t, list(entry)) => Typ.t = (ctx, entries) => {
   let expected_tys = List.map(~f=entry => entry.expected_ty, entries);
@@ -142,25 +193,35 @@ let meet: (Ctx.t, list(entry)) => Typ.t = (ctx, entries) => {
   };
 };
 
-let contains_hole = (co_ctx: t): bool =>
-  Option.is_some(VarMap.lookup(co_ctx, "$hole"));
+let contains = (co_ctx: t, v: Var.t): bool =>
+  VarMap.contains(co_ctx.uses, v);
 
 let has_any = (co_ctx: t, vs: list(Var.t)): bool => {
-  List.exists(~f=v => VarMap.contains(co_ctx, v), vs);
+  List.exists(~f=contains(co_ctx), vs);
 };
 
-let of_bindings = (bindings: Binding.s): t =>
-  List.map(
-    ~f=
-      (b: Binding.t) =>
-        (
-          b.name,
-          [
-            {
-              id: b.id,
-              expected_ty: Typ.fresh(Unknown(Internal)),
-            },
-          ],
-        ),
-    bindings,
+/* Sample environments and the incremental cache must agree on which
+   binding sites the free names of an expression refer to. */
+let bindings = (ctx: Ctx.t, co_ctx: t): Binding.s =>
+  List.map(VarMap.to_list(co_ctx.uses), ~f=((name, _)) =>
+    Ctx.binding_of(ctx, name)
   );
+
+let of_bindings = (bindings: Binding.s): t => {
+  uses:
+    List.map(
+      ~f=
+        (b: Binding.t) =>
+          (
+            b.name,
+            [
+              {
+                id: b.id,
+                expected_ty: Typ.fresh(Unknown(Internal)),
+              },
+            ],
+          ),
+      bindings,
+    ),
+  has_hole: false,
+};

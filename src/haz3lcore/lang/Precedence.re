@@ -102,8 +102,6 @@ let fun_ = 37;
 
 let lab = 39;
 
-let case_ = 42;
-
 let comma = 44;
 
 /* Let looser than commas so can do `let x = 1 in x, x */

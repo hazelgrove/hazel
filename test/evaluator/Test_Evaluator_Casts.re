@@ -112,6 +112,8 @@ let rec value_of = (~defs, ~fuel=6, ty: typ, rs): option(value) => {
   };
 };
 
+let unknown = QuickAndSlow.aim("reference search exhausted");
+
 let compatible = (~defs, left, right) =>
   switch (
     reference(
@@ -124,8 +126,10 @@ let compatible = (~defs, left, right) =>
     )
   ) {
   | Same => true
-  | Differ
-  | Not_found => false
+  | Differ => false
+  | Not_found =>
+    QuickAndSlow.reach(unknown);
+    false;
   };
 
 /* The generated functions return constant values. These can give a
@@ -238,16 +242,6 @@ let rec has_constructor = (v: value): bool =>
   | Int(_)
   | Bool(_) => false
   };
-let rec has_tuple = (v: value): bool =>
-  switch (v) {
-  | Tuple(_) => true
-  | List(vs) => List.exists(vs, ~f=has_tuple)
-  | Constructor(_, Some(v))
-  | Fun(_, v) => has_tuple(v)
-  | Constructor(_, None)
-  | Int(_)
-  | Bool(_) => false
-  };
 let rec has_label = (ty: typ): bool =>
   switch (ty) {
   | Tuple(entries)
@@ -260,13 +254,13 @@ let rec has_label = (ty: typ): bool =>
   | _ => List.exists(parts(ty), ~f=has_label)
   };
 /* Whether a value can be written where nothing says its type. A constructor
-   would there be of the type declared last: one in another, or a tuple in it
-   that takes that type's labels, would not be the same value. */
+   would be of the type declared last. That can change another constructor
+   inside it, label a tuple or even put a scalar in a new tuple.
+   For instance, D(1) can mean D(x=1). */
 let stands_alone = (defs: list(def), v: value): bool =>
   switch (v) {
   | Constructor(_, Some(v)) =>
-    !has_constructor(v)
-    && !(has_tuple(v) && List.exists(defs, ~f=d => has_label(d.body)))
+    !has_constructor(v) && !List.exists(defs, ~f=d => has_label(d.body))
   | Constructor(_, None) => true
   | List(_)
   | Tuple(_)
@@ -325,7 +319,7 @@ let last_type = p =>
 
 let print_program = ({ defs, start, value, steps }) => {
   let v = print_value(value);
-  let again = stands_alone(defs, value) ? v : "m";
+  let bare = stands_alone(defs, value);
   let beside = (x, ty) =>
     Printf.sprintf(
       "let z : %s = %s in let m = if true then %s else z in ",
@@ -335,6 +329,9 @@ let print_program = ({ defs, start, value, steps }) => {
     );
   let step = (i, step) => {
     let (x, y) = (Printf.sprintf("x%d", i), Printf.sprintf("x%d", i + 1));
+    /* Use the original binding if spelling the value again can change
+       it. Even z can mean something else, as in D(N) at D(?). */
+    let again = bare ? v : x;
     let through = ty =>
       Printf.sprintf(
         "let h : ? = %s in let %s : %s = h in ",
@@ -510,6 +507,17 @@ let rec outcome_of = (e: Exp.t): option(outcome) => {
        );
   switch (e.term) {
   | Asc(_) => Some(Failed)
+  /* Beside_in_list selects the second element. When a label in the
+     tail's cast is still open, the match itself can be the blocked call.
+     Require the independent finality check to explain the stop. */
+  | Match({ term: Cons(_, { term: Asc(_, ty), _ }, _), _ }, _)
+      when Typ.has_label_hole(ty) =>
+    switch (Final.observe(Statics.Map.empty, e).status) {
+    | Indeterminate(Hole | Failed_cast) => Some(Failed)
+    | Indeterminate(Marked | Unbound | Undefined_operation | Proposition)
+    | Value
+    | Unexplained(_) => None
+    }
   | Parens(e) => outcome_of(e)
   | Atom(Int(n)) => Some(Value(Int(Bigint.to_int_exn(n))))
   | Atom(Bool(b)) => Some(Value(Bool(b)))
@@ -551,32 +559,29 @@ let rec same_value = (v1: value, v2: value): bool =>
 
 let truncated = QuickAndSlow.aim("partial constructor or list type checks");
 
-/* The type each constructor or list in a value keeps says at least what the
-   value's type [ty] says of it. */
+/* The type each constructor or list in a value keeps says at least what the value's
+   type [ty] says of it. */
 let rec keeps_type = (e: Exp.t, ty: Typ.t): bool => {
   let precise = (kept, ty) => is_meet(~truncated, Ctx.empty, kept, ty, kept);
-  switch (e.term, Typ.term_of(Typ.head(Ctx.empty, ty))) {
+  switch (e.term, Typ.written_term(Typ.head(Ctx.empty, ty))) {
   | (Parens(e), _) => keeps_type(e, ty)
   | (Constructor(_, Some(Some(kept))), _) => precise(kept, ty)
   | (
-      Ap(
-        _,
-        {
-          term: Constructor(c, Some(Some({ term: Arrow(_, kept), _ }))),
-          _,
-        },
-        e,
-      ),
+      Ap(_, { term: Constructor(c, Some(Some(schema))), _ }, e),
       Sum(entries),
     ) =>
-    precise(kept, ty)
-    && (
-      switch (ConstructorMap.get_entry(c, entries)) {
-      | Some(Some(ty)) => keeps_type(e, ty)
-      | Some(None) => false
-      | None => ConstructorMap.has_bad_entry(entries)
-      }
-    )
+    switch (Typ.written_term(schema)) {
+    | Arrow(_, kept) =>
+      precise(kept, ty)
+      && (
+        switch (ConstructorMap.get_entry(c, entries)) {
+        | Some(Some(ty)) => keeps_type(e, ty)
+        | Some(None) => false
+        | None => ConstructorMap.has_bad_entry(entries)
+        }
+      )
+    | _ => false
+    }
   /* A known sum requires a stored result type, including on a payload
      constructor whose annotation must be an arrow. */
   | (Constructor(_, None | Some(None)), Sum(_))
@@ -613,7 +618,6 @@ let ill_typed = QuickAndSlow.aim("static errors");
 let implicit = QuickAndSlow.aim("implicit type abstraction");
 let wrong_arity = QuickAndSlow.aim("wrong number of type arguments");
 let unresolved = QuickAndSlow.aim("unresolved labels");
-let unknown = QuickAndSlow.aim("reference search exhausted");
 let stuck = QuickAndSlow.aim("residual cast or blocked call");
 let functions = QuickAndSlow.aim(~minimum=1, "starting functions");
 let preserved = QuickAndSlow.aim(~minimum=1, "values required to survive");
@@ -650,23 +654,7 @@ let should_survive = (p: program) => {
   can_apply(p, types)
   && List.for_all(types, ~f=fits(~defs=p.defs, ~source=true, p.value))
   && List.for_all(List.cartesian_product(types, types), ~f=((left, right)) =>
-       switch (
-         reference(
-           ~limit=300,
-           {
-             defs: p.defs,
-             left,
-             right,
-           },
-         )
-       ) {
-       | Same => true
-       | Differ => false
-       /* The bounded search cannot promise preservation here. */
-       | Not_found =>
-         QuickAndSlow.reach(unknown);
-         false;
-       }
+       compatible(~defs=p.defs, left, right)
      );
 };
 
@@ -687,7 +675,7 @@ let keeps_promises = (p: program, result) => {
 };
 
 /* A compatible chain preserves the input. Every value that emerges
-   fits the last type and keeps the promises made to its constructors. */
+   fits the last type and keeps the promises made to its constructors and lists. */
 let check_result = (p: program, result) => {
   let shown = () => Test_Evaluator_Prelude.printed_with_ascriptions(result);
   let fits_all = should_survive(p);
@@ -792,6 +780,89 @@ let program = (rs): option(program) => {
      );
 };
 
+/* Swap two named fields among fixed positional entries. Leave one of
+   the destination labels open in the third program. */
+let mixed_tuple = (~in_list, rs) => {
+  let x: (label, typ) = (Name("x"), Int);
+  let y: (label, typ) = (Name("y"), Bool);
+  let positions =
+    List.init(1 + below(3, rs), ~f=_ =>
+      (
+        pick([Unwritten, Explicit_none], rs),
+        pick([Int, Bool]: list(typ), rs),
+      )
+    );
+  let fields = QCheck.Gen.shuffle_list([x, y, ...positions], rs);
+  let v = value_of(~defs=[], Tuple(fields), rs) |> Option.value_exn;
+  let target =
+    List.map(fields, ~f=e =>
+      Poly.equal(e, x) ? y : Poly.equal(e, y) ? x : e
+    );
+  let wrap =
+    if (in_list) {
+      pick(
+        [
+          s => "[" ++ s ++ "]",
+          s => "[[" ++ s ++ "]]",
+          s => "[(a=" ++ s ++ ")]",
+        ],
+        rs,
+      );
+    } else {
+      s => s;
+    };
+  let src = wrap(print_value(v));
+  let ty = wrap(print(Tuple(target)));
+  let through = ty => Printf.sprintf("((%s : ?) : %s)", src, ty);
+  let missing =
+    List.map(target, ~f=e => Poly.equal(e, x) ? (Label_hole, snd(x)) : e);
+  (
+    Printf.sprintf("(%s : %s)", src, ty),
+    through(ty),
+    through(wrap(print(Tuple(missing)))),
+  );
+};
+
+/* A cast through ? produces the direct value, including stored list types. */
+let same_as_direct = (direct, through) =>
+  switch (outcome_of(direct)) {
+  | Some(Value(_)) => Exp.fast_equal(direct, through)
+  | Some(Failed)
+  | None => false
+  };
+
+/* A missing destination label must keep the cast waiting. */
+let waits_for_label = pending =>
+  Poly.equal(outcome_of(pending), Some(Failed));
+
+let mixed_cast_law = (~in_list, name) => {
+  let checked = src => {
+    let (info, elab) = StandaloneProgram.statics_and_elab(AtOnce.exp(src));
+    if (!List.is_empty(Test_Statics_Prelude.errors(info))) {
+      QCheck.Test.fail_reportf("static errors: %s", src);
+    };
+    Test_Evaluator_Prelude.evaluate(elab);
+  };
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=60,
+    name,
+    QCheck.make(
+      ~print=((a, b, c)) => String.concat(~sep="\n", [a, b, c]),
+      mixed_tuple(~in_list),
+    ),
+    ((a, b, c)) =>
+    (
+      same_as_direct(checked(a), checked(b))
+      || QCheck.Test.fail_report("same_as_direct")
+    )
+    && (
+      waits_for_label(checked(c))
+      || QCheck.Test.fail_report("waits_for_label")
+    )
+  );
+};
+
 /* Two recursive definitions with `?` in different places, joined by the branches. */
 let joined_branches = {
   let both = "type T(a) = + N + C((a, ?)) + D(T(a)) in type U(a) = + N + C((?, a)) + D(U(a)) in ";
@@ -841,11 +912,57 @@ let joined_branches = {
   );
 };
 
+let beside_same_value =
+  Alcotest.test_case(
+    "another declaration can give a scalar a label or change a nested constructor",
+    `Quick,
+    () => {
+      let sum = fields => {
+        arity: 0,
+        body: Sum(fields),
+      };
+      let check = (defs, start, payload, ty) =>
+        List.iter(
+          [Beside_in_branch(ty), Beside_in_list(ty)],
+          ~f=step => {
+            let p = {
+              defs,
+              start,
+              value: Constructor("D", Some(payload)),
+              steps: [step],
+            };
+            Alcotest.(check(bool))(print_program(p), true, holds(p));
+          },
+        );
+      let d = (ty: typ) => ("D", Some(ty));
+      let n = ("N", None);
+      let t = i => Use(i, []);
+      check(
+        [sum([d(Hole)]), sum([d(Tuple([(Name("x"), Bool)]))])],
+        t(0),
+        Bool(false),
+        t(0),
+      );
+      check(
+        [sum([n]), sum([n, d(t(0))]), sum([n, d(Hole)])],
+        t(1),
+        Constructor("N", None),
+        t(2),
+      );
+    },
+  );
+
+/* Two recursive definitions with `?` in different places, joined by the branches. */
 let tests = (
   "Evaluator.Casts",
   joined_branches
+  @ mixed_cast_law(
+      ~in_list=false,
+      "A mixed tuple cast through ? agrees with its annotation and waits for a missing label",
+    )
   @ QuickAndSlow.law(
-      ~quick=3,
+      ~quick=8,
+      ~parts=48,
       ~count=3000,
       ~aims=[
         no_value,
@@ -871,5 +988,6 @@ let tests = (
       /* No finite inhabitant was found within value_of's depth limit. */
       | None => exclude(no_value)
       | Some(p) => holds(p),
-    ),
+    )
+  @ [beside_same_value],
 );
