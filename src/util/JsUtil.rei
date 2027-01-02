@@ -35,7 +35,6 @@ let active_cell_id: string;
 let focus_active_cell: unit => bool;
 let focus_active_editor: unit => unit;
 let copy_text: string => unit;
-let show_copy_toast: unit => unit;
 let write_clipboard: string => Ui_effect.t(unit);
 let read_clipboard: unit => Ui_effect.t(string);
 let find_ancestor_with_class:
@@ -56,6 +55,8 @@ module CodeScroll: {
   let scroll_by:
     (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), float) => unit;
 };
+let scroll_vertically_into_view_ancestors:
+  Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) => unit;
 /** How far to scroll on either axis to place an element inside a
     viewport with up to 10% at each end. If the element cannot fit,
     show its start. Repeating the request leaves the scroll alone. */

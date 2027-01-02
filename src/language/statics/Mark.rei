@@ -57,6 +57,7 @@ type member_not_found = {
 };
 [@deriving (show({ with_path: false }), sexp, yojson, variants)]
 type t =
+  | DynamicError(InvalidOperationError.t)
   | BuiltinError(error_builtin)
   | Free(Var.t)
   | IsBadPartialAp(error_partial_ap)
@@ -70,6 +71,7 @@ type t =
   | TupleExtensionRequiresTuples
   | LabelNotFound(LabeledTuple.label, list(LabeledTuple.label))
   | HiddenType(hidden_error)
+  | ModuleSelfReference(Var.t)
   | ModuleMissingMembers(list(Var.t))
   /* `M.y` where the module has no value member y: on the label, while the
      dot carries a message. */

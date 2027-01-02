@@ -114,12 +114,14 @@ module Update = {
   };
 
   let update =
-      (~settings: Settings.t, action: t, model: Model.t): Updated.t(Model.t) => {
+      (~scope=?, ~settings: Settings.t, action: t, model: Model.t)
+      : Updated.t(Model.t) => {
     let perform = (action: Action.t, model: Model.t) => {
       let model =
         reads_term_info(action) ? with_current_statics(model) : model;
       PerfMetrics.time_perform(~action, () =>
         Editor.Update.update(
+          ~scope?,
           ~settings=settings.core,
           action,
           model.statics,
@@ -187,6 +189,13 @@ module Update = {
       |> model_step(action, model);
     };
     switch (action) {
+    | Perform(Insert("#"))
+        when Insert.unsafe_comment_wrap(model.editor.state.zipper) =>
+      JsUtil.confirm(
+        "The delimiters inside this selection would change where the block ends. Comment whole lines instead (Cmd/Ctrl+/)?",
+      )
+        ? perform(ToggleLineComment, model)
+        : Updated.raise_invalid_action(model)
     | Perform(action) =>
       /* Rapid input snaps instead of gliding: every qualifying action
          starts a fresh 125ms caret translate, so under key repeat the
@@ -524,14 +533,16 @@ module View = {
         ~on_apply: option(Id.t => Ui_effect.t(unit))=None,
         z: Zipper.t,
       ) => {
-    /* one flatten + one completion shared by every completion-aware
-       decoration; lazy so healthy-code renders with quiver off never
-       pay them */
+    /* The displayed segment is already zipped. An unparsed suggestion
+       is visible there but absent from the completion input. */
     let engine_seg =
-      Lazy.from_fun(() => Zipper.unselect_and_zip(~erase_buffer=true, z));
+      lazy(
+        !syntax.old && phys_equal(z, Zipper.clear_unparsed_buffer(z))
+          ? syntax.segment : Zipper.unselect_and_zip(~erase_buffer=true, z)
+      );
     let completion =
       Lazy.from_fun(() =>
-        CanonicalCompletion.for_editor(Lazy.force(engine_seg))
+        CanonicalCompletion.for_query(Lazy.force(engine_seg))
       );
     [
       CaretDec.view(
@@ -673,7 +684,7 @@ module View = {
           _,
         }
       | { key: D("End"), sys: PC, shift: Up, meta: Up, ctrl: Up, alt: Up, _ }
-          when Zipper.linebreak_on(Right, Zipper.generalized_neighbors(z)) =>
+          when Zipper.text_linebreak_on(Right, z) =>
         Selection.focus_probe_on_row(model)
         |> Option.map(~f=action => Action(action))
       /* Key.t carries open DOM key name strings, not a closed variant; any
@@ -693,11 +704,11 @@ module View = {
    * navigation handoffs, clipboard shortcuts, then normal editor handling.
    * Extracted from the Vdom listener so arrow-key behavior is directly
    * testable. */
-  let dispatch_key = (model: Model.t, key: Key.t): key_dispatch =>
+  let dispatch = (~handoff, model: Model.t, key: Key.t): key_dispatch =>
     /* 1. Check bare-caret navigation handoffs FIRST.
      *    Keyboard.handle_key_event always returns Some for arrows and End,
      *    so handoffs must be checked before delegation. */
-    switch (bare_caret_handoff(model, key)) {
+    switch (handoff(model, key)) {
     | Some(result) => result
     | None =>
       /* 2. Cmd/Ctrl + C/X/V, via the clipboard helpers below. */
@@ -766,9 +777,81 @@ module View = {
         /* 3. Normal editor key handling:
          *    context menu (capture listener) → Selection → Keyboard */
         switch (Selection.handle_key_event(~selection=(), model, key)) {
+        /* Give the palette and an active selection first refusal. */
+        | Some(Perform(Unselect))
+            when
+              Haz3lcore.Selection.is_empty(
+                model.editor.state.zipper.selection,
+              )
+              && Option.is_some(model.editor.state.zipper.refractors.stepping) =>
+          Action(Perform(Probe(HideSteps)))
         | Some(action) => Action(action)
         | None => Ignore
         }
+      }
+    };
+
+  [@for_tests]
+  let dispatch_key = dispatch(~handoff=bare_caret_handoff);
+  /* Editor-level clipboard helpers: Firefox won't dispatch native
+     clipboard events to a focused non-editable element (the editor
+     div has tabindex(0) but is not contenteditable). Shared by the
+     keyboard shortcuts and the context menu. */
+  let selection_has_refractors =
+      (refractors: Haz3lcore.Zipper.Refractor.t, selection) =>
+    if (List.is_empty(refractors.manuals)) {
+      false;
+    } else {
+      let ids = Haz3lcore.Segment.ids(selection);
+      List.exists(
+        ~f=
+          id =>
+            List.exists(
+              ~f=((id2, _)) => Id.equal(id, id2),
+              refractors.manuals,
+            ),
+        ids,
+      );
+    };
+  let copy_selection = (~shown, z: Zipper.t) => {
+    let Printer.{ segment, text, is_whole } = Printer.copied(~shown, z);
+    /* Cache for paste reuse only when nothing was trimmed: a trimmed
+       sub-token string must re-parse on paste, not round-trip to the
+       full segment. */
+    let cache_for_paste =
+      is_whole && !selection_has_refractors(z.refractors, segment)
+        ? Effect.of_sync_fun(
+            () => Haz3lcore.Parser.set_segment_cache(Some(segment), text),
+            (),
+          )
+        : Effect.Ignore;
+    Effect.Many([cache_for_paste, JsUtil.write_clipboard(text)]);
+  };
+
+  /* Candidates for one pane, with the slide-wide order used for focus. */
+  type decorations = {
+    probes: Haz3lcore.Refractors.Map.t,
+    probe_ids: list(Util.Id.t),
+    frozen: list(Util.Id.t),
+  };
+
+  let frozen_ids = (~globals: Globals.t, incr_eval) =>
+    globals.settings.show_incremental_deco
+      ? Language.IncrEval.frozen_ids(incr_eval) : [];
+
+  /* True when a click location falls within the measured extent of
+     the current selection (approximated by its first/last pieces).
+     Right-click uses this to keep the selection alive so the context
+     menu's Cut/Copy can act on it. */
+  let click_in_selection =
+      (~selection: Segment.t, ~measured: Measured.t, click: Point.t): bool =>
+    switch (selection) {
+    | [] => false
+    | [first, ..._] as content =>
+      switch (Measured.extent(first, List.last_exn(content), measured)) {
+      | None => false
+      | Some({ origin, last }) =>
+        Point.compare(click, origin) >= 0 && Point.compare(click, last) <= 0
       }
     };
 
@@ -783,10 +866,14 @@ module View = {
            An inline editor, e.g. a case pattern, has its own padding. */
         ~gutter: bool=false,
         ~cull: bool=false,
+        ~decorations=?,
+        ~stack_key=?,
         /* for a caller whose `inject` drops edits. Not the class read-only, which
            turns on the browser's text selection beside Hazel's own */
         ~read_only: bool=false,
         ~dynamics: Language.Dynamics.Map.t,
+        ~drawer: ProjectorBase.info => option(Node.t)=_ => None,
+        ~proofs=[],
         ~incr_eval: option(Language.EvaluatorState.incr_eval)=?,
         ~pending_eval_ids: Language.EvalWorklist.t=Id.Map.empty,
         ~show_active_eval: bool=false,
@@ -805,47 +892,17 @@ module View = {
       | ReadOnly => (_ => Ui_effect.Ignore)
       | Editable({ escape, _ }) => escape
       };
-    /* Editor-level clipboard helpers: Firefox won't dispatch native
-       clipboard events to a focused non-editable element (the editor
-       div has tabindex(0) but is not contenteditable). Shared by the
-       keyboard shortcuts and the context menu. */
-    let selection_has_refractors =
-        (refractors: Haz3lcore.Zipper.Refractor.t, selection) =>
-      if (List.is_empty(refractors.manuals)) {
-        false;
-      } else {
-        let ids = Haz3lcore.Segment.ids(selection);
-        List.exists(
-          ~f=
-            id =>
-              List.exists(
-                ~f=((id2, _)) => Id.equal(id, id2),
-                refractors.manuals,
-              ),
-          ids,
-        );
-      };
-    let copy_selection = () => {
-      let z = model.editor.state.zipper;
-      let Printer.{ segment, text, is_whole } = Printer.copied(~shown, z);
-      /* Cache for paste reuse only when nothing was trimmed: a trimmed
-         sub-token string must re-parse on paste, not round-trip to the
-         full segment. */
-      let cache_for_paste =
-        is_whole && !selection_has_refractors(z.refractors, segment)
-          ? Effect.of_sync_fun(
-              () => Haz3lcore.Parser.set_segment_cache(Some(segment), text),
-              (),
-            )
-          : Effect.Ignore;
-      Effect.Many([cache_for_paste, JsUtil.write_clipboard(text)]);
-    };
-    let paste_from_clipboard = () =>
+    let copy_selection = () =>
+      copy_selection(~shown, model.editor.state.zipper);
+    let paste_from_clipboard =
+        (~in_stack=false, inject: Update.t => Ui_effect.t(unit)) =>
       Effect.bind(JsUtil.read_clipboard(), ~f=text =>
         inject(
           Perform(
             Haz3lcore.Action.Paste(
-              Parser.prepare_clipboard(model.editor.state.zipper, text),
+              in_stack
+                ? text
+                : Parser.prepare_clipboard(model.editor.state.zipper, text),
             ),
           ),
         )
@@ -864,7 +921,7 @@ module View = {
         Effect.Many([copy_selection(), inject(Perform(Cut))])
       | PasteFromClipboard =>
         Effect.Many([
-          paste_from_clipboard(),
+          paste_from_clipboard(inject),
           inject(ContextMenu(ContextMenu.Model.Close)),
         ])
       | Perform(a) => inject(Perform(a))
@@ -933,15 +990,18 @@ module View = {
     /* never cull a cell that opted out: the range is measured on another
        cell */
     let visible = cull ? globals.live.visible_rows : None;
+    let (refractors, probe_ids) =
+      switch (decorations) {
+      | Some(d) => (d.probes, d.probe_ids)
+      | None => (
+          Refractors.entries(zipper.refractors),
+          ProjectorPerform.refractor_list(zipper),
+        )
+      };
     let refractor_data =
       RefractorView.mk_data(
-        ~refractors=
-          Id.Map.merge_skewed(
-            zipper.refractors.manuals |> Id.Map.of_list,
-            zipper.refractors.multis.ephemerals,
-            ~combine=(~key as _, _, b) =>
-            b
-          ),
+        ~tail=zipper.refractors.tail_target,
+        ~refractors,
         ~syntax=model.editor.syntax,
         ~indicated=Indicated.for_decoration(zipper),
         ~statics=model.statics.info_map,
@@ -954,17 +1014,14 @@ module View = {
       );
     let refractors_model =
       RefractorView.all(
+        ~drawer,
+        ~proofs,
+        ~measured=model.editor.syntax.measured,
         x => inject(Perform(x)),
         signal(MakeActive),
         ~globals,
-        ~visible?,
-        ~refractor_rows=model.editor.syntax.refractor_rows,
         refractor_data,
-        List.map(~f=fst, zipper.refractors.manuals)
-        @ List.map(
-            ~f=fst,
-            Id.Map.to_alist(zipper.refractors.multis.ephemerals),
-          ),
+        probe_ids,
       );
     let projectors =
       ProjectorView.all(
@@ -1001,8 +1058,10 @@ module View = {
           ~pending_eval_ids,
           ~visible?,
           ~show_active_eval,
-          ~show_frozen=globals.settings.show_incremental_deco,
-          incr_eval,
+          switch (decorations) {
+          | Some(d) => d.frozen
+          | None => frozen_ids(~globals, incr_eval)
+          },
         )
       );
     let overlays =
@@ -1035,34 +1094,6 @@ module View = {
         };
       modifier_held
         ? Some(Keyboard.mouse_modifier_chunk(globals.settings.core)) : None;
-    };
-
-    /* True when a click location falls within the measured extent of
-       the current selection (approximated by its first/last pieces).
-       Right-click uses this to keep the selection alive so the context
-       menu's Cut/Copy can act on it. */
-    let click_in_selection = (click: Point.t): bool => {
-      let z = model.editor.state.zipper;
-      switch (z.selection.content) {
-      | [] => false
-      | [first, ..._] as content =>
-        let measured = model.editor.syntax.measured;
-        switch (
-          try(
-            Some((
-              Measured.find_p(first, measured),
-              Measured.find_p(List.last_exn(content), measured),
-            ))
-          ) {
-          | _ => None
-          }
-        ) {
-        | None => false
-        | Some((head, tail)) =>
-          Point.compare(click, head.origin) >= 0
-          && Point.compare(click, tail.last) <= 0
-        };
-      };
     };
 
     let move_or_select = (mouse: Pointer.Event.t, pointer_id: int) =>
@@ -1111,13 +1142,21 @@ module View = {
             ),
           ]
           @ (
-            click_in_selection(loc(mouse))
+            click_in_selection(
+              ~selection=model.editor.state.zipper.selection.content,
+              ~measured=model.editor.syntax.measured,
+              loc(mouse),
+            )
               ? [] : [inject(Perform(Move(Point(loc(mouse), None))))]
           )
           @ [inject(ContextMenu(ContextMenu.Model.Toggle))],
         )
       | { button: Left, _ } =>
-        MouseState.pointerdown(loc(mouse));
+        MouseState.pointerdown(
+          ~cell=mouse.current_target,
+          ~active=selected,
+          loc(mouse),
+        );
         DragClass.add(mouse.current_target);
         let click_count = MouseState.count();
         let side = snd(loc_and_side(mouse));
@@ -1219,32 +1258,62 @@ module View = {
 
     let display_line_numbers: bool = lines && globals.settings.line_numbers;
 
-    let key_handler_attr =
-      if (!selected) {
-        /* not selected: ignore keys (they bubble to Page); focusable via the tabindex below */
+    let key_handler_attr = {
+      let in_stack = Option.is_some(stack_key);
+      /* An inactive sibling gets DOM focus as soon as it is clicked.
+         Its first key can arrive before its first selected frame. */
+      if (!selected && !in_stack) {
         Attr.empty;
       } else {
-        /* This div already has a tabindex. A second one makes vdom warn
-           on every render. */
+        /* A click belongs to the pane under the pointer. A key
+           belongs to the live caret, even after crossing a border
+           within the same frame. */
+        let inject = Option.value(stack_key, ~default=inject);
+        /* The queued copy must read the caret after the previous keys,
+           just like the deletion that follows it. */
+        let copy = () => in_stack ? inject(Perform(Copy)) : copy_selection();
+        let handoff = (model, key) =>
+          !selected
+            ? None
+            : (
+              switch (bare_caret_handoff(model, key)) {
+              | Some(Escape(_)) when in_stack => None
+              | result => result
+              }
+            );
         Key.listener(~f=key =>
-          switch (dispatch_key(model, key)) {
+          switch (dispatch(~handoff, model, key)) {
           | Escape(dir) => Effect.Many([Effect.Prevent_default, escape(dir)])
+          | Cut when in_stack =>
+            Effect.Many([
+              inject(Perform(Cut)),
+              Effect.Prevent_default,
+              Effect.Stop_propagation,
+            ])
+          | Copy
+          | Cut
+              when
+                !in_stack
+                && Haz3lcore.Selection.is_empty(
+                     model.editor.state.zipper.selection,
+                   ) =>
+            Effect.Many([Effect.Prevent_default, Effect.Stop_propagation])
           | Copy =>
             Effect.Many([
-              copy_selection(),
+              copy(),
               Effect.Prevent_default,
               Effect.Stop_propagation,
             ])
           | Cut =>
             Effect.Many([
-              copy_selection(),
+              copy(),
               Effect.Prevent_default,
               Effect.Stop_propagation,
               inject(Perform(Destruct(Local(Right, ByChar)))),
             ])
           | Paste =>
             Effect.Many([
-              paste_from_clipboard(),
+              paste_from_clipboard(~in_stack, inject),
               Effect.Prevent_default,
               Effect.Stop_propagation,
             ])
@@ -1261,6 +1330,7 @@ module View = {
           }
         );
       };
+    };
     Node.div(
       ~attrs=[
         Attr.classes(
@@ -1279,6 +1349,7 @@ module View = {
         /* Tag the active cell so a sidebar jump can move DOM focus to it
            (see JsUtil.active_cell_id / FocusEffect). */
         selected ? Attr.id(JsUtil.active_cell_id) : Attr.empty,
+        WebUtil.writing_assistant_opt_out,
         key_handler_attr,
         Attr.on_contextmenu_js_of_ocaml(evt =>
           switch (Pointer.Event.mk(evt)) {

@@ -1,21 +1,21 @@
-# ══ Color scheme ══ Every color in the editor is decided here. ══ #
+# ══ Color scheme ══ Every color in the editor is decided here. ══ 
 
-# Turn on dark mode, or high contrast, or both -- they compose, so both #
-# gives a high-contrast dark scheme. #
+# Turn on dark mode, or high contrast, or both -- they compose, so both 
+# gives a high-contrast dark scheme. 
 let dark_mode = ^^check(false) in
 let high_contrast = ^^check(false) in
 
-# How far up the lightness scale each ramp step sits. Given per scheme #
-# because a light scheme's steps run darker and a dark scheme's lighter. #
+# How far up the lightness scale each ramp step sits. Given per scheme 
+# because a light scheme's steps run darker and a dark scheme's lighter. 
 type ColorRamp = ^^fold((
   `frame-2` = Float, `frame-3` = Float, `frame-4` = Float,
   `surface-2` = Float, `surface-3` = Float, `surface-4` = Float
 )) in
-# What a scheme decides for itself, where the shared derivation below #
-# is not the right answer -- plus the two flags it declares. #
+# What a scheme decides for itself, where the shared derivation below 
+# is not the right answer -- plus the two flags it declares. 
 type ColorOverrides = ^^fold((
   `dark` = Bool, `contrast` = Bool,
-  # one ramp step each, read by every role that wants that line weight #
+  # one ramp step each, read by every role that wants that line weight 
   `frame-mark` = ColorValue,
   `frame-seam` = ColorValue,
   `frame-border` = ColorValue,
@@ -28,14 +28,14 @@ type ColorOverrides = ^^fold((
   `chrome-faint-text` = ColorValue,
   `chrome-toggle-track` = ColorValue,
   `editor-cell` = ColorValue,
-  # hue of surface-1, shared with the high-contrast scheme #
+  # hue of surface-1, shared with the high-contrast scheme 
   `surface-hue` = Float,
-  # the sort plate's chroma factor, and the lightness it is pinned to #
+  # the sort plate's chroma factor, and the lightness it is pinned to 
   `cursor-tint` = Float, `cursor-level` = Float,
-  # the lightness the stepper's next-step plate is pinned to #
+  # the lightness the stepper's next-step plate is pinned to 
   `step-next-level` = Float,
-  # how much of the remaining way to the ink probe sample text is moved: #
-  # 0. keeps the shared placement, 1. is the ink itself #
+  # how much of the remaining way to the ink probe sample text is moved: 
+  # 0. keeps the shared placement, 1. is the ink itself 
   `probe-text-toward-ink` = Float,
   `hole-empty` = ColorValue,
   `projector-textarea-text` = ColorValue,
@@ -53,7 +53,7 @@ seed ... (
   `surface-4` = color_with_lightness(seed.`surface-1`, step.`surface-4`),
   `pattern` = pat,
   `type-pattern` = pat,
-  # 4-6 interleave with 1-3, for a longer run of distinct highlights #
+  # 4-6 interleave with 1-3, for a longer run of distinct highlights 
   `doc-2` = color_rotate(seed.`doc-1`, -120.),
   `doc-3` = color_rotate(seed.`doc-1`, -240.),
   `doc-4` = color_rotate(seed.`doc-1`, -60.),
@@ -65,31 +65,31 @@ let theme_of(p : ColorPalette, role : ColorOverrides): ColorScheme = ^^fold(let 
 let text_l = color_lightness(p.`ink`) in
 let toward(base, c, t) =
   color_with_lightness(c, base +. (text_l -. base) *. t) in
-# at(c, t) places c on this scheme's OWN contrast axis: t = 0. is the #
-# page background's lightness, t = 1. the body text's. That is why one #
-# definition is correct in all four schemes, where a fixed lightness is #
-# right in light and invisible in dark. #
+# at(c, t) places c on this scheme's OWN contrast axis: t = 0. is the 
+# page background's lightness, t = 1. the body text's. That is why one 
+# definition is correct in all four schemes, where a fixed lightness is 
+# right in light and invisible in dark. 
 let at(c, t) = toward(bg_l, c, t) in
-# wash scales chroma too: a fill wants a wash of its hue, an accent #
-# the whole thing. #
+# wash scales chroma too: a fill wants a wash of its hue, an accent 
+# the whole thing. 
 let wash(c, t, sat) = at(color_saturate(c, sat), t) in
-# a fill must be placed against the surface it actually sits ON, and #
-# not every surface is the page: table rows sit on the code background, #
-# ten lightness points off the page in dark. Same span, same ink. #
+# a fill must be placed against the surface it actually sits ON, and 
+# not every surface is the page: table rows sit on the code background, 
+# ten lightness points off the page in dark. Same span, same ink. 
 let code_l = color_lightness(p.`code-background`) in
 let on_code(c, t, sat) =
   toward(code_l, color_saturate(c, sat), t) in
-# sample text: its shared place on the axis, moved on toward the ink by #
-# the scheme's own amount #
+# sample text: its shared place on the axis, moved on toward the ink by 
+# the scheme's own amount 
 let probe_text(c, t, sat) =
   wash(c, t +. (1. -. t) *. role.`probe-text-toward-ink`, sat) in
-# Add chroma even to a gray high-contrast surface. At the same hue and #
-# lightness, twice the chroma of a halfway mix is the sum. #
+# Add chroma even to a gray high-contrast surface. At the same hue and 
+# lightness, twice the chroma of a halfway mix is the sum. 
 let tint_surface(c, by) =
   let tint = Oklch(color_lightness(c), by, role.`surface-hue`) in
   color_saturate(color_mix(c, tint, 0.5), 2.) in
-# the plate behind an indicated tile: the sort's own hue, desaturated #
-# and pinned to one lightness. All three sorts share the pair. #
+# the plate behind an indicated tile: the sort's own hue, desaturated 
+# and pinned to one lightness. All three sorts share the pair. 
 let sort_plate(c) =
   color_with_lightness(
     color_saturate(c, role.`cursor-tint`), role.`cursor-level`) in
@@ -103,7 +103,7 @@ let sort_plate(c) =
       `divider` = p.`divider`,
       `shadow` = p.`overlay-shadow`
     ),
-    # the frame round the editor: toolbars, sidebars, status #
+    # the frame round the editor: toolbars, sidebars, status 
     chrome = (
       `background` = role.`chrome-background`,
       `heading` = role.`chrome-heading`,
@@ -111,9 +111,9 @@ let sort_plate(c) =
       `faint-text` = role.`chrome-faint-text`,
       `toggle-track` = role.`chrome-toggle-track`,
       `meter` = wash(p.`pattern`, 0.87, 1.),
-      # the zebra stripe deliberately stays on `surface-2`: a fraction #
-      # of a longer axis is a bigger step, right for a hover and wrong #
-      # for a stripe. #
+      # the zebra stripe deliberately stays on `surface-2`: a fraction 
+      # of a longer axis is a bigger step, right for a hover and wrong 
+      # for a stripe. 
       `table-row-hover` = on_code(p.`success`, 0.19, 0.35)
     ),
     editor = (
@@ -122,12 +122,11 @@ let sort_plate(c) =
       `buffer` = role.`frame-mark`,
       `derivation` = wash(p.`success`, 0.82, 0.67),
       `locked-cell` = role.`frame-border`,
-      # findable aliases; each defaults to its place in the ramp #
-      `string` = p.`attention-4`,
+      # findable aliases; each defaults to its place in the ramp 
       `comment` = p.`success-muted`,
       `selection` = p.`attention-2`,
-      # the hues a token cycles through while an LLM is filling it, at #
-      # the body text's lightness #
+      # the hues a token cycles through while an LLM is filling it, at 
+      # the body text's lightness 
       `waiting-1` = Oklch(text_l, 0.2, 265.),
       `waiting-2` = Oklch(text_l, 0.2, 300.),
       `waiting-3` = Oklch(text_l, 0.2, 355.),
@@ -135,7 +134,7 @@ let sort_plate(c) =
       `waiting-5` = Oklch(text_l, 0.2, 120.),
       `waiting-6` = Oklch(text_l, 0.2, 240.)
     ),
-    # the plate behind whatever the cursor is on, one per sort #
+    # the plate behind whatever the cursor is on, one per sort 
     cursor = (
       `connector` = role.`frame-seam`,
       `pattern` = sort_plate(p.`pattern`),
@@ -153,19 +152,19 @@ let sort_plate(c) =
       `error` = p.`error-hole`,
       `warning` = wash(p.`attention-3`, 0., 0.2),
       `warning-edge` = wash(p.`attention-3`, 0.82, 1.5),
-      # backings behind the simplified error/warning arms, drawn at 0.4 #
-      # opacity, so they sit a step OUTSIDE the page background (t < 0) #
+      # backings behind the simplified error/warning arms, drawn at 0.4 
+      # opacity, so they sit a step OUTSIDE the page background (t < 0) 
       `error-backing` = wash(color_rotate(p.`error-2`, -5.), -0.0667, 0.6667),
       `warning-backing` =
         wash(color_rotate(p.`attention-3`, -15.), -0.0667, 1.)
     ),
-    # rows in the problems sidebar #
+    # rows in the problems sidebar 
     problems = (
       `row` = wash(p.`pattern`, 0.11, 0.2),
       `row-edge` = wash(p.`pattern`, 0.82, 0.75),
       `row-active` = wash(p.`pattern`, 1.04, 1.)
     ),
-    # results, and the incremental evaluator's tints #
+    # results, and the incremental evaluator's tints 
     results = (
       `divider` = role.`frame-seam`,
       `reused` = Fade(wash(p.`pattern`, 0.13, 0.23), 55.),
@@ -173,10 +172,10 @@ let sort_plate(c) =
       `sweep` = Fade(wash(p.`ink`, -0.07, 0.), 56.),
       `pending` = Fade(p.`ink`, 11.),
       `pending-edge` = Fade(p.`ink`, 16.),
-      # the plate behind an expression the stepper can reduce next. Code #
-      # sits ON it, so each scheme pins the lightness rather than taking #
-      # a fraction of the axis: in high contrast the ink is at an #
-      # extreme, and a fraction of that axis lands on top of the text. #
+      # the plate behind an expression the stepper can reduce next. Code 
+      # sits ON it, so each scheme pins the lightness rather than taking 
+      # a fraction of the axis: in high contrast the ink is at an 
+      # extreme, and a fraction of that axis lands on top of the text. 
       `step-next` =
         color_with_lightness(p.`success`, role.`step-next-level`),
       `reused-glow` = Fade(wash(p.`pattern`, 0.2784, 0.41), 75.)
@@ -186,7 +185,7 @@ let sort_plate(c) =
       `text` = role.`inspector-text`,
       `separator` = role.`frame-border`
     ),
-    # probes: live values pinned to the program #
+    # probes: live values pinned to the program 
     probe = (
       `depth` = wash(p.`ink`, 0.49, 0.),
       `caller` = wash(p.`doc-1`, 0.09, 0.86),
@@ -200,54 +199,54 @@ let sort_plate(c) =
       `other-text` = wash(p.`success`, 1.01, 0.63),
       `other-edge` = wash(p.`success`, 0.3156, 0.9),
       `focus-text` = wash(p.`success`, 0.99, 0.87),
-      # the focused sample while the sample strip holds keyboard focus #
+      # the focused sample while the sample strip holds keyboard focus 
       `focus-keyboard` =
         color_with_lightness(
           color_saturate(p.`probe-value`, 1.764),
           color_lightness(p.`probe-value`) *. 0.96),
-      # samples off the cursor's call stack: the same green, stepped down #
-      # the axis so text, edge and fill stay apart in every scheme #
+      # samples off the cursor's call stack: the same green, stepped down 
+      # the axis so text, edge and fill stay apart in every scheme 
       `off` = wash(p.`success`, 0.0444, 0.2),
       `off-text` = probe_text(p.`success`, 0.5556, 0.6),
       `off-edge` = wash(p.`success`, 0.2667, 0.4),
-      # the expanded drawer: its top rule, and the fade over content #
-      # that runs past its height #
+      # the expanded drawer: its top rule, and the fade over content 
+      # that runs past its height 
       `drawer-edge` = wash(p.`frame-1`, 0.2222, 0.5714),
       `drawer-fade` = Fade(wash(p.`frame-1`, 1., 0.8571), 40.)
     ),
-    # completion chips: the page knocked out of the chip, and the #
-    # faded segments still to come, off the chip and on the caret's #
+    # completion chips: the page knocked out of the chip, and the 
+    # faded segments still to come, off the chip and on the caret's 
     completion = (
       `chip-text` = role.`editor-cell`,
       `later-text` = color_mix(role.`editor-cell`, p.`attention-4`, 0.22),
       `later-text-at-caret` =
         color_mix(p.`attention-4`, p.`attention-2`, 0.55)
     ),
-    # inline widgets: text areas, folds, the statics card #
+    # inline widgets: text areas, folds, the statics card 
     projector = (
       `textarea-text` = role.`projector-textarea-text`,
       `fold-background` = wash(p.`pattern`, 1.44, 0.17),
-      # the arm from an indicated term to its statics card #
+      # the arm from an indicated term to its statics card 
       `statics-arm` = wash(p.`statics-background`, 0.5533, 3.177)
     ),
-    # the agent workbench: the banner shown while history is compacted #
+    # the agent workbench: the banner shown while history is compacted 
     agent = (
       `banner` = Fade(wash(p.`pattern`, 0.9333, 0.4), 12.),
       `banner-edge` = Fade(wash(p.`pattern`, 0.9333, 0.4), 35.)
     )
   ),
-  # declared, not inferred -- low-contrast seeds could flip polarity #
-  # partway through a derivation, and nothing in the colors says #
-  # whether high contrast was ASKED for. #
+  # declared, not inferred -- low-contrast seeds could flip polarity 
+  # partway through a derivation, and nothing in the colors says 
+  # whether high contrast was ASKED for. 
   `is-dark` = role.`dark`,
   `is-high-contrast` = role.`contrast`
 )) in
 
-# ── light ── #
+# ── light ── 
 let light_roles(p : ColorPalette): ColorOverrides = ^^fold((
   `dark` = false,
   `contrast` = false,
-  # one ramp step, read by every role that wants that line weight #
+  # one ramp step, read by every role that wants that line weight 
   `frame-mark` = p.`frame-1`,
   `frame-seam` = p.`frame-1`,
   `frame-border` = p.`frame-2`,
@@ -284,6 +283,7 @@ let light =
       `attention-2` = ^^color(Oklch(91., 0.11, 95.)),
       `attention-3` = ^^color(Oklch(88., 0.2, 95.)),
       `attention-4` = ^^color(Oklch(71., 0.2, 95.)),
+      `string` = ^^color(Oklch(74., 0.18, 72.)),
       `error-1` = ^^color(Oklch(85., 0.1, 30.)),
       `error-2` = ^^color(Oklch(60., 0.3, 30.)),
       `error-3` = ^^color(Oklch(40., 0.3, 30.)),
@@ -321,11 +321,11 @@ let light =
   ) in
   theme_of(p, light_roles(p)) in
 
-# ── dark ── #
+# ── dark ── 
 let dark_roles(p : ColorPalette): ColorOverrides = ^^fold((
   `dark` = true,
   `contrast` = false,
-  # one ramp step, read by every role that wants that line weight #
+  # one ramp step, read by every role that wants that line weight 
   `frame-mark` = p.`frame-3`,
   `frame-seam` = p.`frame-2`,
   `frame-border` = p.`frame-3`,
@@ -334,10 +334,10 @@ let dark_roles(p : ColorPalette): ColorOverrides = ^^fold((
   `menu-hover` = color_with_lightness(p.`code-background`, 95.),
   `chrome-background` = p.`surface-2`,
   `chrome-heading` = p.`frame-4`,
-  # frame-2 and frame-3 sit at 40 and 55 here, both too close to the #
-  # surface to read as text; muted is the ramp lifted, not stepped. #
+  # frame-2 and frame-3 sit at 40 and 55 here, both too close to the 
+  # surface to read as text; muted is the ramp lifted, not stepped. 
   `chrome-muted-text` = color_with_lightness(p.`frame-3`, 66.),
-  # frame-1 is as light as an active cell here #
+  # frame-1 is as light as an active cell here 
   `chrome-faint-text` = color_with_lightness(p.`frame-1`, 45.),
   `chrome-toggle-track` = p.`frame-3`,
   `editor-cell` =
@@ -361,13 +361,14 @@ let dark = ^^fold(let p = palette_of(
       `black` = ^^color(Oklch(0., 0., 0.)),
       `frame-1` = ^^color(Oklch(30., 0.04, 250.)),
       `surface-1` = ^^color(Oklch(15., 0.02, 250.)),
-      # chroma reads far stronger at 22 lightness than at the 95 the light #
-      # scheme states it on, where 0.05 is barely a tint; half of it here #
-      # is the same warmth without the olive cast. #
+      # chroma reads far stronger at 22 lightness than at the 95 the light 
+      # scheme states it on, where 0.05 is barely a tint; half of it here 
+      # is the same warmth without the olive cast. 
       `attention-1` = ^^color(Oklch(22., 0.03, 95.)),
       `attention-2` = ^^color(Oklch(32., 0.09, 169.5)),
       `attention-3` = ^^color(Oklch(45., 0.15, 95.)),
       `attention-4` = ^^color(Oklch(65., 0.18, 118.38)),
+      `string` = ^^color(Oklch(78., 0.18, 81.38)),
       `error-1` = ^^color(Oklch(40., 0.1, 30.)),
       `error-2` = ^^color(Oklch(55., 0.25, 30.)),
       `error-3` = ^^color(Oklch(70., 0.3, 30.)),
@@ -405,7 +406,7 @@ let dark = ^^fold(let p = palette_of(
   ) in
   theme_of(p, dark_roles(p))) in
 
-# ── high contrast ── for accessibility ── #
+# ── high contrast ── for accessibility ── 
 let contrast_light = ^^fold(let p = palette_of(
     (
       `none` = Transparent,
@@ -418,6 +419,8 @@ let contrast_light = ^^fold(let p = palette_of(
       `attention-2` = ^^color(Oklch(90., 0.14, 95.)),
       `attention-3` = ^^color(Oklch(85., 0.2, 95.)),
       `attention-4` = ^^color(Oklch(41.5, 0.2, 95.)),
+      # high contrast: darker than in the other schemes #
+      `string` = ^^color(Oklch(42., 0.18, 81.38)),
       `error-1` = ^^color(Oklch(90., 0.1, 30.)),
       `error-2` = ^^color(Oklch(35.5, 0.28, 30.)),
       `error-3` = ^^color(Oklch(28., 0.28, 30.)),
@@ -458,7 +461,7 @@ let contrast_light = ^^fold(let p = palette_of(
     `step-next-level` = 90.
   ))) in
 
-# ── high contrast, dark ── #
+# ── high contrast, dark ── 
 let contrast_dark = ^^fold(let p = palette_of(
     (
       `none` = Transparent,
@@ -471,6 +474,7 @@ let contrast_dark = ^^fold(let p = palette_of(
       `attention-2` = ^^color(Oklch(38., 0.13, 169.5)),
       `attention-3` = ^^color(Oklch(75., 0.16, 95.)),
       `attention-4` = ^^color(Oklch(88., 0.18, 118.38)),
+      `string` = ^^color(Oklch(78., 0.18, 81.38)),
       `error-1` = ^^color(Oklch(30., 0.14, 30.)),
       `error-2` = ^^color(Oklch(70., 0.2, 30.)),
       `error-3` = ^^color(Oklch(80., 0.15, 30.)),
@@ -489,8 +493,8 @@ let contrast_dark = ^^fold(let p = palette_of(
       `error-hole` = ^^color(Oklch(28., 0.06, 47.)),
       `divider` = Fade(^^color(Oklch(100., 0., 0.)), 55.),
       `probe-application` = ^^color(Oklch(58., 0.24, 292.96451)),
-      # sample text sits on these, so they stay near the page and their #
-      # edges go toward the ink, as in the light high-contrast scheme #
+      # sample text sits on these, so they stay near the page and their 
+      # edges go toward the ink, as in the light high-contrast scheme 
       `probe-value` = ^^color(Oklch(28., 0.07, 248.63699)),
       `probe-pattern` = ^^color(Oklch(26., 0.08, 275.36018)),
       `probe-value-edge` = ^^color(Oklch(80., 0.12, 230.)),
@@ -517,8 +521,8 @@ let contrast_dark = ^^fold(let p = palette_of(
     `cursor-tint` = 0.5,
     `cursor-level` = 28.,
     `step-next-level` = 27.,
-    # light text on a dark fill needs more lightness than dark text on a #
-    # light one to read as well, so the shared placement falls short here #
+    # light text on a dark fill needs more lightness than dark text on a 
+    # light one to read as well, so the shared placement falls short here 
     `probe-text-toward-ink` = 0.55
   ))) in
 

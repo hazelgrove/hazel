@@ -18,8 +18,11 @@ let filter_pause = (~p_id: Id.t, ~body_id: Id.t): Simple.t => {
   examples: [
     {
       sub_id: FilterStep,
-      term: mk_example("eval $e + $e in\n(1 + 2) * (3 + 4)"),
-      message: "The expression (1 * 2) + (3 * 4) is guarded by a pause filter expression pause $v + $v, which instruct the evaluator to pause the evaluation when it sees a value is added to another value. After evaluating subterms (1 * 2) and (3 * 4), the expression turns into 2 + 12. 2 matches the first $v pattern, and 12 matches the second $v pattern. Therefore, the evaluator stops when the expression steps to 2 + 12",
+      term:
+        mk_example(
+          "eval (1 * 2) + (3 * 4) in\npause 2 + 12 in\n(1 * 2) + (3 * 4)",
+        ),
+      message: "The `eval` filter lets the stepper take `1 * 2` and `3 * 4` by itself, and the `pause` filter makes it wait when the expression becomes `2 + 12`, so the stepper stops first at `2 + 12`. Without the `eval` around it, `pause` would change nothing, because the stepper already waits at every step unless a filter says otherwise.",
     },
   ],
 };
@@ -40,11 +43,8 @@ let filter_eval = (~p_id: Id.t, ~body_id: Id.t): Simple.t => {
   examples: [
     {
       sub_id: FilterEval,
-      term:
-        mk_example(
-          "pause $e in\nhide let = in in\nlet x = 1 in\nlet y = 2 in\nx + y",
-        ),
-      message: "pause $e in instruct the evaluator to act like a single-stepper, e.g. stop at every step. The hide filter expression instructs the evaluator to skip over all evaluator steps that destructs perform substitution on a let-expression. Here, the substitution of variable x and y is skipped over and we directly got 1 + 2 in the result area.",
+      term: mk_example("eval (1 + 2) * (3 + 4) in\n(1 + 2) * (3 + 4) - 1"),
+      message: "The `eval` filter evaluates what matches `(1 + 2) * (3 + 4)` in one go, including the two additions inside it. The stepper takes all of those steps by itself and stops first at `21 - 1`.",
     },
   ],
 };
@@ -58,18 +58,15 @@ let filter_hide = (~p_id: Id.t, ~body_id: Id.t): Simple.t => {
     ),
   explanation:
     sprintf(
-      "Step hiding filter for stepper. The elimination of all language constructs (like binary operator + or let .. = .. in) within [*body*](%s) that match the [*pattern*](%s) will get skipped.",
+      "Step hiding filter for stepper. The elimination of all language constructs (like binary operator `+` or `let .. = .. in`) within [*body*](%s) that match the [*pattern*](%s) will get skipped.",
       body_id |> Id.to_string,
       p_id |> Id.to_string,
     ),
   examples: [
     {
       sub_id: FilterHide,
-      term:
-        mk_example(
-          "pause $e in\nhide let = in in\nlet x = 1 in\nlet y = 2 in\nx + y",
-        ),
-      message: "pause $e in instruct the evaluator to act like a single-stepper, e.g. stop at every step. The hide filter expression instructs the evaluator to skip over all evaluator steps that destructs perform substitution on a let-expression. Here, the substitution of variable x and y is skipped over and we directly got 1 + 2 in the result area.",
+      term: mk_example("hide 1 + 2 in\n(1 + 2) * (3 + 4)"),
+      message: "The `hide` filter skips the step that matches `1 + 2`. The stepper takes that step by itself and stops first at `3 * (3 + 4)`.",
     },
   ],
 };
@@ -90,8 +87,11 @@ let filter_debug = (~p_id: Id.t, ~body_id: Id.t): Simple.t => {
   examples: [
     {
       sub_id: FilterDebug,
-      term: mk_example("eval $e in\ndebug $v + $v + $v in\n1 + 2 + 3"),
-      message: "The debug filter pattern $v + $v + $v matches 1 + 2 + 3, therefore, the evaluator will step into the evaluation of the matched sub-expression 1 + 2 + 3.",
+      term:
+        mk_example(
+          "eval (5 - 1) + (1 + 2 + 3) in\ndebug 1 + 2 + 3 in\n(5 - 1) + (1 + 2 + 3)",
+        ),
+      message: "The `eval` filter lets the stepper take steps by itself, but the `debug` filter makes it wait for each step inside `1 + 2 + 3`. The stepper takes `5 - 1` by itself and stops first at `4 + (1 + 2 + 3)`. From there, you take `1 + 2` and then `3 + 3` yourself, and the stepper also waits for you at the last step, `4 + 6`.",
     },
   ],
 };

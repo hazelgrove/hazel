@@ -3,7 +3,8 @@ open Definition;
 type judgment =
   | Equal
   | Consistent
-  | More_precise;
+  | More_precise
+  | Keeps_meet;
 
 type used_a_hole = Lazy.t(bool);
 
@@ -56,7 +57,8 @@ let agree_by_a_hole = (judgment, ~first: bool, ~second: bool) =>
   switch (judgment) {
   | Equal => first && second
   | Consistent => first || second
-  | More_precise => second
+  | More_precise
+  | Keeps_meet => second
   };
 let all = parts => Option.all(parts) |> Option.map(~f=List.concat);
 
@@ -317,18 +319,18 @@ let same_path =
   };
 };
 
-/* What a claim says of the label, None if it is open. `_` is no label. */
-let says = (c: TupleEntry.claim) =>
-  switch (c) {
-  | Open => None
-  | Closed => Some(Label.NoLabel)
-  | Written(_, l) => Some(Label.status(l))
-  };
-
 /* What two heads ask of their parts, None if they differ. [next]: how many
    variables were made for binders. */
 let rec parts =
-        (s, ~next: ref(int), ~same_path, judgment, a: head, b: head)
+        (
+          s,
+          ~next: ref(int),
+          ~same_path,
+          ~on_misfit,
+          judgment,
+          a: head,
+          b: head,
+        )
         : option(list(question)) => {
   let ask = (x, y) => Types(judgment, x, y);
   let consistent = Poly.equal(judgment, Consistent);
@@ -359,6 +361,9 @@ let rec parts =
     );
   };
   switch (a, b) {
+  /* A meet retains an explicit answer even inside a larger type. */
+  | (Unknown(p), Unknown(Dynamic)) when Poly.equal(judgment, Keeps_meet) =>
+    when_(TermBase.is_dynamic(p), [])
   | (Unknown(_), Unknown(_)) =>
     when_(agree_by_a_hole(judgment, ~first=true, ~second=true), [])
   | (Unknown(_), _) =>
@@ -375,7 +380,13 @@ let rec parts =
   | (List(x), List(y)) => Some([ask(x, y)])
   | (Arrow(x1, y1), Arrow(x2, y2)) => Some([ask(x1, x2), ask(y1, y2)])
   | (Prod(xs), Prod(ys)) =>
-    entries(s, judgment, Lazy.force(xs.entries), Lazy.force(ys.entries))
+    entries(
+      s,
+      ~on_misfit,
+      judgment,
+      Lazy.force(xs.entries),
+      Lazy.force(ys.entries),
+    )
   | (Sum(xs), Sum(ys)) => constructors(judgment, xs, ys)
   | (Abs(n, x, env1), Abs(m, y, env2)) =>
     under((n, x, env1), (m, y, env2))
@@ -400,7 +411,7 @@ let rec parts =
       ? same_path(p, q) : None
   | (Applied(f, xs), Applied(g, ys)) =>
     switch (
-      parts(s, ~next, ~same_path, judgment, f, g),
+      parts(s, ~next, ~same_path, ~on_misfit, judgment, f, g),
       List.map2(xs, ys, ~f=ask),
     ) {
     | (Some(fns), Ok(args)) => Some(fns @ args)
@@ -411,10 +422,10 @@ let rec parts =
     }
   | (Hidden(_), Applied(Hidden(_) as g, _))
       when is_of_a_gap(a) || is_of_a_gap(g) =>
-    parts(s, ~next, ~same_path, judgment, a, g)
+    parts(s, ~next, ~same_path, ~on_misfit, judgment, a, g)
   | (Applied(Hidden(_) as f, _), Hidden(_))
       when is_of_a_gap(f) || is_of_a_gap(b) =>
-    parts(s, ~next, ~same_path, judgment, f, b)
+    parts(s, ~next, ~same_path, ~on_misfit, judgment, f, b)
   /* Heads of two forms: no rule has them. */
   | (
       Atom(_) | DrvQuoteTy(_) | Label(_) | Variable(_) | List(_) | Arrow(_) |
@@ -437,7 +448,14 @@ and at_new_types = (s, ~by, n, body, env, other) => (
 )
 /* Entries are compared in place. While a program runs, two label holes are one
    only where they are written at one place. */
-and entries = (s, judgment, xs, ys) => {
+and entries = (s, ~on_misfit, judgment, xs, ys) => {
+  let on_misfit =
+    switch (judgment) {
+    | Consistent => on_misfit
+    | Keeps_meet
+    | More_precise
+    | Equal => None
+    };
   let claims = List.map(~f=claim);
   let (claims1, claims2) = (claims(xs), claims(ys));
   let questions = () =>
@@ -455,21 +473,34 @@ and entries = (s, judgment, xs, ys) => {
           | Some((eq, l)) => Written(eq, l)
           | None => x.closed || y.closed ? Closed : Open
           };
-        Option.equal(Label.equal_status, says(claim(x)), says(both));
+        Option.equal(
+          Label.equal_status,
+          TupleEntry.claim_status(claim(x)),
+          TupleEntry.claim_status(both),
+        );
       },
     );
   switch (
-    TupleEntry.line_up_all(~shared_holes=s.casts, claims1, claims2),
+    TupleEntry.line_up_all(
+      ~on_misfit?,
+      ~shared_holes=s.casts,
+      claims1,
+      claims2,
+    ),
     judgment,
   ) {
   | (Misfit, _) => None
   | (MayFit(_), _) when s.casts => None
   | (Fit(_) | MayFit(_), Consistent) => Some(questions())
-  | (Fit(slots) | MayFit(slots), More_precise) =>
+  | (Fit(slots) | MayFit(slots), More_precise | Keeps_meet) =>
     when_(says_all(slots), []) |> Option.map(~f=_ => questions())
   | (Fit(_) | MayFit(_), Equal) =>
     let same = (c, d) =>
-      Option.equal(Label.equal_status, says(c), says(d));
+      Option.equal(
+        Label.equal_status,
+        TupleEntry.claim_status(c),
+        TupleEntry.claim_status(d),
+      );
     List.equal(same, claims1, claims2) ? Some(questions()) : None;
   };
 }
@@ -490,7 +521,8 @@ and constructors = (judgment, xs, ys) => {
     switch (judgment) {
     | Equal => (false, false, Bool.equal(open1, open2))
     | Consistent => (open2, open1, true)
-    | More_precise => (open2, false, !open1 || open2)
+    | More_precise
+    | Keeps_meet => (open2, false, !open1 || open2)
     };
   holes_agree
     ? all(
@@ -533,7 +565,8 @@ and members = (s, ~self, judgment, (x, env1), (y, env2)) => {
     switch (judgment) {
     | Equal => Sig.equal_holes(x.holes, y.holes)
     | Consistent => true
-    | More_precise =>
+    | More_precise
+    | Keeps_meet =>
       (!x.holes.values || y.holes.values) && (!x.holes.types || y.holes.types)
     };
   /* A cast can rely on a hole only where both types have it. What a filling
@@ -655,6 +688,7 @@ let form = (judgment, a: key, b: key) => {
       | Equal => "="
       | Consistent => "~"
       | More_precise => "<"
+      | Keeps_meet => "m"
       }
     )
     ++ String.concat(
@@ -686,7 +720,7 @@ let form = (judgment, a: key, b: key) => {
    too many: a definition that calls itself with seven parameters in two other
    orders comes up in 5,040 orders, and two such ones in millions of pairs. So it
    stops after [max_uses_again] too. A meet makes more of them (Typ.meet_of). */
-let run = (~branching=?, s, question): answer => {
+let run = (~on_misfit=?, ~branching=?, s, question): answer => {
   let queue = Queue.singleton(question);
   let asked = Hash_set.Poly.create();
   /* The new variables are from 0 up. One below was in the question from the start. */
@@ -698,7 +732,7 @@ let run = (~branching=?, s, question): answer => {
     /* Only where the whole question is whether two can be one. */
     let can_be_one =
       switch (question) {
-      | Types(Equal | More_precise, _, _) => false
+      | Types(Equal | More_precise | Keeps_meet, _, _) => false
       | Types(Consistent, _, _)
       | Paths(_) => true
       };
@@ -894,7 +928,7 @@ let run = (~branching=?, s, question): answer => {
       /* No other head has a self. */
       | _ => ()
       };
-      switch (parts(s, ~next, ~same_path, judgment, head1, head2)) {
+      switch (parts(s, ~next, ~same_path, ~on_misfit, judgment, head1, head2)) {
       | Some(questions) => ask(questions)
       | None when s.casts => by_place(judgment, a, b)
       | None => No
@@ -911,6 +945,7 @@ let run = (~branching=?, s, question): answer => {
    answer is given here. A word is told without its part. */
 let types =
     (
+      ~on_misfit=?,
       ~casts=false,
       ~branching=?,
       judgment,
@@ -920,7 +955,11 @@ let types =
     )
     : answer => {
   let written = (ty: TermBase.Typ.t) =>
-    switch (ty.term) {
+    switch (Grammar.written(ty).term) {
+    /* Keeps_meet must see the other head, which can be a hole
+       behind a name. Leave this case to [parts]. */
+    | Unknown(Dynamic) when Poly.equal(judgment, Keeps_meet) =>
+      `Part(Part.of_typ(ty))
     | Unknown(_) => `Hole
     | Atom(c) => `Atom(c)
     | _ =>
@@ -950,6 +989,7 @@ let types =
       | `Atom(_) => of_typ(s, ty)
       };
     run(
+      ~on_misfit?,
       ~branching?,
       s,
       Types(judgment, of_written(a, x), of_written(b, y)),

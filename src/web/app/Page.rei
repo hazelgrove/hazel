@@ -27,7 +27,7 @@ module Store: {
 module Update: {
   let get_editor: Model.t => CodeEditable.Model.t;
   let get_problem_editors:
-    Model.t => list((option(string), list(CodeEditable.Model.t)));
+    Model.t => list((option(string), list(CellEditor.Model.t)));
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type benchmark_action =
     | Start
@@ -86,6 +86,13 @@ module Selection: {
     Cursor.cursor(Editors.Update.t);
 };
 module View: {
+  let dispatch:
+    (
+      ~current: Ui_effect.t(option(Model.t)),
+      ~inject: Update.t => Ui_effect.t(unit),
+      Update.t
+    ) =>
+    Ui_effect.t(unit);
   let handlers:
     (~inject: Update.t => Ui_effect.t(unit), Model.t) =>
     list(Virtual_dom.Vdom.Attr.t);

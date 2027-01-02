@@ -16,6 +16,18 @@ let suites =
       Test_Undo.tests,
       Test_UndoDuringRun.tests,
       Test_LateResults.tests,
+      Test_UndoLaw.tests,
+      Test_ItemCompletionLaw.tests,
+      Test_TypesByDefinition.tests,
+      Test_DrawingLaw.tests,
+      Test_DefinitionEdits.tests,
+      Test_ItemDrawing.tests,
+      Test_MemberCompletion.tests,
+      Test_MemberLines.tests,
+      Test_ProjectorView.tests,
+      Test_IncrementalLaw.tests,
+      Test_CompletionItems.tests,
+      Test_CompletionBoundaries.tests,
       Test_EditSequence.tests,
       Test_HistoryLaw.tests,
       Test_TextField.tests,
@@ -28,10 +40,13 @@ let suites =
       Test_FastParse.tests,
       Test_SignatureTyping.tests,
       Test_MultilineComments.tests,
+      Test_CommentAgreement.tests,
+      Test_CommentEdits.tests,
       Test_StringEnterProjector.tests,
       Test_MenhirFuzz.tests,
       Test_MenhirCorpus.tests,
       Test_ListUtil.tests,
+      Test_JoinList.tests,
       Test_Id.tests,
       Test_OptUtil.tests,
       Test_MapUtil.tests,
@@ -43,6 +58,7 @@ let suites =
       Test_BuiltinsADT.tests,
       Test_Builtins_String.tests,
       Test_Builtins_Float.tests,
+      Test_Builtins_Numbers.tests,
       Test_CsvUtil.tests,
       Test_Grammar.tests,
       Test_MapTerm.tests,
@@ -53,14 +69,26 @@ let suites =
       Test_AbbreviateCuts.tests,
       Test_LabeledTuple.tests,
       Test_MakeTerm.tests,
+      Test_MakeTermForms.tests,
       Test_CardSyntax.tests,
       Test_SyntaxTest.tests,
       Test_ProbeProj.tests,
       Test_ParserPieces.tests,
       Test_ParserAgreement.tests,
-      Test_LongSegments.tests,
+      Test_OutlinePaths.tests,
+      Test_EntryPath.tests,
+      Test_Program.tests,
+      Test_CellStack.tests,
+      Test_Zoom.tests,
       Test_Memo.tests,
+      Test_ResultLine.tests,
+      Test_TailProbe.tests,
+      Test_ProbeSteps.tests,
+      Test_ProofDrawers.tests,
+      Test_LiveDrawers.tests,
+      Test_ExerciseDrawers.tests,
       Test_ProjectorEdits.tests,
+      Test_ProjectorLaws.tests,
       Test_Menhir.concave_marker_group,
       Test_Menhir.shrink_and_convert_group,
       Test_StringUtil.tests,
@@ -72,6 +100,7 @@ let suites =
       Test_PatternMatch.tests,
       Test_Equality.tests,
       Test_Printed.tests,
+      Test_DynamicType.tests,
       Test_Calc.tests,
       Test_Programs.tests,
       Test_Substitution.tests,
@@ -85,12 +114,14 @@ let suites =
       Test_CodeScroll.tests,
       Test_CaretReveal.tests,
       Test_AfterLayout.tests,
+      Test_Pointer.tests,
     ]
     @ Test_Menhir.tests
     @ Test_Unicode.tests
     @ Test_WorkerServer.tests
     @ [Test_AgentPersist.tests, Test_AgentHardening.tests]
     @ Test_AgentTools.tests
+    @ [Test_AgentContract.tests]
     @ Test_AgentMultiTool.tests
     @ Test_AgentControlFlow.tests
     @ [Test_AgentUX.tests]
@@ -141,12 +172,14 @@ let suites =
     @ Test_Introduce.tests
     @ Test_ReparseDocSlides.tests
     @ Test_TextRoundtrip.tests
+    @ Test_NegativeExponent.tests
     @ Test_RoundtripFuzz.tests
+    @ [Test_EditorKeys.tests]
     @ Test_TypingOrder.tests
     @ Test_TypingJudge.tests
     @ Test_LocalReformat.tests
     @ Test_MatchExp.tests
-    @ [Test_ProofHacks.tests, Test_ProofCtx.tests]
+    @ [Test_ProofHacks.tests, Test_ProofCtx.tests, Test_AlgebraCheck.tests]
     @ Test_RefractorSerialization.tests
     @ [
       Test_TableCore.tests,
@@ -159,10 +192,11 @@ let suites =
     ]
     @ Test_PrettyPrint.tests
     @ Test_TyDi.tests
-    @ [Test_Move.tests, Test_Move.point_tests]
+    @ [Test_Move.tests, Test_Move.point_tests, Test_Movement.tests]
     @ [Test_UnusedWarnings.tests]
     @ Test_Indication.tests
     @ [Test_Arms.tests]
+    @ Test_DefForm.tests
     @ Test_Autoprobe.tests
     @ [
       Test_VarHighlight.tests,
@@ -182,8 +216,10 @@ let suites =
     @ [Test_WorkerClient.tests]
     @ Test_Tutorial.tests
     @ Test_TutorialText.tests
+    @ Test_ExerciseText.tests
     @ [Test_TutorialProbeSettings.tests]
-    @ [Test_Derivation.tests]
+    @ [Test_ProbeDrawerMenu.tests]
+    @ [Test_Derivation.tests, Test_DerivationRules.tests]
     @ Test_DerivationCase.tests
     @ [Test_DerivationExercise.tests]
     @ [Test_ShardCrashRepro.tests]
@@ -192,6 +228,7 @@ let suites =
     @ [
       Test_CursorInspector.tests,
       Test_ContextInspector.tests,
+      Test_InspectorEdits.tests,
       Test_IncrEvalOverlay.tests,
     ]
     @ [
@@ -206,12 +243,14 @@ let suites =
     @ Test_BrowserCheck.tests
     @ Test_LoadTimeline.tests
     @ [
+      Test_Settings.tests,
       Test_SettingsPanel.tests,
       Test_SidebarDefaults.tests,
       Test_LineNumbers.tests,
     ]
     @ Test_ShortcutAction.tests
     @ Test_Color.tests
+    @ Test_ColorProj.tests
     @ [
       Test_CodeColors.tests,
       Test_ExplainThis.tests,

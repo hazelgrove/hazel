@@ -13,7 +13,7 @@ let single: Simple.t = {
         mk_example(
           "module C : {\ntype T;\nlet zero : T;\nlet get : T -> Int\n} = {\ntype T = Int;\nlet zero = 0;\nlet get = fun t -> t\n} in C.get(C.zero)",
         ),
-      message: "C.zero has type C.T. The signature hides that C.T is Int, so C.zero + 1 is an error. C.get accepts C.T and returns an Int.",
+      message: "The signature hides that `C.T` is `Int`. You cannot add `1` to `C.zero` directly. Use `C.get` to obtain an `Int`.",
     },
   ],
 };

@@ -141,17 +141,17 @@ go(Var("yo"))|},
         ),
       )
     ),
-    test_case("Ascriptions collapse lazily through if", `Quick, () =>
+    test_case("Repeated casts coalesce outside an undecided if", `Quick, () =>
       parse_and_evaluate_test(
-        {|if ? then ? : String else ? : String|},
+        {|(if ? then ? else ?) : String|},
         {|(if ? then ? else ?) : String : String|},
       )
     ),
     test_case("Indet case passes ascriptions through", `Quick, () => {
       parse_and_evaluate_test(
         {|(case ?
-          | 1 => (true : String) : String
-          | _ => (false : String) : String
+          | 1 => true : String
+          | _ => false : String
           end)|},
         {|(case ?
           | 1 => true

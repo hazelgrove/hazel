@@ -60,8 +60,8 @@ let assert_table_headers =
     (msg: string, expected_headers: list(string), exp: Language.Exp.t) =>
   switch (TableCore.parse_table(exp)) {
   | Some((headers, _rows)) =>
-    let header_strs = List.filter_opt(headers);
-    Alcotest.(check(list(string), msg, expected_headers, header_strs));
+    let expected = List.map(expected_headers, ~f=Option.some);
+    check(list(option(string)), msg, expected, headers);
   | None => Alcotest.fail(msg ++ ": parse_table returned None")
   };
 
@@ -309,7 +309,7 @@ let tests = (
         let render = x => {
           let info = info_at(x);
           module H = Virtual_dom_test_helpers.Node_helpers;
-          let view_seg = (_, seg) =>
+          let view_seg = (~classes as _, _, seg) =>
             Virtual_dom.Vdom.Node.text(info.utility.seg_to_string(seg));
           TableRenderer.render(
             ~scope="test",
@@ -349,6 +349,7 @@ let tests = (
           statics: None,
           dynamics: None,
           elaborated: Some(exp),
+          program_value: false,
           utility: ProjectorInfo.utility_shown,
         };
         let table =
@@ -398,6 +399,7 @@ let tests = (
           statics: None,
           dynamics: None,
           elaborated: Some(exp),
+          program_value: false,
           utility: ProjectorInfo.utility_shown,
         };
         let model = TableProj.M.init(Exp(exp)) |> Option.value_exn;

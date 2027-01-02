@@ -16,7 +16,7 @@ let font_metrics: FontMetrics.t = {
 };
 
 let chips_of = (input: string): list((int, int, string)) => {
-  let z = Test_Editing.perform(Zipper.init(), Test_Editing.mk(input ++ "¦"));
+  let z = Test_Editing.parse_text(input);
   let syntax = CachedSyntax.init(z);
   let engine_seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
   let caret = Zipper.Caret.point(syntax.measured, z);
@@ -143,6 +143,11 @@ let tests = [
   (
     "QuiverDisplay: bubble order",
     [
+      chip_case(
+        ~name="a missing block close rests at the end of its own line",
+        ~input="1 #( note\n+ 2",
+        ~expected="(0,9)[)#]",
+      ),
       chip_case(
         ~name="pending rule arrow + end coalesce in engine order",
         ~input="case true\n| false ",

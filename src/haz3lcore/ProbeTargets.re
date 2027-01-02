@@ -28,6 +28,25 @@ let rec entry_to_value = (id: Id.t, info_map: Statics.Map.t): Id.t => {
   };
 };
 
+/* Walk up from the name, keeping only parents whose wrapper chain
+   leads back to that name. The callee and argument can have equal text. */
+let rec call_parent = (info_map, head: Exp.t) =>
+  switch (Statics.Map.parent_term_of(info_map, Exp.rep_id(head))) {
+  | Some(Exp({ term: Ap(_, f, _) | DeferredAp(f, _), _ } as call))
+      when Id.equal(Exp.rep_id(f), Exp.rep_id(head)) =>
+    Some(call)
+  | Some(Exp(parent)) =>
+    switch (Exp.unwrap_once(parent)) {
+    | Some(inner) when Id.equal(Exp.rep_id(inner), Exp.rep_id(head)) =>
+      call_parent(info_map, parent)
+    | Some(_)
+    | None => None
+    }
+  /* Only an expression can wrap a call head or apply it. */
+  | Some(_)
+  | None => None
+  };
+
 let rec targets =
         (~accept, ~drill_let=true, id: Id.t, info_map: Statics.Map.t) => {
   let id = entry_to_value(id, info_map);
@@ -54,14 +73,6 @@ let rec targets =
       IdTagged.rep_id(body),
       IdTagged.rep_id(pat),
     ]
-  | Some(InfoExp({ user_term: { term: Let(pat, def, _), _ } as e, _ }))
-      when drill_let =>
-    binding(~pat, e, def)
-  | Some(
-      InfoExp({ user_term: { term: ModuleExp(mp, def, _), _ } as e, _ }),
-    )
-      when drill_let =>
-    binding(~pat=MPat.to_pat(mp), e, def)
   | Some(InfoMod({ user_term: item, _ })) =>
     switch (Mod.def(item)) {
     | Some(Exp(def)) =>
@@ -85,34 +96,27 @@ let rec targets =
     | None => []
     }
 
-  | Some(InfoExp({ user_term: { term: Var(_), _ } as v, _ })) =>
-    switch (Statics.Map.parent_term_of(info_map, IdTagged.rep_id(v))) {
-    | Some(Exp({ term: Ap(_, f_expr, _), _ } as ap))
-        when Poly.equal(f_expr, v) => [
-        IdTagged.rep_id(ap),
-      ]
-    | Some(Exp({ term: DeferredAp(f_expr, _), _ } as dap))
-        when Poly.equal(f_expr, v) =>
-      switch (Statics.Map.parent_term_of(info_map, IdTagged.rep_id(dap))) {
-      | Some(Exp({ term: Ap(_, f_expr, _), _ } as ap))
-          when Poly.equal(f_expr, dap) => [
-          IdTagged.rep_id(ap),
-        ]
+  | Some(
+      InfoExp({ user_term: { term: Var(_) | DeferredAp(_), _ } as v, _ }),
+    ) =>
+    switch (call_parent(info_map, v)) {
+    | Some({ term: Ap(_), _ } as call) => [Exp.rep_id(call)]
+    | Some(partial) =>
+      switch (call_parent(info_map, partial)) {
+      | Some({ term: Ap(_), _ } as call) => [Exp.rep_id(call)]
       | _ => [id]
       }
-    | _ => [id]
-    }
-  | Some(InfoExp({ user_term: { term: DeferredAp(_), _ } as v, _ })) =>
-    switch (Statics.Map.parent_term_of(info_map, IdTagged.rep_id(v))) {
-    | Some(Exp({ term: Ap(_, f_expr, _), _ } as ap))
-        when Poly.equal(f_expr, v) => [
-        IdTagged.rep_id(ap),
-      ]
-    | _ => [id]
+    | None => [id]
     }
   | info when !accept(info) => []
   /* rep_id: multi-tile forms (tuples, lists, case) must match between probe_map and the evaluator. */
-  | Some(InfoExp({ user_term, _ })) => [IdTagged.rep_id(user_term)]
+  | Some(InfoExp({ user_term, _ })) =>
+    switch (DefForm.parts(user_term)) {
+    | Some({ binding: Some({ binder, _ }), value: Some(def), _ })
+        when drill_let =>
+      binding(~pat=?DefForm.value_pattern(binder), user_term, def)
+    | _ => [Exp.rep_id(user_term)]
+    }
   | Some(InfoPat({ user_term, _ })) => [Pat.rep_id(user_term)]
   | _ => [id]
   };

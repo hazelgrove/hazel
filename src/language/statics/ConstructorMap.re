@@ -13,15 +13,20 @@ let empty_secondary: secondary_runs = ([], []);
 type variant_ann = {
   ids: list(Id.t),
   secondary: secondary_runs,
+  /* What stands between the constructor and the parentheses of its argument,
+     as in `A (Int)`. No term has it: the parentheses are the variant's own. */
+  before_argument: list(Secondary.t),
 };
 
 let empty_variant_ann: variant_ann = {
   ids: [],
   secondary: empty_secondary,
+  before_argument: [],
 };
 let mk_variant_ann = (~ids, ~secondary=empty_secondary, ()): variant_ann => {
   ids,
   secondary,
+  before_argument: [],
 };
 
 /* Variant now stores full annotation to preserve secondary for round-tripping.
@@ -51,6 +56,15 @@ let equal_constructor =
 type ordered('a) = t('a);
 
 let equal_ordered = eq => List.equal(equal_constructor(eq));
+
+let ids = entries =>
+  List.concat_map(
+    entries,
+    ~f=
+      fun
+      | Variant(_, ann, _) => ann.ids
+      | BadEntry(_) => [],
+  );
 
 /* Whether a sum type was written with a leading plus. Only the number of its
    ids says so: that parse has one for each variant, a bare `A + B` one for each

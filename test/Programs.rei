@@ -5,12 +5,12 @@ open Language;
    one part reads another:
 
    - type functions applied at several types, aliases, annotations that say less
-     than is known (`?`), sums, and labels that an annotation gives to an
+     than is known (`?` or the dynamic type), sums, and labels that an annotation gives to an
      expression without them; a label can be written `_` or be a hole,
    - `let`, `type`, `use`, `test`, `theorem` and `module` at the top, inside expressions,
      functions and modules; patterns of several names; one or two recursive
-     functions, a call always on a smaller argument; functions with their
-     parameter on the left,
+     functions, sometimes beside an integer, a call always on a smaller
+     argument; functions with their parameter on the left,
    - modules with a signature or without, in modules and in signatures, read by
      `M.x` or by their labels, and with a type that has parameters, `M.T(Int)`;
      aliases of aliases, a recursive type, one with a parameter, fields of a
@@ -76,8 +76,12 @@ let running: options;
    it shows one of the results, chosen at random. */
 let gen: (~one_result: bool=?, options) => QCheck.Gen.t(string);
 let parse: string => Exp.t;
+/* Alternating parity functions e and o, starting with e at the given depth. */
+let mutual_recursion: (~binder: string=?, int) => string;
 /* Read a member equal to 7 by its label, by let or by case. */
 let gen_member_read: QCheck.Gen.t(string);
+/* Compare modules through casts or library calls, with matching or mismatched names. */
+let gen_member_comparison: QCheck.Gen.t(string);
 
 /* Return an Int after matching a recursive signature projection. */
 let projected: (~family: bool, ~nested: bool, string) => string;
@@ -192,3 +196,8 @@ let has_module: Exp.t => bool;
 /* For other generators */
 let pick: list('a) => QCheck.Gen.t('a);
 let percent: int => QCheck.Gen.t(bool);
+
+let gen_int: QCheck.Gen.t(string);
+
+let failed_calls: list((string, InvalidOperationError.t));
+let grouped_sum: QCheck.Gen.t(string);

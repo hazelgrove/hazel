@@ -3,11 +3,14 @@
    operator, an operand and a leading form admit different candidates at the
    same `Info.t`. */
 
-let suggest_operator: Language.Info.t => list(TyDiSuggestion.t);
+let suggest_operator:
+  (~prefix: string=?, Language.Info.t) => list(TyDiSuggestion.t);
 
-let suggest_operand: Language.Info.t => list(TyDiSuggestion.t);
+let suggest_operand:
+  (~prefix: string=?, Language.Info.t) => list(TyDiSuggestion.t);
 
-let suggest_leading: Language.Info.t => list(TyDiSuggestion.t);
+let suggest_leading:
+  (~prefix: string=?, Language.Info.t) => list(TyDiSuggestion.t);
 
 /* The delimiter sets and the tables derived from them. Exported for
    Test_TyDi. */

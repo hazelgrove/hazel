@@ -8,13 +8,9 @@ open Util;
 let rezip = (z: Zipper.t, seg: Segment.t): Zipper.t => {
   let anchor = Zipper.representative_piece(z);
   let z0: Zipper.t = {
-    selection: Selection.mk([]),
-    relatives: {
-      siblings: ([], seg),
-      ancestors: [],
-    },
-    caret: Outer,
+    ...Zipper.unzip(~direction=Left, seg),
     refractors: z.refractors,
+    clamped_comments: z.clamped_comments,
   };
   switch (anchor) {
   | Some((p, d)) =>
@@ -50,18 +46,32 @@ let keep_operands =
 
 /* Materialized shards splice in without lexing, so a synthesized
    delimiter can land glued to its neighbor (end|in re-lexes as one
-   token). SpaceNormalize inserts the space the lexer would have
-   forced; it only fires at glom junctions, which parsed user
-   material cannot contain. */
-let all = (z: Zipper.t, ~root: Sort.t): Zipper.t =>
+   token). Repair spacing only at junctions touching a shard
+   synthesized by completion, leaving untouched user spacing intact. */
+let space_synthesized =
+    (records: list(CanonicalCompletion.shard_record), seg: Segment.t)
+    : Segment.t =>
+  if (List.is_empty(records)) {
+    seg;
+  } else {
+    SpaceNormalize.go(
+      ~repair_shard=CanonicalCompletion.synthesized_shards(records),
+      seg,
+    );
+  };
+
+let commit = (z, result: CanonicalCompletion.completion_result) =>
+  rezip(z, space_synthesized(result.shard_records, result.completed_seg));
+
+let all = (z: Zipper.t, ~root: Sort.t): Zipper.t => {
+  let result = CanonicalCompletion.materialize_all(~sort=root, prepared(z));
   rezip(
     z,
-    CanonicalCompletion.materialize_all(~sort=root, prepared(z))
-    |> SpaceNormalize.go
+    space_synthesized(result.shard_records, result.completed_seg)
     |> keep_operands,
   );
+};
 
 let one = (z: Zipper.t, ~root: Sort.t, id: Id.t): option(Zipper.t) =>
   CanonicalCompletion.materialize_one(~sort=root, prepared(z), id)
-  |> Option.map(~f=SpaceNormalize.go)
-  |> Option.map(~f=rezip(z));
+  |> Option.map(~f=commit(z));

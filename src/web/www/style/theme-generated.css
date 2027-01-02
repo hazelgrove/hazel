@@ -3,7 +3,7 @@
    Emitted from the Colors configuration slide (hazel-programs/config/colors.hz)
    by `make update-css-defaults`, which is checked by Test_ColorConfiguration.
    Any edit here is overwritten by the next run.
-   Source digest 08b5687d984d62d8afcbb48fd04d7741
+   Source digest 4787185623780a3d49165af2f93e3b6c
 
    These are the colors of the slide as committed, and the app embeds this file
    to read them from it. At startup it writes every one of these properties
@@ -20,7 +20,7 @@
    The first property is no color but a digest of the ones below. A cached
    theme from beside another digest is out of date. */
 :root {
-  --hazel-theme-table: 904a650599e1215f9da4d8c48dd2b563;
+  --hazel-theme-table: d45869a77b3f051d5cc0408d521f4877;
   --CREASE: color-mix(in oklch, oklch(0% 0 0) 40%, transparent);
   --ERRHOLE: oklch(96% 0.02 47);
   --SHADOW: color-mix(in oklch, oklch(50% 0.1 90) 33%, transparent);
@@ -158,13 +158,6 @@
   --shadow-typ: oklch(60% 0.2 300);
   --shard-any: oklch(94% 0.025 90);
   --shard-caret-exp: oklch(94% 0.025 90);
-  --shard-caret-label: oklch(95% 0.05 180);
-  --shard-caret-mod: oklch(94% 0.045 115);
-  --shard-caret-mpat: oklch(95.2% 0.05 225);
-  --shard-caret-pat: oklch(95% 0.05 225);
-  --shard-caret-sig: oklch(95.2% 0.05 300);
-  --shard-caret-tpat: oklch(95% 0.05 225);
-  --shard-caret-typ: oklch(95% 0.05 300);
   --shard-drv: oklch(95.2% 0.0375 150);
   --shard-exp: oklch(94% 0.025 90);
   --shard-label: oklch(95% 0.05 180);
@@ -272,7 +265,7 @@
   --token-rul: oklch(52% 0.03 220);
   --token-secondary: oklch(94% 0.025 90);
   --token-sig: oklch(60% 0.2 300);
-  --token-string-lit: oklch(71% 0.2 95);
+  --token-string-lit: oklch(74% 0.18 72);
   --token-tpat: oklch(60% 0.2 225);
   --token-typ: oklch(60% 0.2 300);
   --ui-bkg: oklch(97% 0.025 90);

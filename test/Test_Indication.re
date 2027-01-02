@@ -26,8 +26,7 @@ let concave_char = "~";
 
 /* --- Test harness (adapted from Test_Editing) --- */
 
-let string_to_ltr_actions = (s: string): list(Action.t) =>
-  s |> Token.to_list |> List.map(~f=c => Action.Insert(c));
+let string_to_ltr_actions = EditorKeys.typed;
 
 let mv_l = (n: int): list(Action.t) =>
   List.init(n, ~f=_ => Action.Move(Local(Left, ByChar)));
@@ -1160,7 +1159,7 @@ let walk = (program: string): list(string) => {
       Option.value_map(s, ~default=[], ~f=((_, id)) => form_ids(id))
     );
   let unreached =
-    Id.Map.to_alist(syntax.measured.tiles)
+    Measured.tile_positions(syntax.measured)
     |> List.filter_map(~f=((id, _)) =>
          List.mem(reached, id, ~equal=Id.equal)
            ? None

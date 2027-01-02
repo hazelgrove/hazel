@@ -1,3 +1,5 @@
+let function_exp:
+  (~pat_id: Haz3lcore.Id.t, ~body_id: Haz3lcore.Id.t) => ExplainThisForm.form;
 let function_exp_coloring_ids:
   (~pat_id: Haz3lcore.Id.t, ~body_id: Haz3lcore.Id.t) =>
   list((Haz3lcore.Id.t, Haz3lcore.Id.t));
@@ -7,16 +9,18 @@ let functions_empty_hole:
   (~pat_id: Haz3lcore.Id.t, ~body_id: Haz3lcore.Id.t) => ExplainThisForm.group;
 let functions_multi_hole:
   (~pat_id: Haz3lcore.Id.t, ~body_id: Haz3lcore.Id.t) => ExplainThisForm.group;
+let functions_base:
+  (~pat_id: Haz3lcore.Id.t, ~body_id: Haz3lcore.Id.t) => ExplainThisForm.group;
 let functions_wild:
   (~pat_id: Haz3lcore.Id.t, ~body_id: Haz3lcore.Id.t) => ExplainThisForm.group;
 let functions_int:
-  (~pat_id: Haz3lcore.Id.t, ~body_id: Haz3lcore.Id.t, ~i: Bigint.t) =>
+  (~pat_id: Haz3lcore.Id.t, ~body_id: Haz3lcore.Id.t, ~i: string) =>
   ExplainThisForm.group;
 let functions_sint:
-  (~pat_id: Haz3lcore.Id.t, ~body_id: Haz3lcore.Id.t, ~i: int) =>
+  (~pat_id: Haz3lcore.Id.t, ~body_id: Haz3lcore.Id.t, ~i: string) =>
   ExplainThisForm.group;
 let functions_float:
-  (~pat_id: Haz3lcore.Id.t, ~body_id: Haz3lcore.Id.t, ~f: float) =>
+  (~pat_id: Haz3lcore.Id.t, ~body_id: Haz3lcore.Id.t, ~f: string) =>
   ExplainThisForm.group;
 let functions_bool:
   (~pat_id: Haz3lcore.Id.t, ~body_id: Haz3lcore.Id.t, ~b: bool) =>

@@ -19,17 +19,21 @@ module Model: {
     show_debug_panel: bool,
     explainThis: ExplainThisModel.Settings.t,
     sidebar: SidebarModel.Settings.t,
+    sidebar_width: int,
+    /* Until the first explicit choice, show it where there is room. */
+    outline_visible: option(bool),
+    outline_width: int,
     quiver_flagpole: bool,
     quiver: bool,
     autoprobe_mode: Haz3lcore.AutoProbe.t,
     agent_globals: AgentGlobals.Model.t,
     line_numbers: bool,
     relative_line_numbers: bool,
-    cap_undo_stack: bool,
     show_row_lines: bool,
     show_incremental_deco: bool,
     shortcut_overrides: list((string, option(string))),
     simple_indication: bool,
+    tail_probe: bool,
   };
   let init: t;
   let completion_display: t => CompletionDisplay.t;
@@ -66,7 +70,7 @@ module Store: {
   let reset: unit => t;
   let load: unit => t;
   let export: unit => string;
-  let import: string => unit;
+  let import: (~before: unit => unit=?, string) => unit;
 };
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -105,6 +109,9 @@ module Update: {
     | ShowDebugPanel
     | Evaluation(evaluation)
     | Sidebar(SidebarModel.Settings.action)
+    | SidebarWidth(int)
+    | ShowOutline(bool)
+    | OutlineWidth(int)
     | ExplainThis(ExplainThisModel.Settings.action)
     | DisplayWarnings
     | ShowImplicitQuantifiers
@@ -115,11 +122,11 @@ module Update: {
     | SampleStickyInPlace
     | ToggleLineNumbers
     | ToggleRelativeLineNumbers
-    | CapUndoStack
     | ShowRowLines
     | ShowIncrementalDeco
     | SetShortcutOverrides(list((string, option(string))))
-    | SimpleIndication;
+    | SimpleIndication
+    | TailProbe;
   /* `mode` is the current editor mode, whose sidebar ToggleShow and
      SwitchPanel act on. */
   let update:

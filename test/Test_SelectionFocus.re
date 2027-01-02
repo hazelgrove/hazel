@@ -70,7 +70,7 @@ let actions = click => {
   let moves: list(Action.move) = [
     Local(Left, BySmart),
     Local(Right, BySmart),
-    ...Test_EditSequence.moves,
+    ...EditorKeys.moves,
   ];
   let keys =
     List.concat_map(moves, ~f=m => [Action.Move(m), Select(Resize(m))]);

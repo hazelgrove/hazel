@@ -41,7 +41,7 @@ let field_of = (tup: Exp.t, label: option(LabeledTuple.label)): Exp.t =>
 let lv_typ = () =>
   prod_entries([
     labeled("label", string()),
-    labeled("value", unknown(Internal)),
+    labeled("value", unknown(Dynamic)),
   ]);
 
 /* The type of a row without its field `name`, as group_by_label leaves it */
@@ -54,7 +54,7 @@ let without_field = (name: LabeledTuple.label, row: Typ.t): Typ.t => {
     )
       ? Some() : None;
   let without =
-    switch (Typ.tuple_type(MatchedTyp.head(Ctx.empty, row))) {
+    switch (Typ.tuple_type(Ctx.empty, row)) {
     | Entries(entries) => ListUtil.find_with_rest(is_field, entries)
     | MayBeTuple
     | NoTuple => None
@@ -70,10 +70,10 @@ let builtins: list(BuiltinsUtil.fn) = [
     name: "group_by_label",
     arg:
       Prod([
-        Unlabeled(list(unknown(Internal))),
-        Unlabeled(unknown(Internal)),
+        Unlabeled(list(unknown(Dynamic))),
+        Unlabeled(unknown(Dynamic)),
       ]),
-    ret: Unknown(Internal),
+    ret: Unknown(Dynamic),
     imp:
       binary((d: DHExp.t, lab: DHExp.t) => {
         let-unbox name = (Label, lab);
@@ -102,13 +102,13 @@ let builtins: list(BuiltinsUtil.fn) = [
               TupleEntry.labeled(name, Fresh.Exp.list_lit(~ty=group, es))
             ),
         )
-        |> Option.map(~f=Exp.to_tuple);
+        |> Option.map(~f=entries => Ok(Exp.to_tuple(entries)));
       }),
     custom_statics: Some(GroupByLabel),
   },
   {
     name: "to_lvs",
-    arg: Unknown(Internal),
+    arg: Unknown(Dynamic),
     ret: List(lv_typ()),
     imp: (e: DHExp.t) => {
       open OptUtil.Syntax;
@@ -135,7 +135,9 @@ let builtins: list(BuiltinsUtil.fn) = [
           )
         );
       Some(
-        IdTagged.FreshGrammar.Exp.list_lit(~ty=lv_typ(), unpivoted_entries),
+        Ok(
+          IdTagged.FreshGrammar.Exp.list_lit(~ty=lv_typ(), unpivoted_entries),
+        ),
       );
     },
     custom_statics: Some(Ctx.ToLvs),
@@ -143,7 +145,7 @@ let builtins: list(BuiltinsUtil.fn) = [
   {
     name: "from_lvs",
     arg: List(lv_typ()),
-    ret: Unknown(Internal),
+    ret: Unknown(Dynamic),
     imp: (e: DHExp.t) => {
       open OptUtil.Syntax;
       let-unbox (elems: list(Exp.t), _) = (ListLit, e);
@@ -198,44 +200,48 @@ let builtins: list(BuiltinsUtil.fn) = [
         tuple_entries,
         ~f=TupleEntry.has_repeated_label(tuple_entries),
       )
-        ? None : Some(Exp.to_tuple(tuple_entries));
+        ? None : Some(Ok(Exp.to_tuple(tuple_entries)));
     },
     custom_statics: None,
   },
   {
     name: "project_labels",
-    arg: Unknown(Internal),
-    ret: Unknown(Internal),
+    arg: Unknown(Dynamic),
+    ret: Unknown(Dynamic),
     imp: d => {
       open OptUtil.Syntax;
       let+ (tup, _, labels) = tuple_and_labels(d);
-      LabelOperations.(
-        value(
-          project(~field=field_of(tup), List.map(labels, ~f=Option.some)),
-        )
+      Ok(
+        LabelOperations.(
+          value(
+            project(~field=field_of(tup), List.map(labels, ~f=Option.some)),
+          )
+        ),
       );
     },
     custom_statics: Some(Ctx.ProjectLabels),
   },
   {
     name: "select_labels",
-    arg: Unknown(Internal),
-    ret: Unknown(Internal),
+    arg: Unknown(Dynamic),
+    ret: Unknown(Dynamic),
     imp: d => {
       open OptUtil.Syntax;
       let+ (tup, _, labels) = tuple_and_labels(d);
-      LabelOperations.(
-        value(
-          select(~field=field_of(tup), List.map(labels, ~f=Option.some)),
-        )
+      Ok(
+        LabelOperations.(
+          value(
+            select(~field=field_of(tup), List.map(labels, ~f=Option.some)),
+          )
+        ),
       );
     },
     custom_statics: Some(SelectLabels),
   },
   {
     name: "omit_labels",
-    arg: Unknown(Internal),
-    ret: Unknown(Internal),
+    arg: Unknown(Dynamic),
+    ret: Unknown(Dynamic),
     imp: d => {
       open OptUtil.Syntax;
       let* (_, entries, labels) = tuple_and_labels(d);
@@ -246,17 +252,17 @@ let builtins: list(BuiltinsUtil.fn) = [
       && List.exists(labels, ~f=label =>
            !List.mem(names, label, ~equal=String.equal)
          )
-        ? None : Some(LabelOperations.(value(omit(labels, entries))));
+        ? None : Some(Ok(LabelOperations.(value(omit(labels, entries)))));
     },
     custom_statics: Some(OmitLabels),
   },
   {
     name: "omit_all_labels",
-    arg: Unknown(Internal),
-    ret: Unknown(Internal),
+    arg: Unknown(Dynamic),
+    ret: Unknown(Dynamic),
     imp: d => {
       let-unbox entries = (TupleEntries, d);
-      Some(LabelOperations.(value(omit_all(entries))));
+      Some(Ok(LabelOperations.(value(omit_all(entries)))));
     },
     custom_statics: Some(OmitAllLabels),
   },

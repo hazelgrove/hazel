@@ -140,7 +140,7 @@ module Typ = {
     Typ.map_term(
       ~f_typ=
         TypWalk.once((continue, ty) =>
-          switch (Typ.term_of(ty)) {
+          switch (Typ.written_term(ty)) {
           | Unknown(_) => Typ.temp(Unknown(Internal))
           /* Any other form is gone through for the unknown types in it. */
           | _ => continue(ty)
@@ -266,15 +266,25 @@ module Typ = {
 };
 
 let suggest_form =
-    (~is_operand, ty_map, delims_of_sort, ci: Info.t): list(TyDiSuggestion.t) => {
+    (~is_operand, ty_map, delims_of_sort, ~prefix=?, ci: Info.t)
+    : list(TyDiSuggestion.t) => {
   let sort = Info.sort_of(ci);
   let delims = delims_of_sort(sort);
+  let delims =
+    switch (prefix) {
+    | None => delims
+    | Some(prefix) =>
+      List.filter(delims, ~f=token => String.is_prefix(token, ~prefix))
+    };
+  /* Empty after matching the spelling. No table of types is needed. */
   let filtered =
-    Typ.filter_by(
-      ~fits=Typ.fits(~is_operand, ci),
-      Lazy.force(ty_map),
-      delims,
-    );
+    List.is_empty(delims)
+      ? []
+      : Typ.filter_by(
+          ~fits=Typ.fits(~is_operand, ci),
+          Lazy.force(ty_map),
+          delims,
+        );
   switch (ci) {
   | InfoExp(_) =>
     List.map(
@@ -335,11 +345,11 @@ let suggest_form =
   };
 };
 
-let suggest_operator: Info.t => list(TyDiSuggestion.t) =
+let suggest_operator =
   suggest_form(~is_operand=false, Typ.of_infix_delim, Delims.infix);
 
-let suggest_operand: Info.t => list(TyDiSuggestion.t) =
+let suggest_operand =
   suggest_form(~is_operand=true, Typ.of_const_mono_delim, Delims.const_mono);
 
-let suggest_leading: Info.t => list(TyDiSuggestion.t) =
+let suggest_leading =
   suggest_form(~is_operand=true, Typ.of_leading_delim, Delims.leading);
