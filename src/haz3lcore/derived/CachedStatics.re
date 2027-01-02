@@ -50,6 +50,13 @@ let up_to_date = (z: Zipper.t, s: t): t =>
 
 let dh_err = (error: string): DHExp.t => Var(error) |> DHExp.fresh;
 
+let too_deep: t = {
+  ...empty,
+  elaborated: dh_err("Nested too deeply"),
+};
+let is_too_deep = (statics: t): bool =>
+  phys_equal(statics.elaborated, too_deep.elaborated);
+
 /* Predicate for whether a term should be probed when ProbeAll is on.
  * Currently const true - probes all expressions / patterns */
 let should_probe = (info: Info.t): bool =>
@@ -65,6 +72,7 @@ let should_probe = (info: Info.t): bool =>
  * incremental evaluator from reusing what is around them. */
 let all_probeable_ids =
     (term: Exp.t, info_map: Statics.Map.t): Id.Map.t(unit) => {
+  let (later, finish) = Exp.pending_lines();
   let found = ref(Id.Map.empty);
   let visit = (continue, t: IdTagged.t(_)) => {
     List.iter(IdTagged.ids(t), ~f=id =>
@@ -76,13 +84,14 @@ let all_probeable_ids =
   };
   ignore(
     Exp.map_term(
-      ~f_exp=visit,
+      ~f_exp=(continue, e) => visit(later(continue), e),
       ~f_pat=visit,
       ~f_mod=visit,
       ~f_mpat=visit,
       term,
     ),
   );
+  finish();
   found^;
 };
 

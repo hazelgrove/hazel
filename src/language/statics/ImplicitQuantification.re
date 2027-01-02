@@ -548,7 +548,75 @@ and names_from_module = (mp, def, after) =>
 and names_in = (part: Any.t): Names.t =>
   switch (part) {
   | Exp(e) =>
-    ObjectTable.find_or_add(names_in_parts, e, () => compute_names_in(part))
+    /* The condition of an annotated definition can itself be a program.
+       Remember each suffix as we leave its scope. */
+    let remember = (e, names) => {
+      ObjectTable.set(names_in_parts, e, names);
+      names;
+    };
+    let finish = (e: Exp.t, after) =>
+      remember(
+        e,
+        switch (e.term) {
+        | TyAlias(tp, def, _) => names_from_type(tp, Some(def), after)
+        | Let(p, def, _) => names_from_let(p, def, after)
+        | ModuleExp(mp, def, _) => names_from_module(mp, def, after)
+        | Theorem(h, def, _) =>
+          Names.union(
+            names_in(Hyp(h)),
+            Names.union(names_in(Exp(def)), after),
+          )
+        | Use(t, _) => Names.union(names_in(Typ(t)), after)
+        | Filter(Filter({ pat, _ }), _)
+        | Seq(pat, _) => Names.union(names_in(Exp(pat)), after)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_)
+        | DynamicErrorHole(_)
+        | Deferral(_)
+        | Undefined
+        | Atom(_)
+        | DrvQuote(_)
+        | ListLit(_)
+        | Constructor(_)
+        | Fun(_)
+        | TypFun(_)
+        | Tuple(_)
+        | LabelLit(_)
+        | Dot(_)
+        | LivelitName(_)
+        | Var(_)
+        | Forall(_)
+        | FixF(_)
+        | Ap(_)
+        | TypAp(_)
+        | DeferredAp(_)
+        | If(_)
+        | Test(_)
+        | HintedTest(_)
+        | Closure(_)
+        | Parens(_)
+        | Projector(_)
+        | Cons(_)
+        | ListConcat(_)
+        | UnOp(_)
+        | BinOp(_)
+        | BuiltinFun(_)
+        | Match(_)
+        | TupleExtension(_)
+        | Asc(_)
+        | Module(_)
+        | Filter(Residue(_), _) => assert(false)
+        },
+      );
+    Grammar.fold_program(
+      ~body_of=Grammar.program_body,
+      ~find=ObjectTable.find(names_in_parts),
+      ~enter=Fn.id,
+      ~leaf=e => remember(e, compute_names_in(Exp(e))),
+      ~finish,
+      e,
+    );
   /* Any other is as small as a line. */
   | _ => compute_names_in(part)
   }
@@ -558,12 +626,13 @@ and compute_names_in = (part: Any.t): Names.t => {
   let f_exp = (continue, e: Exp.t) => {
     switch (e.term) {
     | TypFun(tp, body, _) => add(names_under(tp, Exp(body)))
-    | TyAlias(tp, def, body) =>
-      add(names_from_type(tp, Some(def), names_in(Exp(body))))
-    | Let(p, def, body) =>
-      add(names_from_let(p, def, names_in(Exp(body))))
-    | ModuleExp(mp, def, body) =>
-      add(names_from_module(mp, def, names_in(Exp(body))))
+    | TyAlias(_)
+    | Let(_)
+    | ModuleExp(_)
+    | Theorem(_)
+    | Use(_)
+    | Filter(Filter(_), _)
+    | Seq(_) => add(names_in(Exp(e)))
     | Asc(def, t) => add(names_from_def(Typ(t), t, def, Names.empty))
     | Module(items) =>
       List.fold_right(items, ~init=Names.empty, ~f=(item: Mod.t, after) =>
@@ -598,18 +667,15 @@ and compute_names_in = (part: Any.t): Names.t => {
     | Dot(_)
     | LivelitName(_)
     | Var(_)
-    | Theorem(_)
     | Forall(_)
     | FixF(_)
-    | Use(_)
     | Ap(_)
     | TypAp(_)
     | DeferredAp(_)
     | If(_)
-    | Seq(_)
     | Test(_)
     | HintedTest(_)
-    | Filter(_)
+    | Filter(Residue(_), _)
     | Closure(_)
     | Cons(_)
     | ListConcat(_)
@@ -1387,24 +1453,24 @@ let strip_layer = (~keep=_ => false, recurse, continue, e: Exp.t): Exp.t =>
 let rec strip_exp_head = e => strip_layer(strip_exp_head, Fun.id, e);
 
 let rec strip_exp_f = (~keep, continue, e) =>
-  strip_layer(
-    ~keep,
-    Exp.map_term(~f_exp=strip_exp_f(~keep), ~f_typ=strip_typ_f(~keep)),
-    continue,
-    e,
-  )
+  strip_layer(~keep, strip_exp(~keep), continue, e)
 /* At the root of a type in a term: its insides are left alone. */
 and strip_typ_f = (~keep, _continue, ty: Typ.t): Typ.t =>
   switch (split_implicit_poly(ty)) {
   | Some((tp, body)) when !keep(tp) => body
   | _ => ty
-  };
+  }
 
-let strip_any = (~keep=_ => false, a: Any.t): Any.t =>
-  Any.map_term(~f_exp=strip_exp_f(~keep), ~f_typ=strip_typ_f(~keep), a);
+and strip_any = (~keep=_ => false, a: Any.t): Any.t =>
+  TermBase.map_program(
+    ~f_exp=strip_exp_f(~keep),
+    ~f_typ=strip_typ_f(~keep),
+    a,
+  )
 
-let strip_exp = (e: Exp.t): Exp.t =>
-  strip_any(Exp(e)) |> Any.is_exp |> Option.value_exn;
+and strip_exp = (~keep, e: Exp.t): Exp.t =>
+  strip_any(~keep, Exp(e)) |> Any.is_exp |> Option.value_exn;
+let strip_exp = strip_exp(~keep=_ => false);
 
 /* Make the choice before taking out any binder. The scope walk
    reports a binder a declaration would capture, or one exposed
