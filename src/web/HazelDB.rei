@@ -2,7 +2,6 @@ let db_name_for_branch: string => string;
 
 [@deriving sexp]
 type stamp = (string, int);
-let unstamped: stamp;
 let stamp_equal: (stamp, stamp) => bool;
 let is_own_newer: (~writer: string, ~seq: int, option(stamp)) => bool;
 let is_own_earlier: (~writer: string, ~seq: int, option(stamp)) => bool;

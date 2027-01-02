@@ -594,21 +594,15 @@ let batch_tests = {
       check(int, "visible undo dropped journal", 1, DB.entries());
       kv_journal(() => kv_save("setting", "new"));
       check(int, "clean hide after commit", 1, DB.entries());
-      /* Pre-existing unstamped records are kept with the sentinel stamp ("", 0),
-         and newly saved payloads containing or starting with NUL round-trip. */
-      DB.js("disk.set('legacy', 'unstamped')");
+      /* A record without a stamp is dropped, and a value can start with NUL. */
+      DB.js("disk.set('no_stamp', 'value')");
       DB.js("disk.set('with_nul', 'a:1\\0b')");
       DB.crash();
+      check(option(string), "no stamp", None, kv_get("no_stamp"));
       check(
         option(string),
-        "unstamped kept",
-        Some("unstamped"),
-        kv_get("legacy"),
-      );
-      check(
-        option(string),
-        "unstamped with NUL kept",
-        Some("a:1\000b"),
+        "no stamp, but a NUL",
+        None,
         kv_get("with_nul"),
       );
       kv_save("leading_nul", "\000fake:1\000payload");

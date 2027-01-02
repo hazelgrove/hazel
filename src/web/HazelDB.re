@@ -1,6 +1,6 @@
 /* Single shared IndexedDB database for Hazel ("log" and "kv").
-   KV reads come from an in-memory cache; written records carry a leading-NUL
-   version stamp (writer, seq), while unstamped dev records decode as ("", 0).
+   KV reads come from an in-memory cache; each record starts with the
+   version stamp (writer, seq) of the save that wrote it.
    Uncommitted transactions are keyed by unit id so newer saves merge onto
    uncommitted ones, independent units never block each other, and page-leave
    writes them synchronously to localStorage for startup recovery. */
@@ -40,22 +40,19 @@ let with_db = (~failed=() => (), f) => {
 /* === Stamps === */
 [@deriving sexp]
 type stamp = (string, int);
-let unstamped: stamp = ("", 0);
 let stamp_equal = ((w1, s1): stamp, (w2, s2): stamp) =>
   Int.equal(s1, s2) && String.equal(w1, w2);
 let stamp_of = Option.map(~f=fst);
 let encode_rec = ((w, s): stamp, v) =>
   "\000" ++ w ++ ":" ++ Int.to_string(s) ++ "\000" ++ v;
+/* None if the record has no stamp. It is then read as absent. */
 let decode_rec = raw => {
   open Option.Let_syntax;
-  let ok = {
-    let%bind rest = String.chop_prefix(raw, ~prefix="\000");
-    let%bind (h, v) = String.lsplit2(rest, ~on='\000');
-    let%bind (w, s) = String.rsplit2(h, ~on=':');
-    let%bind n = Int.of_string_opt(s);
-    n > 0 && !String.is_empty(w) ? Some(((w, n), v)) : None;
-  };
-  Option.value(ok, ~default=(unstamped, raw));
+  let%bind rest = String.chop_prefix(raw, ~prefix="\000");
+  let%bind (h, v) = String.lsplit2(rest, ~on='\000');
+  let%bind (w, s) = String.rsplit2(h, ~on=':');
+  let%map n = Int.of_string_opt(s);
+  ((w, n), v);
 };
 let own = (cmp, ~writer, ~seq) =>
   fun
@@ -220,10 +217,14 @@ let run_tx = (t, st, b: tx, written) => {
         written := ws;
       }
     | [k, ...ks] => {
-        let put = (a, r) => KV.set(a, ~key=k, ~data=decode_rec(r));
         let got = raw =>
-          safe_tx(t, st, () =>
-            fetch(Option.fold(raw, ~init=acc, ~f=put), ks)
+          safe_tx(
+            t,
+            st,
+            () => {
+              let found = Option.bind(raw, ~f=decode_rec);
+              fetch(KV.change(acc, k, ~f=_ => found), ks);
+            },
           );
         IDBStore.get(st, got, IDBStore.K(k));
       };
@@ -554,7 +555,7 @@ let kv_load_all = (~unreferenced, ~replay, callback) => {
         safe_tx(t, st, () => write_ops(st, writes));
       };
     let error = _ => print_endline("ERROR: HazelDB.kv_load_all");
-    let add = (a, k, r) => KV.set(a, ~key=k, ~data=decode_rec(r));
+    let add = (a, k, r) => KV.change(a, k, ~f=_ => decode_rec(r));
     IDBStore.get_all_keys(~error, st, ks =>
       IDBStore.get_all(~error, st, vs =>
         on_view(List.fold2_exn(ks, vs, ~init=KV.empty, ~f=add))
