@@ -1157,7 +1157,9 @@ let navigate_probes =
 let rec is_stack_overflow = (exn: exn): bool =>
   switch (exn) {
   | Stack_overflow => true
-  | Exn.Finally(first, _) => is_stack_overflow(first)
+  /* No tail call: js_of_ocaml 6.5.0 cannot compile a loop that it inlines
+     into the handler of an exception (release build). */
+  | Exn.Finally(first, _) => List.exists([first], ~f=is_stack_overflow)
   | Js_error.Exn(e) =>
     let message = Js_error.message(e);
     List.exists(
