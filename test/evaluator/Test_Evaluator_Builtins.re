@@ -21,9 +21,51 @@ let call_of_builtin = (name: string): string =>
     fail("no call that shows what " ++ name ++ " does with other builtins")
   };
 
+/* The two deliberate errors are outside the slide's passing assertions. */
+let check_float_slide = (text, probes: Sample.Map.t) => {
+  open Alcotest;
+  let path =
+    Test_MenhirCorpus.corpus_roots
+    |> List.map(~f=dir => Filename.concat(dir, "docs/reference/floats.hz"))
+    |> List.find_exn(~f=Stdlib.Sys.file_exists);
+  let expected =
+    Haz3lcore.PersistentZipper.of_slide_text(In_channel.read_all(path));
+  check(string, "registered Floats source", expected.backup_text, text);
+  let values =
+    Id.Map.data(probes)
+    |> List.concat
+    |> List.map(~f=(s: Sample.t) => s.value.term);
+  /* Both counts select exact probe results. Any other term, including a
+     future constructor, is neither a DivideByZero hole nor a string atom. */
+  let errors =
+    List.count(
+      values,
+      ~f=
+        fun
+        | DynamicErrorHole(_, DivideByZero) => true
+        | _ => false,
+    );
+  check(int, "integer division and float remainder by zero", 2, errors);
+  List.iter(["0.0", "-0.0"], ~f=sign =>
+    check(
+      int,
+      "one clamp probe showing " ++ sign,
+      1,
+      List.count(
+        values,
+        ~f=
+          fun
+          | Atom(String(s)) => String.equal(s, sign)
+          | _ => false,
+      ),
+    )
+  );
+};
+
 let tests = (
   "Evaluator.Builtins",
   [
+    slide_tests_pass(~check_slide=check_float_slide, "Floats"),
     test_case(
       "a local shadows a builtin before and after another binding",
       `Quick,
