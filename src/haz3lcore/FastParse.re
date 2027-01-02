@@ -455,7 +455,30 @@ let weave =
      token indices of replaced triggers. Only when a file fell back to the
      slow parse (`dropped = None`) fall back to checking whether the expanded
      segment lacks a matching head refractor tile (slow-parsed files never
-     have editor-added grouping parens). */
+     have editor-added grouping parens), or whether a same-kind trigger's
+     closing paren is immediately followed by `)` while trailing pieces remain
+     after the surviving head invocation (a dropped trigger around a surviving
+     subterm trigger of the same kind). */
+  let close_of =
+    if (literal_triggers && Option.is_none(dropped)) {
+      let arr = Array.create(~len=Array.length(toks), -1);
+      let stack = ref([]);
+      Array.iteri(toks, ~f=(i, t) =>
+        if (String.equal(t.text, "(")) {
+          stack := [i, ...stack^];
+        } else if (String.equal(t.text, ")")) {
+          switch (stack^) {
+          | [open_i, ...rest] =>
+            arr[open_i] = i;
+            stack := rest;
+          | [] => ()
+          };
+        }
+      );
+      arr;
+    } else {
+      [||];
+    };
   let is_dropped = (seg: Segment.t): bool =>
     switch (dropped) {
     | Some(set) => Set.mem(set, idx^)
@@ -463,6 +486,14 @@ let weave =
       trigger_is_refractor(toks[idx^].text)
       && (
         switch (seg) {
+        | [Tile(t), Tile(_), ...rest]
+            when same_refractor(toks[idx^].text, Tile.token(t, 0)) =>
+          let close = close_of[idx^ + 1];
+          List.exists(rest, ~f=p => !Piece.is_secondary(p))
+          && close >= 0
+          && close
+          + 1 < Array.length(toks)
+          && String.equal(toks[close + 1].text, ")");
         | [Tile(t), ..._] =>
           !same_refractor(toks[idx^].text, Tile.token(t, 0))
         | [Grout(_) | Secondary(_) | Projector(_), ..._]
