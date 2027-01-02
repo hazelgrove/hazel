@@ -525,13 +525,11 @@ let queue_requests =
             let value = merge(~writing=KV.mem(changes), before, found_val);
             if (!same(Some(value), found_val)) {
               let at =
-                switch (Option.map(found_rec, ~f=fst)) {
-                | Some((w, s)) when String.equal(w, t.id) && s >= batch.seq => (
-                    t.id,
-                    next_seq(t),
-                  )
-                | Some(_)
-                | None => stamp
+                switch (freshness_of(key, data)) {
+                | Own_newer => (t.id, next_seq(t))
+                | Matches_base
+                | Own_earlier
+                | Other_newer => stamp
                 };
               put(~at, key, value);
             } else {
@@ -914,9 +912,19 @@ let restore_patch = (replay_list, view: KV.t((stamp, string)), text) => {
     List.is_empty(entries)
     && !List.is_empty(lists)
     && List.for_all(lists, ~f=((key, _, _)) =>
-         switch (Option.map(KV.find(view, key), ~f=fst)) {
-         | Some((w, s)) => String.equal(w, writer) && s >= seq
-         | None => false
+         switch (
+           classify_store(
+             ~writer,
+             ~seq,
+             ~base=None,
+             ~allow_absent=true,
+             Option.map(KV.find(view, key), ~f=fst),
+           )
+         ) {
+         | Own_newer => true
+         | Matches_base
+         | Own_earlier
+         | Other_newer => false
          }
        );
   if (concrete_stale || list_only_stale) {
