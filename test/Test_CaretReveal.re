@@ -894,7 +894,13 @@ let action_scroll = () => {
     request("¦1", Perform(Probe(StepInto(Test_Undo.call_stack, frame)))),
   );
   List.iter(
-    [Updated.Never, IfCaretVisible, Always, Jump],
+    [
+      Updated.Never,
+      IfCaretVisible,
+      NewStep(StepDrawer(Id.mk())),
+      Always,
+      Jump,
+    ],
     ~f=r => {
       expect("first jump", Jump, Updated.merge_scroll(Jump, r));
       expect("second jump", Jump, Updated.merge_scroll(r, Jump));

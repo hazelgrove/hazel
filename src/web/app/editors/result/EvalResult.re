@@ -646,7 +646,7 @@ module Update = {
            displace the error in a drawer. */
         | (ProgramResult.ResultFail(_), _) when !result_row => None
         | (ProgramResult.ResultFail(_), _) =>
-          /* Before the first acknowledgement, the saved dynamics still
+          /* Before the first streamed slice, the saved dynamics still
              belong to the previous program. */
           Option.is_some(Calc.get_saved(None, model.streaming_outbox))
             ? dynamics |> Calc.get_saved(None) : None
