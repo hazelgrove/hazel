@@ -493,7 +493,14 @@ module Update = {
   };
 
   let calculate =
-      (~settings, ~autoprobe_mode, ~is_edited, ~schedule_action, model) => {
+      (
+        ~instructor_mode,
+        ~settings,
+        ~autoprobe_mode,
+        ~is_edited,
+        ~schedule_action,
+        model,
+      ) => {
     switch (model) {
     | Model.Scratch(m) =>
       Model.Scratch(
@@ -538,6 +545,7 @@ module Update = {
     | Model.Exercises(m) =>
       Model.Exercises(
         ExercisesMode.Update.calculate(
+          ~instructor_mode,
           ~schedule_action=a => schedule_action(Exercises(a)),
           ~settings,
           ~autoprobe_mode,

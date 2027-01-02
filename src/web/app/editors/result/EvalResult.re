@@ -236,6 +236,8 @@ module Update = {
         display: Evaluation(Calculated(Some((exp, editor)))),
       };
     | (EvalEditorAction(_), _) => model |> Updated.raise_invalid_action
+    | (TheoremsAction(_), _) when !settings.core.dynamics =>
+      model |> Updated.return_quiet
     | (TheoremsAction(action), _) =>
       let* theorems =
         Theorems.Update.update(~settings, action, model.theorems);

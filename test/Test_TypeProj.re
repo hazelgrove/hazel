@@ -1295,6 +1295,7 @@ let tests = (
             spec,
           )
           |> CodeExerciseMode.Update.calculate(
+               ~instructor_mode=false,
                ~settings=core,
                ~autoprobe_mode=globals_model.settings.autoprobe_mode,
                ~is_edited=true,

@@ -97,7 +97,8 @@ module Update = {
 
   let calculate =
       (
-        ~settings,
+        ~settings: Language.CoreSettings.t,
+        ~allow_probes=true,
         ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
         ~is_edited,
         ~statics_mode=StaticsMode.Normal,
@@ -107,6 +108,68 @@ module Update = {
         { editor, result }: Model.t,
       )
       : Model.t => {
+    /* Exercise cells may share source editors. Drop dynamic probes on this
+       copy only (keeping static type probes for display), including any
+       captures retained across an instructor switch. */
+    let is_static_only = (kind: ProjectorCore.Kind.t): bool =>
+      switch (kind) {
+      | Statics => true
+      | Probe
+      | Fold
+      | Checkbox
+      | Slider
+      | SliderF
+      | Card
+      | Livelit
+      | TextArea
+      | Table
+      | Csv
+      | Keybinding
+      | Color => false
+      };
+    let (editor, result, settings, autoprobe_mode) =
+      if (allow_probes) {
+        (editor, result, settings, autoprobe_mode);
+      } else {
+        let state = editor.editor.state;
+        let zipper =
+          Zipper.update_refractors(state.zipper, r =>
+            {
+              ...Refractors.init,
+              manuals:
+                List.filter(r.manuals, ~f=((_, e: Refractors.entry)) =>
+                  is_static_only(e.kind)
+                ),
+            }
+          );
+        let editor = {
+          ...editor,
+          editor: {
+            ...editor.editor,
+            state: {
+              ...state,
+              zipper,
+            },
+          },
+        };
+        let result =
+          Language.Id.Map.is_empty(
+            Util.Calc.get_saved(
+              Language.Sample.no_targets,
+              result.cached_targets,
+            ),
+          )
+            ? result : EvalResult.Model.init;
+        (
+          editor,
+          result,
+          {
+            ...settings,
+            probe_all: false,
+          },
+          Haz3lcore.AutoProbe.Off,
+        );
+      };
     /* First pass: calculate editor with current dynamics (may be stale) */
     let editor =
       CodeEditable.Update.calculate(
@@ -123,7 +186,16 @@ module Update = {
     /* Save probe results reference before result calculation */
     let probes_before = EvalResult.Model.probe_results(result);
     /* Calculate result (may produce new dynamics from worker) */
-    let calculate_result = (editor, result) =>
+    let calculate_result = (editor, result) => {
+      let st = editor |> CodeEditable.Model.get_statics;
+      let eval_statics =
+        allow_probes
+          ? st
+          : {
+            ...st,
+            probe_ids: Language.Id.Map.empty,
+            targets: Language.Sample.no_targets,
+          };
       EvalResult.Update.calculate(
         ~settings={
           ...settings,
@@ -131,9 +203,10 @@ module Update = {
         },
         ~queue_worker,
         ~is_edited,
-        editor |> CodeEditable.Model.get_statics,
+        eval_statics,
         result,
       );
+    };
     let result = calculate_result(editor, result);
     /* Detect if dynamics changed (ensures cursor aligns with render-time dynamics).
      * Compare inner maps, not Option wrappers (Option.map creates new Some each call) */

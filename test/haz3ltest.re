@@ -23,6 +23,7 @@ let suites =
       Test_LivePage.tests,
       Test_SaveLeft.tests,
       Test_ResetExercise.tests,
+      Test_ExerciseCells.tests,
       Test_FastParseCorpus.tests,
       Test_SlideErrors.tests,
       Test_FastParse.tests,

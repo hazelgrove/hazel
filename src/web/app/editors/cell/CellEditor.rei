@@ -25,6 +25,7 @@ module Update: {
   let calculate:
     (
       ~settings: Language.CoreSettings.t,
+      ~allow_probes: bool=?,
       ~autoprobe_mode: Haz3lcore.AutoProbe.t=?,
       ~is_edited: bool,
       ~statics_mode: StaticsMode.t=?,

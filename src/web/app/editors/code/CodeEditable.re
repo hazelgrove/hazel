@@ -1262,7 +1262,12 @@ module View = {
            on every render. */
         Key.listener(~f=key =>
           switch (dispatch_key(model, key)) {
-          | Escape(dir) => Effect.Many([Effect.Prevent_default, escape(dir)])
+          | Escape(dir) =>
+            Effect.Many([
+              Effect.Prevent_default,
+              Effect.Stop_propagation,
+              escape(dir),
+            ])
           | NothingSelected =>
             Effect.Many([Effect.Prevent_default, Effect.Stop_propagation])
           | Copy =>

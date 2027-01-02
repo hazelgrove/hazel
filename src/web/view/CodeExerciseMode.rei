@@ -62,8 +62,10 @@ module Update: {
   let update:
     (~settings: Settings.t, ~schedule_action: 'a, t, Model.t) =>
     Updated.t(Model.t);
+  let allow_probes: (~instructor_mode: bool, CodeExercise.pos) => bool;
   let calculate:
     (
+      ~instructor_mode: bool,
       ~settings: Language.CoreSettings.t,
       ~autoprobe_mode: Haz3lcore.AutoProbe.t,
       ~is_edited: bool,
