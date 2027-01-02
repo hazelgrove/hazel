@@ -43,38 +43,28 @@ let restart_caret_animation = {
     );
 };
 
-/* The editor that RefractorShift keeps in place, a key for it, and the drawer
-   rows of every cell on the page, as a drawer in one moves those below it.
-   In multi-cell views (tutorials, exercises) the cell being worked in need
-   not be get_editor's fixed one; the key names the cell so switching cells
-   rebaselines. */
+/* The editor that RefractorShift keeps in place and the drawer rows of
+   every cell on the page, as a drawer in one moves those below it. */
 let shift_editor = (page: Page.Model.t) => {
-  let key = Editors.Model.editor_key(page.editors);
-  let (key, editor) =
-    switch (
-      Editors.Selection.get_cursor_info(
-        ~inject=_ => Ui_effect.Ignore,
-        ~selection=page.selection,
-        page.editors,
-      ).
-        editor
-    ) {
-    | Some(e) => (key ++ "/" ++ Editors.Selection.show(page.selection), e)
-    | None => (key, Page.Update.get_editor(page).editor)
-    };
+  let (key, cursor) = EditorLayout.selected_cursor(page);
+  let editor =
+    Option.value_or_thunk(cursor.editor, ~default=() =>
+      Page.Update.get_editor(page).editor
+    );
   let cells =
     Page.Update.get_problem_editors(page)
     |> List.concat_map(~f=snd)
     |> List.map(~f=(cell: CodeEditable.Model.t) =>
          cell.editor.syntax.refractor_rows
        );
-  (key, editor, cells);
+  (key, editor, cells, cursor);
 };
 
 let apply =
     (
       model: CrashHandling.Model.t,
       action: CrashHandling.Update.t,
+      ~on_edit,
       ~schedule_action,
       ~schedule_autosave,
     )
@@ -111,6 +101,7 @@ let apply =
   };
   latest_page := Some(model'.model.current.current);
   if (updated.is_edit) {
+    on_edit(model'.model.current.current);
     schedule_autosave(
       BonsaiUtil.Alarm.Action.SetAlarm(
         Core.Time_ns.add(Core.Time_ns.now(), Core.Time_ns.Span.of_sec(1.0)),
@@ -169,6 +160,7 @@ let apply =
 };
 
 let start = default_model => {
+  let (on_edit, track_cursor) = EditorLayout.track_cursor();
   let%sub save_scheduler = BonsaiUtil.Alarm.alarm;
   let%sub (app_model, app_inject) =
     Bonsai.state_machine_with_input(
@@ -187,7 +179,7 @@ let start = default_model => {
               schedule_event(alarm_inject(action))
             | Inactive => ()
             };
-          apply(~schedule_action, ~schedule_autosave);
+          apply(~on_edit, ~schedule_action, ~schedule_autosave);
         },
       ~default_model,
       save_scheduler,
@@ -290,7 +282,7 @@ let start = default_model => {
   let%sub () =
     Bonsai.Edge.before_display(
       {
-        let%map (editor_key, editor, cells) = shift_editor;
+        let%map (editor_key, editor, cells, _) = shift_editor;
         Bonsai.Effect.of_sync_fun(
           () =>
             RefractorShift.before_render(
@@ -306,7 +298,7 @@ let start = default_model => {
   // Triggers after every update
   let after_display = {
     let%map model = app_model
-    and (shift_key, shift_editor, cells) = shift_editor
+    and (shift_key, shift_editor, cells, cursor) = shift_editor
     and app_inject = app_inject;
     Bonsai.Effect.of_sync_fun(
       () => {
@@ -326,6 +318,11 @@ let start = default_model => {
                 app_inject(a) |> Bonsai.Effect.Expert.handle(~on_exn=raise)
               );
           },
+        );
+        track_cursor(
+          model.model.current.current,
+          ~editor_key=shift_key,
+          cursor,
         );
         scroll_to_caret := None;
       },

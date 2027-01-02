@@ -1,5 +1,15 @@
 /* CURSOR INSPECTOR */
 
+/* Off the grid, still present in the accessibility tree. */
+#cursor-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 #cursor-inspector {
   display: flex;
   align-items: stretch;

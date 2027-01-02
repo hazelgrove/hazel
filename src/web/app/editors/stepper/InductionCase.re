@@ -308,6 +308,7 @@ module F = (Stepper: STEPPER) => {
       );
     let pattern_editor =
       CodeEditable.View.view(
+        ~label="Case pattern",
         ~globals,
         ~shown=false,
         ~signal=
