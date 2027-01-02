@@ -327,13 +327,28 @@ let schedule_flush_pending_if_idle_for_chat =
   if (busy_for_send(model_after)) {
     ();
   } else {
-    /* [chat_id] may name a chat deleted while its request was in flight. */
-    switch (Id.Map.find(model_after.chat_system.chat_map, chat_id)) {
-    | Some(chat) when chat.pending_send_queue != [] =>
-      schedule_action(Action.FlushPendingSend(chat_id))
-    | Some(_)
-    | None => ()
-    };
+    let has_pending = id =>
+      switch (Id.Map.find(model_after.chat_system.chat_map, id)) {
+      | Some(chat) => chat.pending_send_queue != []
+      | None => false
+      };
+    /* busy_for_send is slide-wide, so another chat on the same slide may
+       have queued while [chat_id] owned the wait. Prefer [chat_id], then
+       the selected chat, then any other chat with a pending send. */
+    let next_chat_id =
+      if (has_pending(chat_id)) {
+        Some(chat_id);
+      } else if (has_pending(model_after.chat_system.current)) {
+        Some(model_after.chat_system.current);
+      } else {
+        Id.Map.to_alist(model_after.chat_system.chat_map)
+        |> List.find_map(~f=((id, chat: Chat.Model.t)) =>
+             chat.pending_send_queue != [] ? Some(id) : None
+           );
+      };
+    Option.iter(next_chat_id, ~f=id =>
+      schedule_action(Action.FlushPendingSend(id))
+    );
   };
 
 /* -- Update-arm bodies (see [AgentUpdate.update] dispatcher) ------------ */
@@ -407,7 +422,7 @@ let handle_dispatch_send =
         editor.editor,
         chat_id,
       );
-    (
+    let m =
       dispatch_send(
         ~api_key=settings.agent_globals.api_key,
         ~llm_id=AgentGlobals.get_active_llm_id(settings.agent_globals),
@@ -416,9 +431,9 @@ let handle_dispatch_send =
         chat_id,
         model,
         schedule_action,
-      ),
-      editor |> Updated.return,
-    );
+      );
+    schedule_flush_pending_if_idle_for_chat(m, chat_id, schedule_action);
+    (m, editor |> Updated.return);
   | _ =>
     /* Stale: Stop (or a competing dispatch) already consumed the flag. */
     (model, editor |> Updated.return_quiet)

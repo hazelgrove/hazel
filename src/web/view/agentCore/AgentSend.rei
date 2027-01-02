@@ -9,6 +9,7 @@ let eval_settled: EvalResult.Model.t => bool;
 let max_empty_retries: int;
 let tool_allowed_in_mode: (AgentGlobals.Model.session_mode, string) => bool;
 let backoff_ms: int => float;
+let busy_for_send: AgentModel.Model.t => bool;
 let defer_follow_up_llm:
   (AgentModel.Model.t, Haz3lcore.Id.t, Action.t => unit) => AgentModel.Model.t;
 let schedule_flush_pending_if_idle_for_chat:

@@ -1023,11 +1023,117 @@ let pending_stop = () => {
   ignore(H.select_first_exn(bar, ~selector=".chat-message-stop-button"));
 };
 
+let second_chat_queue_flushes_when_idle = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let agent0 = with_pending_dispatch(Agent.Utils.init());
+  let chat_a = agent0.chat_system.current;
+  let scheduled = ref([]);
+  let agent1 =
+    run_update(
+      ChatSystemAction(
+        NewChat(agent0.prompting.system_prompt, agent0.prompting.dev_notes),
+      ),
+      agent0,
+      scheduled,
+    );
+  let chat_b = agent1.chat_system.current;
+  check(bool, "opened second chat", false, Id.equal(chat_a, chat_b));
+  /* While chat A owns the wait, chat B's composer still shows busy/Stop. */
+  let chat_b_model = ChatSystem.Utils.find_chat(chat_b, agent1.chat_system);
+  let bar =
+    ChatBottomBar.view(
+      ~globals=Globals.Model.init(),
+      ~agent_model=agent1,
+      ~agent_inject=_ => Virtual_dom.Vdom.Effect.Ignore,
+      ~signal=_ => Virtual_dom.Vdom.Effect.Ignore,
+      ~chunked_chat=ChunkedUIChat.Utils.mk(chat_b_model),
+      ~current_chat_id=chat_b,
+    )
+    |> H.unsafe_convert_exn;
+  ignore(H.select_first_exn(bar, ~selector=".chat-message-stop-button"));
+  let agent2 =
+    run_update(
+      SendMessage(Message.Utils.mk_user_message("msg_in_b"), chat_b),
+      agent1,
+      scheduled,
+    );
+  check(
+    list(string),
+    "B queued while A waits",
+    ["msg_in_b"],
+    ChatSystem.Utils.find_chat(chat_b, agent2.chat_system).pending_send_queue,
+  );
+  let agent3 =
+    run_update(ChatSystemAction(SwitchChat(chat_a)), agent2, scheduled);
+  let agent4 = run_update(StopAgenticLoop, agent3, scheduled);
+  check(
+    bool,
+    "stopping A schedules flush for B",
+    true,
+    List.mem(
+      scheduled^,
+      Agent.Update.Action.FlushPendingSend(chat_b),
+      ~equal=Poly.equal,
+    ),
+  );
+  let drained = drain_scheduled(agent4, scheduled, ~max_rounds=8);
+  check(
+    list(string),
+    "B queue drained after stopping A",
+    [],
+    ChatSystem.Utils.find_chat(chat_b, drained.chat_system).
+      pending_send_queue,
+  );
+  check(
+    bool,
+    "B message reached B transcript",
+    true,
+    List.exists(linear_contents(drained, chat_b), ~f=c =>
+      String.is_substring(c, ~substring="msg_in_b")
+    ),
+  );
+  /* Completion of A's LLM response also flushes B's queue. */
+  let busy_a = {
+    ...agent1,
+    awaiting_response: Some(chat_a),
+    pending_dispatch_send: None,
+    main_llm_seq: 9,
+  };
+  let sched2 = ref([]);
+  let queued_b =
+    run_update(
+      SendMessage(Message.Utils.mk_user_message("after_a_reply"), chat_b),
+      busy_a,
+      sched2,
+    );
+  let _after_reply =
+    run_update(
+      HandleLLMResponse(mk_reply(~content="done", []), chat_a, 9, 10),
+      queued_b,
+      sched2,
+    );
+  check(
+    bool,
+    "completing A schedules flush for B",
+    true,
+    List.mem(
+      sched2^,
+      Agent.Update.Action.FlushPendingSend(chat_b),
+      ~equal=Poly.equal,
+    ),
+  );
+};
+
 let tests = [
   (
     "AgentControlFlow",
     [
       test_case("Stop during the evaluation wait", `Quick, pending_stop),
+      test_case(
+        "second chat queue flushes when slide becomes idle",
+        `Quick,
+        second_chat_queue_flushes_when_idle,
+      ),
       test_case("separate evaluation waits", `Quick, independent_waits),
       test_case("restore a timer after Stop", `Quick, restore_timer),
       test_case("stop after a tool edit", `Quick, stop_after_tool),
