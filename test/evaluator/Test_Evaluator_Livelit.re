@@ -604,6 +604,7 @@ let gen_livelit_case: QCheck.Gen.t(livelit_case) = {
 let model_closed_law = {
   let without_error = QuickAndSlow.aim(~minimum=100, "without an error");
   let with_error = QuickAndSlow.aim(~minimum=100, "with an error");
+  let with_free_vars = QuickAndSlow.aim(~minimum=100, "with free variables");
   let arb =
     QCheck.make(
       ~print=case => QCheck_Util.show_core_exp(case.program),
@@ -613,7 +614,7 @@ let model_closed_law = {
     QuickAndSlow.law(
       ~quick=60,
       ~count=600,
-      ~aims=[without_error, with_error],
+      ~aims=[without_error, with_error, with_free_vars],
       "error_free_livelit_model_is_closed",
       arb,
       ({ program, use_exp, model }) => {
@@ -621,11 +622,14 @@ let model_closed_law = {
         QuickAndSlow.reach(
           has_error_in(info_map, use_exp) ? with_error : without_error,
         );
+        if (!List.is_empty(Language.Exp.free_vars(model))) {
+          QuickAndSlow.reach(with_free_vars);
+        };
         error_free_livelit_model_is_closed(info_map, use_exp, model);
       },
     );
   /* QuickAndSlow checks aims on the slow suite; on the quick run, also fail
-     if either side was never reached. */
+     if any aim was never reached. */
   switch (cases) {
   | [(name, `Quick, run_quick), ...slow] => [
       (
@@ -635,6 +639,7 @@ let model_closed_law = {
           () => {
             without_error.reached = 0;
             with_error.reached = 0;
+            with_free_vars.reached = 0;
             run_quick();
             check(
               Alcotest.bool,
@@ -647,6 +652,12 @@ let model_closed_law = {
               "quick run reached uses with an error",
               true,
               with_error.reached > 0,
+            );
+            check(
+              Alcotest.bool,
+              "quick run reached models with free variables",
+              true,
+              with_free_vars.reached > 0,
             );
           }
         ),
