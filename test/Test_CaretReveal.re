@@ -732,21 +732,29 @@ module Breadcrumbs = {
       );
     });
 
+  let stack_of = names => {
+    let frame = List.hd_exn(Test_Undo.call_stack);
+    List.rev_map(names, ~f=name =>
+      {
+        ...frame,
+        name: Some(name),
+      }
+    );
+  };
+
+  let entries = (view, selector) => {
+    Virtual_dom_test_helpers.Node_helpers.(
+      unsafe_convert_exn(view)
+      |> select(~selector)
+      |> List.map(~f=inner_text)
+    );
+  };
+
   /* Narrowing a stack preserves exactly the selected call. */
   let keeps_focus = (page, width, n, index) => {
-    let frame = List.hd_exn(Test_Undo.call_stack);
     let name = i => "function" ++ Int.to_string(i);
-    let stack =
-      List.init(n, ~f=i =>
-        {
-          ...frame,
-          name: Some(name(n - i - 1)),
-        }
-      );
-    open Virtual_dom_test_helpers.Node_helpers;
-    let node = unsafe_convert_exn(show(page, ~index, stack));
-    let entries = selector =>
-      node |> select(~selector) |> List.map(~f=inner_text);
+    let stack = stack_of(List.init(n, ~f=name));
+    let entries = entries(show(page, ~index, stack));
     check(
       list(string),
       "focused call at " ++ Int.to_string(width),
@@ -777,6 +785,64 @@ module Breadcrumbs = {
           keeps_focus(page, width, 1000, 501);
         },
       )
+    );
+
+  let call_paths = {
+    open QCheck.Gen;
+    let gen = {
+      let* n = int_range(1, 15);
+      let* index = int_bound(n - 1);
+      let* width = int_range(86, 1500);
+      let+ stems =
+        list_size(
+          pure(n),
+          MenhirParser.AST.gen_ident(~minimal_idents=false),
+        );
+      (List.mapi(stems, ~f=(i, s) => s ++ Int.to_string(i)), index, width);
+    };
+    QCheck.make(~print=QCheck.Print.(triple(list(string), int, int)), gen);
+  };
+
+  /* A width change requests one redraw, after which only the new width matters. */
+  let refits_once = (page, resize, stack, index, chosen, width) => {
+    let pending = Web.SampleFocusBar.needs_reflow;
+    resize(width);
+    check(bool, "refits_once: redraw", true, pending());
+    let view = show(page, ~index, stack);
+    resize(width);
+    check(bool, "refits_once: settled", false, pending());
+    let entries = entries(view);
+    let focus = entries(".breadcrumb-entry.focused");
+    check(list(string), "still focused", [chosen], focus);
+    entries(".breadcrumb-entry");
+  };
+
+  /* Shrinking to one call preserves the focus and widening restores the path. */
+  let restores_path = ((names, index, width)) => {
+    let chosen = List.nth_exn(names, index);
+    let stack = stack_of(names);
+    with_bar(
+      (page, resize) => {
+        resize(2000);
+        show(page, ~index, stack) |> ignore;
+        let at = refits_once(page, resize, stack, index, chosen);
+        let middle = at(width);
+        check(list(string), "only the focus", [chosen], at(85));
+        check(list(string), "same width, same calls", middle, at(width));
+        check(list(string), "restores_path", names, at(2000));
+      },
+      (),
+    );
+    true;
+  };
+
+  let refit =
+    QuickAndSlow.law(
+      ~quick=5,
+      ~count=100,
+      "resizing the call path retains focus and is reversible",
+      call_paths,
+      restores_path,
     );
 };
 
@@ -900,5 +966,6 @@ let tests = (
       })
     ),
   ]
+  @ Breadcrumbs.refit
   @ law,
 );

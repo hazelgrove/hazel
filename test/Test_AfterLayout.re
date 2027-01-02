@@ -1137,71 +1137,6 @@ let zoom = () => {
   );
 };
 
-let call_paths = {
-  open QCheck.Gen;
-  let gen = {
-    let* n = int_range(1, 15);
-    let* index = int_bound(n - 1);
-    let* width = int_range(86, 1500);
-    let+ stems =
-      list_size(pure(n), MenhirParser.AST.gen_ident(~minimal_idents=false));
-    (List.mapi(stems, ~f=(i, s) => s ++ Int.to_string(i)), index, width);
-  };
-  QCheck.make(~print=QCheck.Print.(triple(list(string), int, int)), gen);
-};
-
-/* A width change requests one redraw, after which only the new width matters. */
-let refits_once = (page, resize, stack, index, chosen, width) => {
-  let pending = Web.SampleFocusBar.needs_reflow;
-  resize(width);
-  check(bool, "refits_once: redraw", true, pending());
-  open Virtual_dom_test_helpers.Node_helpers;
-  let view = Test_CaretReveal.Breadcrumbs.show(page, ~index, stack);
-  let node = unsafe_convert_exn(view);
-  resize(width);
-  check(bool, "refits_once: settled", false, pending());
-  let entries = selector =>
-    node |> select(~selector) |> List.map(~f=inner_text);
-  let focus = entries(".breadcrumb-entry.focused");
-  check(list(string), "still focused", [chosen], focus);
-  entries(".breadcrumb-entry");
-};
-
-/* Shrinking to one call preserves the focus and widening restores the path. */
-let restores_path = ((names, index, width)) => {
-  let chosen = List.nth_exn(names, index);
-  let frame = List.hd_exn(Test_Undo.call_stack);
-  let stack =
-    List.rev_map(names, ~f=name =>
-      {
-        ...frame,
-        name: Some(name),
-      }
-    );
-  Test_CaretReveal.Breadcrumbs.with_bar(
-    (page, resize) => {
-      resize(2000);
-      Test_CaretReveal.Breadcrumbs.show(page, ~index, stack) |> ignore;
-      let at = refits_once(page, resize, stack, index, chosen);
-      let middle = at(width);
-      check(list(string), "only the focus", [chosen], at(85));
-      check(list(string), "same width, same calls", middle, at(width));
-      check(list(string), "restores_path", names, at(2000));
-    },
-    (),
-  );
-  true;
-};
-
-let refit =
-  QuickAndSlow.law(
-    ~quick=5,
-    ~count=100,
-    "resizing the call path retains focus and is reversible",
-    call_paths,
-    restores_path,
-  );
-
 let tests = (
   "AfterLayout",
   [
@@ -1230,7 +1165,6 @@ let tests = (
     ),
   ]
   @ display_law
-  @ refit
   @ [
     test_case("bounds shared until the next write", `Quick, fresh_bounds),
     test_case("returning to the previous zoom", `Quick, zoom),
