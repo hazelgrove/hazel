@@ -362,12 +362,32 @@ let is_type_parameter = ({ message, marks, _ }: tpat): bool =>
     false
   };
 
+/* A source name can be shadowed. An evaluated primitive already names
+   the function it denotes, even under a new binding of the same name. */
+let builtin_function_type = (~ctx, ~syn_ty: Typ.t, term: Exp.term) =>
+  switch (term) {
+  | Var(name) =>
+    let* entry = Ctx.lookup_var(ctx, name);
+    switch (TyVar.site(entry.name)) {
+    | Some(Builtin) => Typ.is_arrow(entry.typ) ? Some(entry.typ) : None
+    | Some(Binder(_) | PathRoot(_))
+    | None => None
+    };
+  | BuiltinFun(_) => Typ.is_arrow(syn_ty) ? Some(syn_ty) : None
+  /* Only these two references name a primitive. Computing the same value
+     with any other expression does not make that expression a reference. */
+  | _ => None
+  };
+
 /* Display label for a term's cls. The parser always builds numeric
    negation as the Int op; statics may re-kind it (replace_un_op_cls),
    so UnOp labels come from the elaborated op. A type variable pattern
    is a parameter or an alias according to its statics. */
 let cls_label = (info: t): string =>
   switch (cls_of(info), info) {
+  | (Exp(Var) as cls, InfoExp({ ctx, syn_ty, user_term, _ })) =>
+    Option.is_some(builtin_function_type(~ctx, ~syn_ty, user_term.term))
+      ? Cls.show(Exp(BuiltinFun)) : Cls.show(cls)
   | (Exp(UnOp(_)) as cls, InfoExp({ elab_term, _ })) =>
     switch (Exp.term_of(elab_term)) {
     | UnOp(op, _) => Operators.show_unop(op)
@@ -387,6 +407,8 @@ let cls_label = (info: t): string =>
        keeps the class name. */
     | _ => Cls.show(cls)
     }
+  /* Each class supplies its own label. Only a contextual refinement
+     above can replace it, regardless of the accompanying info. */
   | (cls, _) => Cls.show(cls)
   };
 

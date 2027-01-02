@@ -31,9 +31,7 @@ let rec tile = (token: string, segment: Segment.t): option(Id.t) =>
     }
   );
 
-/* Each term the explainer asks to color, printed, and whether it got any
-   color */
-let explain = (~caret_on=shown_projector, source: string) => {
+let colors = (~caret_on, source) => {
   let z =
     PersistentZipper.parse_text(~source="highlight test", ~root=Exp, source)
     |> Option.value_exn;
@@ -60,7 +58,14 @@ let explain = (~caret_on=shown_projector, source: string) => {
       ~indicated=Indicated.index(z),
       Indicated.ci_of(z, statics.info_map),
     );
-  fst(Web.ExplainThis.color_map_of(~globals, decision))
+  (syntax, statics, fst(Web.ExplainThis.color_map_of(~globals, decision)));
+};
+
+/* Each term the explainer asks to color, printed, and whether it got any
+   color */
+let explain = (~caret_on=shown_projector, source: string) => {
+  let (syntax, statics, colors) = colors(~caret_on, source);
+  colors
   |> Id.Map.keys
   |> List.map(~f=id =>
        (
@@ -92,9 +97,48 @@ let case = (name, ~caret_on=?, source, expected) =>
 let hidden = List.map(~f=term => (term, false));
 let shown = List.map(~f=term => (term, true));
 
+/* A table gets a single overlay whether the explanation names the table
+   or a term enclosing it. Text beside it keeps its own backing. */
+let table_color = (~enclosed) => {
+  let table = "^^table([(a=1, b=2), (a=3, b=4)])";
+  let body = enclosed ? "(" ++ table ++ ")" : table;
+  let (syntax, _, map) =
+    colors(~caret_on=tile("let"), "let t = " ++ body ++ " in t");
+  let id =
+    Option.value_exn(
+      enclosed ? tile("(", syntax.segment) : shown_projector(syntax.segment),
+    );
+  let clss = "highlight-code-" ++ Id.Map.find_exn(map, id);
+  let nodes =
+    Web.Highlight.color(
+      ~syntax,
+      ~font_metrics=Web.FontMetrics.init,
+      [clss],
+      id,
+    );
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let view = Virtual_dom.Vdom.Node.div(nodes) |> H.unsafe_convert_exn;
+  check(
+    int,
+    "one whole table",
+    1,
+    List.length(H.select(view, ~selector=".projector-highlight." ++ clss)),
+  );
+  check(
+    bool,
+    "surrounding text has its own backing",
+    enclosed,
+    List.length(nodes) > 1,
+  );
+};
+
 let tests = (
   "HighlightProjector",
   [
+    test_case("a table", `Quick, () => table_color(~enclosed=false)),
+    test_case("a table inside parentheses", `Quick, () =>
+      table_color(~enclosed=true)
+    ),
     case("fold", "let x = ^^fold(1 + 2) in x", hidden(["1", "2"])),
     case(
       "nested fold",
