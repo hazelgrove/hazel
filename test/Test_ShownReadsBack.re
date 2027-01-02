@@ -879,6 +879,10 @@ let examples = [
   ),
   module_elaboration("a whole signature item hole", "{}:{?}"),
   module_elaboration(
+    "a sum type ascribed to a module member's value",
+    "{ let x = A : +A + B }",
+  ),
+  module_elaboration(
     "a signature hole beside a member",
     "let m:{let x:Int;?}={let x=1} in m",
   ),

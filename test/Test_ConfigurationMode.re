@@ -273,6 +273,7 @@ let small_slides = () => (
         Web.CellEditor.Model.from_persistent_zipper(
           ~root=Exp,
           {
+            format: Haz3lcore.PersistentZipper.current_format,
             zipper: "",
             backup_text: Int.to_string(i + 1),
           },

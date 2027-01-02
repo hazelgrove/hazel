@@ -146,7 +146,7 @@ let prepare_grade = ((id, raw)) => {
     };
   let name = Web.Exercise.title_of(spec);
   let grade =
-    switch (spec, Store.decode_exercise(raw)) {
+    switch (spec, raw) {
     | (Web.Exercise.Code(s), Some(Model.PCode(p))) => (
         () => grade_code_exercise(s, p)
       )

@@ -290,7 +290,7 @@ let configuration_round_trips = () => {
     string,
     "configuration survives export + import",
     CM.StoreConfig.serialize(edited),
-    CM.StoreConfig.export(),
+    HazelDB.kv_get(CM.StoreConfig.key_string) |> Option.value_exn,
   );
 };
 
@@ -311,6 +311,69 @@ let untouched_configuration_stays_untouched = () => {
   );
 };
 
+/* The store can still hold unreadable data after the page has loaded defaults. */
+let export_uses_loaded_configuration = () => {
+  HazelDB.kv_clear();
+  leave_out_lessons();
+  HazelDB.kv_save(CM.StoreConfig.key_string, "damaged");
+  check(
+    string,
+    "the new submission contains the configuration in use",
+    CM.StoreConfig.serialize(CM.StoreConfig.default()),
+    export().configuration,
+  );
+};
+
+/* Both import buttons check the envelope before reading any mode. */
+let reject_old_exports = () => {
+  let all = {
+    ...Test_LivePage.small_export(Off),
+    log: "present",
+  };
+  let read = json => Export.import_just_log(Yojson.Safe.to_string(json));
+  let current = Export.to_json(all);
+  check(string, "current", "present", read(current));
+  let reject = json =>
+    check_raises("incompatible export", ExportFormat.Refused, () =>
+      ignore(read(json))
+    );
+  let fields = Yojson.Safe.Util.to_assoc(current);
+  let data = List.Assoc.find_exn(fields, "data", ~equal=String.equal);
+  reject(data);
+  reject(`Assoc([("format", `Int(0)), ("data", data)]));
+  reject(
+    ExportFormat.write(
+      `Assoc(
+        List.Assoc.remove(
+          Yojson.Safe.Util.to_assoc(data),
+          "configuration",
+          ~equal=String.equal,
+        ),
+      ),
+    ),
+  );
+};
+
+/* Usable backup text does not authorize recovery across a format change. */
+let reject_old_editors = () => {
+  module P = Haz3lcore.PersistentZipper;
+  let saved = P.of_text("1");
+  let roundtrip = editor => P.t_of_sexp(P.sexp_of_t(editor));
+  check(string, "current editor", "1", roundtrip(saved).backup_text);
+  let other = {
+    ...saved,
+    format: saved.format + 1,
+  };
+  let rejected = decode =>
+    switch (decode(other)) {
+    | _ => fail("accepted incompatible editor")
+    | exception (P.Unsupported_format(msg)) =>
+      check(bool, "diagnostic", true, String.length(msg) > 0)
+    };
+  rejected(editor => Haz3lcore.PersistentZipper.unpersist(~root=Exp, editor));
+  rejected(roundtrip);
+  rejected(editor => P.t_of_yojson(P.yojson_of_t(editor)));
+};
 /* The page save, all store writes and log import must wait for all versions. */
 let incompatible_import =
   TestStore.with_clean_store(() => {
@@ -728,7 +791,10 @@ let roundtrip = deck => {
   let file =
     Persist.export_all("scratch", ~default_names=[], ~default_current=0);
   HazelDB.kv_clear();
-  Persist.import_all("scratch", file);
+  Persist.import_all(
+    "scratch",
+    Updated.decode_sexp_import(ScratchMode.Model.persistent_of_sexp, file),
+  );
   same_deck(deck, load());
 };
 
@@ -913,6 +979,21 @@ let tests = (
       "an untouched configuration stays untouched after export + import",
       `Quick,
       untouched_configuration_stays_untouched,
+    ),
+    test_case(
+      "unreadable stored configuration stays out of submissions",
+      `Quick,
+      export_uses_loaded_configuration,
+    ),
+    test_case(
+      "exports require the current version and all fields",
+      `Quick,
+      reject_old_exports,
+    ),
+    test_case(
+      "saved editors require the current version",
+      `Quick,
+      reject_old_editors,
     ),
     test_case(
       "Share on a derivation slide removes the share params",

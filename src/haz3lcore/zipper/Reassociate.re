@@ -872,13 +872,14 @@ let token_tile = (sort, token): Tile.t => {
 
 /* The place where `token` is read: after a type that it ends, that around it */
 let past_a_type =
-    (place: Form.Expansion.place, token: Token.t): Form.Expansion.place => {
+    (~leading_plus, place: Form.Expansion.place, token: Token.t)
+    : Form.Expansion.place => {
   let ends_it = (~in_exp) => {
     let t = token_tile(Typ, token);
     /* As in Segment.remold_typ_uni, a token with molds but none for
        a type belongs to the enclosing sort. In `1:a:[{let x : }]`
        the second colon therefore starts another type. */
-    Segment.ends_a_type(~in_exp, t)
+    Segment.ends_a_type(~in_exp, ~leading_plus, t)
     || Sort.equal(t.sort, Any)
     && !Segment.is_unmolded(t);
   };
@@ -918,9 +919,21 @@ let read_finished =
     : option(Segment.t) => {
   let original = original_at(source);
   let index = ref(-1);
-  let after = (place: Form.Expansion.place, t: Tile.t) => {
-    ...place,
-    local: Segment.next_sort(place.local, t),
+  /* Save the outer sum with its place while inside a payload. */
+  let after = ((place: Form.Expansion.place, leading_plus), t: Tile.t, rest) => {
+    let local = Segment.next_sort(place.local, t);
+    let leading_plus =
+      local == Typ
+      && (
+        t.form == Compound(TypeAsc) ? Segment.starts_sum(rest) : leading_plus
+      );
+    (
+      {
+        ...place,
+        local,
+      },
+      leading_plus,
+    );
   };
   /* Each waiting shard contributes one binding. Removing the top
      binding exposes any other form waiting for the same token. */
@@ -955,8 +968,14 @@ let read_finished =
   let rec go =
           (
             waiting:
-              list((list(Tile.t), Form.Expansion.place, option(Tile.t))),
-            place: Form.Expansion.place,
+              list(
+                (
+                  list(Tile.t),
+                  (Form.Expansion.place, bool),
+                  option(Tile.t),
+                ),
+              ),
+            (place: Form.Expansion.place, _) as here,
             member: option(Tile.t),
             acc: Segment.t,
             seg: Segment.t,
@@ -968,7 +987,7 @@ let read_finished =
       if (!List.is_empty(source)) {
         ignore(original(byte_length(p)));
       };
-      go(waiting, place, member, [p, ...acc], tl);
+      go(waiting, here, member, [p, ...acc], tl);
     | [Tile(t), ...tl] =>
       incr(index);
       incr(Segment.pieces_searched);
@@ -1046,16 +1065,19 @@ let read_finished =
       /* A missing semicolon between lines ends a member just as a
          written one does. Decide this before the next opener can take
          the 'in' of a definition outside the module. */
-      let (place, member) =
+      let ((place, leading_plus) as here, member) =
         Segment.after_item_gap(place, acc)
           ? (
-            {
-              ...place,
-              local: place.parent,
-            },
+            (
+              {
+                ...place,
+                local: place.parent,
+              },
+              false,
+            ),
             None,
           )
-          : (place, member);
+          : (here, member);
       let taken =
         switch (waiting, member) {
         | ([([first, ...more], outside, outer_member), ...around], _)
@@ -1064,7 +1086,7 @@ let read_finished =
           Some((first, outside, around, outer_member, more));
         | (_, Some(definition)) when String.equal(token, "in") =>
           Hash_set.add(expressions, definition.id);
-          Some((Segment.member_in(definition), place, waiting, None, []));
+          Some((Segment.member_in(definition), here, waiting, None, []));
         /* Typed, it goes to that form, and leaves out what is waiting before. */
         | (_, Some(_) | None)
             when
@@ -1072,7 +1094,7 @@ let read_finished =
               && Form.Expansion.is_taken(~is_next=false, token) =>
           None
         | (_, Some(_) | None) =>
-          let place = past_a_type(place, token);
+          let place = past_a_type(~leading_plus, place, token);
           let (sort, label) =
             switch (Form.Expansion.typed(place, token)) {
             | (sort, label, Left) => (sort, label)
@@ -1104,12 +1126,12 @@ let read_finished =
                 children: [],
               };
             };
-          Some((t, place, waiting, member, []));
+          Some((t, (place, leading_plus), waiting, member, []));
         };
       /* Not a function that calls `go`: that would take a frame for each token. */
       switch (taken) {
       | None => None
-      | Some((shard, place, around, member, more)) =>
+      | Some((shard, (place, _) as here, around, member, more)) =>
         let acc = [Piece.Tile(shard), ...acc];
         if (Tile.has_end(Right, shard)) {
           let member =
@@ -1120,17 +1142,20 @@ let read_finished =
             } else {
               member;
             };
-          go(around, after(place, shard), member, acc, tl);
+          go(around, after(here, shard, tl), member, acc, tl);
         } else {
           /* Taking the '=' of 'let' leaves exactly the 'in' we
              already put on the stack. Only a new opener adds shards. */
           let missing = List.is_empty(more) ? opening(shard) : more;
           go(
-            [(missing, place, member), ...around],
-            Segment.place_inside(
-              ~in_case=place.in_case,
-              shard,
-              Tile.l_shard(shard),
+            [(missing, here, member), ...around],
+            (
+              Segment.place_inside(
+                ~in_case=place.in_case,
+                shard,
+                Tile.l_shard(shard),
+              ),
+              false,
             ),
             None,
             acc,
@@ -1139,7 +1164,7 @@ let read_finished =
         };
       };
     };
-  go([], Form.Expansion.at_root(root), None, [], tokens);
+  go([], (Form.Expansion.at_root(root), false), None, [], tokens);
 };
 
 let as_program = (~root, z) =>
@@ -1468,7 +1493,7 @@ let word_gaps = (code: Segment.t) => {
         Id.Map.set(gaps, ~key, ~data=(Tile.token(t, 0), Tile.token(u, 0)));
       let gaps =
         switch (rest) {
-        | [Grout({ id, spaces: 0, shape: Concave }), Tile(u), ..._]
+        | [Grout({ id, spaces: 0, shape: Concave, _ }), Tile(u), ..._]
             when Tile.arity(t) == 1 && Tile.arity(u) == 1 =>
           record(id, u)
         | [Tile(u), ..._]

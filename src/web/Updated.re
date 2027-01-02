@@ -85,3 +85,10 @@ exception InvalidAction;
 let raise_invalid_action = _ => {
   raise(InvalidAction);
 };
+
+/* Decode before applying an import. An invalid action leaves the page
+   and undo stacks alone, even for an import that would clear both. */
+let decode_sexp_import = (of_sexp, data) =>
+  try(of_sexp(Sexplib.Sexp.of_string(data))) {
+  | _ => raise(InvalidAction)
+  };

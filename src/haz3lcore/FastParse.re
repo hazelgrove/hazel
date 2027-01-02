@@ -378,21 +378,35 @@ let weave =
     Option.exists(trigger_kind(trigger), ~f=kind =>
       !Language.ProjectorKind.is_refractor(kind)
     );
-  /* At file load the outer segment is remolded already. Inside a child,
+  /* At file load, at the top or inside a child,
      a type sum or tuple extension can straddle an ascription, as in
-     (1 : A + B) and (a:A ... b). Paste settles children later. */
-  let annotation = ref(`Absent);
-  let operator = () =>
-    if (annotation^ == `Seen) {
-      annotation := `Ambiguous;
+     (1 : A + B) and (a:A ... b). A token with no mold at the requested
+     sort also needs remolding. Paste settles children later. */
+  let molding = ref(`Plain);
+  let remold = () =>
+    if (molding^ != `Regrout) {
+      molding := `Remold;
     };
-  let weave_child = (sort, read) => {
-    let outer = annotation^;
-    annotation := `Absent;
+  let operator = () =>
+    if (molding^ == `After_colon) {
+      remold();
+    };
+  let weave_level = (sort, read) => {
+    let outer = molding^;
+    molding := `Plain;
     let (child, rest) = read();
     let child =
-      annotation^ == `Ambiguous ? Segment.remold(child, sort()) : child;
-    annotation := outer;
+      switch (molding^) {
+      | `Plain
+      | `After_colon => child
+      | `Remold => Segment.remold(child, sort())
+      /* The raw weave must already carry the operand between adjacent
+         sum signs. Children have each been settled at their own level. */
+      | `Regrout =>
+        Segment.remold(child, sort())
+        |> Segment.regrout(~deep=false, Nib.Shape.(concave(), concave()))
+      };
+    molding := outer;
     (child, rest);
   };
   let rec weave_seg = (seg: Segment.t): Segment.t => {
@@ -405,12 +419,6 @@ let weave =
       | None =>
         switch (seg) {
         | [] => List.rev(acc)
-        /* A second prefix denotes a bad entry in the term. Only the
-           editor builds the editable grout between the two pluses. */
-        | [Tile({ form: Compound(SumSingle), sort: Typ, _ }), ..._]
-            when peek(0) == Some("+") && peek(1) == Some("+") =>
-          note("missing sum variant");
-          raise(Mismatch);
         | [Tile(pt), ...rest]
             when
               Tile.has_label(pt, ["+"])
@@ -430,7 +438,7 @@ let weave =
              the typing parser would make. An inserted prefix may follow
              another plus. Let the same remolding as typing settle it. */
           if (loading) {
-            annotation := `Ambiguous;
+            remold();
           };
           let plus =
             Piece.mk_tile((Form.Compound(SumSingle), Sort.Typ), []);
@@ -516,25 +524,38 @@ let weave =
     | Secondary(_) => []
     | Grout(g) =>
       /* residual structural grout: either hole spelling is acceptable */
-      let (gap, _) = expect_hole(g.id);
-      gap_pieces(gap) @ [Piece.Grout(g)];
+      let (gap, tok) = expect_hole(g.id);
+      gap_pieces(gap)
+      @ [
+        Piece.Grout({
+          ...g,
+          written: String.equal(tok, implicit_hole),
+        }),
+      ];
     | Tile(t) when Tile.is_explicit_hole(t) =>
       /* source `?` keeps the explicit tile; `¿` means implicit Grout */
       let (gap, tok) = expect_hole(t.id);
       gap_pieces(gap)
       @ [
         String.equal(tok, implicit_hole)
-          ? Piece.Grout(Grout.mk(~id=t.id, Convex)) : Piece.Tile(t),
+          ? Piece.Grout(Grout.mk(~id=t.id, ~written=true, Convex))
+          : Piece.Tile(t),
       ];
     | Projector(_) => raise(Mismatch)
     | Tile(t) =>
       if (!Tile.is_complete(t)) {
         raise(Mismatch);
       };
+      if (t.form == Compound(SumSingle) && peek(1) == Some("+")) {
+        molding := `Regrout;
+      };
       if (loading) {
         switch (t.form, t.sort) {
-        | (Compound(TypeAsc), _) when annotation^ == `Absent =>
-          annotation := `Seen
+        /* A wrong-sort token like the 1 in x:+A(1) needs the editor's
+           stray-token mold even inside a child with no colon of its own. */
+        | (_, Any) => remold()
+        | (Compound(TypeAsc), _) when molding^ == `Plain =>
+          molding := `After_colon
         | (Compound(Plus | SumSingle), Typ)
         | (Compound(TupleExtension), _) => operator()
         /* Only these operators can disagree with Menhir about the end of the
@@ -552,7 +573,7 @@ let weave =
               /* each child sits between consecutive shards; the gap
                  before the closing token belongs inside the child */
               let (child, (gap, tok)) =
-                weave_child(
+                weave_level(
                   () =>
                     Mold.child_sort(
                       Tile.mold(t),
@@ -632,7 +653,10 @@ let weave =
     let (close_gap, _) = expect(~id?, ")");
     (trigger, trig_gap, wrapped @ gap_pieces(close_gap), rest);
   };
-  let woven = weave_seg(seg);
+  /* The grammar reads an expression, including the braces used for a
+     module fragment. A caller can inspect this segment before loading. */
+  let (woven, ()) =
+    weave_level(() => Sort.Exp, () => (weave_seg(seg), ()));
   if (idx^ != Array.length(toks)) {
     note(
       "segment ended with "

@@ -89,11 +89,10 @@ module Store: {
   /* Saves what went off screen or changed there when `from` became the
      given model. */
   let save_left: (~from: Model.t, Model.t) => unit;
-  /* Read the keys before decoding answers so both import and grading can
-     identify an unreadable exercise. */
-  let read_export: string => Model.entries(Sexplib.Sexp.t);
+  /* Keep the keys of unreadable answers. Reject incompatible formats before import or grading. */
+  let read_export:
+    string => Model.entries(option(Model.persistent_exercise));
   let write_export: Model.persistent => string;
-  let decode_exercise: Sexplib.Sexp.t => option(Model.persistent_exercise);
   let load: (~settings: 'a, ~instructor_mode: bool) => Model.persistent;
   let export: (~settings: 'a, ~instructor_mode: bool) => string;
   /* Passing the file and specs checks the version and reads the keys.

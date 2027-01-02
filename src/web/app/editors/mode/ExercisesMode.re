@@ -334,12 +334,19 @@ module Store = {
     ExportFormat.write_sexp(Model.sexp_of_persistent, saved)
     |> Sexplib.Sexp.to_string;
 
-  /* Check the version, then read the keys before decoding answers so
-     import and grading can identify an unreadable exercise. */
+  /* Decode before the first write. A damaged answer still has a key
+     for reporting, but an incompatible editor invalidates the file. */
+  let decode_exercise = sexp =>
+    switch (Result.try_with(() => Model.persistent_exercise_of_sexp(sexp))) {
+    | Ok(answer) => Some(answer)
+    | Error(Haz3lcore.PersistentZipper.Unsupported_format(_)) =>
+      raise(ExportFormat.Refused)
+    | Error(_) => None
+    };
   let read_export = data =>
     data
     |> Sexplib.Sexp.of_string
-    |> ExportFormat.read_sexp(Model.entries_of_sexp(Fn.id));
+    |> ExportFormat.read_sexp(Model.entries_of_sexp(decode_exercise));
 
   let load = (~settings, ~instructor_mode): Model.persistent => {
     let cur_exercise = StoreExerciseKey.load();
@@ -396,11 +403,6 @@ module Store = {
     |> write_export;
   };
 
-  /* A nested decoder such as Id.t_of_sexp can raise its own exception. */
-  let decode_exercise = sexp =>
-    Result.try_with(() => Model.persistent_exercise_of_sexp(sexp))
-    |> Result.ok;
-
   /* Import All validates the file before saving the page. Apply the
      answers only after the imported settings are available. */
   let import = (~report=print_endline, data, ~exercise_specs) => {
@@ -415,7 +417,7 @@ module Store = {
               Id.equal(Exercise.id_of(spec), key)
             )
             |> Option.bind(~f=spec =>
-                 decode_exercise(value)
+                 value
                  |> Option.bind(
                       ~f=
                         Model.restore_exercise(

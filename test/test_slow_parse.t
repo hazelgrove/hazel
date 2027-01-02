@@ -10,9 +10,9 @@ keeping the excerpt on the same line.
   $ sed -n 's/^SLOW PARSE (cli, .* | head: /head: /p' notes
   head: let x = f y in\nx
 
-A current submission with an unreadable zipper loads from its backup text. The warning
-must stay out of the grades on stdout, which are read as JSON. The id is that
-of the Recursive Fibonacci exercise, and "stale" no longer decodes as a zipper.
+A damaged editor in a current submission loads from its backup text. Keep
+the diagnostic out of the grades on stdout, which are read as JSON. The
+id is that of the Recursive Fibonacci exercise.
 
   $ cat > exercise.sexp <<'EOF'
   > ((cur_exercise 12f5e34d-d211-4332-91e2-815e9e183885)
@@ -20,7 +20,7 @@ of the Recursive Fibonacci exercise, and "stale" no longer decodes as a zipper.
   >   ((12f5e34d-d211-4332-91e2-815e9e183885
   >     (PCode
   >      ((editors
-  >        ((YourImpl ((zipper stale) (backup_text "let x = 1 in x")))))
+  >        ((YourImpl ((format 2) (zipper damaged) (backup_text "let x = 1 in x")))))
   >       (title t) (hidden_bugs ()) (prompt p)
   >       (point_distribution
   >        ((test_validation 1) (mutation_testing 1) (impl_grading 1)))
@@ -38,6 +38,7 @@ of the Recursive Fibonacci exercise, and "stale" no longer decodes as a zipper.
   > const submission = answers => ({format: 2, data: {...data,
   >   exercise: "((format 2)(data " + answers + "))"}});
   > write("submission.json", submission(exercise));
+  > write("old-editor.json", submission(exercise.replace("(format 2)", "(format 1)")));
   > const bad = "(2f0137e3-672e-47f8-8493-5a593e1959c3 (PDerivation ()))";
   > const append = entry => submission(exercise.trimEnd().slice(0, -3) + entry + ")))");
   > write("mixed.json", append(bad));
@@ -47,7 +48,7 @@ of the Recursive Fibonacci exercise, and "stale" no longer decodes as a zipper.
   $ node -p 'require("./grades.json")[0].report.overall.join("/")'
   0/4
   $ grep '^Warning' notes
-  Warning: using backup text! Serialization may be for an older version of Hazel.
+  Warning: damaged editor data, using backup text.
 
 Neither grader may issue a partial grade when a later exercise is unreadable.
 The first answer would warn on evaluation, so only the refusal should appear.
@@ -81,6 +82,9 @@ Both grading commands must refuse old formats before opening the output.
   This file was exported by a different version of Hazel and can't be imported.
   [1]
   $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-json old-exercise.json --output report
+  This file was exported by a different version of Hazel and can't be imported.
+  [1]
+  $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-json old-editor.json --output report
   This file was exported by a different version of Hazel and can't be imported.
   [1]
   $ cat report

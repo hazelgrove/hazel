@@ -648,7 +648,13 @@ let reload = () =>
           "let x = 12 in\nlet y = x + 1 in\ny",
           U.text_of(restored),
         );
-        ScratchMode.Persist.import_all("scratch", file);
+        ScratchMode.Persist.import_all(
+          "scratch",
+          Updated.decode_sexp_import(
+            ScratchMode.Model.persistent_of_sexp,
+            file,
+          ),
+        );
         visible(load(), []);
       }),
     (),

@@ -71,16 +71,7 @@ module Model = {
     lazy(
       CachedSyntax.mark_old(
         CachedSyntax.init(
-          Zipper.unzip(
-            ~direction=Left,
-            [
-              Piece.Grout({
-                id: Id.mk(),
-                shape: Convex,
-                spaces: 0,
-              }),
-            ],
-          ),
+          Zipper.unzip(~direction=Left, [Piece.Grout(Grout.mk(Convex))]),
         ),
       )
     );

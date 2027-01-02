@@ -2,11 +2,9 @@
  * derivation exercise modules' shipped form (code and theorem exercises
  * are .hzt text, hazel-programs/exercises/). Each registered module is
  * reprinted with every editor as a PersistentZipper.t literal
- * ({zipper: "<Zipper sexp>", backup_text: "<program text>"}) decoded via
- * DerivationExercise.of_persistent at load time: sexp decode is ~free at startup, and a
- * decode failure after a zipper representation change self-heals by
- * re-parsing backup_text (with a printed warning). Re-run this after such
- * a change to refresh the sexps and silence the warnings.
+ * (format, zipper sexp and backup text). Within the current format,
+ * *.of_persistent recovers a damaged sexp by parsing the backup text.
+ * Re-run this to refresh the sexps and silence the warnings.
  *
  * Output format (stdout):
  *   ===FILE: <path relative to repo root>===

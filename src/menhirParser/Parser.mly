@@ -229,10 +229,19 @@ let rec exp_end = function
   | Test _ | HintedTest (_, _) | Deferral | TypAp (_, _)
   | InvalidExp _ | DynamicErrorHole (_, _) | IndicationExp _ | Module _ -> OtherExp
 
+(* A leading plus belongs to the annotation. Each extra prefix wraps a
+   bad sum entry, but only a loose binder at the right can take an operator. *)
+let rec open_after_annotation = function
+  | SumTyp entries -> (
+      match List.last entries with
+      | Some (BadEntry t) -> open_after_annotation t
+      | Some (Variant _) | None -> false)
+  | t -> open_for_colon t
+
 (* An expression left of an infix operator: as left_pat. *)
 let left_exp e =
   match exp_end e with
-  | Ascription t when open_for_colon t -> give_up ()
+  | Ascription t when open_after_annotation t -> give_up ()
   | Ascription _ | BodyAfterIn | OtherExp -> e
 
 (* An expression before an argument. After a bare ascription the editor reads
@@ -758,11 +767,12 @@ typ_inner_or_sum:
        from a plain typ on the PLUS lookahead. *)
     | h = noLeadSumTerm; PLUS; rest = noLeadSumRest { (sum_of h rest, true) }
 
-(* An expression ascription's type: typ without a top-level sum.
-   MakeTerm ends an expression ascription before `+` (`x : SInt + 1` is
-   `(x : SInt) + 1`, and `x : A ... B + C` is `(x : A ... B) + C`), so the
-   sum reading must not be on offer here, after `...` either. Nor with a
-   leading plus: `x : + A` is `(x : ?) + A`. *)
+(* As in Segment.ends_a_type, only a plus immediately after the colon
+   introduces a sum. Otherwise `x : A ... B + C` is `(x : A ... B) + C`. *)
+exp_annotation:
+    | PLUS; t = typ_no_hole_or_sum { led_by_plus t }
+    | t = exp_asc_typ { t }
+
 exp_asc_typ:
     | t1 = exp_asc_typ_inner; TUPLE_EXTENSION; t2 = exp_asc_typ { ProdExtension(left_typ t1, t2) }
     | t = exp_asc_typ_inner { t } %prec TYP_END
@@ -988,7 +998,7 @@ exp:
     | l = QUOTED_LABEL { Label(l) }
     | c = CONSTRUCTOR_IDENT; SLASH_TILDE; { Constructor(c, Some(None)) }
     | c = CONSTRUCTOR_IDENT; TILDE; t = typ_no_hole;  { Constructor(c, Some(Some(t))) }
-    | e = exp; COLON; t = exp_asc_typ { Asc(left_exp e, t) }
+    | e = exp; COLON; t = exp_annotation { Asc(left_exp e, t) }
     | s = STRING { Atom (String s)}
     | OPEN_TRIPLE_CURLY; e = exp; CLOSE_TRIPLE_CURLY { IndicationExp(e) }
     | OPEN_PAREN; e = exp; CLOSE_PAREN { ParenExp(e) }

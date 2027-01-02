@@ -226,6 +226,7 @@ let cases = [
       | Sexplib.Sexp.Atom(_) => fail("expected zipper record sexp")
       };
     let legacy: PersistentZipper.t = {
+      format: PersistentZipper.current_format,
       zipper: legacy_sexp,
       backup_text: "#a#1\n",
     };
