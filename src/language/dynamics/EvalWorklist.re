@@ -22,8 +22,10 @@ let shape_of = (exp: Exp.t): shape =>
   | Let(_, def, body)
   | ModuleExp(_, def, body)
   | Seq(def, body) => Chain(Some(def), body)
+  /* Import's source is a Dot whose own id does not evaluate; only its
+     receiver (under Dot) and body do. */
+  | Import(_, body) => Chain(None, body)
   /* These elaborate to their body: no result ever arrives for their own id. */
-  | Import(_, body)
   | TyAlias(_, _, body)
   | Use(_, body) => Chain(None, body)
   /* A step filter has no definition, and what a theorem states is not

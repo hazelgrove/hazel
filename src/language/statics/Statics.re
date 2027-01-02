@@ -2509,7 +2509,7 @@ and uexp_to_info_map_core =
     );
     (
       inner,
-      [(p_recv, receiver_elab), ...List.filter_opt(bindings)],
+      ((p_recv, receiver_elab), List.filter_opt(bindings)),
       marks,
       info.probe_targets,
       finish,
@@ -4691,7 +4691,7 @@ and uexp_to_info_map_core =
       );
 
     | Import(source, body) =>
-      let (inner, bindings, marks, targets, finish, m) =
+      let (inner, ((first, rhs), rest), marks, targets, finish, m) =
         import_names(
           ~ctx,
           ~ancestors=ancestors_inclusive,
@@ -4702,20 +4702,15 @@ and uexp_to_info_map_core =
       let (body, body_elab, m) =
         go(~result, ~guide, ~ctx=inner, ~ana, body, m);
       let (co_ctx, m) = finish(body.co_ctx, m);
-      let elab_term =
-        switch (bindings) {
-        | [] => body_elab
-        | [(first, rhs), ...rest] =>
-          let nested =
-            List.fold_right(rest, ~init=body_elab, ~f=((p, def), body) =>
-              IdTagged.derived(
-                ~salt="import-let",
-                Pat.rep_id(p),
-                Let(p, def, body): Exp.term,
-              )
-            );
-          Let(first, rhs, nested) |> rewrap;
-        };
+      let nested =
+        List.fold_right(rest, ~init=body_elab, ~f=((p, def), body) =>
+          IdTagged.derived(
+            ~salt="import-let",
+            Pat.rep_id(p),
+            Let(p, def, body): Exp.term,
+          )
+        );
+      let elab_term = Let(first, rhs, nested) |> rewrap;
       add_after_bindings(
         ~inner,
         ~elab_term,
@@ -6077,7 +6072,7 @@ and uexp_to_info_map_core =
               );
             };
           | ModImport(source) =>
-            let (inner, bindings, marks, targets, finish, m) =
+            let (inner, (first, rest_bindings), marks, targets, finish, m) =
               import_names(
                 ~in_module=true,
                 ~ctx,
@@ -6105,7 +6100,7 @@ and uexp_to_info_map_core =
               );
             let items =
               List.fold_right(
-                bindings,
+                [first, ...rest_bindings],
                 ~init=c.items,
                 ~f=((p, def), rest) => {
                   let local: Mod.t =
