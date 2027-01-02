@@ -109,6 +109,12 @@
   font-family: var(--code-font);
 }
 
+/* Inline literals in the prose can be wider than the sidebar. */
+#explain-this .section .explanation-contents span.code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 #explain-this .section .section-title {
   text-transform: uppercase;
   font-weight: bold;
