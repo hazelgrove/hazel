@@ -605,6 +605,71 @@ let tests = (
           check_source("type T(t) = (a=t -> t,b=t)" ++ use("T(Int)"));
         },
       ),
+      Alcotest.test_case(
+        "WrittenNames resolves aliases for recursive tuple bindings",
+        `Quick,
+        () => {
+          let free_ref = name =>
+            Exp.map_term(~f_exp=(go, e) =>
+              switch (e.term) {
+              | Var(x) when String.equal(x, name) => {
+                  ...e,
+                  term: BuiltinFun(x),
+                }
+              /* Only the marked outer reference becomes a free builtin. */
+              | _ => go(e)
+              }
+            );
+          let binders_after = (free_names, source) => {
+            let exp =
+              List.fold(free_names, ~init=AtOnce.exp(source), ~f=(e, name) =>
+                free_ref(name, e)
+              );
+            switch (Any.written_apart(Exp(exp))) {
+            | Exp({ term: TyAlias(_, _, { term: Let(p, _, _), _ }), _ }) =>
+              Pat.bound_vars(p)
+            /* The test always wraps a single let inside a type alias. */
+            | _ => Alcotest.fail("expected type alias around let")
+            };
+          };
+          List.iter(
+            [
+              ("type T = (a=Int -> Int,b=Int)", "T"),
+              ("type T(t) = (a=t -> t,b=t)", "T(Int)"),
+            ],
+            ~f=((decl, use)) => {
+              Alcotest.(
+                check(
+                  list(string),
+                  decl ++ ": plain and outer uses keep written names",
+                  ["f", "x"],
+                  binders_after(
+                    ["f", "x"],
+                    decl
+                    ++ " in let (f,x) : "
+                    ++ use
+                    ++ " = (b=f(0),a=fun n -> x(0)) in 0",
+                  ),
+                )
+              );
+              Alcotest.(
+                check(
+                  list(string),
+                  decl ++ ": outer use inside function renames recursive f",
+                  ["f'", "x"],
+                  binders_after(
+                    ["f"],
+                    decl
+                    ++ " in let (f,x) : "
+                    ++ use
+                    ++ " = (b=9,a=fun n -> f(0)) in 0",
+                  ),
+                )
+              );
+            },
+          );
+        },
+      ),
     ],
     [
       Alcotest.test_case(
