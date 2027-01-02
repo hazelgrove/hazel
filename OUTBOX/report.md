@@ -209,3 +209,43 @@ Tested `Util.Unicode.Width.is_wide_cluster` and `Language.Token.delimiter_of_clu
 - `Unicode` (`-q`): PASS (53 tests)
 - `Editing.CharSelection` (`-q`): PASS (78 tests)
 - `Editing.Basic` (`-q`): PASS (32 tests)
+
+---
+
+4129 c9feb35981fd65d14042cf8d17eaac94f431db3f nit: Export.Unsupported_format alert-and-return-quiet handler now lives in both Page.re and CrashHandling.re
+
+### 1. Claim and code argument
+Commit `c9feb35981fd65d14042cf8d17eaac94f431db3f` ("Catch Export.Unsupported_format in Page.Update.update under FinishImportAll", at PR head `9e3eed6715d3bb266343e1368b4a55dd3cd3b279`) catches `Export.Unsupported_format(message)` in the same `try/switch` arm as `Settings.Store.Unsupported_format(message)` under `FinishImportAll(Some(data))` in `src/web/app/Page.re` (lines 405–409), alerting `message` and returning `return_quiet(model)`, and extends `Test_SaveLeft.rejected_import_keeps_history` to cover a missing `"version"` field.
+
+By code inspection, the behavioral claim is true:
+- In `Export.import_all` (`src/web/Export.re:86-113`), `parse_all(data)` runs first (`all_of_yojson` checks `"version"` == `Haz3lcore.PersistentZipper.version` and raises `Export.Unsupported_format` before any store write) and `Settings.Store.import(all.settings)` runs second (raising `Settings.Store.Unsupported_format` before any store write). No other store raises `Unsupported_format`.
+- Catching both exceptions in `Page.Update.update` returns `return_quiet(model)` (`is_edit = false`, `historic = false`, `recalculate = false`) without calling `WorkerClient.cancel()`, so `History.Update.update` (`History.re:116`, guarded by `when updated.is_edit`) preserves `undo_stack` and `redo_stack`, in-flight worker requests remain intact, and `Logged.re`'s `NextLog` replay does not abort on an uncaught exception.
+- `Store.save(model)` at `Page.re:395` runs before `Export.import_all`, which only flushes current open state to `localStorage` and causes no data loss on rejection.
+- Malformed JSON (e.g. `"("`) still raises `Yojson.Json_error` and missing required fields with a matching `"version"` still raise `Of_yojson_error`, propagating to `CrashHandling` as before (matching `Test_UndoDuringRun`).
+- Log-only import (`Logged.re:58`, `Globals(Log(FinishImport(Some(data))))`) still calls `Export.import_just_log(data)` before `History.Model.reset()` and `WorkerClient.cancel()`, and `CrashHandling.re:145` still catches `Export.Unsupported_format` there.
+
+### 2. Inputs tried on `9e3eed6715`
+Exercised through `History.Update.update` (`Test_SaveLeft.run`) and `CrashHandling.Update.update` in a temporary test harness in `$TMPDIR/wt-4129`:
+1. Missing `"version"` field (`old_version`) via `FinishImportAll`: alerts, returns quietly, `undo_stack` and `redo_stack` preserved (`phys_equal`), in-flight `WorkerClient.latest_request` preserved — OK.
+2. Wrong integer `"version": 1` via `FinishImportAll`: alerts, returns quietly, undo/redo preserved — OK.
+3. Wrong integer `"version": 999` via `FinishImportAll`: alerts, returns quietly, undo/redo preserved — OK.
+4. Wrong type `"version": "<string>"` via `FinishImportAll`: alerts, returns quietly, undo/redo preserved — OK.
+5. Non-object valid JSON `"[]"`, `"123"`, `"null"` via `FinishImportAll`: all three alert, return quietly, undo/redo preserved — OK.
+6. Valid `"version"` with malformed `settings: "("` via `FinishImportAll`: alerts, returns quietly, undo/redo preserved — OK.
+7. Valid `"version"` with missing required JSON fields (`{"version": <current>}`) via `FinishImportAll`: raises `Of_yojson_error` (not swallowed as `Unsupported_format`) — OK.
+8. Invalid JSON `"("` via `FinishImportAll`: raises `Yojson.Json_error` (not swallowed; reaches `CrashHandling` error screen) — OK.
+9. Missing `"version"` field via `Globals(Log(FinishImport(Some(old_version))))` through `CrashHandling.Update.update`: alerts and returns quietly with `CrashHandling.current_exception^ == None` — OK.
+(PR #4129's `Export.Unsupported_format` envelope versioning does not exist on `origin/dev`.)
+
+### 3. Duplicated rules and test changes
+- **Nit — rule in two places:** The `Export.Unsupported_format(message)` alert-and-return-quiet handler now exists in both `src/web/app/Page.re:405-409` (for `FinishImportAll`) and `src/web/app/CrashHandling.re:145-147` (for `Logged.re:58`'s `Log(FinishImport)`). Catching `Export.Unsupported_format` locally in `Logged.re` at `FinishImport` would let each import boundary handle its own rejection consistently (and keep `Logged.Update.update` self-contained without `CrashHandling`) instead of duplicating the handler in `CrashHandling.re`.
+- **Tests:** `test/Test_SaveLeft.re` (`rejected_import_keeps_history`) was strengthened (looping over both `bad_settings` and `old_version`); no test was weakened or loosened.
+
+### 4. Test groups run on `9e3eed6715`
+- `dune build @check`: PASS
+- `SaveLeft` (`-q`): PASS (34 tests, including extended cases above)
+- `ExportAll` (`-q`): PASS (12 tests)
+- `SettingsPanel` (`-q`): PASS (3 tests)
+- `Undo` (`-q`): PASS (32 tests)
+- `History` (`-q`): PASS (7 tests)
+- `LivePage` (`-q`): PASS (4 tests)
