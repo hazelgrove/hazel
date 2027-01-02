@@ -161,6 +161,7 @@ let sort_tests = [
           infos("type (T(a)) = a in 0"),
           fun
           | Parens(_) => true
+          /* Intentional: matches only the parenthesized type pattern. */
           | _ => false,
         );
       switch (binder) {
@@ -172,6 +173,7 @@ let sort_tests = [
           _,
         }) =>
         ()
+      /* Fails the test: any other info or message is a regression. */
       | _ =>
         fail("expected the alias T of kind Type -> Type on its parentheses")
       };

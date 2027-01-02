@@ -596,6 +596,7 @@ let tests = (
             map,
             fun
             | MultiHole(_) => true
+            /* Intentional: only the MultiHole expression is selected. */
             | _ => false,
           );
         check(bool, "use of x", true, CoCtx.has_any(broken.co_ctx, ["x"]));

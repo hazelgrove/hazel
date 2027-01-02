@@ -828,6 +828,7 @@ let broken_redundant_pattern = () => {
           |> List.map(~f=Language.Mark.show),
         );
         Some(ProblemCollection.show_problem_category(p.category));
+      /* Intentional: only the broken pattern's InfoPat problem is checked here. */
       | _ => None
       }
     );
