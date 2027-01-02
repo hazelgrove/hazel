@@ -554,36 +554,66 @@ let in_order_of_names =
       entries: list('e),
     )
     : option(list('e)) => {
-  open Util.OptUtil.Syntax;
-  /* A positional entry is identified by its index on both sides.
-     Neither a hole nor an open claim fixes a position. */
-  let keyed = (claim, xs) =>
-    List.mapi(
-      xs,
-      ~f=(i, x) => {
-        let c = claim(x);
-        switch (freedom(c)) {
+  /* A positional entry is identified by its index on both sides, so
+     NoName must match NoName at the same index while OneName entries
+     are matched by String.Map without polymorphic comparison. */
+  let rec scan = (in_order, by_name, ps, es) =>
+    switch (ps, es) {
+    | ([], []) => Some((in_order, by_name))
+    | ([], [_, ..._])
+    | ([_, ..._], []) => None
+    | ([p, ...ps], [e, ...es]) =>
+      let pc = place(p);
+      let ec = entry(e);
+      switch (freedom(pc), freedom(ec)) {
+      | (NoName, NoName) => scan(in_order, by_name, ps, es)
+      | (OneName, OneName) =>
+        switch (claimed_name(pc), claimed_name(ec)) {
+        | (Some(pn), Some(en)) =>
+          switch (Map.add(by_name, ~key=en, ~data=e)) {
+          | `Duplicate => None
+          | `Ok(by_name) =>
+            scan(in_order && String.equal(pn, en), by_name, ps, es)
+          }
+        | (None, _)
+        | (_, None) => None
+        }
+      /* AnyLabel, AnyLabelYet, or mismatched NoName/OneName leaves the
+         order undecided. */
+      | (NoName | OneName | AnyLabel | AnyLabelYet, _) => None
+      };
+    };
+  switch (scan(true, String.Map.empty, places, entries)) {
+  | None => None
+  | Some((true, _)) => Some(entries)
+  | Some((false, by_name)) =>
+    let rec reorder = (seen, acc, ps, es) =>
+      switch (ps, es) {
+      | ([], []) => Some(List.rev(acc))
+      | ([p, ...ps], [e, ...es]) =>
+        let pc = place(p);
+        switch (freedom(pc)) {
+        | NoName => reorder(seen, [e, ...acc], ps, es)
         | OneName =>
-          Option.map(claimed_name(c), ~f=name => (`Name(name), x))
-        | NoName => Some((`Position(i), x))
+          switch (claimed_name(pc)) {
+          | Some(pn) when !Set.mem(seen, pn) =>
+            switch (Map.find(by_name, pn)) {
+            | Some(matched) =>
+              reorder(Set.add(seen, pn), [matched, ...acc], ps, es)
+            | None => None
+            }
+          | Some(_)
+          | None => None
+          }
+        /* Already ruled out by [scan]. */
         | AnyLabel
         | AnyLabelYet => None
         };
-      },
-    )
-    |> Option.all;
-  let* places = keyed(place, places);
-  let* entries = keyed(entry, entries);
-  switch (
-    Map.Poly.of_alist(entries),
-    Set.Poly.of_list(List.map(places, ~f=fst)),
-  ) {
-  | (`Ok(by_name), names)
-      when
-        Set.length(names) == List.length(places)
-        && Set.equal(names, Map.key_set(by_name)) =>
-    Some(List.map(places, ~f=((name, _)) => Map.find_exn(by_name, name)))
-  | (`Ok(_) | `Duplicate_key(_), _) => None
+      /* Lengths already matched by [scan]. */
+      | ([], [_, ..._])
+      | ([_, ..._], []) => None
+      };
+    reorder(String.Set.empty, [], places, entries);
   };
 };
 

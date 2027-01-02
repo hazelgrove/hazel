@@ -204,6 +204,9 @@ let nameless: t => t;
    part matters: those of each number. */
 let visits_by_depth: (unit, int) => TypWalk.visits(t);
 
+/* Whether [ty] has a signature hole item or an unsettled label. */
+let has_hole_site: t => bool;
+
 /* Whether a tuple in this type has an unsettled label. */
 let has_label_hole: t => bool;
 
@@ -877,6 +880,9 @@ let meet:
 /* Fill unknowns in a public definition from the checked private
    instance. The definition keeps its own abstract sibling references. */
 let refine_member: (Ctx.t, t, t) => t;
+
+/* Whether a checked payload type needs a signature or unknown-module guard. */
+let needs_payload_guard: (t, t) => bool;
 
 /* A checked payload type with the requested signature restored at
    each signature hole. An open module passing through an unknown

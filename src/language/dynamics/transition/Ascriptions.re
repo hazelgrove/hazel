@@ -954,6 +954,18 @@ let refined_type = (own, change) =>
   | To(met) => met
   };
 
+/* A signature hole or an unknown beside a module must guard the payload
+   even when the stored type fills that hole. Check first so ordinary
+   casts do not walk both types for type variables. */
+let payload_type = (written, stored) =>
+  Typ.needs_payload_guard(written, stored)
+    ? StaticsBase.guarded_payload(
+        with_variables([written, stored]),
+        written,
+        stored,
+      )
+    : Some(stored);
+
 let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool =>
   Option.is_some(refinement(ty_con, ty));
 
@@ -963,11 +975,7 @@ let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool =>
 let same_cast = (a, b) =>
   phys_equal(a, b)
   || Typ.fast_equal(a, b)
-  && (
-    !Typ.has_hole_item(a)
-    && !Typ.has_label_hole(a)
-    || Option.is_some(meet_for_good(a, b))
-  );
+  && (!Typ.has_hole_site(a) || Option.is_some(meet_for_good(a, b)));
 
 let arrange_fields = (~entry, fields, entries) =>
   TupleEntry.cast_order(~place=Typ.label_claim, ~entry, fields, entries);
@@ -1431,12 +1439,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       /* A guard restricts projection from each value. Even an empty
          list needs the full refinement for later casts and equality. */
       let* stored = list_element_type(ds, from, ty);
-      let+ payload =
-        StaticsBase.guarded_payload(
-          with_variables([ty, stored]),
-          ty,
-          stored,
-        );
+      let+ payload = payload_type(ty, stored);
       let ds' = List.map(~f=cast_part(_, payload), ds);
       IdTagged.fast_copy(
         DHExp.rep_id(e),
@@ -1523,8 +1526,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         | Some(Some(t')) =>
           let* ty_payload =
             switch (ConstructorMap.get_entry(c, ascribed)) {
-            | Some(Some(ty)) =>
-              StaticsBase.guarded_payload(with_variables([ty, t']), ty, t')
+            | Some(Some(ty)) => payload_type(ty, t')
             | Some(None)
             | None => Some(t')
             };

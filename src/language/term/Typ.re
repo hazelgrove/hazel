@@ -820,23 +820,41 @@ let has_unknown =
     }
   );
 
-let has_hole_item =
+/* Whether [ty] contains a signature hole item or an unsettled label,
+   the two kinds of holes whose source site distinguishes casts. */
+let has_hole_site: t => bool =
   somewhere(ty =>
     switch (term_of(ty)) {
     | Sig(s) => Sig.has_hole_item(Sig.items(s))
-    /* Any other form has one only in its parts. */
+    | Prod(entries) => List.exists(entries, ~f=TupleEntry.label_unknown)
+    /* Only signatures and tuples carry hole sites of their own. */
     | _ => false
     }
   );
 
-let has_label_hole: t => bool =
-  somewhere(ty =>
-    switch (term_of(ty)) {
-    | Prod(entries) => List.exists(entries, ~f=TupleEntry.label_unknown)
-    /* No other form has labels of its own. */
-    | _ => false
-    }
-  );
+let has_hole_item = {
+  let check =
+    somewhere(ty =>
+      switch (term_of(ty)) {
+      | Sig(s) => Sig.has_hole_item(Sig.items(s))
+      /* Any other form has one only in its parts. */
+      | _ => false
+      }
+    );
+  ty => has_hole_site(ty) && check(ty);
+};
+
+let has_label_hole: t => bool = {
+  let check =
+    somewhere(ty =>
+      switch (term_of(ty)) {
+      | Prod(entries) => List.exists(entries, ~f=TupleEntry.label_unknown)
+      /* No other form has labels of its own. */
+      | _ => false
+      }
+    );
+  ty => has_hole_site(ty) && check(ty);
+};
 
 /* Two occurrences of one signature or label hole have the same possible
    fillings. Two separately written holes can be filled independently.
@@ -849,7 +867,7 @@ let hole_site = item =>
 
 let hash_for_cast = {
   let rec go = (ty: t) =>
-    !has_hole_item(ty) && !has_label_hole(ty)
+    !has_hole_site(ty)
       ? TypHash.hash(ty)
       : TypHash.remember_cast(
           ty,
