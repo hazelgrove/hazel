@@ -233,6 +233,7 @@
  (name test-quick)
  (deps
   (alias test-support-quick)
+  (alias ../scripts/test_check_docs)
   (alias ../scripts/test_gen_bisect_exclude)))
 
 ; run_node.sh and merge_junit.js, on a stand-in for haz3ltest.bc.js.

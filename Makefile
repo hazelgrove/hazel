@@ -176,11 +176,13 @@ ci-coverage:
 # and @check reaches test/ -- which no release build covers -- by type-checking
 # without linking, so it costs no second js_of_ocaml build of the test bundle.
 # First, that every stanza uses ppx_fuse_fun: a missing one builds and passes
-# the tests but breaks deep self tail calls under js_of_ocaml.
+# the tests but breaks deep self tail calls under js_of_ocaml. Also verifies
+# developer docs links and docs/overview.md against src/.
 ci-check:
 	python3 scripts/check_test_clocks.py
 	scripts/check_ppx_fuse_fun.sh
-	dune build @check --profile release
+	dune build @check @scripts/test_check_docs scripts/check_docs.exe --profile release
+	_build/default/scripts/check_docs.exe
 
 # The nightly extended run (.github/workflows/extended-tests.yml). QCHECK_LONG
 # puts qcheck-core in long mode, where it multiplies every ~count, max_gen and

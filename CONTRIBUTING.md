@@ -212,7 +212,12 @@ run in parallel:
 
 - **Static checks** — `scripts/check-interfaces.sh`, formatting and
   `make ci-check`, a `release`-profile build where unused variables and the like
-  are errors (under `dev` they are warnings).
+  are errors (under `dev` they are warnings), plus `scripts/check_docs.ml`
+  (relative links and heading anchors in the docs, READMEs and this file).
+  Run `dune exec scripts/check_docs.exe` to check just the docs. When moving
+  code, update the backticked names and library diagram in
+  [the overview](docs/overview.md). List new top-level source directories
+  there and link new files under `docs/`.
 - **Fast checks** — the suite without `Slow`-tagged tests (so without QCheck
   properties), then the performance tests, which count work
   (`make test-perf`; see [docs/performance.md](docs/performance.md)).
