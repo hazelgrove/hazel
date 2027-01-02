@@ -3842,6 +3842,281 @@ let agent_tools_with_projectors_tests = (
         };
       },
     ),
+    test_case(
+      "definition update revalidation keeps elaborated table projector",
+      `Quick,
+      () => {
+        let z0 = mk_zipper({|let t : [(a=Int, b=Int)] = [(1, 2)] in t|});
+        let st0 =
+          CachedStatics.init(
+            ~settings=CoreSettings.on,
+            ~is_dynamic_term=false,
+            ~stitch=Fn.id,
+            ~root=Exp,
+            z0,
+          );
+        let nm0 =
+          HighLevelNodeMap.Public.build(z0, st0.info_map) |> Option.value_exn;
+        let initial_node = HighLevelNodeMap.Public.path_to_node(nm0, "t");
+        let def_id =
+          CompositionGo.Local.Utils.get_inner_term_id(Def, initial_node);
+        let syn0 = CachedSyntax.init(z0);
+        let z_with_table =
+          ProjectorPerform.try_place_syntax_projector(
+            ~term_data=syn0.term_data,
+            ~elaborated=st0.elaborated,
+            def_id,
+            Table,
+            z0,
+          )
+          |> Option.value_exn
+          |> Settle.go(~was=z0, ~root=Exp);
+        check_rendered(
+          "table placed on unlabeled rows",
+          {|let t : [(a=Int, b=Int)] = ^^table([(1, 2)]) in t|},
+          render_zipper(z_with_table),
+        );
+        let mk_pair = (z: Zipper.t) => {
+          let full =
+            CachedStatics.init(
+              ~settings=CoreSettings.on,
+              ~is_dynamic_term=false,
+              ~stitch=Fn.id,
+              ~root=Exp,
+              z,
+            );
+          (full.info_map, full.elaborated);
+        };
+        let statics_calls = ref(0);
+        let res =
+          CompositionGo.Local.finalize_definition_update(
+            ~edit_action=Update(Definition, "t", "[(1, 2)]"),
+            ~path="t",
+            ~code="[(1, 2)]",
+            ~initial_node,
+            ~initial_info_map=st0.info_map,
+            ~mk_statics=
+              z => {
+                incr(statics_calls);
+                mk_pair(z);
+              },
+            z_with_table,
+          );
+        switch (res) {
+        | Error(err) =>
+          Alcotest.fail(
+            "finalize_definition_update failed: " ++ Action.Failure.show(err),
+          )
+        | Ok(z') =>
+          check(int, "statics computed once", 1, statics_calls^);
+          check_rendered(
+            "elaborated table projector preserved",
+            {|let t : [(a=Int, b=Int)] = ^^table([(1, 2)]) in t|},
+            render_zipper(z'),
+          );
+        };
+      },
+    ),
+    test_case(
+      "definition update revalidation keeps loaded csv projector",
+      `Quick,
+      () => {
+        let z0 = mk_zipper({|let rows = ^^csv([]) in rows|});
+        let st0 =
+          CachedStatics.init(
+            ~settings=CoreSettings.on,
+            ~is_dynamic_term=false,
+            ~stitch=Fn.id,
+            ~root=Exp,
+            z0,
+          );
+        let nm0 =
+          HighLevelNodeMap.Public.build(z0, st0.info_map) |> Option.value_exn;
+        let initial_node = HighLevelNodeMap.Public.path_to_node(nm0, "rows");
+        let parsed0 = MakeTerm.from_zip_for_sem(z0, ~root=Exp);
+        let rows_seg =
+          Zipper.unselect_and_zip(mk_zipper({|[(a="1", b="2")]|}));
+        let z_loaded_csv =
+          ProjectorPerform.go(
+            parsed0.term_data,
+            SetSyntax(0, Csv, rows_seg),
+            z0,
+            parsed0.projector_list,
+            ProjectorPerform.refractor_list(z0),
+            ~elaborated=st0.elaborated,
+            ~root=Exp,
+          )
+          |> Result.ok
+          |> Option.value_exn
+          |> Settle.go(~was=z0, ~root=Exp);
+        check_rendered(
+          "csv loaded with rows",
+          {|let rows = ^^csv([(a="1", b="2")]) in rows|},
+          render_zipper(z_loaded_csv),
+        );
+        let mk_pair = (z: Zipper.t) =>
+          Statics.mk(
+            CoreSettings.on,
+            Builtins.ctx_init(Some(Operators.default_mode)),
+            MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
+          );
+        let statics_calls = ref(0);
+        let res =
+          CompositionGo.Local.finalize_definition_update(
+            ~edit_action=Update(Definition, "rows", {|[(a="1", b="2")]|}),
+            ~path="rows",
+            ~code={|[(a="1", b="2")]|},
+            ~initial_node,
+            ~initial_info_map=st0.info_map,
+            ~mk_statics=
+              z => {
+                incr(statics_calls);
+                mk_pair(z);
+              },
+            z_loaded_csv,
+          );
+        switch (res) {
+        | Error(err) =>
+          Alcotest.fail(
+            "finalize_definition_update failed: " ++ Action.Failure.show(err),
+          )
+        | Ok(z') =>
+          check(int, "statics computed once", 1, statics_calls^);
+          check_rendered(
+            "loaded csv projector preserved",
+            {|let rows = ^^csv([(a="1", b="2")]) in rows|},
+            render_zipper(z'),
+          );
+        };
+      },
+    ),
+    test_case(
+      "definition update revalidation unwraps incompatible projector operands",
+      `Quick,
+      () => {
+        let sample_model = (kind, sample_code) =>
+          switch (
+            ProjectorPerform.init(
+              kind,
+              Zipper.unselect_and_zip(mk_zipper(sample_code)),
+              ~elaborated=CachedStatics.empty.elaborated,
+            )
+          ) {
+          | Some(Base.Projector(pr)) => pr.model
+          | Some(Tile(_) | Grout(_) | Secondary(_))
+          | None => Alcotest.fail("expected valid sample projector")
+          };
+        let wrap_def =
+            (
+              code: string,
+              path: string,
+              kind: ProjectorCore.Kind.t,
+              model: string,
+            ) => {
+          let z0 = mk_zipper(code);
+          let info0 = mk_statics(z0);
+          let nm0 =
+            HighLevelNodeMap.Public.build(z0, info0) |> Option.value_exn;
+          let initial_node = HighLevelNodeMap.Public.path_to_node(nm0, path);
+          let def_id =
+            CompositionGo.Local.Utils.get_inner_term_id(Def, initial_node);
+          let syn0 = CachedSyntax.init(z0);
+          let z_sel =
+            Select.term(
+              ~defs_exclude_bodies=false,
+              ~case_rules=false,
+              syn0.term_data,
+              def_id,
+              z0,
+            )
+            |> Option.value_exn;
+          let bad_proj =
+            ProjectorCore.mk(
+              kind,
+              Segment.parenthesize(z_sel.selection.content),
+              model,
+            );
+          let z_bad =
+            Zipper.replace_and_select(
+              z_sel.selection.focus,
+              [Base.Projector(bad_proj)],
+              z_sel,
+            )
+            |> Settle.go(~was=z0, ~root=Exp);
+          (initial_node, info0, z_bad);
+        };
+        let mk_pair = (z: Zipper.t) =>
+          Statics.mk(
+            CoreSettings.on,
+            Builtins.ctx_init(Some(Operators.default_mode)),
+            MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
+          );
+        List.iter(
+          [
+            (
+              "table on non-tuple list",
+              {|let t : [Int] = [1] in t|},
+              "t",
+              ProjectorCore.Kind.Table,
+              "[(a=1, b=2)]",
+              {|let t : [Int] = [1] in t|},
+            ),
+            (
+              "csv on non-list",
+              {|let rows = 1 in rows|},
+              "rows",
+              ProjectorCore.Kind.Csv,
+              "[]",
+              {|let rows = 1 in rows|},
+            ),
+            (
+              "slider on string",
+              {|let s = "bad" in s|},
+              "s",
+              ProjectorCore.Kind.Slider,
+              "50",
+              {|let s = "bad" in s|},
+            ),
+          ],
+          ~f=((label, code, path, kind, sample_code, expected)) => {
+            let model = sample_model(kind, sample_code);
+            let (initial_node, initial_info_map, z_bad) =
+              wrap_def(code, path, kind, model);
+            let statics_calls = ref(0);
+            let res =
+              CompositionGo.Local.finalize_definition_update(
+                ~edit_action=Update(Definition, path, code),
+                ~path,
+                ~code,
+                ~initial_node,
+                ~initial_info_map,
+                ~mk_statics=
+                  z => {
+                    incr(statics_calls);
+                    mk_pair(z);
+                  },
+                z_bad,
+              );
+            switch (res) {
+            | Error(err) =>
+              Alcotest.fail(label ++ " failed: " ++ Action.Failure.show(err))
+            | Ok(z') =>
+              check(
+                int,
+                label ++ ": statics computed once",
+                1,
+                statics_calls^,
+              );
+              check_rendered(
+                label ++ ": unwrapped",
+                expected,
+                render_zipper(z'),
+              );
+            };
+          },
+        );
+      },
+    ),
   ],
 );
 
