@@ -188,17 +188,17 @@ let with_fake_dom = f => {
   );
 };
 
-let view_page = (m: History.Model.t): unit =>
+let page_node = (m: History.Model.t) =>
   with_fake_dom(() =>
-    ignore(
-      Page.View.view(
-        ~log_model=empty_log_model,
-        ~get_log_and=_ => (),
-        ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
-        m.current,
-      ),
+    Page.View.view(
+      ~log_model=empty_log_model,
+      ~get_log_and=_ => (),
+      ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
+      m.current,
     )
   );
+
+let view_page = m => ignore(page_node(m));
 
 let scratch_cell = (m: History.Model.t): option(CellEditor.Model.t) =>
   switch (m.current.editors) {
