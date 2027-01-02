@@ -6,8 +6,9 @@ name: PR coverage
 
 on:
   pull_request:
-    # edited: for a change of base only, which the planner sorts out.
-    types: [opened, reopened, edited]
+    # Not when only the base changes: a landing moves everything that stood on it
+    # to dev at once, and the next push measures each.
+    types: [opened, reopened]
     branches: [dev]
 
 jobs:

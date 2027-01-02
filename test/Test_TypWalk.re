@@ -161,41 +161,13 @@ let recursive = (n: int, leaf: Typ.t): Typ.t => {
 };
 
 /* [f] at a size and at twice that: [count] says how much it did, and the second
-   does at most [growth] times as much. */
+   does at most [growth] times as much. Some read only a part that all sizes
+   share, and do the same. */
 let at_once = (~count: ref(int), ~n: int, ~growth=5, name, f: int => unit) =>
-  test_case(
-    name,
-    `Quick,
-    () => {
-      let start = Stdlib.Sys.time();
-      let work = n => {
-        let before = count^;
-        f(n);
-        count^ - before;
-      };
-      /* The small one first: what is found of it can be in the large one, not
-         the other way round. */
-      let once = work(n);
-      let twice = work(2 * n);
-      check(
-        bool,
-        Printf.sprintf(
-          "%s: %d looks, and at twice the size %d",
-          name,
-          once,
-          twice,
-        ),
-        true,
-        twice <= growth * max(once, 1),
-      );
-      /* Only against no end. */
-      check(
-        bool,
-        name ++ " ends",
-        true,
-        Float.(Stdlib.Sys.time() - start < 60.),
-      );
-    },
+  test_case(name, `Quick, () =>
+    WorkCount.check_growth(~n, ~growth, ~grows=false, ~what=name, n =>
+      snd(WorkCount.counted(count, () => f(n)))
+    )
   );
 
 /* `rec L -> abs x -> + N + A(…) + C(L(x))` at [arg], the parameter in a large
@@ -335,23 +307,6 @@ let of_one: list((string, Typ.t => unit)) = [
               ty,
             ),
           ),
-        ),
-      ),
-  ),
-  (
-    "a name that shadows",
-    ty =>
-      ignore(
-        Ctx.extend_alias(
-          Ctx.extend_alias(
-            Ctx.extend_alias(ctx, x, Id.invalid, int_ty()),
-            TyVar.of_written("y"),
-            Id.invalid,
-            ty,
-          ),
-          x,
-          Id.invalid,
-          t(Atom(Bool)),
         ),
       ),
   ),
@@ -751,6 +706,47 @@ let leaves = [
   ("x", var),
   ("?", () => t(Unknown(Internal))),
 ];
+
+/* Extending the context only adds an entry. Even when x shadows an
+   earlier name, it must not inspect the type already bound to y. */
+let shadowing = (shape, make) =>
+  test_case("a name that shadows, " ++ shape, `Quick, () =>
+    List.iter([10, 20], ~f=n =>
+      List.iter(
+        leaves,
+        ~f=((_, leaf)) => {
+          let ty = make(n, leaf());
+          let y = TyVar.of_written("y");
+          let newest = t(Atom(Bool));
+          let (extended, reads) =
+            WorkCount.counted(
+              looks,
+              () => {
+                let ctx = Ctx.extend_alias(ctx, x, Id.invalid, int_ty());
+                let ctx = Ctx.extend_alias(ctx, y, Id.invalid, ty);
+                Ctx.extend_alias(ctx, x, Id.invalid, newest);
+              },
+            );
+          check(int, "type reads while extending the context", 0, reads);
+          check(
+            bool,
+            "the same type for y",
+            true,
+            Option.exists(Ctx.lookup_alias(extended, y), ~f=phys_equal(ty)),
+          );
+          check(
+            bool,
+            "the last type given to x",
+            true,
+            Option.exists(
+              Ctx.lookup_alias(extended, x),
+              ~f=phys_equal(newest),
+            ),
+          );
+        },
+      )
+    )
+  );
 
 /* Whole programs, checked, elaborated and run. [errors] at size n. */
 let program = (~errors=_ => 0, ~growth=?, ~n=8, name, src: int => string) =>
@@ -1305,11 +1301,12 @@ let tests = (
   @ shared
   @ deep
   @ List.concat_map(shapes, ~f=((shape, make)) =>
-      List.map(of_one, ~f=((name, f)) =>
-        at_once(~count=looks, ~n=10, name ++ ", " ++ shape, n =>
-          List.iter(leaves, ~f=((_, leaf)) => f(make(n, leaf())))
+      [shadowing(shape, make)]
+      @ List.map(of_one, ~f=((name, f)) =>
+          at_once(~count=looks, ~n=10, name ++ ", " ++ shape, n =>
+            List.iter(leaves, ~f=((_, leaf)) => f(make(n, leaf())))
+          )
         )
-      )
       @ List.map(
           of_two,
           ~f=((name, f)) => {
