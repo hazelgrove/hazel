@@ -25,11 +25,15 @@ type entry = {
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   statics: Id.Map.t(entry),
+  /* Names read by pattern type annotations and qualified constructors,
+     for patterns that read any. */
+  pat_reads: Id.Map.t(CoCtx.uses),
   targets: Sample.targets /* IDs of expressions/patterns to sample */
 };
 
 let empty: t = {
   statics: Id.Map.empty,
+  pat_reads: Id.Map.empty,
   targets: Sample.no_targets,
 };
 
@@ -39,6 +43,10 @@ let empty: t = {
  * minted mid-evaluation) have no entry. */
 let find_opt = (id: Id.t, map: t): option(entry) =>
   Id.Map.find(map.statics, id);
+
+let pat_reads = (id: Id.t, map: t): CoCtx.uses =>
+  Id.Map.is_empty(map.pat_reads)
+    ? [] : Option.value(Id.Map.find(map.pat_reads, id), ~default=[]);
 
 /* Statics presence (not targets) is what enables incr-entry snapshots
  * and reuse_check hits. */
@@ -66,6 +74,7 @@ let of_info_map =
      suffix. The caller adds back earlier exports, so only names read by
      the suffix matter. Keep the enclosing module's probes as a bound. */
   let suffixes = ref([]);
+  let pat_reads = ref(Id.Map.empty);
   let record_suffixes = (program, items) => {
     let names = CoCtx.program_names(CoCtx.empty);
     let rec go = items =>
@@ -105,8 +114,18 @@ let of_info_map =
           with_inserted := [program, ...with_inserted^];
         };
         Some(entry_of(program, program.program_term));
+      | InfoPat({ elab_term, typ_co_ctx, _ }) =>
+        if (!List.is_empty(typ_co_ctx.uses)
+            && Id.equal(id, Info.id_of(info))) {
+          pat_reads :=
+            Id.Map.set(
+              pat_reads^,
+              ~key=Pat.rep_id(elab_term),
+              ~data=typ_co_ctx.uses,
+            );
+        };
+        None;
       | InfoDrv(_)
-      | InfoPat(_)
       | InfoTyp(_)
       | InfoTPat(_)
       | InfoMod(_)
@@ -132,6 +151,7 @@ let of_info_map =
        would answer for any of them. A `case` without rules does not have that
        id (MakeTerm.re). */
     statics: Id.Map.remove(statics, Id.invalid),
+    pat_reads: Id.Map.remove(pat_reads^, Id.invalid),
     targets,
   };
 };

@@ -107,6 +107,15 @@ let sum_type_values = (n: int): string =>
      )
   ++ "] in\nxs";
 
+/* n names and the one edited, read only after n definitions that read none */
+let name_read_at_the_end = (n: int): string =>
+  repeat(n, i => Printf.sprintf("let x%d = %s in\n", i, lit(i)))
+  ++ "let edit = 999 in\n"
+  ++ repeat(n, i => Printf.sprintf("let y%d = 0 in\n", i))
+  ++ "(edit"
+  ++ repeat(n, i => Printf.sprintf(", x%d", i))
+  ++ ")";
+
 /* Values of two names for one type, in turn, put together two at a time. */
 let names_that_meet = (n: int): string =>
   "type A = (Int, Int) in type B = (Int, Int) in "
@@ -874,6 +883,14 @@ let editor_families: list(t) = [
     text: module_chain,
     edit_after: middle_lit,
     largest: 32,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "name read at the end",
+    text: name_read_at_the_end,
+    edit_after: _ => "999",
+    largest: 128,
     by_typing: false,
     probed: false,
   },

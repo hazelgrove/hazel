@@ -98,6 +98,7 @@ let rec evaluate =
           /* Compares terms, and remembers what this evaluation has compared
              (IncrEval.reuse_check). */
           ~same: Equality.equality,
+          ~stale: IncrEval.stale,
           ~track_reuse: bool,
           /* What this evaluation leaves for the next one, so far. One for all
              of it: kept in the state of each expression, the entries would be
@@ -115,8 +116,7 @@ let rec evaluate =
           ~ascribed: option(Typ.t)=None,
           ~delegations: list(delegation),
           // Inputs
-          ~reuse_map: IncrEval.reuse_map,
-          ~parent: option(IncrEval.projected),
+          ~reuse_map: IncrEval.scope,
           env,
           exp: DHExp.t,
           // Outputs
@@ -130,24 +130,11 @@ let rec evaluate =
    * running. */
 
   let evaluate =
-    evaluate(~same, ~prev, ~track_reuse, ~cache, ~eval_info, ~outbox);
+    evaluate(~same, ~stale, ~prev, ~track_reuse, ~cache, ~eval_info, ~outbox);
   let expr_id = DHExp.rep_id(exp);
   /* What the program has here, if this is one of its expressions, evaluated in
-   * its place (EvalInfo.find_opt). Keep the last projection through
-   * administrative steps; project checks the actual change of scope before
-   * extending it. */
-  let (program, parent) =
-    if (in_place) {
-      switch (EvalInfo.find_opt(expr_id, eval_info)) {
-      | Some(program) =>
-        let projected =
-          IncrEval.project(~parent, reuse_map, program.co_ctx.uses);
-        (Some((program, projected)), Some(projected));
-      | None => (None, parent)
-      };
-    } else {
-      (None, None);
-    };
+   * its place (EvalInfo.find_opt). */
+  let program = in_place ? EvalInfo.find_opt(expr_id, eval_info) : None;
   /* Outbox publication keys only on proper program nodes.
    * Administrative/stepped intermediates never publish: doing so either
    * collides with StreamCollector's own Exp.temp nodes (truncating the
@@ -178,7 +165,6 @@ let rec evaluate =
     Eval.transition(
       (env, child) =>
         evaluate(
-          ~parent,
           ~reuse_map,
           ~call_stack,
           ~in_place,
@@ -252,7 +238,6 @@ let rec evaluate =
         Trampoline.Next(
           () =>
             evaluate(
-              ~parent,
               ~reuse_map=body_reuse_map,
               ~call_stack,
               ~in_place,
@@ -377,11 +362,13 @@ let rec evaluate =
       );
     } else {
       switch (
-        Option.bind(program, ~f=((program, projected)) =>
+        Option.bind(program, ~f=program =>
           IncrEval.reuse_check(
             ~same,
+            ~stale,
             ~prev,
-            ~projected,
+            ~scope=reuse_map,
+            ~eval_info,
             ~program,
             ~ascribed,
             ~id=expr_id,
@@ -400,12 +387,13 @@ let rec evaluate =
         // Add the entry to the next incremental evaluation cache, with those
         // for all descendants skipped by this hit
         cache :=
-          IncrEval.add_reused(expr_id, entry, cache^)
-          |> IncrEval.copy_descendant_entries(
-               ~root_id=expr_id,
-               ~root=entry.prev_program_term,
-               ~prev,
-             );
+          IncrEval.keep_entries(
+            ~id=expr_id,
+            ~scope=reuse_map,
+            ~prev,
+            entry,
+            cache^,
+          );
         Trampoline.return(entry.value);
       | None =>
         // Evaluation cache miss: evaluate the expression from scratch
@@ -422,18 +410,19 @@ let rec evaluate =
         // Record incremental entry if required
         switch (program) {
         | None => Trampoline.return(final_value)
-        | Some((
-            {
-              program_term: prev_program_term,
-              probe_targets: prev_probe_targets,
-              _,
-            },
-            projected,
-          )) =>
+        | Some({
+            program_term: prev_program_term,
+            probe_targets: prev_probe_targets,
+            co_ctx,
+          }) =>
           let entry: IncrEval.entry(EvaluatorState.t) = {
             prev_program_term,
             prev_ascribed: ascribed,
-            prev_reuse_map: IncrEval.bindings(projected),
+            prev_dependencies:
+              IncrEval.remember_dependencies({
+                scope: reuse_map,
+                names: co_ctx.uses,
+              }),
             prev_probe_targets,
             value: final_value,
             state: EvaluatorState.clear_transient(state^),
@@ -508,7 +497,7 @@ let prepare_evaluation =
       ~prev,
       ~eval_info: EvalInfo.t,
       ~env,
-      ~reuse_map: option(IncrEval.reuse_map),
+      ~reuse_map: option(IncrEval.scope),
       ~outbox,
       d: DHExp.t,
     )
@@ -518,7 +507,7 @@ let prepare_evaluation =
    * snapshots, both of which need statics in eval_info (reuse_check also
    * needs a non-empty prev). When neither can fire — e.g. `hazel run`,
    * MVU app dispatch — skip maintaining it: the per-binder
-   * remove_pat_bindings walk dominates evaluation otherwise. */
+   * updates dominate evaluation otherwise. */
   let track_reuse =
     !IncrEval.is_empty(prev) || EvalInfo.has_statics(eval_info);
   let reuse_map =
@@ -526,7 +515,7 @@ let prepare_evaluation =
     | Some(m) => m
     | None =>
       track_reuse
-        ? IncrEval.clean_reuse_map_of_env(env) : IncrEval.empty_reuse_map
+        ? IncrEval.clean_reuse_map_of_env(env) : IncrEval.empty_scope
     };
   let state = ref(EvaluatorState.empty);
   let cache = ref(IncrEval.empty);
@@ -538,6 +527,7 @@ let prepare_evaluation =
           ~targets=eval_info.targets,
           (),
         ),
+      ~stale=IncrEval.nothing_stale(),
       ~prev,
       ~track_reuse,
       ~eval_info,
@@ -545,7 +535,6 @@ let prepare_evaluation =
       ~in_place=true,
       ~delegations=[],
       ~reuse_map,
-      ~parent=None,
       ~cache,
       ~parent_state=state,
       ~outbox,
@@ -562,7 +551,7 @@ let evaluate_and_limit =
       ~prev: EvaluatorState.incr_eval=IncrEval.empty,
       ~eval_info: EvalInfo.t=EvalInfo.empty,
       ~env,
-      ~reuse_map: option(IncrEval.reuse_map)=?,
+      ~reuse_map: option(IncrEval.scope)=?,
       ~outbox: option(ref(IncrEval.outbox(EvaluatorState.t)))=?,
       d: DHExp.t,
     )
@@ -596,7 +585,7 @@ let start_yielding_evaluation =
       ~prev: EvaluatorState.incr_eval=IncrEval.empty,
       ~eval_info: EvalInfo.t=EvalInfo.empty,
       ~env,
-      ~reuse_map: option(IncrEval.reuse_map)=?,
+      ~reuse_map: option(IncrEval.scope)=?,
       d: DHExp.t,
     )
     : yielding_evaluation => {
