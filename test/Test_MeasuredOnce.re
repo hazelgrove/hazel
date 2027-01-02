@@ -201,10 +201,12 @@ let probe = (~statics, ~term_data, sample: Language.Sample.t) => {
 /* A step can be hidden or waiting for a click. Both have an editor. */
 let rec trace = (s: StepperBase.step_model) => {
   let count =
-    switch (s.step_kind, s.hidden) {
-    | (MissingStep(_), _) => missing
-    | (_, Calculated(true)) => hidden
-    | _ => visible
+    if (StepperBase.StepKind.is_missing_step(s.step_kind)) {
+      missing;
+    } else if (Util.Calc.get_saved_exc(~print="step visibility", s.hidden)) {
+      hidden;
+    } else {
+      visible;
     };
   editor(count, Util.Calc.get_saved_exc(~print="step", s.editor));
   switch (s.next_step, s.step_kind) {
