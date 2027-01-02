@@ -188,18 +188,9 @@ let variables = (a, b) =>
 
 /* A return to a failed demand can drop the intervening casts.
    A hole or a suspended label check may still receive a value. */
-let rec settled = (v: Exp.t) => {
-  let known = t =>
-    !
-      Typ.somewhere(
-        fun
-        | { term: Prod(es), _ } =>
-          List.exists(es, ~f=TupleEntry.label_unknown)
-        | _ => false,
-        t,
-      );
+let rec settled = (v: Exp.t) =>
   switch (v.term) {
-  | Asc(x, t) => known(t) && settled(x)
+  | Asc(x, t) => !Typ.has_label_hole(t) && settled(x)
   | Tuple(es) => !List.exists(es, ~f=TupleEntry.label_unknown)
   | Atom(_)
   | LabelLit(_)
@@ -207,13 +198,13 @@ let rec settled = (v: Exp.t) => {
   | ListConcat(_)
   | Fun(_)
   | TypFun(_) => true
-  | ListLit((_, t)) => known(t)
+  | ListLit((_, t)) => !Typ.has_label_hole(t)
   | Constructor(_, Some(Some(t))) =>
-    known(t) && !arrow(t) && Option.is_none(parameters(v))
-  | Ap(_, { term: Constructor(_, Some(Some(t))), _ }, _) => known(t)
+    !Typ.has_label_hole(t) && !arrow(t) && Option.is_none(parameters(v))
+  | Ap(_, { term: Constructor(_, Some(Some(t))), _ }, _) =>
+    !Typ.has_label_hole(t)
   | _ => false
   };
-};
 
 let composes = (v, first, last) => {
   let ctx = variables(first, last);
