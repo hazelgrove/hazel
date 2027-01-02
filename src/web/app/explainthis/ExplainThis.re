@@ -87,6 +87,35 @@ let example_feedback_view =
 let code_node = text =>
   Node.span(~attrs=[clss(["code"])], [Node.text(text)]);
 
+let link_attrs = (~globals: Globals.t, id: Id.t): list(Attr.t) => {
+  open Js_of_ocaml;
+  let highlight = action =>
+    globals.inject_global(Set(ExplainThis(SetHighlight(action))));
+  /* A jump may remove the link before mouseleave or blur can fire.
+     Clear both inputs, preserving the user's All setting. */
+  let jump = _ =>
+    Effect.Many([highlight(Clear), globals.inject_global(JumpToTile(id))]);
+  [
+    Attr.create("role", "link"),
+    Attr.tabindex(0),
+    Attr.on_mouseenter_js_of_ocaml(_ => highlight(Enter(Pointer, id))),
+    Attr.on_mouseleave_js_of_ocaml(_ => highlight(Leave(Pointer))),
+    Attr.on_focus_js_of_ocaml(_ => highlight(Enter(Focus, id))),
+    Attr.on_blur_js_of_ocaml(_ => highlight(Leave(Focus))),
+    Attr.on_click_js_of_ocaml(jump),
+    Attr.on_keydown_js_of_ocaml(evt =>
+      switch (Util.Key.mk(KeyDown, evt).key) {
+      | D("Enter") =>
+        Dom.preventDefault(evt);
+        Effect.Many([Effect.Stop_propagation, jump(evt)]);
+      /* Other keys, including Tab, retain their browser behavior. */
+      | D(_)
+      | U(_) => Effect.Ignore
+      }
+    ),
+  ];
+};
+
 let highlight =
     (
       ~globals: Globals.t,
@@ -97,16 +126,9 @@ let highlight =
     )
     : (Node.t, ColorSteps.t) => {
   let (c, mapping) = ColorSteps.get_color(id, mapping);
-  let classes = clss(["highlight-" ++ c, "clickable"]);
   let attrs = [
-    classes,
-    Attr.on_mouseenter_js_of_ocaml(_ =>
-      globals.inject_global(Set(ExplainThis(SetHighlight(Hover(id)))))
-    ),
-    Attr.on_mouseleave_js_of_ocaml(_ =>
-      globals.inject_global(Set(ExplainThis(SetHighlight(UnsetHover))))
-    ),
-    Attr.on_click_js_of_ocaml(_ => globals.inject_global(JumpToTile(id))),
+    clss(["highlight-" ++ c, "clickable"]),
+    ...link_attrs(~globals, id),
   ];
   (Node.span(~attrs, msg), mapping);
 };
@@ -742,7 +764,7 @@ let narrow_color_map =
   } else {
     switch (globals.settings.explainThis.highlight) {
     | All => Some(harvest())
-    | One(id) =>
+    | One(_, id, _) =>
       Some(
         Id.Map.find(harvest(), id)
         |> Option.value_map(~default=Id.Map.empty, ~f=Id.Map.singleton(id)),
@@ -1432,31 +1454,32 @@ let decide =
         | None =>
           let args = List.map(~f=TupleEntry.value, args);
           let x_id = IdTagged.rep_id(x);
-          let supplied_id = Id.mk();
-          let deferred_id = {
-            let deferral = List.find_exn(args, ~f=Exp.is_deferral);
-            IdTagged.rep_id(deferral);
-          };
-          /* Unlike every other branch, this one hand-builds its color map rather
-             than deriving it from the explanation's links, so it rides along on
-             the decision. Only the code highlighter reads it; the sidebar renders
-             this doc exactly like any other. */
-          let color_map = {
-            let color_fn = List.nth_exn(ColorSteps.child_colors, 0);
-            let color_supplied = List.nth_exn(ColorSteps.child_colors, 1);
-            let color_deferred = List.nth_exn(ColorSteps.child_colors, 2);
-            let add = (mapping, arg: Exp.t) => {
-              let arg_id = IdTagged.rep_id(arg);
-              Haz3lcore.Id.Map.set(
-                mapping,
-                ~key=arg_id,
-                ~data=Exp.is_deferral(arg) ? color_deferred : color_supplied,
-              );
-            };
-            let mapping = Haz3lcore.Id.Map.singleton(x_id, color_fn);
-            let mapping = List.fold_left(~f=add, ~init=mapping, args);
-            (mapping, List.length(args) + 1);
-          };
+          /* Each link jumps to the first argument of its kind. Only
+             deferrals are guaranteed to be present. */
+          let (deferred, supplied) =
+            List.partition_tf(args, ~f=Exp.is_deferral);
+          let supplied_id =
+            List.hd(supplied) |> Option.map(~f=IdTagged.rep_id);
+          let deferred_id = IdTagged.rep_id(List.hd_exn(deferred));
+          /* Each nonempty group contributes one link, in prose order.
+             Show all also colors the other arguments in the group. */
+          let color_map =
+            List.fold(
+              [[x], supplied, deferred],
+              ~init=ColorSteps.empty,
+              ~f=(colors, group) =>
+              switch (group) {
+              | [] => colors
+              | [first, ...rest] =>
+                let (color, (mapping, next)) =
+                  ColorSteps.get_color(IdTagged.rep_id(first), colors);
+                let mapping =
+                  List.fold(rest, ~init=mapping, ~f=(map, arg) =>
+                    Id.Map.set(map, ~key=IdTagged.rep_id(arg), ~data=color)
+                  );
+                (mapping, next);
+              }
+            );
           switch (
             get_message(
               AppExp.deferredaps(~x_id, ~supplied_id, ~deferred_id),
@@ -1985,14 +2008,6 @@ let view_doc =
       | None => Sort.Any
       | Some(ci) => Info.sort_of(ci)
       };
-    let highlights =
-      colorings
-      |> List.map(~f=((syntactic_form_id: Id.t, code_id: Id.t)) => {
-           let (color, _) = ColorSteps.get_color(code_id, color_map);
-           (syntactic_form_id, color);
-         })
-      |> Id.Map.of_list
-      |> Option.some;
     let editor = Editor.Model.mk(form.syntactic_form |> Zipper.unzip, ~root);
     let expander_deco =
       expander_deco(
@@ -2005,10 +2020,26 @@ let view_doc =
         editor,
       );
     let highlight_deco = [
-      Highlight.colors(
+      Highlight.colors_with_attrs(
         ~font_metrics=globals.live.font_metrics,
         ~syntax=editor.syntax,
-        highlights,
+        ~style=
+          (code_id, segment) => {
+            let (color, _) = ColorSteps.get_color(code_id, color_map);
+            (
+              color,
+              [
+                clss(["clickable"]),
+                Attr.create("pointer-events", "visiblePainted"),
+                Attr.create(
+                  "aria-label",
+                  "Jump to " ++ Printer.of_segment(~holes="?", segment),
+                ),
+                ...link_attrs(~globals, code_id),
+              ],
+            );
+          },
+        colorings |> Id.Map.of_list |> Id.Map.to_alist,
       ),
     ];
     let syntactic_form_view =
