@@ -949,6 +949,7 @@ async function run(url, check) {
       await pageEnd(h.page);
       await menuAtPointer(h.page);
       await tinyPane(h);
+      await numberSidebar(h.page);
     }
     const stats = await h.page.evaluate(() => {
       const {calls, owner, displays, bar, outside, duplicate} = layout;
@@ -970,6 +971,25 @@ async function run(url, check) {
     return {counts: h.counts, scroll: h.scrolls};
   } finally {
     await browser.close();
+  }
+}
+
+// Inline numeric prose must stay readable even when its heading is shortened.
+async function numberSidebar(page) {
+  await page.setViewportSize({width: 1250, height: 740});
+  const n = "1234567890".repeat(5);
+  for (const sort of ["Pat", "Exp"]) {
+    await scratch(page, sort === "Pat" ? "fun " + n + " -> ?" : n, n);
+    if (!await page.locator("#explain-this").isVisible())
+      await page.locator(".explain-this-button").first().click();
+    await code(page).getByText(n, {exact: true}).first().click({position: {x: 3, y: 7}});
+    await settle(page);
+    const section = page.locator("#explain-this .syntactic-form").first();
+    assert.equal(await section.locator(".token." + sort).first().innerText(),
+      n.slice(0, 16) + "…" + n.slice(-15));
+    assert((await section.innerText()).includes(n), sort + " prose gives the full value");
+    assert(await section.evaluate(e => e.scrollWidth <= e.clientWidth),
+      sort + " explanation fits the sidebar");
   }
 }
 
