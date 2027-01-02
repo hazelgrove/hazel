@@ -7,14 +7,25 @@ open Poly;
    reparsing. CodeEditable caches whole selections without probes. */
 let segment_cache: ref(option((string, Segment.t))) = ref(None);
 
-/* Clipboard preprocessing must retain indentation in text bodies,
-   including fragments pasted at an existing comment's inner caret. */
-let prepare_clipboard = (z: Zipper.t, text: string): string =>
-  switch (z.caret, Zipper.caret_token(z)) {
-  | (Inner(_), Some(token))
-      when Token.is_comment(token) || Token.is_string(token) => text
-  | _ => Token.trim_leading_code_whitespace(text)
+/* A partial literal keeps its delimiters even when the moving end of
+   the selection is outside. Its pasted indentation is still content. */
+let prepare_clipboard = (z: Zipper.t, text: string): string => {
+  let inside =
+    switch (z.caret, z.selection.content) {
+    | (Inner(_), _) => true
+    | (Outer, [_]) => Zipper.has_char_selection(z)
+    | (Outer, [])
+    | (Outer, [_, _, ..._]) => false
+    };
+  if (inside
+      && Option.exists(Zipper.caret_token(z), ~f=token =>
+           Token.is_comment(token) || Token.is_string(token)
+         )) {
+    text;
+  } else {
+    Token.trim_leading_code_whitespace(text);
   };
+};
 
 let set_segment_cache = (seg: option(Segment.t), str: string): unit =>
   switch (seg) {
@@ -611,6 +622,7 @@ let is_blank = c =>
    newest first so each offset refers to the zipper that made the cut. */
 let read =
     (
+      ~last="",
       ~loading=false,
       ~name,
       ~within_budget=() => true,
@@ -663,7 +675,7 @@ let read =
         };
       }
     };
-  go(~last="", [], [], 0, z, keys_of(str));
+  go(~last, [], [], 0, z, keys_of(str));
 };
 
 /* A cut was made at the top level. Put the pieces back there, even if
@@ -701,6 +713,7 @@ let to_zipper =
       ~loading=false,
       ~was: option(Zipper.t)=?,
       ~zipper_init=Zipper.init(),
+      ~last=?,
       str: string,
     )
     : option(Zipper.t) => {
@@ -708,7 +721,15 @@ let to_zipper =
     Option.value_map(was, ~default=zipper_init, ~f=was =>
       Settle.step(~was, zipper_init, ~root)
     );
-  read(~loading, ~name="to_zipper", ~min_segment_size=1, ~root, z, str)
+  read(
+    ~last?,
+    ~loading,
+    ~name="to_zipper",
+    ~min_segment_size=1,
+    ~root,
+    z,
+    str,
+  )
   |> Result.ok
   |> Option.map(~f=restore);
 };
@@ -742,17 +763,16 @@ let to_pieces = (~min_segment_size=?, str, ~root) =>
   |> Result.ok
   |> Option.map(~f=fst);
 
-/* The pieces, concatenated, with a final top-level regrout to make shapes
-   consistent across the boundaries. */
-let join_pieces = (pieces: list(Segment.t)): Segment.t =>
-  Segment.regrout(Nib.Shape.(concave(), concave()), List.concat(pieces));
-
 let read_segment =
     (~min_segment_size=?, ~loading=false, ~within_budget=?, str, ~root) => {
   open Util.Result.Syntax;
-  let+ (pieces, { manuals, _ }) =
+  let+ (pieces, refractors) =
     read_in_pieces(~min_segment_size?, ~loading, ~within_budget?, str, ~root);
-  (join_pieces(pieces), manuals);
+  /* Regrout across cuts with the pins still protecting their holes. */
+  (
+    Zipper.regrout_segment(refractors, List.concat(pieces)),
+    refractors.manuals,
+  );
 };
 
 let to_segment = (~min_segment_size=?, str, ~root) =>
