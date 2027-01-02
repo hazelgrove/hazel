@@ -78,7 +78,7 @@ let bind = (added: reuse_map, around: scope): scope =>
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type dependencies = {
   scope,
-  names: CoCtx.t,
+  names: CoCtx.uses,
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -573,7 +573,7 @@ let reuse_check =
       entry.prev_dependencies,
       {
         scope,
-        names: program.co_ctx,
+        names: program.co_ctx.uses,
       },
     );
   let holds =
@@ -586,7 +586,7 @@ let reuse_check =
     | Let(pat, rhs, body) =>
       let definition =
         EvalInfo.find_opt(Exp.rep_id(rhs), eval_info)
-        |> Option.map(~f=(def: EvalInfo.entry) => def.co_ctx);
+        |> Option.map(~f=(def: EvalInfo.entry) => def.co_ctx.uses);
       let bound_here = name =>
         List.mem(Pat.bound_vars(pat), name, ~equal=String.equal);
       /* let_finish includes the reads of the definition in the let except

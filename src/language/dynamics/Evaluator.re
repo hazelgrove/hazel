@@ -421,7 +421,7 @@ let rec evaluate =
             prev_dependencies:
               IncrEval.remember_dependencies({
                 scope: reuse_map,
-                names: co_ctx,
+                names: co_ctx.uses,
               }),
             prev_probe_targets,
             value: final_value,

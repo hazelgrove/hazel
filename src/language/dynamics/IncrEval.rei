@@ -39,7 +39,7 @@ let bind: (reuse_map, scope) => scope;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type dependencies = {
   scope,
-  names: CoCtx.t,
+  names: CoCtx.uses,
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]

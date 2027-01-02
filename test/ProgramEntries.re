@@ -82,8 +82,8 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
     switch (e.term) {
     | Let(pat, rhs, _) =>
       Option.iter(EvalInfo.find_opt(Exp.rep_id(rhs), eval_info), ~f=def =>
-        List.iter(def.co_ctx, ~f=((name, _)) =>
-          if (!VarMap.contains(names, name)
+        List.iter(def.co_ctx.uses, ~f=((name, _)) =>
+          if (!CoCtx.contains(names, name)
               && !List.mem(Pat.bound_vars(pat), name, ~equal=String.equal)) {
             differs(
               Exp.rep_id(e),
@@ -117,7 +117,7 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
         |> List.filter(~f=x =>
              !List.mem(["$e", "$v"], x, ~equal=String.equal)
            )
-        |> List.filter(~f=x => !VarMap.contains(co_ctx, x))
+        |> List.filter(~f=x => !CoCtx.contains(co_ctx, x))
         |> List.dedup_and_sort(~compare=String.compare);
       if (!List.is_empty(missing)) {
         differs(
