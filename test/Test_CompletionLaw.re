@@ -666,10 +666,8 @@ let materialized_calls =
       play(
         ~check=pinned,
         [
-          Edit(Paste("\"a.b12>=\"")),
-          Edit(Select(PointToPoint((at(6), at(8))))),
-          /* Insert the fragment as one token so the trailing quote stays bare. */
-          Edit(Insert({|">="|})),
+          /* Leave a trailing bare quote without an earlier unpaired quote. */
+          Edit(Paste("\"a.b12\">=\"")),
           click(at(15)),
           Edit(Probe(ToggleManual)),
           shift(Local(Left, ByToken)),

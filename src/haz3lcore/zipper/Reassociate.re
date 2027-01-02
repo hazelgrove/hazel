@@ -1960,16 +1960,12 @@ let comment_work =
       when unfinished(a) && unfinished(b) || comment(a) && closed(b) =>
     None
   | (_, [b]) when closed(b) && Option.is_none(before) => None
-  /* A comment cut or split literal can release a quote that pairs with
-     another quote. */
+  /* A comment cut can release a quote that pairs with another quote. */
   | _
       when
         List.exists(old, ~f=comment)
         && cut_comment(comment, old, now)
-        && List.exists(now, ~f=i => quote(i) || quoted(i))
-        || List.exists(old, ~f=quoted)
-        && List.exists(now, ~f=quote)
-        && !List.exists(old, ~f=quote) =>
+        && List.exists(now, ~f=i => quote(i) || quoted(i)) =>
     Some(`Quotes)
   /* Closing a known unfinished end exposes its tail as code.
      No later delimiter existed, so the tail cannot contain another. */
