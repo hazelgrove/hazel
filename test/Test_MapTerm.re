@@ -59,9 +59,9 @@ let expected = (~wrapped, sexp) => {
     /* A sum's constructor name is presented as a type variable so its tile
        can be renamed along with the types. */
     | List([Atom("Variant"), _, ann, payload]) => {
-        let { ConstructorMap.ids, _ } =
+        let { ConstructorMap.ids, secondary } =
           ConstructorMap.variant_ann_of_sexp(ann);
-        add(Node(annotation(IdTagged.IdTag.mk_internal(ids))));
+        add(Node(annotation(IdTagged.IdTag.mk(ids, secondary))));
         walk(payload);
       }
     /* Derivations have their own walk. The environment of a closure or
@@ -322,6 +322,147 @@ let keeps_results = (any: Any.t) => {
   true;
 };
 
+/* The deriver sees the ids of variants as well as ordinary annotations,
+   including inside derivations and environments. Erase only those fields
+   so losing e.g. a FixF environment also fails the comparison. Terms.any
+   gives each occurrence one id. */
+let shape_and_ids = term => {
+  let ids = ref([]);
+  let rec erase: Sexp.t => Sexp.t =
+    fun
+    /* Environment identities are fresh on every rebuild. Their contents
+       and fact references still participate in the comparison. */
+    | List([
+        Atom("ES" | "FactS") as kind,
+        List([Atom("id"), Atom(_)]),
+        ...fields,
+      ]) =>
+      List([kind, ...List.map(fields, ~f=erase)])
+    | List([Atom("ids"), List([id, place])])
+        when
+          Id.is_implicit(Id.t_of_sexp(id))
+          || Id.equal(Id.t_of_sexp(id), Id.invalid) => {
+        if (Id.equal(Id.t_of_sexp(place), Id.invalid)
+            || Id.is_implicit(Id.t_of_sexp(place))) {
+          QCheck.Test.fail_report("invalid binding site");
+        };
+        ids := [id, ...ids^];
+        Sexp.Atom("ids");
+      }
+    | List([Atom("ids"), List([id])]) => {
+        ids := [id, ...ids^];
+        Sexp.Atom("ids");
+      }
+    | List([Atom("ids"), _]) => QCheck.Test.fail_report("expected one id")
+    | List(xs) => List(List.map(xs, ~f=erase))
+    | Atom(_) as a => a;
+  let shape = erase(Any.sexp_of_t(term));
+  if (List.is_empty(ids^)) {
+    QCheck.Test.fail_report("found no ids, even on the enclosing hole");
+  };
+  (shape, ids^);
+};
+
+let check_copy = (name, (shape, original), copy) => {
+  let (after, ids) = shape_and_ids(copy);
+  if (!Sexp.equal(shape, after)) {
+    QCheck.Test.fail_reportf("%s changed more than ids", name);
+  };
+  let seen = Hash_set.Poly.of_list([Id.sexp_of_t(Id.invalid), ...original]);
+  List.iter(
+    ids,
+    ~f=id => {
+      if (Hash_set.mem(seen, id)) {
+        QCheck.Test.fail_reportf("%s reused %s", name, Sexp.to_string(id));
+      };
+      Hash_set.add(seen, id);
+    },
+  );
+};
+
+let check_temporary = (t, (shape, _) as original) => {
+  let temp = Typ.all_ids_temp(t);
+  let (after, ids) = shape_and_ids(Typ(temp));
+  if (!Sexp.equal(shape, after)
+      || !List.for_all(ids, ~f=Sexp.equal(Id.sexp_of_t(Id.invalid)))) {
+    QCheck.Test.fail_report(
+      "all_ids_temp must change just the ids to temporary ids",
+    );
+  };
+  /* The same term with and without temporary ids in one type. */
+  let mixed = Typ.fresh(Arrow(t, temp));
+  let result = Typ.replace_temp(mixed);
+  switch (result.term) {
+  | Arrow(kept, copy)
+      when
+        Id.equal(Typ.rep_id(mixed), Typ.rep_id(result))
+        && Poly.equal(original, shape_and_ids(Typ(kept))) =>
+    check_copy("replace_temp", original, Typ(copy))
+  | _ => QCheck.Test.fail_report("replace_temp changed a permanent part")
+  };
+  /* Display may expand a signature or shorten a type. Every part it
+     keeps needs a real id for the inspector. */
+  let (shown, _) = Typ.show_vars_in([temp], temp);
+  let (_, displayed) = shape_and_ids(Typ(shown));
+  if (List.mem(displayed, Id.sexp_of_t(Id.invalid), ~equal=Sexp.equal)) {
+    QCheck.Test.fail_report("show_vars_in left a temporary id");
+  };
+};
+
+/* Two occurrences with identical ids. Read one back so even the captured
+   environments are two objects (a single shared tail stays one). */
+let check_repeats = t => {
+  let pair = Typ.fresh(Arrow(t, Typ.t_of_sexp(Typ.sexp_of_t(t))));
+  let (shape, ids) = shape_and_ids(Typ(pair));
+  let (shown, repeats) = Typ.uniquify_ids(pair);
+  let (after, distinct) = shape_and_ids(Typ(shown));
+  let restore = id =>
+    switch (Id.Map.find(repeats, Id.t_of_sexp(id))) {
+    | Some(original) => Id.sexp_of_t(original)
+    | None => id
+    };
+  let unique = Hash_set.Poly.of_list(distinct);
+  if (!Sexp.equal(shape, after)
+      || Hash_set.mem(unique, Id.sexp_of_t(Id.invalid))
+      || !List.equal(Sexp.equal, ids, List.map(distinct, ~f=restore))
+      || Hash_set.length(unique) != List.length(ids)
+      || Id.Map.length(repeats) != List.length(ids)
+      - Hash_set.length(Hash_set.Poly.of_list(ids))) {
+    QCheck.Test.fail_report(
+      "uniquify_ids must replace just the repeats and record what each replaced",
+    );
+  };
+};
+
+/* A hole admits every sort into both kinds of copy. */
+let copies = any => {
+  let e = Exp.fresh(MultiHole([any]));
+  let original = shape_and_ids(Exp(e));
+  let copy = Exp.replace_all_ids(e);
+  check_copy("replace_all_ids", original, Exp(copy));
+  let stable = BuiltinsUtil.with_stable_ids("test");
+  let other = QCheck_Util.with_fresh_ids(e);
+  let builtin = stable(e);
+  check_copy("with_stable_ids", original, Exp(builtin));
+  if (!
+        Poly.equal(
+          shape_and_ids(Exp(builtin)),
+          shape_and_ids(Exp(stable(other))),
+        )) {
+    QCheck.Test.fail_report("builtin ids depended on the input ids");
+  };
+  let t = Typ.fresh(Unknown(Hole(MultiHole([any]))));
+  let original = shape_and_ids(Typ(t));
+  check_copy(
+    "replace_all_ids_typ",
+    original,
+    Typ(Exp.replace_all_ids_typ(t)),
+  );
+  check_temporary(t, original);
+  check_repeats(t);
+  true;
+};
+
 let cases = depth =>
   QCheck.make(
     ~print=x => Sexp.to_string_hum(Grammar.sexp_of_any_t(annotation, x)),
@@ -349,6 +490,49 @@ let shared_type = () => {
     depth + 1,
     built,
   );
+};
+
+/* Each function is closed over all those before it, as those of nested lets
+   are. An environment is then the end of the next one, and a copy that goes
+   through each from the start takes time quadratic in their number. */
+let shared_environments = (~fix=false, functions) => {
+  let close = env => {
+    let body = Exp.fresh(EmptyHole);
+    Exp.fresh(
+      fix ? FixF(Pat.fresh(Wild), body, Some(env)) : Closure(env, body),
+    );
+  };
+  let captured = (e: Exp.t) =>
+    switch (e.term) {
+    | Closure(env, _)
+    | FixF(_, _, Some(env)) => env
+    /* close constructs only Closure or FixF(_, _, Some _), which copying preserves. */
+    | _ => Alcotest.fail("lost a closure")
+    };
+  let env =
+    List.fold(List.range(0, functions), ~init=Environment.empty, ~f=(env, n) =>
+      Environment.extend(env, ("f" ++ Int.to_string(n), close(env)))
+    );
+  let e = close(env);
+  let before = IdTagged.built^;
+  let copy = Exp.replace_all_ids(e);
+  Alcotest.check(
+    Alcotest.int,
+    "nodes in copied closures",
+    (fix ? 3 : 2) * (functions + 1),
+    IdTagged.built^ - before,
+  );
+  switch (captured(copy)) {
+  | E({ binding: (_, last), prev_env, _ }) =>
+    Alcotest.check(
+      Alcotest.bool,
+      "the same tail",
+      true,
+      phys_equal(captured(last), prev_env),
+    )
+  | Fact(_)
+  | Empty => Alcotest.fail("lost the bindings")
+  };
 };
 
 /* The class enumerations come with exhaustive cls_of_term matches. Use
@@ -554,6 +738,419 @@ module Coverage = {
   };
 };
 
+let captured = (n, value) => {
+  let env =
+    List.fold(List.init(n, ~f=Fn.id), ~init=Environment.empty, ~f=(env, _) =>
+      Environment.extend(env, ("x", value))
+    );
+  Exp.fresh(FixF(Pat.fresh(Wild), Exp.fresh(Var("x")), Some(env)));
+};
+
+let environment = (e: Exp.t) =>
+  switch (e.term) {
+  | FixF(_, _, Some(env)) => env
+  /* captured constructs only FixF(_, _, Some _), which copying preserves. */
+  | _ => Alcotest.fail("lost fixpoint environment")
+  };
+
+/* A flat chain of shadowing bindings needs no stack per binding. */
+let long_environment = () => {
+  let n = 5000;
+  let original = Exp.fresh(EmptyHole);
+  let copy = Exp.replace_all_ids(captured(n, original));
+  let count =
+    Environment.fold(
+      ((_, e), count) => {
+        if (Id.equal(Exp.rep_id(e), Exp.rep_id(original))) {
+          Alcotest.fail("original binding survived");
+        };
+        count + 1;
+      },
+      0,
+      environment(copy),
+    );
+  Alcotest.check(Alcotest.int, "all bindings", n, count);
+};
+
+/* Sharing in a worker message must not conflate a copy with its source. */
+let serialized_copy = () => {
+  let source = captured(1, AtOnce.exp("(1"));
+  let copy = Exp.replace_all_ids(source);
+  let (send, receive) =
+    Util.StructureShareSexp.structure_share_in(Exp.sexp_of_t, Exp.t_of_sexp);
+  let read = e =>
+    Environment.lookup(environment(e), "x") |> Option.value_exn;
+  let original = read(source);
+  let fresh = read(copy);
+  let different =
+    !Id.equal(Exp.rep_id(original), Exp.rep_id(fresh))
+    && !List.is_empty(original.annotation.incomplete)
+    && List.is_empty(fresh.annotation.incomplete);
+  Alcotest.check(
+    Alcotest.bool,
+    "fresh before serialization",
+    true,
+    different,
+  );
+  let pair = IdTagged.FreshGrammar.Exp.tuple([source, copy]);
+  switch (receive(send(pair)).term) {
+  | Tuple([Unlabeled(a), Unlabeled(b)]) =>
+    let same = (x, y) =>
+      Sexp.equal(Exp.sexp_of_t(x), Exp.sexp_of_t(read(y)));
+    Alcotest.check(
+      Alcotest.bool,
+      "original and copy survive together",
+      true,
+      same(original, a) && same(fresh, b),
+    );
+  /* pair is a two-element unlabeled tuple, which serialization must preserve. */
+  | _ => Alcotest.fail("lost pair")
+  };
+};
+
+/* Mask collection and printing see only the syntax of a fixpoint. */
+let visible_work = () => {
+  open Haz3lcore;
+  let work = n => {
+    let e = captured(n, AtOnce.exp("(1"));
+    let before = IdTagged.built^;
+    let masks = ExpToSegment.collect_shard_masks(Exp(e));
+    let after = IdTagged.built^;
+    ignore(ExpToSegment.read_exp_to_segment(e));
+    (Id.Map.length(masks), after - before, IdTagged.built^ - after);
+  };
+  Alcotest.check(
+    Alcotest.triple(Alcotest.int, Alcotest.int, Alcotest.int),
+    "same masks and work regardless of captures",
+    work(0),
+    work(200),
+  );
+};
+
+/* A type hidden on a constructor costs at most linear work in its objects. */
+let hidden_type =
+  Test_TypWalk.at_once(
+    ~count=IdTagged.built,
+    ~n=6,
+    "Constructor caches stay shared during display",
+    depth => {
+      let cached = Test_TypWalk.functions(depth, Typ.fresh_atom(Int));
+      let c = Exp.fresh(Constructor("A", Some(Some(cached))));
+      let hole = Typ.fresh(Unknown(Hole(MultiHole([Exp(c)]))));
+      ignore(Typ.uniquify_ids(hole));
+      ignore(Typ.show_vars_in([hole], hole));
+    },
+  );
+
+/* A stable renaming carries every mask to the same position among the tiles. */
+let mask_positions = (tag: IdTagged.IdTag.t) =>
+  List.map(tag.incomplete, ~f=((id, mask)) =>
+    switch (List.findi(tag.ids, ~f=(_, key) => Id.equal(id, key))) {
+    | None => QCheck.Test.fail_report("mask names a discarded tile")
+    | Some((i, _)) => (i, mask)
+    }
+  );
+
+/* Stable copies preserve layout and value copies have none. */
+let copies_layout = (e: Exp.t) => {
+  let stable = BuiltinsUtil.with_stable_ids("test", e);
+  let value = Exp.replace_all_ids(e);
+  let source = e.annotation;
+  Poly.equal(mask_positions(source), mask_positions(stable.annotation))
+  && Poly.equal(source.secondary, stable.annotation.secondary)
+  && List.for_all(stable.annotation.ids, ~f=id =>
+       !List.mem(source.ids, id, ~equal=Id.equal)
+     )
+  && List.is_empty(value.annotation.incomplete)
+  && Poly.equal(value.annotation.secondary, IdTagged.IdTag.empty_secondary)
+  || QCheck.Test.fail_report(
+       "stable copies rename masks and value copies drop layout",
+     );
+};
+
+let sum_layout = () => {
+  let e = AtOnce.exp("type T = + A #hi# + B in 1");
+  let layout = (e: Exp.t) =>
+    switch (e.term) {
+    | TyAlias(_, { term: Sum([Variant("A", ann, _), ..._]), _ }, _) =>
+      ann.secondary
+    /* Fixed input declares a sum starting with A, which copying must preserve. */
+    | _ => Alcotest.fail("expected a sum with a comment")
+    };
+  let original = layout(e);
+  Alcotest.check(
+    Alcotest.bool,
+    "comment on A",
+    false,
+    Poly.equal(original, ([], [])),
+  );
+  Alcotest.check(
+    Alcotest.bool,
+    "stable layout",
+    true,
+    Poly.equal(original, layout(BuiltinsUtil.with_stable_ids("sum", e))),
+  );
+  Alcotest.check(
+    Alcotest.bool,
+    "value drops layout",
+    true,
+    Poly.equal(([], []), layout(Exp.replace_all_ids(e))),
+  );
+};
+
+let nullary_ap_copy = () => {
+  let check_form = src => {
+    let e = AtOnce.exp(src);
+    let copy = Exp.replace_all_ids(e);
+    Alcotest.check(
+      Alcotest.bool,
+      src ++ " preserves Printed.equal through replace_all_ids",
+      true,
+      Printed.equal.exp(e, copy),
+    );
+    Alcotest.check(
+      Alcotest.string,
+      src ++ " prints identically after replace_all_ids",
+      QCheck_Util.show_core_exp(e),
+      QCheck_Util.show_core_exp(copy),
+    );
+  };
+  List.iter(
+    [
+      "f()",
+      "f(())",
+      "fun C() -> 1",
+      "fun C(()) -> 1",
+      "module M() = {} in 1",
+      "module M(()) = {} in 1",
+    ],
+    ~f=check_form,
+  );
+  /* Substitution visits the parameter before the result is copied. */
+  List.iter(
+    ["C()", "C(())"],
+    ~f=pattern => {
+      let src =
+        "type T = + C(()) in let f = fun " ++ pattern ++ " -> 1 in (f, f)";
+      let result = Test_Evaluator_Prelude.parse_and_evaluate(src);
+      let fn = "fun " ++ pattern ++ ":(+ C(())) -> 1";
+      Alcotest.check(
+        Alcotest.string,
+        src,
+        "(" ++ fn ++ ", " ++ fn ++ ")",
+        QCheck_Util.show_core_exp(result),
+      );
+    },
+  );
+  let evaluated =
+    Test_Evaluator_Prelude.parse_and_evaluate(
+      "let f = fun x -> (x(), x(())) in (f, f)",
+    );
+  Alcotest.check(
+    Alcotest.string,
+    "copied function keeps x() distinct from x(())",
+    "(fun x:? -> (x(), x(())), fun x:? -> (x(), x(())))",
+    QCheck_Util.show_core_exp(evaluated),
+  );
+};
+
+let bound_unit = () => {
+  let run = Test_Evaluator_Prelude.parse_and_evaluate;
+  let result = run("let id = fun x -> x in id()");
+  Alcotest.check(
+    Alcotest.bool,
+    "the returned unit equals its print read back",
+    true,
+    Printed.equal.exp(
+      result,
+      AtOnce.exp(QCheck_Util.show_core_exp(result)),
+    ),
+  );
+  List.iter(
+    ["f()", "f(())"],
+    ~f=call => {
+      let src = "let f = fun x -> fun g -> g(x) in " ++ call;
+      Alcotest.check(
+        Alcotest.string,
+        src,
+        "fun g:? -> g(())",
+        QCheck_Util.show_core_exp(run(src)),
+      );
+    },
+  );
+};
+
+let rename_masks_semantics = () => {
+  let id_testable = Alcotest.testable(Id.pp, Id.equal);
+  let (a, a1, a2, b, b1, other) = (
+    Id.mk(),
+    Id.mk(),
+    Id.mk(),
+    Id.mk(),
+    Id.mk(),
+    Id.mk(),
+  );
+  let mask = p => {
+    IdTagged.IdTag.present: [p],
+    prefixes: [],
+  };
+  let renamed =
+    IdTagged.IdTag.rename_masks(
+      [a, a, b],
+      [a1, a2, b1],
+      [(a, mask(0)), (other, mask(1)), (b, mask(2))],
+    );
+  Alcotest.check(
+    Alcotest.list(id_testable),
+    "first mapping wins on repeated keys and unrelated masks stay unchanged",
+    [a1, other, b1],
+    List.map(renamed, ~f=fst),
+  );
+  /* Many missing semicolons on one signature tag: check all masks rekey cleanly. */
+  let n = 400;
+  let before = List.init(n, ~f=_ => Id.mk());
+  let after = List.init(n, ~f=_ => Id.mk());
+  let masks = List.mapi(before, ~f=(i, id) => (id, mask(i)));
+  let bulk = IdTagged.IdTag.rename_masks(before, after, masks);
+  Alcotest.check(
+    Alcotest.list(id_testable),
+    "bulk rename maps every mask",
+    after,
+    List.map(bulk, ~f=fst),
+  );
+};
+
+/* Value copies keep cached environment lookup working on non-top bindings
+   and Facts, preserve implicit IDs, and drop masks; stable copies rekey
+   masks including sum constructor masks. */
+let copy_invariants = () => {
+  /* Environment lookup across shadowed bindings and Facts. */
+  let x_val = Exp.fresh(Atom(Int(Bigint.of_int(1))));
+  let y_val = Exp.fresh(Atom(Int(Bigint.of_int(2))));
+  let fact_val = Exp.fresh(Atom(Bool(true)));
+  let env =
+    Environment.empty
+    |> Environment.extend(_, ("x", x_val))
+    |> Environment.extend(_, ("y", y_val))
+    |> Environment.extend_fact(_, (Id.mk(), fact_val));
+  let fix =
+    Exp.fresh(FixF(Pat.fresh(Wild), Exp.fresh(Var("x")), Some(env)));
+  let copy = Exp.replace_all_ids(fix);
+  let copied_env = environment(copy);
+  switch (Environment.lookup(copied_env, "x")) {
+  | Some(found) =>
+    Alcotest.check(
+      Alcotest.bool,
+      "copied binding for x has a fresh id",
+      false,
+      Id.equal(Exp.rep_id(x_val), Exp.rep_id(found)),
+    );
+    Alcotest.check(
+      Alcotest.bool,
+      "copied binding for x keeps its value",
+      true,
+      Exp.fast_equal(x_val, found),
+    );
+  | None => Alcotest.fail("Environment.lookup lost x in copied FixF")
+  };
+  switch (Environment.lookup(copied_env, "y")) {
+  | Some(found) =>
+    Alcotest.check(
+      Alcotest.bool,
+      "copied binding for y has a fresh id",
+      false,
+      Id.equal(Exp.rep_id(y_val), Exp.rep_id(found)),
+    )
+  | None => Alcotest.fail("Environment.lookup lost y in copied FixF")
+  };
+  /* Implicit IDs stay implicit across value copies. */
+  let imp_id = Id.mk_implicit();
+  let imp_exp = IdTagged.mk_internal([imp_id], EmptyHole: Exp.term);
+  let imp_copy = Exp.replace_all_ids(imp_exp);
+  Alcotest.check(
+    Alcotest.bool,
+    "copied implicit exp gets a fresh id",
+    false,
+    Id.equal(imp_id, Exp.rep_id(imp_copy)),
+  );
+  Alcotest.check(
+    Alcotest.bool,
+    "copied implicit exp stays implicit",
+    true,
+    Id.is_implicit(Exp.rep_id(imp_copy)),
+  );
+  let imp_typ = IdTagged.mk_internal([imp_id], Atom(Int): Typ.term);
+  let imp_typ_copy = Exp.replace_all_ids_typ(imp_typ);
+  Alcotest.check(
+    Alcotest.bool,
+    "copied implicit typ stays implicit",
+    true,
+    Id.is_implicit(Typ.rep_id(imp_typ_copy)),
+  );
+  /* Masked open parenthesis and masked sum variant: dropped on value copy,
+     rekeyed to the copied tiles on stable copy. */
+  let paren = AtOnce.exp("(1");
+  let paren_value = Exp.replace_all_ids(paren);
+  let paren_stable = BuiltinsUtil.with_stable_ids("paren", paren);
+  Alcotest.check(
+    Alcotest.bool,
+    "source open paren has a mask",
+    false,
+    List.is_empty(paren.annotation.incomplete),
+  );
+  Alcotest.check(
+    Alcotest.bool,
+    "value copy drops open paren mask",
+    true,
+    List.is_empty(paren_value.annotation.incomplete),
+  );
+  Alcotest.check(
+    Alcotest.bool,
+    "stable copy rekeys open paren mask to its new tile",
+    true,
+    List.for_all(paren_stable.annotation.incomplete, ~f=((id, _)) =>
+      List.mem(paren_stable.annotation.ids, id, ~equal=Id.equal)
+      && !List.mem(paren.annotation.ids, id, ~equal=Id.equal)
+    ),
+  );
+  let sum_exp = AtOnce.exp("type T = + A(Int in 1");
+  let sum_of = (e: Exp.t) =>
+    switch (e.term) {
+    | TyAlias(_, { term: Sum(entries), _ } as s, _) => (s, entries)
+    /* Fixed input declares a sum type alias, which copying preserves. */
+    | _ => Alcotest.fail("expected a sum type alias")
+    };
+  let (src_sum, _) = sum_of(sum_exp);
+  let (val_sum, _) = sum_of(Exp.replace_all_ids(sum_exp));
+  let (stb_sum, stb_entries) =
+    sum_of(BuiltinsUtil.with_stable_ids("sum_mask", sum_exp));
+  Alcotest.check(
+    Alcotest.bool,
+    "source unfinished sum has a mask",
+    false,
+    List.is_empty(src_sum.annotation.incomplete),
+  );
+  Alcotest.check(
+    Alcotest.bool,
+    "value copy drops sum mask",
+    true,
+    List.is_empty(val_sum.annotation.incomplete),
+  );
+  let stb_ids = stb_sum.annotation.ids @ ConstructorMap.ids(stb_entries);
+  let src_ids =
+    src_sum.annotation.ids @ ConstructorMap.ids(snd(sum_of(sum_exp)));
+  Alcotest.check(
+    Alcotest.bool,
+    "stable copy rekeys sum constructor mask to copied tiles",
+    true,
+    !List.is_empty(stb_sum.annotation.incomplete)
+    && List.for_all(stb_sum.annotation.incomplete, ~f=((id, _)) =>
+         List.mem(stb_ids, id, ~equal=Id.equal)
+         && !List.mem(src_ids, id, ~equal=Id.equal)
+       ),
+  );
+};
+
 let tests = (
   "Map term",
   QuickAndSlow.law(
@@ -571,11 +1168,213 @@ let tests = (
       cases(2),
       keeps_results,
     )
+  @ QuickAndSlow.law(
+      ~quick=12,
+      ~count=10000,
+      "Copies preserve the term and replace every id, reproducibly for builtins",
+      cases(2),
+      copies,
+    )
+  @ QuickAndSlow.law(
+      ~quick=12,
+      ~count=200,
+      "Copies rename or discard incomplete tiles",
+      QCheck_Util.incomplete_terms,
+      copies_layout,
+    )
   @ [
+    Alcotest.test_case(
+      "Variant comments belong to source copies only",
+      `Quick,
+      sum_layout,
+    ),
+    Alcotest.test_case(
+      "Empty calls keep their spelling across value copies",
+      `Quick,
+      nullary_ap_copy,
+    ),
+    Alcotest.test_case(
+      "The spelling of an empty call stays with the call",
+      `Quick,
+      bound_unit,
+    ),
+    Alcotest.test_case(
+      "rename_masks retains first mappings and unrelated masks",
+      `Quick,
+      rename_masks_semantics,
+    ),
+    Alcotest.test_case(
+      "Copies preserve lookup caches, implicit IDs and mask ownership",
+      `Quick,
+      copy_invariants,
+    ),
+    Alcotest.test_case(
+      "Printing skips captured environments",
+      `Quick,
+      visible_work,
+    ),
+    hidden_type,
+    Alcotest.test_case(
+      "Serialized captures stay distinct",
+      `Quick,
+      serialized_copy,
+    ),
+    Alcotest.test_case(
+      "A long flat environment copies on a bounded stack",
+      `Slow,
+      long_environment,
+    ),
     Alcotest.test_case(
       "f_any preserves sharing in types",
       `Quick,
       shared_type,
+    ),
+    Alcotest.test_case(
+      "A copy goes through each part of the environments of closures once",
+      `Quick,
+      () => {
+        shared_environments(~fix=true, 8);
+        List.iter([50, 100, 200], ~f=shared_environments(~fix=false));
+      },
+    ),
+    Alcotest.test_case(
+      "Copies reach cached types, fixpoint environments and quotations",
+      `Quick,
+      () => {
+        let cached = Some(Some(Typ.fresh_atom(Int)));
+        let env = Environment.of_list([("x", Exp.fresh(EmptyHole))]);
+        List.iter(
+          [
+            Grammar.Exp(Exp.fresh(Constructor("A", cached))),
+            Pat(Pat.fresh(Constructor("A", cached))),
+            Exp(
+              Exp.fresh(
+                FixF(Pat.fresh(Wild), Exp.fresh(Var("x")), Some(env)),
+              ),
+            ),
+            Exp(
+              Exp.fresh(
+                DrvQuote(Exp(IdTagged.fresh(DrvGrammar.Truth)), Jdmt),
+              ),
+            ),
+          ],
+          ~f=t =>
+          Alcotest.check(Alcotest.bool, "copy", true, copies(t))
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "Typ.all_ids_temp releases environments and TermTags.typ is per-call",
+      `Quick,
+      () => {
+        /* 1. Typ.all_ids_temp shares environments within one call, but must
+           not retain Environment.memo entries across calls. */
+        let env =
+          Environment.of_list([("x", Exp.fresh(Atom(Int(Bigint.one))))]);
+        let closure_exp = () =>
+          Grammar.Exp(Exp.fresh(Closure(env, Exp.fresh(EmptyHole))));
+        let env_of = (t: Typ.t) =>
+          switch (t.term) {
+          | Unknown(Hole(MultiHole([Exp({ term: Closure(e, _), _ })]))) => e
+          /* Built below as a MultiHole holding one Closure. */
+          | _ => Alcotest.fail("lost closure in type hole")
+          };
+        let envs_of_pair = (t: Typ.t) =>
+          switch (t.term) {
+          | Unknown(
+              Hole(
+                MultiHole([
+                  Exp({ term: Closure(e1, _), _ }),
+                  Exp({ term: Closure(e2, _), _ }),
+                ]),
+              ),
+            ) => (
+              e1,
+              e2,
+            )
+          /* Built below as a MultiHole holding two Closures. */
+          | _ => Alcotest.fail("lost closures in type hole")
+          };
+        let both =
+          Typ.fresh(
+            Unknown(Hole(MultiHole([closure_exp(), closure_exp()]))),
+          );
+        let (within1, within2) = envs_of_pair(Typ.all_ids_temp(both));
+        Alcotest.check(
+          Alcotest.bool,
+          "shared environment stays shared within one all_ids_temp call",
+          true,
+          phys_equal(within1, within2),
+        );
+        let first_env =
+          env_of(
+            Typ.all_ids_temp(
+              Typ.fresh(Unknown(Hole(MultiHole([closure_exp()])))),
+            ),
+          );
+        let second_env =
+          env_of(
+            Typ.all_ids_temp(
+              Typ.fresh(Unknown(Hole(MultiHole([closure_exp()])))),
+            ),
+          );
+        Alcotest.check(
+          Alcotest.bool,
+          "separate all_ids_temp calls do not retain Environment.memo",
+          false,
+          phys_equal(first_env, second_env),
+        );
+        /* 2. Partial application of TermTags.typ must not share per-call
+           memo tables across calls. */
+        let refresh =
+          TermTags.typ(~types=TypWalk.once, IdTagged.IdTag.replace_temp);
+        let temp_env = Environment.of_list([("x", Exp.temp(EmptyHole))]);
+        let cached = Some(Some(Typ.temp(Atom(Int))));
+        let ty =
+          Typ.temp(
+            Unknown(
+              Hole(
+                MultiHole([
+                  Exp(Exp.temp(Constructor("A", cached))),
+                  Exp(Exp.temp(Closure(temp_env, Exp.temp(EmptyHole)))),
+                ]),
+              ),
+            ),
+          );
+        let hidden_ids = (t: Typ.t) =>
+          switch (t.term) {
+          | Unknown(
+              Hole(
+                MultiHole([
+                  Exp({ term: Constructor(_, Some(Some(ct))), _ }),
+                  Exp({ term: Closure(e, _), _ }),
+                ]),
+              ),
+            ) =>
+            let x_id =
+              switch (Environment.lookup(e, "x")) {
+              | Some(v) => Exp.rep_id(v)
+              | None => Alcotest.fail("lost binding in closure")
+              };
+            (Typ.rep_id(ct), x_id);
+          /* Built above as a MultiHole holding a Constructor and a Closure. */
+          | _ => Alcotest.fail("lost constructor or closure in type hole")
+          };
+        let (ct1, x1) = hidden_ids(refresh(ty));
+        let (ct2, x2) = hidden_ids(refresh(ty));
+        Alcotest.check(
+          Alcotest.bool,
+          "distinct calls refresh cached constructor types independently",
+          false,
+          Id.equal(ct1, ct2),
+        );
+        Alcotest.check(
+          Alcotest.bool,
+          "distinct calls refresh captured bindings independently",
+          false,
+          Id.equal(x1, x2),
+        );
+      },
     ),
     Alcotest.test_case(
       "The term generator reaches every constructor",

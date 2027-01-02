@@ -1202,12 +1202,259 @@ let warnings_switched_off = () => {
   );
 };
 
+let goto_def =
+    (info_map, syntax: Haz3lcore.CachedSyntax.t, z: Haz3lcore.Zipper.t) =>
+  Haz3lcore.Move.go(
+    ~statics=info_map,
+    ~problem_ids=Sequence.empty,
+    ~col_target=0,
+    ~measured=syntax.measured,
+    ~refractor_rows=Id.Map.empty,
+    Goal(BindingSiteOfIndicatedVar),
+    z,
+  );
+
 let called_int = ": Int inconsistent with expected type ->";
 
 let tests = (
   "CursorInspector",
   warning_law
   @ [
+    test_case(
+      "A module reference in a copied function points into its own copy",
+      `Quick,
+      () => {
+        open Haz3lcore;
+        let src = "let f = fun x -> (module M = {let a = x} in M.a) in (f,f)";
+        let result =
+          Test_Evaluator_Prelude.(evaluate(elaborate(parse_exp(src))));
+        let settings = {
+          ...CoreSettings.on,
+          evaluation: {
+            ...CoreSettings.Evaluation.init,
+            show_ascriptions: true,
+            show_fn_bodies: true,
+          },
+        };
+        /* As in EvalResult, the tiles come from printing the result, but
+           statics sees the result itself. */
+        let view =
+          Web.CodeSelectable.(
+            Model.mk_from_exp(
+              ~ctx=Builtins.ctx_init(Some(Int)),
+              ~settings,
+              ~root=Exp,
+              result,
+            )
+            |> Update.calculate(
+                 ~settings,
+                 ~stitch=_ => result,
+                 ~is_dynamic_term=true,
+                 ~is_edited=true,
+                 ~dynamics=Dynamics.Map.empty,
+               )
+          );
+        let m = view.statics.info_map;
+        let sources = ref(Id.Map.empty);
+        Exp.each_tag(
+          (tag: IdTagged.IdTag.t) =>
+            switch (tag.ids) {
+            | [id, place, ..._]
+                when Id.is_implicit(id) && !Id.is_implicit(place) =>
+              sources := Id.Map.set(sources^, ~key=id, ~data=place)
+            | _ => ()
+            },
+          result,
+        );
+        let local = name => {
+          let names =
+            EditingPrelude.find_tiles(
+              t => String.equal(Tile.token(t, 0), name),
+              view.editor.syntax.segment,
+            );
+          switch (names) {
+          | [first, first_use, second, second_use] =>
+            let source = Id.Map.find_exn(sources^, first.id);
+            check(
+              testable(Id.pp, Id.equal),
+              "both binders remember one source",
+              source,
+              Id.Map.find_exn(sources^, second.id),
+            );
+            check(
+              bool,
+              "the original place is not a second tile in the copy",
+              false,
+              Option.is_some(Statics.Map.lookup(source, m)),
+            );
+            let pair = (binding: Tile.t, use: Tile.t) => {
+              let z =
+                Option.value_exn(
+                  Move.jump_to_tile(view.editor.state.zipper, use.id),
+                );
+              let ref_info = Option.value_exn(Indicated.ci_of(z, m));
+              let ids = Statics.Map.var_highlight_ids(m, ref_info);
+              let dest = goto_def(m, view.editor.syntax, z);
+              let landed =
+                Option.bind(dest, ~f=z => Indicated.ci_of(z, m))
+                |> Option.map(~f=Info.id_of);
+              check(
+                option(testable(Id.pp, Id.equal)),
+                "jump to the local " ++ name,
+                Some(binding.id),
+                landed,
+              );
+              check(
+                list(testable(Id.pp, Id.equal)),
+                "highlight just this pair",
+                List.sort([binding.id, use.id], ~compare=Id.compare),
+                List.sort(ids, ~compare=Id.compare),
+              );
+            };
+            pair(second, second_use);
+            pair(first, first_use);
+          | _ => fail("expected two bindings and two uses of " ++ name)
+          };
+        };
+        local("M");
+        local("x");
+      },
+    ),
+    test_case(
+      "Copied module items and module patterns do not register their source site",
+      `Quick,
+      () => {
+        let id_testable = testable(Id.pp, Id.equal);
+        let statics = e =>
+          fst(
+            Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), e),
+          );
+        /* Two evaluated copies of one module: ModVal items in Module (add_item). */
+        let evaluated =
+          Test_Evaluator_Prelude.(
+            evaluate(elaborate(parse_exp("let m = {let a = 1} in (m, m)")))
+          );
+        let m_eval = statics(evaluated);
+        let mod_vals =
+          switch (evaluated.term) {
+          | Tuple([
+              Unlabeled({ term: Module([m1]), _ }),
+              Unlabeled({ term: Module([m2]), _ }),
+            ]) => (
+              m1,
+              m2,
+            )
+          /* Input evaluates to a pair of single-item modules. */
+          | _ => fail("expected a pair of modules")
+          };
+        let (m1, m2) = mod_vals;
+        let place1 = Option.value_exn(IdTagged.place(m1));
+        let place2 = Option.value_exn(IdTagged.place(m2));
+        check(id_testable, "shared ModVal source", place1, place2);
+        check(
+          option(id_testable),
+          "first ModVal resolves to itself",
+          Some(Mod.rep_id(m1)),
+          Statics.Map.lookup(Mod.rep_id(m1), m_eval)
+          |> Option.map(~f=Info.id_of),
+        );
+        check(
+          option(id_testable),
+          "second ModVal resolves to itself",
+          Some(Mod.rep_id(m2)),
+          Statics.Map.lookup(Mod.rep_id(m2), m_eval)
+          |> Option.map(~f=Info.id_of),
+        );
+        check(
+          bool,
+          "ModVal source site is absent",
+          false,
+          Option.is_some(Statics.Map.lookup(place1, m_eval)),
+        );
+        /* Misplaced ModVal copy (mod_to_info_map). */
+        let loose =
+          Exp.replace_all_ids(
+            Exp.fresh(
+              MultiHole([
+                Mod(
+                  Mod.fresh(
+                    ModVal("a", Exp.fresh(Atom(Int(Bigint.one)))),
+                  ),
+                ),
+              ]),
+            ),
+          );
+        let m_loose = statics(loose);
+        let loose_mod =
+          switch (loose.term) {
+          | MultiHole([Mod(item)]) => item
+          /* Constructed MultiHole has one ModVal item; copying preserves it. */
+          | _ => fail("expected copied loose ModVal")
+          };
+        let loose_place = Option.value_exn(IdTagged.place(loose_mod));
+        check(
+          option(id_testable),
+          "loose ModVal resolves to itself",
+          Some(Mod.rep_id(loose_mod)),
+          Statics.Map.lookup(Mod.rep_id(loose_mod), m_loose)
+          |> Option.map(~f=Info.id_of),
+        );
+        check(
+          bool,
+          "loose ModVal source site is absent",
+          false,
+          Option.is_some(Statics.Map.lookup(loose_place, m_loose)),
+        );
+        /* Copied signature module name (mpat_to_info_map). */
+        let asc = AtOnce.exp("? : { module M : { let a : Int } }");
+        let copy1 = Exp.replace_all_ids(asc);
+        let copy2 = Exp.replace_all_ids(asc);
+        let pair = IdTagged.FreshGrammar.Exp.tuple([copy1, copy2]);
+        let m_sig = statics(pair);
+        let mpat_var = (e: Exp.t) =>
+          switch (e.term) {
+          | Asc(
+              _,
+              {
+                term:
+                  Sig(
+                    Open([
+                      { term: SigModule({ term: Asc(mp, _), _ }), _ },
+                    ]),
+                  ),
+                _,
+              },
+            ) => mp
+          /* Input parses to an ascription whose signature has one annotated module item. */
+          | _ => fail("expected signature module pattern")
+          };
+        let mp1 = mpat_var(copy1);
+        let mp2 = mpat_var(copy2);
+        let mp_place1 = Option.value_exn(IdTagged.place(mp1));
+        let mp_place2 = Option.value_exn(IdTagged.place(mp2));
+        check(id_testable, "shared MPat source", mp_place1, mp_place2);
+        check(
+          option(id_testable),
+          "first MPat resolves to itself",
+          Some(MPat.rep_id(mp1)),
+          Statics.Map.lookup(MPat.rep_id(mp1), m_sig)
+          |> Option.map(~f=Info.id_of),
+        );
+        check(
+          option(id_testable),
+          "second MPat resolves to itself",
+          Some(MPat.rep_id(mp2)),
+          Statics.Map.lookup(MPat.rep_id(mp2), m_sig)
+          |> Option.map(~f=Info.id_of),
+        );
+        check(
+          bool,
+          "MPat source site is absent",
+          false,
+          Option.is_some(Statics.Map.lookup(mp_place1, m_sig)),
+        );
+      },
+    ),
     theorem_name(~wrong=true, "3", "Invalid theorem name", 1),
     theorem_name(~wrong=true, "(a, b)", "Invalid theorem name", 4),
     theorem_name(~wrong=true, "Foo", "Invalid theorem name", 1),
@@ -2410,16 +2657,7 @@ let tests = (
             }
           )
           |> Info.id_of;
-        let goto_def = (z: Zipper.t) =>
-          Move.go(
-            ~statics=info_map,
-            ~problem_ids=Sequence.empty,
-            ~col_target=0,
-            ~measured=syntax.measured,
-            ~refractor_rows=Id.Map.empty,
-            Goal(BindingSiteOfIndicatedVar),
-            z,
-          );
+        let goto_def = goto_def(info_map, syntax);
         /* Jump from L in M.L(Int) to type L(a) = ... */
         let z_on_l =
           switch (Move.jump_to_tile(z0, l_use_id)) {

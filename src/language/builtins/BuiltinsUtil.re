@@ -93,49 +93,34 @@ let form_of_builtin:
    the same ids in every process, and v5 so disjoint from Id.mk's v4 ones. */
 let with_stable_ids = (name: string, imp: Exp.t): Exp.t => {
   let count = ref(0);
-  let stable = (ann: IdTagged.IdTag.t): IdTagged.IdTag.t => {
-    ...ann,
-    ids:
-      List.map(
-        ~f=
-          _ => {
-            incr(count);
-            Id.mk_str("builtin " ++ name ++ " " ++ string_of_int(count^));
-          },
-        ann.ids,
-      ),
+  let next = _ => {
+    incr(count);
+    Id.mk_str("builtin " ++ name ++ " " ++ string_of_int(count^));
   };
-  let f
-      :
-          'a.
-          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
-          IdTagged.t('a)
-         =
-      (continue, term) =>
-    {
-      ...term,
-      annotation: stable(term.annotation),
-    }
-    |> continue;
-  Exp.map_term(
-    ~f_exp=f,
-    ~f_pat=f,
-    ~f_typ=f,
-    ~f_tpat=f,
-    ~f_rul=f,
-    ~f_label=f,
-    ~f_eq=stable,
-    imp,
-  );
+  let stable = (tag: IdTagged.IdTag.t) =>
+    IdTagged.IdTag.with_ids(tag, List.map(tag.ids, ~f=next));
+  TermTags.exp(~types=Fn.id, stable, imp);
 };
 
 let hazel_fn_term =
     (~closure: option(Environment.t(Exp.t)), { name, imp, _ }: hazel_fn)
     : Exp.t =>
-  with_stable_ids(
-    name,
-    Fresh.(Exp.fix_f(Pat.var(imp.self), imp.body, closure)),
-  );
+  /* Captured builtins already have ids of their own. Close over them
+     after numbering this definition. */
+  switch (
+    with_stable_ids(
+      name,
+      Fresh.(Exp.fix_f(Pat.var(imp.self), imp.body, None)),
+    )
+  ) {
+  | { term: FixF(p, body, _), _ } as e => {
+      ...e,
+      term: FixF(p, body, closure),
+    }
+  /* with_stable_ids changes nothing but ids, so what fix_f built is still a
+     FixF, whatever other forms there are. */
+  | _ => assert(false)
+  };
 
 let imp_of_builtin: builtin => (string, TermBase.exp_t) =
   fun

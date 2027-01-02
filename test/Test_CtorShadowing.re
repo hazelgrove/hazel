@@ -63,16 +63,14 @@ let tests = (
         switch (e.term) {
         | TyAlias(
             _,
-            { term: Sum([Variant("Int", _, Some(payload))]), _ },
+            { term: Sum([Variant("Int", _, Some(_))]), annotation, _ },
             _,
           ) =>
           check(
             list(list(int)),
             "only the opening shard is present",
             [[0]],
-            List.map(payload.annotation.incomplete, ~f=((_, mask)) =>
-              mask.present
-            ),
+            List.map(annotation.incomplete, ~f=((_, mask)) => mask.present),
           )
         /* Only this alias with one applied Int has the payload under test. */
         | _ => fail("expected a single applied Int constructor")

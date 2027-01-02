@@ -57,6 +57,8 @@ module IdTag: {
   let fresh: unit => t;
   let temp: unit => t;
   let mk_internal: list(Util.Id.t) => t;
+  /* Copy value-level metadata onto new ids, discarding layout and masks. */
+  let copy_value: (t, list(Util.Id.t)) => t;
   let mk:
     (
       ~incomplete: incomplete_tiles=?,
@@ -65,12 +67,19 @@ module IdTag: {
       secondary_runs
     ) =>
     t;
+  /* Rename each tile and its mask together. */
+  let rename_masks:
+    (list(Util.Id.t), list(Util.Id.t), incomplete_tiles) => incomplete_tiles;
+  let with_ids: (t, list(Util.Id.t)) => t;
   /* Replace an invalid temp id with a fresh id, preserving secondary */
   let replace_temp: t => t;
   let rep_id: t => Util.Id.t;
   /* A postfix in a hole keeps its opening token when ids are replaced. */
   let hole_parens: Util.Id.t => t;
   let is_hole_parens: t => bool;
+  /* An empty call `f()` keeps its `()` spelling separately from its fresh id. */
+  let nullary_ap: Util.Id.t => t;
+  let is_nullary_ap: t => bool;
   [@deriving eq]
   type annotation_entry = {
     lexeme: option(string),
@@ -105,21 +114,26 @@ let rep_id: Annotated.t('a, IdTag.t) => Util.Id.t;
 let fast_copy: (Util.Id.t, t('a)) => t('a);
 let ids: t('a) => list(Util.Id.t);
 
+/* Marker on the value pattern of a module binding. It owns no tile. */
+let module_name_id: Util.Id.t;
 /* A binder that statics puts in has an implicit id (Id.derive_implicit), and can
-   have a second: of the place where the program writes its name. That is the id
+   have a second, the place where the program writes its name. A temporary
+   signature hole also retains its source site for casts. That is the id
    of another node, so it is not among the [own_ids], by which a node is found. */
 let own_ids: list(Util.Id.t) => list(Util.Id.t);
 
 /* Where the program writes the node: the place that an inserted one carries, and
-   any other itself. None if nowhere: for an inserted one without a place, and
-   for one with the temporary id. */
+   likewise a temporary signature hole. A written node gives its own id.
+   Other temporary and inserted nodes have no source place. */
 let place: t('a) => option(Util.Id.t);
 /* The same for a node of which only the id is left. */
 let place_of_id: Util.Id.t => option(Util.Id.t);
 let replace_temp: t('a) => t('a);
 
-/* Whether a term has the temporary id, so is nowhere in the program. */
+/* Whether a term still needs an occurrence id. */
 let is_temp: t('a) => bool;
+/* Once bound, the unit argument no longer spells a particular call. */
+let without_nullary_ap: t('a) => t('a);
 /* Keep the selection's origin through substitution or opening a signature. */
 let checked_selection: t('a) => t('a);
 let names: t('a) => IdTag.names;

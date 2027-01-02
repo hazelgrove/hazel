@@ -28,6 +28,9 @@
  */
 
 type avoid = {
+  /* Give each insertion its own ids, unless the caller will do so for
+     the entire result in a single walk over its shared types. */
+  copy: Exp.t => Exp.t,
   /* The names a renamed binder must not take, besides those the environment
      lists: the ones free in the expression. */
   names: list(Var.t),
@@ -93,10 +96,11 @@ let names = exp => {
   (free, fixed^ @ free, paths^);
 };
 
-let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) => {
+let rec substitute = (~copy, env: Environment.t(Exp.t), exp: Exp.t) => {
   let (free, names, paths) = names(exp);
-  let (env, put_in) = prepare(env, free);
+  let (env, put_in) = prepare(~copy, env, free);
   let avoid = {
+    copy,
     names,
     put_in,
   };
@@ -127,12 +131,12 @@ let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) => {
  * wasted, and exponential again when such values shadow names in turn.
  * (`Exp.free_vars` can list a bound name as free, which only costs time.)
  * With it, the names that are free in those values. */
-and prepare = (env: Environment.t(Exp.t), free: list(Var.t)) => {
+and prepare = (~copy, env: Environment.t(Exp.t), free: list(Var.t)) => {
   let inserted =
     List.filter_map(free, ~f=y =>
       switch (Environment.lookup(env, y)) {
       | Some({ term: Var(x), _ }) when String.equal(x, y) => None
-      | Some(v) => Some((y, in_exp(Environment.empty, v)))
+      | Some(v) => Some((y, substitute(~copy, Environment.empty, v)))
       | None => None
       }
     );
@@ -160,7 +164,7 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | Var(x) =>
           switch (Environment.lookup(env, x)) {
           | Some({ term: Var(y), _ }) when String.equal(y, x) => e
-          | Some(value) => Exp.replace_all_ids(value)
+          | Some(value) => avoid.copy(value)
           | None => e
           }
 
@@ -170,8 +174,10 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         /* A closure can be expanded at several places, as a value used twice
            is; each expansion gets its own ids, as a substituted variable's
            copy does, so binders stay distinct (#2493/F32) */
-        | Closure(env, e) => in_exp(env, e) |> Exp.replace_all_ids
-        | FixF(p, e, Some(env)) => in_exp(env, FixF(p, e, None) |> rewrap)
+        | Closure(env, e) =>
+          substitute(~copy=avoid.copy, env, e) |> avoid.copy
+        | FixF(p, e, Some(env)) =>
+          substitute(~copy=avoid.copy, env, FixF(p, e, None) |> rewrap)
         | Fun(p, e, t, n) =>
           let t' = Option.map(~f=in_typ(avoid, env), t);
           let (env', p') = in_pat(avoid, env, env, p);
@@ -451,6 +457,9 @@ and in_pat =
     (env, String.equal(name, x) ? p : Pat.fresh(Var(name)));
 
   // Atomic forms
+  /* The empty tuple binds nothing. Rebuilding it would lose the
+     spelling of the argument in a constructor pattern C(). */
+  | Tuple([])
   | Atom(_) => (env_acc, p)
   | Wild => (env_acc, p)
   | Invalid(_) => (env_acc, p)
@@ -458,7 +467,7 @@ and in_pat =
   | MultiHole(_) => (env_acc, p)
   | Qualified(e, l) => (
       env_acc,
-      Pat.fresh(Qualified(in_exp(env_outer, e), l)),
+      Pat.fresh(Qualified(substitute(~copy=avoid.copy, env_outer, e), l)),
     )
   | Constructor(_, _)
   | LabelLit(_) => (env_acc, p)
@@ -530,6 +539,10 @@ and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
     typ,
   );
 
+let in_exp = substitute(~copy=Exp.replace_all_ids);
+let with_fresh_ids = (env, e) =>
+  substitute(~copy=Fn.id, env, e) |> Exp.replace_all_ids;
+
 let rec with_items_in_front = (items: list(Mod.t), rest: Exp.t): Exp.t =>
   switch (rest.term) {
   | Module(rest_items) => {
@@ -548,6 +561,7 @@ let rec with_items_in_front = (items: list(Mod.t), rest: Exp.t): Exp.t =>
       if (List.mem(free, x, ~equal=String.equal)) {
         let (_, names, _) = names(body);
         let avoid = {
+          copy: Exp.replace_all_ids,
           names: free @ names,
           put_in: Set.empty((module String)),
         };
