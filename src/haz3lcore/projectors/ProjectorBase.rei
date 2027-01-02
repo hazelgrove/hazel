@@ -16,16 +16,6 @@ type utility = {
   show_implicit_quantifiers: bool,
   exp_to_seg: (~inline: bool, Language.Exp.t) => Base.segment,
   label_to_seg: (~inline: bool, Language.Label.t) => Base.segment,
-  typ_to_seg:
-    (~inline: bool, ~ctx: Language.Ctx.t, Language.Typ.t) => Base.segment,
-  typ_to_seg_with_diff_ids:
-    (
-      ~inline: bool,
-      ~ctx: Language.Ctx.t,
-      ~against: Language.Typ.t,
-      Language.Typ.t
-    ) =>
-    (Base.segment, Language.Id.Set.t),
   seg_to_string: Base.segment => string,
   lift_syntax:
     (~inline: bool, Language.Any.t => Language.Any.t, Base.segment) =>
@@ -86,6 +76,19 @@ module View: {
       list(syntax)
     ) =>
     Virtual_dom.Vdom.Node.t;
+  /* Name a type among those compared [together]. For a sample, colour
+     what the static type [against] does not account for. */
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type typ =
+    (
+      ~against: Language.Typ.t=?,
+      ~ctx: Language.Ctx.t,
+      ~together: list(Language.Typ.t)=?,
+      ~of_constructor: bool=?,
+      Language.Typ.t
+    ) =>
+    Virtual_dom.Vdom.Node.t;
+
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type args('model, 'action) = {
     model: 'model,
@@ -93,6 +96,7 @@ module View: {
     local: 'action => Ui_effect.t(unit),
     parent: external_action => Ui_effect.t(unit),
     view_seg: seg,
+    view_typ: typ,
     status,
     core_settings: Language.CoreSettings.t,
   };

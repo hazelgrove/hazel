@@ -23,7 +23,8 @@
 let clip_span:
   (~clip: (float, float), (float, float)) => option((float, float));
 
-/* Position every `.floating-fixed` in the document that is displayed. Call after each render. */
+/* Position every `.floating-fixed` in the document that is displayed, in this
+   frame's layout pass (AfterLayout). Call after each render. */
 let update_all: unit => unit;
 
 /* Keep floating elements positioned while `#main`, or a scroller inside it,

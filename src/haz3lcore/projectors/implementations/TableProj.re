@@ -7,10 +7,11 @@ open TableCore;
 let error_message = "Elaborated syntax is not a table: list of labeled tuples with consistent labels.";
 
 let table_of =
-    (any: Any.t): option((list(LabeledTuple.label), list(list(Exp.t)))) =>
+    (~ctx: option(Ctx.t)=?, any: Any.t)
+    : option((list(LabeledTuple.label), list(list(Exp.t)))) =>
   switch (any) {
   | Exp(exp) =>
-    parse_table(exp)
+    parse_table(~ctx?, exp)
     |> Option.bind(_, ~f=((headers, rows)) =>
          OptUtil.traverse(Fn.id, headers) |> Option.map(~f=hs => (hs, rows))
        )
@@ -21,7 +22,9 @@ let get =
     (info: info): option((list(LabeledTuple.label), list(list(Exp.t)))) =>
   switch (info.elaborated) {
   | Some(elab_exp) => table_of(Exp(elab_exp))
-  | None => Option.bind(info.syntax |> info.utility.seg_to_term, ~f=table_of)
+  | None =>
+    let ctx = Option.map(info.statics, ~f=Info.ctx_of);
+    Option.bind(info.syntax |> info.utility.seg_to_term, ~f=table_of(~ctx?));
   };
 
 let table =
@@ -91,22 +94,10 @@ module M: Projector = {
       /* The browser makes each column as wide as its widest cell, which may
        * be in a different row for each. */
       let content_chars =
-        List.fold(
-          rows,
-          ~init=List.map(~f=heading_width(info.utility), header),
-          ~f=(widths, row) =>
-          List.mapi(widths, ~f=(i, width) =>
-            switch (List.nth(row, i)) {
-            | Some(e) =>
-              max(
-                width,
-                snd(
-                  Abbreviate.abbreviate_exp(~available=max_column_length, e),
-                ),
-              )
-            | None => width
-            }
-          )
+        List.map2_exn(
+          List.map(~f=heading_width(info.utility), header),
+          column_widths(info.utility, rows),
+          ~f=max,
         )
         |> List.sum((module Int), ~f=Fn.id);
 

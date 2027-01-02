@@ -20,11 +20,11 @@ let rec shown_projector = (segment: Segment.t): option(Id.t) =>
   );
 
 /* The first tile of a segment that is written with `token` */
-let tile = (token: string, segment: Segment.t): option(Id.t) =>
+let rec tile = (token: string, segment: Segment.t): option(Id.t) =>
   List.find_map(segment, ~f=(p: Piece.t) =>
     switch (p) {
     | Tile(t) when String.equal(Tile.token(t, 0), token) => Some(t.id)
-    | Tile(_)
+    | Tile(t) => List.find_map(t.children, ~f=child => tile(token, child))
     | Projector(_)
     | Grout(_)
     | Secondary(_) => None

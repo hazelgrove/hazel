@@ -14,18 +14,10 @@ let mk_newline = id => {
   id,
 };
 
-let construct_comment = content =>
-  if (String.equal(content, "#")) {
-    Comment("##");
-  } else {
-    Comment(content);
-  };
-
 let mk = (id: Id.t, content: string): t => {
   id,
   content:
-    Token.is_comment(content)
-      ? construct_comment(content) : Whitespace(content),
+    Token.is_comment(content) ? Comment(content) : Whitespace(content),
 };
 
 let is_space: t => bool = w =>

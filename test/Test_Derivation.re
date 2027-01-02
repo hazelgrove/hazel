@@ -282,6 +282,30 @@ let parse_drv_quote = (code: string): (Exp.t, Drv.Any.t) =>
     };
   };
 
+let test_printed_quote_sort = () => {
+  let settings = ExpToSegment.Settings.editable(~inline=true);
+  List.iter(
+    [
+      ("of_alfa_typ $t end", Sort.Drv(Typ)),
+      ("of_alfa_tpat $a end", Sort.Drv(TPat)),
+    ],
+    ~f=((code, expected)) => {
+      let (_, drv) = parse_drv_quote(code);
+      switch (
+        ExpToSegment.any_to_segment(
+          ~ctx=ExpToSegment.in_scope_everywhere,
+          ~settings,
+          Drv(drv),
+        )
+      ) {
+      | [Tile(tile)] =>
+        check(string, code, Sort.show(expected), Sort.show(tile.sort))
+      | _ => failf("expected one abbreviation tile for %s", code)
+      };
+    },
+  );
+};
+
 let test_quoted_vars = () => {
   let cases = [
     ("of_alfa_exp fun x -> (x, 1) end", []),
@@ -717,123 +741,182 @@ let test_push_premise_fresh_ids = () => {
 /* Editor.Model.refresh_ids makes a copy to live beside the original: it has
    the same text and no id in common, keeps the probes on their pieces (and
    drops one whose piece is gone), and takes along no completion that was not
-   accepted. */
+   accepted. A deletion may have freed a delimiter that completion
+   needs to give back to its owner, even in the fresh copy. */
 type copy_source =
   | Plain
   | Selected
   | Completing(Selection.buffer);
 
-let prop_refresh_ids =
-  QCheck.Test.make(
-    ~name="a copy: same text, fresh ids, same probes, no completion",
-    ~count=300,
-    QCheck.(
-      quad(
-        oneof_list(Sort.[Exp, Drv(Exp)]),
-        Test_ParserPieces.arb_tokens,
-        list_small(nat_small),
-        oneof_list([
-          Plain,
-          Selected,
-          Completing(Unparsed),
-          Completing(Parsed),
-        ]),
-      )
-      |> set_print(((root, tokens, probes, source)) =>
-           Printf.sprintf(
-             "%S at %s, probes %s, %s",
-             Test_ParserPieces.tokens_text(tokens),
-             Sort.show(root),
-             String.concat(~sep=" ", List.map(probes, ~f=Int.to_string)),
-             switch (source) {
-             | Plain => "plain"
-             | Selected => "selected"
-             | Completing(Unparsed) => "completing a word"
-             | Completing(Parsed) => "completing code"
-             },
-           )
+let copy_cases =
+  QCheck.(
+    quad(
+      oneof_list(Sort.[Exp, Drv(Exp)]),
+      oneof([
+        map(
+          ts => (Test_ParserPieces.tokens_text(ts), None),
+          Test_ParserPieces.arb_tokens,
+        ),
+        map(
+          keyword =>
+            (keyword ++ " x = 1 in x", Some(String.length(keyword))),
+          oneof_list(["let", "type", "module"]),
+        ),
+      ]),
+      list_small(nat_small),
+      oneof_list([
+        Plain,
+        Selected,
+        Completing(Unparsed),
+        Completing(Parsed),
+      ]),
+    )
+    |> set_print(((root, (text, deletion), probes, source)) =>
+         Printf.sprintf(
+           "%S%s at %s, probes %s, %s",
+           text,
+           Option.value_map(
+             deletion,
+             ~default="",
+             ~f=Printf.sprintf(" backspace at %d"),
+           ),
+           Sort.show(root),
+           String.concat(~sep=" ", List.map(probes, ~f=Int.to_string)),
+           switch (source) {
+           | Plain => "plain"
+           | Selected => "selected"
+           | Completing(Unparsed) => "completing a word"
+           | Completing(Parsed) => "completing code"
+           },
          )
-    ),
-    ((root, tokens, probes, source)) => {
-      let parse = text => Option.value_exn(Parser.to_zipper(~root, text));
-      let z = parse(Test_ParserPieces.tokens_text(tokens));
-      let pieces = (z: Zipper.t) => Segment.IDs.all(Zipper.zip(z));
-      let ids = pieces(z);
-      let piece_at = n =>
-        List.nth(ids, Int.rem(n, max(1, List.length(ids))));
-      /* The first probe is on no piece */
-      let probed = [Id.mk(), ...List.filter_map(probes, ~f=piece_at)];
-      let z =
-        List.fold(probed, ~init=z, ~f=(z, id) =>
-          Zipper.add_manual(id, Probe, z)
-        );
-      let z =
-        switch (source) {
-        | Selected => Option.value(Zipper.select(Left, z), ~default=z)
-        | Plain
-        | Completing(_) => z
+       )
+  );
+
+let pieces = (z: Zipper.t) => Segment.IDs.all(Zipper.zip(z));
+
+let edited_source = (~root, (text, deletion)) => {
+  let parse = text => Option.value_exn(Parser.to_zipper(~root, text));
+  switch (deletion) {
+  | None => parse(text)
+  | Some(at) =>
+    let (text, at) =
+      Sort.equal(root, Exp) ? (text, at) : ("{" ++ text ++ "}", at + 1);
+    let z = parse(text) |> Test_TypingOrder.move_to(at);
+    let after =
+      Test_TypingOrder.perform_at(
+        ~root,
+        ~syntax=CachedSyntax.init(z),
+        z,
+        Destruct(Local(Left, ByChar)),
+      );
+    if (String.equal(Printer.of_zipper(z), Printer.of_zipper(after))) {
+      QCheck.Test.fail_report("backspace did not edit the source");
+    };
+    after;
+  };
+};
+
+let program_with = (z, probes, source) => {
+  let ids = pieces(z);
+  let piece_at = n => List.nth(ids, Int.rem(n, max(1, List.length(ids))));
+  /* The first probe is on no piece */
+  let probed = [Id.mk(), ...List.filter_map(probes, ~f=piece_at)];
+  let z =
+    List.fold(probed, ~init=z, ~f=(z, id) =>
+      Zipper.add_manual(id, Probe, z)
+    );
+  switch (source) {
+  | Selected => Option.value(Zipper.select(Left, z), ~default=z)
+  | Plain
+  | Completing(_) => z
+  };
+};
+
+let copy_with_suggestion = (~root, z, source) => {
+  let parse = text => Option.value_exn(Parser.to_zipper(~root, text));
+  let buffered =
+    switch (source) {
+    | Plain
+    | Selected => z
+    | Completing(mode) =>
+      let content =
+        switch (mode) {
+        | Unparsed => [
+            Piece.Secondary({
+              id: Id.mk(),
+              content: Comment("b"),
+            }),
+          ]
+        | Parsed => Zipper.zip(parse("+ 2"))
         };
-      let buffered =
-        switch (source) {
-        | Plain
-        | Selected => z
-        | Completing(mode) =>
-          let content =
-            switch (mode) {
-            | Unparsed => [
-                Piece.Secondary({
-                  id: Id.mk(),
-                  content: Comment("b"),
-                }),
-              ]
-            | Parsed => Zipper.zip(parse("+ 2"))
-            };
-          Zipper.set_buffer(z, ~mode, ~content);
-        };
-      let model = Editor.Model.mk(z, ~root);
-      let copied =
-        Editor.Model.refresh_ids({
-          ...model,
-          state: {
-            ...model.state,
-            zipper: buffered,
-          },
-        }).
-          state.
-          zipper;
-      /* A probe as the place of its piece in the program, not its id */
-      let probes_at = (z: Zipper.t) =>
-        List.filter_map(z.refractors.manuals, ~f=((id, entry)) =>
-          List.findi(pieces(z), ~f=(_, id') => Id.equal(id, id'))
-          |> Option.map(~f=((i, _)) => (i, Refractors.show_entry(entry)))
-        )
-        |> List.sort(~compare=Poly.compare);
-      let text = Printer.of_zipper(~holes="?");
-      let shared =
-        List.filter(pieces(copied), ~f=id =>
-          List.mem(ids, id, ~equal=Id.equal)
-        );
-      if (String.(text(z) != text(copied))) {
-        QCheck.Test.fail_reportf(
-          "text: %S\ncopy: %S",
-          text(z),
-          text(copied),
-        );
-      } else if (!List.is_empty(shared)) {
-        QCheck.Test.fail_reportf("%d ids shared", List.length(shared));
-      } else if (probes_at(z) != probes_at(copied)
-                 || List.length(copied.refractors.manuals)
-                 != List.length(probes_at(z))) {
-        QCheck.Test.fail_reportf(
-          "%d probes on pieces before, %d probes after, %d of them on pieces",
-          List.length(probes_at(z)),
-          List.length(copied.refractors.manuals),
-          List.length(probes_at(copied)),
-        );
-      } else {
-        true;
-      };
+      Zipper.set_buffer(z, ~mode, ~content);
+    };
+  let model = Editor.Model.mk(z, ~root);
+
+  Editor.Model.refresh_ids({
+    ...model,
+    state: {
+      ...model.state,
+      zipper: buffered,
     },
+  }).
+    state.
+    zipper;
+};
+
+/* A probe as the place of its piece in the program, not its id */
+let probes_at = (z: Zipper.t) =>
+  List.filter_map(z.refractors.manuals, ~f=((id, entry)) =>
+    List.findi(pieces(z), ~f=(_, id') => Id.equal(id, id'))
+    |> Option.map(~f=((i, _)) => (i, Refractors.show_entry(entry)))
+  )
+  |> List.sort(~compare=Poly.compare);
+
+let completion = z =>
+  CanonicalCompletion.for_make_term(MakeTerm.semantic_source(z)).
+    completed_seg;
+
+/* Fresh ids must leave the text and the completed program unchanged. */
+let same_program = (z, copy) => {
+  let text = Printer.of_zipper(~holes="?");
+  String.equal(text(z), text(copy))
+  && EditingPrelude.equal_segment(completion(z), completion(copy))
+  || QCheck.Test.fail_reportf(
+       "same_program: %S became %S (was an unaccepted suggestion copied?)",
+       text(z),
+       text(copy),
+     );
+};
+
+/* No piece id survives the copy. */
+let fresh_ids = (z, copy) => {
+  let ids = pieces(z);
+  List.for_all(pieces(copy), ~f=id => !List.mem(ids, id, ~equal=Id.equal))
+  || QCheck.Test.fail_report("fresh_ids");
+};
+
+/* Keep every live probe at its old position and drop every dead one. */
+let same_live_probes = (z, copy: Zipper.t) => {
+  let live = probes_at(z);
+  live == probes_at(copy)
+  && List.length(copy.refractors.manuals) == List.length(live)
+  || QCheck.Test.fail_report("same_live_probes");
+};
+
+/* Refreshing ids copies the edited program without an unaccepted suggestion. */
+let refresh_ids = ((root, text, probes, source)) => {
+  let z = program_with(edited_source(~root, text), probes, source);
+  let copy = copy_with_suggestion(~root, z, source);
+  same_program(z, copy) && fresh_ids(z, copy) && same_live_probes(z, copy);
+};
+
+let prop_refresh_ids =
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=300,
+    "a copy: same accepted text and completion, fresh ids, same live probes",
+    copy_cases,
+    refresh_ids,
   );
 
 /* A repeat call hits; 8 newer exercise states evict the entry. */
@@ -863,6 +946,7 @@ let print_drv = (d: Drv.Exp.t): string =>
   Grammar.DrvQuote(Exp(d), Jdmt)
   |> IdTagged.fresh
   |> ExpToSegment.exp_to_segment(
+       ~ctx=ExpToSegment.in_scope_everywhere,
        ~settings=ExpToSegment.Settings.of_core(~inline=true, CoreSettings.on),
      )
   |> Printer.of_segment;
@@ -1426,8 +1510,21 @@ let tests = (
     test_case("parse |- as Entail", `Quick, test_parse_entail),
     test_case("parse [A, B] as Ctx", `Quick, test_parse_ctx_literal),
     test_case("parse [] as empty Ctx", `Quick, test_parse_empty_ctx),
+    test_case("a quotation keeps its single dollar", `Quick, () =>
+      check(
+        string,
+        "printed",
+        "of_jdmt $a end",
+        print_drv(parse_prop("$a")),
+      )
+    ),
     test_case("parse large numbers", `Quick, test_parse_large_numbers),
     /* abbreviations */
+    test_case(
+      "Printed abbreviations keep their sort",
+      `Quick,
+      test_printed_quote_sort,
+    ),
     test_case("parse $a as Quote", `Quick, test_parse_dollar_var_is_quote),
     test_case(
       "parse $foo (longer name) as Quote",
@@ -1503,7 +1600,6 @@ let tests = (
       `Quick,
       test_push_premise_fresh_ids,
     ),
-    QCheck_alcotest.to_alcotest(~speed_level=`Quick, prop_refresh_ids),
     test_case(
       "stitch_term memo is bounded",
       `Quick,
@@ -1539,5 +1635,6 @@ let tests = (
       `Quick,
       test_scratch_drv_refresh_statics,
     ),
-  ],
+  ]
+  @ prop_refresh_ids,
 );

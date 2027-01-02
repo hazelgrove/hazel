@@ -33,10 +33,7 @@ let find: (t, Language.Id.t) => HighLevelNodeMapModel.node;
 let id_to_name: (t, Language.Id.t) => string;
 let parent_of: (t, node) => option(node);
 let children_of: (t, node) => list(node);
-let descendants_of: (t, node) => list(list(Language.Id.t));
 let siblings_of: (t, node) => list(node);
-let next_sibling_of: node => option(Language.Id.t);
-let prev_sibling_of: node => option(Language.Id.t);
 let gather_top_level: t => list(Language.Id.t);
 let path_to_id_opt: (t, string) => option(Language.Id.t);
 let path_to_syntax_projector_target_id_opt:

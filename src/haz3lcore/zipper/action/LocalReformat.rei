@@ -17,9 +17,3 @@ let follow_pasted_comments:
 let go_region:
   (~before_pieces: option(Id.Map.t(unit)), Zipper.t) => Zipper.t;
 let go: (~before: option(Id.Map.t(unit)), Zipper.t) => Zipper.t;
-let around:
-  (~enabled: bool, Zipper.t, Zipper.t => option(Zipper.t)) =>
-  option(Zipper.t);
-let around_res:
-  (~enabled: bool, Zipper.t, Zipper.t => Core.result(Zipper.t, 'e)) =>
-  Core.result(Zipper.t, 'e);

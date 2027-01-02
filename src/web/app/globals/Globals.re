@@ -35,8 +35,8 @@ module VisibleRows = {
 
   /* The rows of the active code editor now on the screen, as
      JsUtil.code_viewport_geometry finds it */
-  let measure = (~font_metrics: FontMetrics.t): option(t) =>
-    JsUtil.code_viewport_geometry()
+  let of_viewport = (~font_metrics: FontMetrics.t, viewport): option(t) =>
+    viewport
     |> Option.map(~f=((scroll_top, client_height)) =>
          compute(
            ~scroll_top,

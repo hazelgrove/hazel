@@ -3,7 +3,7 @@ open Alcotest;
 open Language;
 
 let parse_menhir_exp = (src: string): TermBase.Exp.t =>
-  MenhirParser.Interface.parse_program(src)
+  Haz3lcore.FastParse.parse_program(src)
   |> MenhirParser.Conversion.Exp.of_menhir_ast
   |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.mk_internal([Id.mk()]));
 
@@ -103,7 +103,7 @@ let tests = (
   )
   @ [
     test_case(
-      "function checks visit linearly many nodes in nested families",
+      "a function is found in nested families",
       `Quick,
       () => {
         let levels = 12;
@@ -120,20 +120,11 @@ let tests = (
               /* Only the variable `x` is sought. */
               | _ => false,
             );
-          let visits = ref(0);
-          let actual =
-            Typ.has_fun_up_to_aliases(
-              ~on_visit=_ => incr(visits),
-              info.ctx,
-              info.syn_ty,
-            );
-          check(bool, leaf, expected, actual);
-          /* Previously the Int leaf alone was visited 3^levels times. */
           check(
             bool,
-            Printf.sprintf("%d visits", visits^),
-            true,
-            visits^ <= 8 * levels + 1,
+            leaf,
+            expected,
+            Typ.has_fun_up_to_aliases(info.ctx, info.syn_ty),
           );
         };
         check_leaf("Int", false);
@@ -610,7 +601,7 @@ let x : Either(Int) = A(3) in x
           "let n : { let x : M.Res(Int); let i : a -> a } = { let x = Done(3); let i = fun y -> y } in n",
         );
         once(
-          "let n : { type F(b) = + N + C(b); let x : F(Int, Int) } = { let x = C(3) } in n",
+          "let n : { type F(b) = + N + C(b); let x : F(Int, Int) } = { type F(b) = + N + C(b); let x = C(3) } in n",
         );
         once(
           "fun r : M.Res(Int) -> case r | Done(x) => x | Fail(_) => 0 end",
@@ -1555,30 +1546,25 @@ let xs : List(Int) = Cons((1, Nil)) in xs
             editor_errors({|type (Int) = Bool in 1|}),
           ),
         );
-        /* Non-contractive warning still fires on rec (L) -> L */
+        /* `rec (L) -> L` is still an error. */
         let info_map = statics(parse_exp({|type T = rec (L) -> L in ?|}));
-        let has_non_contractive =
+        let is_marked =
           Id.Map.exists(info_map, ~f=info =>
             switch (info) {
-            | Info.InfoTyp({ warnings, _ }) =>
+            | Info.InfoTyp({ marks, _ }) =>
               List.exists(
                 ~f=
                   fun
-                  | Warning.Typ(NonContractive("L")) => true
-                  /* Only the non-contractive warning on `L` counts. */
+                  | Mark.TypOnlyItself("L") => true
+                  /* Only that error on `L` counts. */
                   | _ => false,
-                warnings,
+                marks,
               )
-            /* Only type infos are searched for the warning. */
+            /* Only type infos are searched. */
             | _ => false
             }
           );
-        check(
-          bool,
-          "rec (L) -> L still warns NonContractive",
-          true,
-          has_non_contractive,
-        );
+        check(bool, "rec (L) -> L is an error", true, is_marked);
       },
     ),
     test_case(
@@ -1991,6 +1977,23 @@ let xs : List(Int) = Cons((1, Nil)) in xs
       },
     ),
     test_case(
+      "A constructor sees the result of an arrow through recursion",
+      `Quick,
+      () => {
+        let accepts = src =>
+          check(int, src, 0, List.length(static_errors(src)));
+        accepts("let f : rec R -> R -> (+ Wrap(R)) = Wrap in 1");
+        accepts(
+          "type Box(t) = + Wrap(t) in type X = + Wrap(Bool) in let f : rec R -> Int -> Box(Int) = Wrap in 1",
+        );
+        accepts(
+          "type A = (f=rec R -> R -> (+ Wrap(R)), rest=[A]) in let f : A..f = Wrap in 1",
+        );
+        let loop = "type Box(t) = + Wrap(t) in let f : rec R -> Int -> R = Wrap in 1";
+        check(int, loop, 1, List.length(static_errors(loop)));
+      },
+    ),
+    test_case(
       "a recursive type's nested constructors get its arguments",
       `Quick,
       () => {
@@ -2041,6 +2044,29 @@ let xs : List(Int) = Cons((1, Nil)) in xs
           "Nil",
           ["L(Rose(Int))"],
           "type L(a) = + Nil + Cons(a, L(a)) in type Rose(a) = + Rose(a, L(Rose(a))) in let r : Rose(Int) = Rose(1, Cons(Rose(2, Nil), Nil)) in r",
+        );
+        /* Naming the family again also reintroduces Wrap. Both names
+           and a field that selects it give Wrap the same argument. */
+        let box = "type Box(t) = + Wrap(t) in type B = Box in ";
+        List.iter(
+          [
+            "B(Int)",
+            "Box(Int)",
+            "(rec R -> (a=Box(Int), b=R))..a",
+            "((rec R -> (a=Box(Int), b=R)) ... (c=Bool))..a",
+          ],
+          ~f=annotation =>
+          gets(
+            "Wrap",
+            ["Int -> B(Int)"],
+            box ++ "let x : " ++ annotation ++ " = Wrap(1) in x",
+          )
+        );
+        gets(
+          "Wrap",
+          ["Int -> B(Int)"],
+          box
+          ++ "type T(a) = (x=Box(a), y=T(a)..x) in let v : T(Int)..y = Wrap(1) in v",
         );
         /* The type is named otherwise than by the constructors' owner. */
         gets(

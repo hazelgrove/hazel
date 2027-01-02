@@ -27,6 +27,7 @@ let rec place = (~product, rs) => {
     | Ap(_) =>
       product ? [] : List.filter(K.parts(t), ~f=((proper, _, _)) => proper)
     | Int
+    | ModuleEntry(_)
     | Var(_)
     | List(_)
     | Tuple(_)
@@ -65,6 +66,7 @@ let form = (t: K.ty) =>
   | Signature(Submodule, _) => "sig module"
   | Abs(_) => "abs"
   | Int
+  | ModuleEntry(_)
   | Var(_) => failwith("a leaf has no parts")
   };
 
@@ -101,14 +103,6 @@ let own_entry = rs => {
       QCheck.Gen.bool(rs) ? partial : Parens(partial),
       List.take(args, count),
     );
-  /* Keep R outside the field being selected. Inside that field it can
-     hide the dependency on Z (known bug in Statics.Kinds). */
-  let next: K.ty = QCheck.Gen.bool(rs) ? Var("R") : Entry(Var("R"), "b");
-  let rec_entry: K.ty =
-    Entry(
-      Rec("R", Record([("b", Record([("c", own)])), ("e", next)])),
-      "b",
-    );
   QCheck.Gen.oneof_list(
     [
       ([], K.Entry(Entry(Record([("a", z)]), "a"), label)),
@@ -123,7 +117,7 @@ let own_entry = rs => {
       ([], Rec("R", own)),
       ([], Rec("R", Entry(Var("R"), label))),
       (["p"], Rec("R", Entry(applied, label))),
-      ([], Entry(rec_entry, "c")),
+      ([], K.Gen.nested_entry(own, "c", rs)),
       ([], Entry(z, "?")),
       ([], Entry(Rec("R", z), "?")),
       (["p"], Entry(applied, "?")),
@@ -142,7 +136,7 @@ let wrong = (~proper, rs) => {
   let x =
     K.Gen.typ(K.Gen.empty(false), Type, QCheck.Gen.int_bound(1, rs), rs);
   let option: K.ty = Var("Option");
-  switch (QCheck.Gen.int_bound(10, rs)) {
+  switch (QCheck.Gen.int_bound(11, rs)) {
   | 0
   | 7 => ("nonfunction", read(K.apply_nonfunction(x)))
   | 1
@@ -163,10 +157,19 @@ let wrong = (~proper, rs) => {
         rs,
       );
     let item = G.Sig.sig_let(G.Pat.asc(name, read(x)));
-    ("missing name", Typ.fresh(Sig([item])));
+    ("missing name", Typ.fresh(Sig(Open([item]))));
   | 9 =>
     let (params, def) = own_entry(rs);
     ("own entry", read(Signature(TypeMember(params, None), def)));
+  | 11 =>
+    let n = QCheck.Gen.int_range(1, 6, rs);
+    let label = K.Entries.label;
+    let circle =
+      List.init(n, ~f=i =>
+        (label(i), K.Entry(Var("R"), label((i + 1) % n)))
+      );
+    let fields = circle @ [("c", x)];
+    ("circular entry", read(Entry(Rec("R", Record(fields)), label(0))));
   | _ => (
       "malformed",
       G.Typ.unknown(
@@ -234,6 +237,7 @@ let type_marks = {
       "duplicate",
       "malformed",
       "own entry",
+      "circular entry",
       "missing name",
       "list",
       "tuple",
@@ -308,7 +312,7 @@ let token_case = {
     map(
       (e: Exp.t) =>
         switch (e.term) {
-        | TyAlias(_, { term: Sig(members), _ }, _) => members
+        | TyAlias(_, { term: Sig(Open(members)), _ }, _) => members
         /* Only the alias that gen_item_exp_full makes holds a signature. */
         | _ => []
         },
@@ -320,7 +324,7 @@ let token_case = {
     let+ (before, after) = pair(neighbor, neighbor);
     G.Exp.asc(
       G.Exp.empty_hole(),
-      Typ.fresh(Sig(before @ [G.Sig.invalid("x"), ...after])),
+      Typ.fresh(Sig(Open(before @ [G.Sig.invalid("x"), ...after]))),
     );
   };
   let+ (token, e) =
@@ -351,6 +355,7 @@ let invalid = (any: Any.t) =>
   | Pat(_)
   | Typ(_)
   | TPat(_)
+  | Hyp(_)
   | MPat(_)
   | Mod(_)
   | Sig(_)
@@ -462,7 +467,7 @@ let token_marks = {
 
 /* `? : { let p }` */
 let signature_let = (p: Pat.t): Exp.t =>
-  G.Exp.asc(G.Exp.empty_hole(), Typ.fresh(Sig([G.Sig.sig_let(p)])));
+  G.Exp.asc(G.Exp.empty_hole(), Typ.fresh(Sig(Open([G.Sig.sig_let(p)]))));
 /* The ids of the pattern as written, without those of statics' own copies */
 let ids = (p: Pat.t): Id.Set.t => {
   let found = ref(Id.Set.empty);
@@ -536,10 +541,12 @@ let no_name_case = {
     | Wild
     | Atom(_)
     | ListLit(_)
+    | Qualified(_)
     | Constructor(_)
     | Cons(_)
     | Tuple(_)
     | LabelLit(_)
+    | TypeParams(_)
     | Ap(_)
     | Parens(_)
     | Projector(_)
@@ -574,7 +581,35 @@ let signature_name_marks = {
   );
 };
 
+/* Any pattern but a bare variable is no name of a theorem. The error stands on
+   the whole of it, whatever errors its parts have. */
+let theorem_name_marks = {
+  let theorem = ((p: Pat.t, t)) => {
+    let p = G.Pat.asc(p, t);
+    let name: Hyp.t = {
+      term: MultiHole([Pat(p)]),
+      annotation: p.annotation,
+    };
+    (name, Exp.fresh(Theorem(name, G.Exp.bool(true), G.Exp.int(0))));
+  };
+  QuickAndSlow.law(
+    ~quick=60,
+    ~count=1500,
+    "a_theorem_name_that_is_none_has_its_error",
+    QCheck.make(
+      ~print=case => QCheck_Util.show_core_exp(snd(theorem(case))),
+      no_name_case,
+    ),
+    case => {
+      let (name, e) = theorem(case);
+      Id.Map.find(statics_unchecked(e), Hyp.rep_id(name))
+      |> Option.value_map(~default=[], ~f=Info.marks_of)
+      |> List.equal(equal_mark, [ExpectedTheoremName]);
+    },
+  );
+};
+
 let tests = (
   "Statics.Marks",
-  type_marks @ token_marks @ signature_name_marks,
+  type_marks @ token_marks @ signature_name_marks @ theorem_name_marks,
 );

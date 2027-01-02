@@ -6,9 +6,21 @@ let remove_projector: Piece.t => Segment.t =
   | Projector(pr) => Triggers.projector_to_invoke(pr)
   | x => [x];
 
-let measured_no_projectors = (segment: Segment.t) =>
+/* Restore the invocation text with the original term IDs. As in
+   Base.segment_to_string, restore manual triggers before descending
+   into children. Each pin wraps its target only once. */
+let invocations = (~refractors=[], segment: Segment.t) => {
+  let pending = ref(refractors);
   segment
-  |> ZipperBase.MapPiece.of_segment(remove_projector)
+  |> Segment.map_deep(seg => {
+       let (rest, seg) = Triggers.refractor_seg_to_seg(pending^, seg);
+       pending := rest;
+       List.concat_map(seg, ~f=remove_projector);
+     });
+};
+
+let measured_no_projectors = segment =>
+  invocations(segment)
   |> Measured.of_segment(_, ProjectorCore.Shape.Map.empty, Id.Map.empty);
 
 let insert_string = (s: string, point: Point.t, rows: list(string)) => {
@@ -82,7 +94,7 @@ type copied = {
   is_whole: bool,
 };
 
-let copied = (~holes=?, ~shown, z: Zipper.t): copied => {
+let copied = (~holes=?, ~concave_holes=?, ~shown, z: Zipper.t): copied => {
   let content = z.selection.content;
   let content = shown ? CutTypes.to_copy(content) : content;
   let segment =
@@ -92,7 +104,13 @@ let copied = (~holes=?, ~shown, z: Zipper.t): copied => {
           ~before=Indentation.comment_columns(Zipper.unselect_and_zip(z)),
           content,
         );
-  let full = of_segment(~holes?, ~refractors=z.refractors.manuals, segment);
+  let full =
+    of_segment(
+      ~holes?,
+      ~concave_holes?,
+      ~refractors=z.refractors.manuals,
+      segment,
+    );
   let text = Zipper.trim_selected_text(~printed=segment, z, full);
   {
     segment,

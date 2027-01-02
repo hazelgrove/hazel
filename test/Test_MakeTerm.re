@@ -19,10 +19,81 @@ let parse_exp = (s: string) => {
 let exp_check = (expected, actual) =>
   check(exp_typ, actual, expected, parse_exp(actual));
 
+/* The ids of the tiles of [seg], those in tiles and projectors included. */
+let rec tile_ids = (seg: Haz3lcore.Segment.t): list(Util.Id.t) =>
+  List.concat_map(
+    ~f=
+      (p: Haz3lcore.Piece.t) =>
+        switch (p) {
+        | Tile(t) => [t.id, ...List.concat_map(~f=tile_ids, t.children)]
+        | Projector(pr) => tile_ids([pr.syntax])
+        | Grout(_)
+        | Secondary(_) => []
+        },
+    seg,
+  );
+
+/* `terms` has, for each tile's id under which [term] has a term, a term of one
+   of the sorts [term] has there: the parse can turn a piece it has registered
+   into a term of another sort, as it does with a stray `?` between module
+   items. Terms can share an id, as a module's item does that is an
+   expression. */
+let terms_have_right_sorts =
+    (~tiles, terms: Haz3lcore.TermMap.t, term: Language.Exp.t): bool => {
+  open Language;
+  let sort: Any.t => string =
+    fun
+    | Exp(_) => "Exp"
+    | Pat(_) => "Pat"
+    | Typ(_) => "Typ"
+    | TPat(_) => "TPat"
+    | Rul(_) => "Rul"
+    | Drv(_) => "Drv"
+    | Mod(_) => "Mod"
+    | Sig(_) => "Sig"
+    | Hyp(_) => "Hyp"
+    | MPat(_) => "MPat"
+    | Label(_) => "Label"
+    | Any(_) => "Any";
+  let sorts = ref(Util.Id.Map.empty);
+  let see = (wrap, continue, tm) => {
+    List.iter(IdTagged.ids(tm), ~f=id =>
+      sorts := Util.Id.Map.add_multi(sorts^, ~key=id, ~data=sort(wrap(tm)))
+    );
+    continue(tm);
+  };
+  let _: Exp.t =
+    Exp.map_term(
+      ~f_exp=see(e => Grammar.Exp(e)),
+      ~f_pat=see(p => Grammar.Pat(p)),
+      ~f_typ=see(t => Grammar.Typ(t)),
+      ~f_tpat=see(tp => Grammar.TPat(tp)),
+      ~f_mod=see(m => Grammar.Mod(m)),
+      ~f_sig=see(s => Grammar.Sig(s)),
+      ~f_hyp=see(h => Grammar.Hyp(h)),
+      ~f_mpat=see(mp => Grammar.MPat(mp)),
+      ~f_label=see(l => Grammar.Label(l)),
+      term,
+    );
+  Util.Id.Map.for_alli(sorts^, ~f=(~key as id, ~data as sorts) =>
+    switch (Util.Id.Map.find(terms, id)) {
+    /* The walk does not enter judgments. An edit can leave one half of a tile
+       in a judgment and the other outside it, both with the tile's id. */
+    | Some(Drv(_)) =>
+      List.length(List.filter(tiles, ~f=Util.Id.equal(id))) > 1
+    | Some(registered) =>
+      List.mem(sorts, sort(registered), ~equal=String.equal)
+    /* a term the parse built itself, which has no tile */
+    | None => !List.mem(tiles, id, ~equal=Util.Id.equal)
+    }
+  );
+};
+
 /* What is wrong with the parse of [seg]: which outputs, ids included, a second
    parse does not repeat (terms the parse builds itself get ids derived from the
-   pieces they wrap), and at which sorts MakeTerm.skel_of reuses a skeleton that
-   is not the one Segment.skel makes. */
+   pieces they wrap), at which sorts MakeTerm.skel_of reuses a skeleton that
+   is not the one Segment.skel makes, and whether `terms` has another sort of
+   term than the parse. */
 let parse_faults = (~masks=?, seg: Haz3lcore.Segment.t): list(string) => {
   module Levels = Haz3lcore.Segment.SecondaryCollection;
   let a = Haz3lcore.MakeTerm.go_impl(~masks?, seg);
@@ -46,6 +117,10 @@ let parse_faults = (~masks=?, seg: Haz3lcore.Segment.t): list(string) => {
   [
     ("term", Poly.equal(a.term, b.term)),
     ("terms", Poly.equal(a.terms, b.terms)),
+    (
+      "terms at their sorts",
+      terms_have_right_sorts(~tiles=tile_ids(seg), a.terms, a.term),
+    ),
     ("term_data", Poly.equal(a.term_data, b.term_data)),
     ("projectors", Poly.equal(a.projectors, b.projectors)),
     ("projector_list", Poly.equal(a.projector_list, b.projector_list)),
@@ -65,7 +140,10 @@ let programs =
     [|
       "{ let x = 1; type T = Int; module M = { let y = 2 }; ?; 1abc }",
       "{ let x = 1 let y = 2 }",
+      "{ let x = 1 ? let y = 2 }",
+      "{ type t = Int 1abc type u = Bool }",
       "{ let x = 1; Int }",
+      "1 : w { x } + 2",
       "{ let x = 1 1 @@ 2 }",
       "let s : { let x : Int; type T = Int; ?; 1abc } = ? in s",
       "let s : { let x : Int let y : Int } = ? in s",
@@ -78,31 +156,177 @@ let programs =
       "of_ctx [A] end",
     |],
   );
+/* Completion leaves every hole in place, at every depth: regrouting all that it
+   gives changes nothing. */
+let completion_faults = seg => {
+  open Haz3lcore;
+  let concave = Nib.Shape.concave();
+  let regrouted = Segment.regrout((concave, concave), seg);
+  if (Segment.equal(seg, regrouted)) {
+    [];
+  } else {
+    let show =
+      Printer.of_segment(~holes="?", ~concave_holes="⧖", ~refractors=[]);
+    [
+      "completion left a hole out of place: "
+      ++ show(seg)
+      ++ " regrouts to "
+      ++ show(regrouted),
+    ];
+  };
+};
+
+/* `Segment.exists_deep` finds every tile, in whichever child of whichever tile
+   it stands. Gives the tiles of [seg] that it misses. */
+let tiles_missed = (seg: Haz3lcore.Segment.t): list(string) => {
+  open Haz3lcore;
+  /* a walk of all levels that is not `exists_deep` */
+  let tiles = ref([]);
+  let _: Segment.t =
+    Segment.map_deep(
+      level => {
+        tiles :=
+          List.filter_map(
+            level,
+            ~f=
+              fun
+              | Piece.Tile(t) => Some(t)
+              | _ => None,
+          )
+          @ tiles^;
+        level;
+      },
+      seg,
+    );
+  List.filter_map(tiles^, ~f=(t: Tile.t) =>
+    Segment.exists_deep(~f=p => Id.equal(Piece.id(p), t.id), seg)
+      ? None : Some(String.concat(~sep=" ", Tile.label(t)))
+  );
+};
+
+/* The memo uses structural comparison (including ids). Replaying one
+   renaming makes equal keys without relying on physical sharing. A single
+   accidental collision is possible, so retry with independent ids. */
+let check_zipper_hash = (z: Haz3lcore.Zipper.t) => {
+  let hash = Haz3lcore.MakeTerm.zipper_hash;
+  let renaming = ref(Util.Id.Map.empty);
+  let copy = EditorWork.fresh_copy(~renaming, z);
+  let replay = EditorWork.fresh_copy(~renaming, z);
+  Poly.equal(copy, replay)
+  && hash(copy) == hash(replay)
+  && (
+    List.is_empty(Haz3lcore.Zipper.zip(z))
+    || hash(z) != hash(copy)
+    || hash(z) != hash(EditorWork.fresh_copy(z))
+  );
+};
+
+/* Compare a single insertion or deletion with its starting state.
+   Require changed text and a different adjacent piece id or token.
+   Caret moves and edits that restore the text are exempt. */
+let edit_changes_hash = (z: Haz3lcore.Zipper.t, action) => {
+  open Haz3lcore;
+  let after = Test_RoundtripFuzz.apply(z, action);
+  let neighbors = (z: Zipper.t) =>
+    Tuple2.map(
+      Siblings.neighbors(z.relatives.siblings),
+      ~f=Option.map(~f=p => (Piece.id(p), Piece.token_of(p))),
+    );
+  let distinct = (a, b) =>
+    MakeTerm.zipper_hash(a) != MakeTerm.zipper_hash(b);
+  Poly.equal(neighbors(z), neighbors(after))
+  || String.equal(
+       Test_SelectionEdits.text(z),
+       Test_SelectionEdits.text(after),
+     )
+  || distinct(z, after)
+  /* Retry an accidental collision, keeping shared ids shared. */
+  || {
+    let renaming = ref(Util.Id.Map.empty);
+    let copy = EditorWork.fresh_copy(~renaming);
+    distinct(copy(z), copy(after));
+  };
+};
+
+/* Moving the caret between two interior offsets of a multi-character token
+   changes only [caret] while leaving siblings, selection and ancestors equal;
+   the hash must still distinguish the two zippers. */
+let inner_caret_changes_hash = (z: Haz3lcore.Zipper.t) => {
+  open Haz3lcore;
+  let apply = Test_RoundtripFuzz.apply;
+  let token =
+    apply(apply(apply(z, Insert("1")), Insert("2")), Insert("3"));
+  let before = apply(token, Move(Local(Left, ByChar)));
+  let after = apply(before, Move(Local(Left, ByChar)));
+  let distinct = (a, b) =>
+    MakeTerm.zipper_hash(a) != MakeTerm.zipper_hash(b);
+  /* In incomplete code the insertions need not form a single token. */
+  Poly.equal(before.caret, after.caret)
+  || distinct(before, after)
+  /* Retry an accidental collision, keeping shared ids shared. */
+  || {
+    let renaming = ref(Util.Id.Map.empty);
+    let copy = EditorWork.fresh_copy(~renaming);
+    distinct(copy(before), copy(after));
+  };
+};
+
+let fuzz_zipper_hash = {
+  open Haz3lcore;
+  open Test_RoundtripFuzz;
+  let starts =
+    Array.append([|"1", "()", "[]", "( )"|], Test_SelectionEdits.programs);
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=500,
+    "equal zippers hash alike, fresh programs and local edits separate",
+    edits_of(starts),
+    case => {
+      let (_, z) = edited(starts, ~edit=n => [wide_action_of(n)], case);
+      /* Empty tokens like () need not open a level. Also empty the
+         current level explicitly to exercise a bare enclosing tile. */
+      let empty =
+        ZipperBase.update_siblings(
+          _ => ([], []),
+          {
+            ...z,
+            selection: Selection.empty,
+            caret: Outer,
+          },
+        );
+      /* Leave a prefix before the edit even on a one-token program. */
+      let at_end = Zipper.unzip(Zipper.unselect_and_zip(z));
+      let after_space = apply(at_end, Insert(" "));
+      check_zipper_hash(z)
+      && check_zipper_hash(apply(z, Select(All)))
+      && check_zipper_hash(empty)
+      && inner_caret_changes_hash(after_space)
+      && edit_changes_hash(after_space, Insert("1"))
+      && edit_changes_hash(z, Insert("1"))
+      && edit_changes_hash(z, Destruct(Local(Left, ByChar)))
+      && edit_changes_hash(z, Destruct(Local(Right, ByChar)));
+    },
+  );
+};
+
 let fuzz_parse =
   QuickAndSlow.law(
-    ~quick=40,
+    ~quick=5,
     ~count=800,
-    "editor-action fuzz: a parse repeats itself, and reuses the right skeletons",
+    "editor-action fuzz: completion is regrouted and parsing reuses the right skeletons",
     Test_RoundtripFuzz.edits_of(programs),
     ((start, _, _) as case) => {
       let (actions, z) =
         Test_RoundtripFuzz.(edited(programs, ~edit=label_edit, case));
       let (masks, seg) =
-        switch (
-          Test_RoundtripFuzz.complete(
-            Haz3lcore.Zipper.unselect_and_zip(~erase_buffer=true, z),
-          )
-        ) {
-        | completed => completed
-        /* KNOWN OPEN: completing raises where a tile's first delimiter alone
-           was wrapped, as in `{let} x = 1 in 2` */
-        | exception (Assert_failure(_)) => QCheck.assume_fail()
-        };
-      switch (parse_faults(~masks, seg)) {
+        Test_RoundtripFuzz.complete(
+          Haz3lcore.Zipper.unselect_and_zip(~erase_buffer=true, z),
+        );
+      switch (completion_faults(seg) @ parse_faults(~masks, seg)) {
       | [] => true
       | faults =>
         QCheck.Test.fail_reportf(
-          "%s, after %s: `%s` has another %s",
+          "%s, after %s: `%s` failed checks: %s",
           programs[start],
           Test_RoundtripFuzz.show_actions(actions),
           EditingPrelude.print_seg(seg),
@@ -119,21 +343,28 @@ let programs_parse_right = () =>
     [
       "let f = fun (a=x, y) -> case x | 1 => [y] | _ => [] end in\nlet t : (Int, [Bool]) = (1, [true]) in\ntype T = Int + Bool in f(t)",
       "?:1(",
+      "{ ? !!! 1 }",
+      "{ let x = 1 let y = 2 }",
+      "1 : { let a let b }",
       ...Array.to_list(programs),
     ],
     ~f=s => {
-      let typed =
-        Haz3lcore.Zipper.unselect_and_zip(
-          ~erase_buffer=true,
-          Test_RoundtripFuzz.type_string(s),
+      /* Each character typed has the statics of all before it made. The quick
+         run types the short programs, and reads the long ones only at once. */
+      if (!QuickAndSlow.is_quick_run || String.length(s) <= 24) {
+        let typed =
+          Haz3lcore.Zipper.unselect_and_zip(
+            ~erase_buffer=true,
+            Test_RoundtripFuzz.type_string("typed: " ++ s, s),
+          );
+        let (masks, completed) = Test_RoundtripFuzz.complete(typed);
+        check(
+          list(string),
+          "typed: " ++ s,
+          [],
+          parse_faults(~masks, completed),
         );
-      let (masks, completed) = Test_RoundtripFuzz.complete(typed);
-      check(
-        list(string),
-        "typed: " ++ s,
-        [],
-        parse_faults(~masks, completed),
-      );
+      };
       switch (Haz3lcore.Parser.to_segment(~root=Exp, s)) {
       | Some(seg) => check(list(string), s, [], parse_faults(seg))
       | None => Alcotest.fail("Failed to parse: " ++ s)
@@ -393,6 +624,7 @@ let any_sort_tag = (a: Language.Any.t): string =>
   | Drv(_) => "Drv"
   | Mod(_) => "Mod"
   | Sig(_) => "Sig"
+  | Hyp(_) => "Hyp"
   | MPat(_) => "MPat"
   | Label(_) => "Label"
   | Any(_) => "Any"
@@ -407,6 +639,7 @@ let concrete_sorts: list((Haz3lcore.Sort.t, string)) = [
   (Mod, "Mod"),
   (Sig, "Sig"),
   (MPat, "MPat"),
+  (Hyp, "Hyp"),
   (Label, "Label"),
 ];
 
@@ -434,6 +667,105 @@ let tests =
   Fresh.(
     "MakeTerm",
     Exp.[
+      test_case(
+        "Two inner offsets in 123 hash differently",
+        `Quick,
+        () => {
+          open Haz3lcore;
+          let move = z =>
+            Test_RoundtripFuzz.apply(z, Move(Local(Left, ByChar)));
+          let before = move(EditorWork.zipper_of("123"));
+          let after = move(before);
+          let moved = {
+            ...before,
+            caret: after.caret,
+          };
+          check(
+            Alcotest.bool,
+            "only the caret moved",
+            true,
+            Poly.equal(moved, after),
+          );
+          let hash = MakeTerm.zipper_hash;
+          check(
+            Alcotest.bool,
+            "hash sees the move",
+            false,
+            hash(before) == hash(after),
+          );
+        },
+      ),
+      test_case(
+        "An unknown operator starts an expression item",
+        `Quick,
+        () => {
+          exp_check(
+            parse_exp("{ ? === type e = ?; 1 }"),
+            "{ === type e = ?; 1 }",
+          );
+          exp_check(
+            parse_exp("1 : { let x; ? === let y }"),
+            "1 : { let x; === let y }",
+          );
+          exp_check(parse_exp("{ ? === 1 }"), "{ === 1 }");
+          exp_check(parse_exp("1 : { ? === 1 }"), "1 : { === 1 }");
+          exp_check(parse_exp("{ ? + 1 }"), "{ + 1 }");
+          exp_check(parse_exp("1 : { ? + 1 }"), "1 : { + 1 }");
+        },
+      ),
+      /* The fuzz's few quick cases rarely leave a hole inside a child: these
+         do, a signature closed late and operators missing inside a list and a
+         definition. */
+      test_case(
+        "Completion leaves every hole in place",
+        `Quick,
+        () => {
+          open Haz3lcore;
+          let check_completed = (name, z) => {
+            let (_, seg) =
+              Test_RoundtripFuzz.complete(
+                Zipper.unselect_and_zip(~erase_buffer=true, z),
+              );
+            Alcotest.(
+              check(list(string), name, [], completion_faults(seg))
+            );
+          };
+          let source = "let t : { let a : (b=Int); type T = (c=Int) } = ? in t";
+          let (_, z) =
+            Test_RoundtripFuzz.edit_program(source, ~left=9, [Insert("}")]);
+          check_completed(source, z);
+          List.iter(
+            ["[f ^^probe(1 + 2), ", "let y = f ^^probe(1 + 2) in let "],
+            ~f=text => {
+              /* after every key */
+              let _: Zipper.t =
+                String.fold(
+                  text,
+                  ~init=Zipper.init(),
+                  ~f=(z, c) => {
+                    let z =
+                      Test_RoundtripFuzz.apply(
+                        z,
+                        Insert(String.make(1, c)),
+                      );
+                    check_completed(text, z);
+                    z;
+                  },
+                );
+              ();
+            },
+          );
+        },
+      ),
+      test_case("A search of all levels misses no tile", `Quick, () =>
+        List.iter(Array.to_list(programs), ~f=text =>
+          switch (Haz3lcore.Parser.to_segment(~root=Exp, text)) {
+          | Some(seg) =>
+            Alcotest.(check(list(string), text, [], tiles_missed(seg)))
+          | None => Alcotest.fail("Failed to parse: " ++ text)
+          }
+        )
+      ),
       test_case("Integer Literal", `Quick, () => exp_check(int(0), "0")),
       /* Text over 100 characters is parsed in pieces split at whitespace; a
          split must not separate a type's `...` from its operand. */
@@ -444,7 +776,9 @@ let tests =
               let text = String.make(n, 'y') ++ " : (a=Int) ... B";
               exp_check(parens(parse_exp(text)), "(" ++ text ++ ")");
             },
-          List.range(80, 101),
+          /* Either side of the 100-character cut at each blank. */
+          QuickAndSlow.is_quick_run
+            ? [84, 85, 88, 89, 96, 97, 98, 99] : List.range(80, 101),
         )
       ),
       /* Test_ParserPieces finds wrong splits, but not that text is split too
@@ -509,6 +843,129 @@ let tests =
         exp_check(float(2.000000), "2.000000")
       ),
       test_case("Empty Hole", `Quick, () => exp_check(empty_hole(), "?")),
+      /* A token no sort reads ends no run: the items around it keep an
+       * expression's sorts, and `;` inside parens stays a sequence. */
+      test_case(
+        "Unknown token starts a module item: applied to a type", `Quick, () =>
+        exp_check(
+          module_([
+            Mod.mod_exp(int(1)),
+            Mod.mod_exp(parse_exp({|^w^ @< (^_^) >|})),
+            Mod.mod_exp(int(2)),
+          ]),
+          {|{ 1; ^w^ @< (^_^) >; 2 }|},
+        )
+      ),
+      test_case(
+        "A hole split off a module item stands alone",
+        `Quick,
+        () => {
+          exp_check(parse_exp("{ module B = w; ? }"), "{ module B = w ? }");
+          exp_check(parse_exp("{ let x = 1; ^w^ }"), "{ let x = 1 ^w^ }");
+        },
+      ),
+      test_case("An unknown operator stays in one expression item", `Quick, () =>
+        exp_check(
+          module_([Mod.mod_exp(parse_exp("x === y"))]),
+          "{ x === y }",
+        )
+      ),
+      test_case("Parenthesized sequence as a module item", `Quick, () =>
+        exp_check(
+          module_([Mod.mod_exp(parse_exp({|(9; 8)|}))]),
+          {|{ (9; 8) }|},
+        )
+      ),
+      /* An expression item reads as it does anywhere else: what follows its
+       * first tile is remolded at the sort that tile leads into, so a binder
+       * is a pattern. */
+      test_case("Module item: function over a pair", `Quick, () =>
+        exp_check(
+          module_([
+            Mod.mod_exp(parse_exp({|fun (x, y) -> x + y|})),
+            Mod.mod_exp(int(3)),
+          ]),
+          {|{ fun (x, y) -> x + y; 3 }|},
+        )
+      ),
+      test_case("Module item: function with a typed binder", `Quick, () =>
+        exp_check(
+          module_([
+            Mod.mod_exp(parse_exp({|fun x : Int -> x|})),
+            Mod.mod_exp(int(3)),
+          ]),
+          {|{ fun x : Int -> x; 3 }|},
+        )
+      ),
+      /* A missing type is a hole, and `-` after it subtracts, as `+` adds. */
+      test_case("Subtraction after a missing type", `Quick, () =>
+        exp_check(parse_exp("1 : ? - 2"), "1 : - 2")
+      ),
+      /* An operator none of whose molds fits, for want of an operand before
+       * it, is still the one it is after a written hole. */
+      test_case("Operator after a missing type or pattern", `Quick, () =>
+        List.iter(
+          ~f=((bare, written)) => exp_check(parse_exp(written), bare),
+          [
+            ("1 : .a", "1 : ?.a"),
+            ("1 : ..a", "1 : ?..a"),
+            ("fun (=a) -> 1", "fun (?=a) -> 1"),
+          ],
+        )
+      ),
+      /* A form keeps the sorts it has on its own where it was molded as
+       * something else while being typed: in the pattern of an unfinished
+       * `fun`, or as an item of a signature. */
+      test_case(
+        "A form in an odd place reads as on its own",
+        `Quick,
+        () => {
+          open Haz3lcore;
+          let read = text =>
+            Option.value_exn(Parser.to_segment(text, ~root=Exp));
+          let rec holds = (form: Piece.t, seg: Segment.t): bool =>
+            List.exists(seg, ~f=(p: Piece.t) =>
+              EditingPrelude.equal_piece(form, p)
+              || (
+                switch (p) {
+                | Tile(t) => List.exists(t.children, ~f=holds(form))
+                | Grout(_)
+                | Secondary(_)
+                | Projector(_) => false
+                }
+              )
+            );
+          List.iter(
+            ~f=
+              ((form, text)) =>
+                Alcotest.(check(bool))(
+                  form ++ " in " ++ text,
+                  true,
+                  holds(List.hd_exn(read(form)), read(text)),
+                ),
+            [
+              ("case x | y => z end", "fun case x | y => z end"),
+              ("(9; 8)", "1 : { (9; 8) }"),
+            ],
+          );
+        },
+      ),
+      /* What follows a delimiter no rule reads fits its right side: `(x)`
+       * after `->` is an operand, with no hole before it. */
+      test_case(
+        "Parens after a stray arrow in a case",
+        `Quick,
+        () => {
+          let text = "case 1 -> (x) end";
+          let seg =
+            Option.value_exn(Haz3lcore.Parser.to_segment(text, ~root=Exp));
+          Alcotest.(check(string))(
+            "no hole",
+            text,
+            Haz3lcore.Printer.of_segment(~holes="?", ~refractors=[], seg),
+          );
+        },
+      ),
       test_case("Free Variable", `Quick, () => exp_check(var("x"), "x")),
       test_case("Variable with prime", `Quick, () =>
         exp_check(var("x'"), "x'")
@@ -534,11 +991,37 @@ x",
       test_case("Parenthesized Expression", `Quick, () =>
         exp_check(parens(int(0)), "(0)")
       ),
+      /* An unknown token's item is an expression, so a `:` after it is an
+       * ascription. */
+      test_case("Unknown token starts a module item: ascribed", `Quick, () =>
+        exp_check(
+          module_([Mod.mod_exp(parse_exp({|^w^:(^_^)|}))]),
+          {|{ ^w^:(^_^) }|},
+        )
+      ),
       test_case("Floating operation", `Quick, () =>
         exp_check(bin_op(Float(Plus), float(1.0), float(2.0)), "1. +. 2.")
       ),
       test_case("Let Expression", `Quick, () =>
         exp_check(let_(Pat.var("x"), int(1), var("x")), "let x = 1 in x")
+      ),
+      test_case(
+        "A missing operator stays inside the function body in a module",
+        `Quick,
+        () =>
+        check(
+          Alcotest.list(Alcotest.string),
+          "no free variables",
+          [],
+          Language.Exp.free_vars(parse_exp("{let x=fun a -> 1 a}")),
+        )
+      ),
+      /* `case`'s `| =>` molds as an expression's inside `{ }`. */
+      test_case("Case as a module item", `Quick, () =>
+        exp_check(
+          module_([Mod.mod_exp(parse_exp({|case _ | _ => 1 end|}))]),
+          {|{ case _ | _ => 1 end }|},
+        )
       ),
       test_case("Function Application", `Quick, () =>
         exp_check(ap(Forward, var("f"), var("x")), "f(x)")
@@ -852,6 +1335,30 @@ x",
           {|{ let x = 1; x.a }|},
         )
       ),
+      /* The left side of a labeled entry's `=` is a label, not an expression. */
+      test_case(
+        "Module with a lone labeled entry as a member",
+        `Quick,
+        () => {
+          exp_check(
+            module_([
+              Mod.mod_exp(
+                tuple_entries([labeled'(Label.label("a"), int(1))]),
+              ),
+            ]),
+            {|{ a = 1 }|},
+          );
+          exp_check(
+            module_([
+              Mod.mod_let(Pat.var("x"), int(1)),
+              Mod.mod_exp(
+                tuple_entries([labeled'(Label.label("a"), int(2))]),
+              ),
+            ]),
+            {|{ let x = 1; a = 2 }|},
+          );
+        },
+      ),
       test_case("Module with multiple bindings", `Quick, () =>
         exp_check(
           module_([
@@ -894,7 +1401,7 @@ x",
         "Signature with a module",
         `Quick,
         () => {
-          let sig_typ = items => Language.Typ.fresh(Sig(items));
+          let sig_typ = items => Language.Typ.fresh(Sig(Open(items)));
           exp_check(
             asc(
               int(1),
@@ -1092,6 +1599,209 @@ x",
           )
         }
       ),
+      test_case("Signature with abstract type member", `Quick, () =>
+        exp_check(
+          let_(
+            Pat.asc(
+              Pat.var("m"),
+              Typ.sig_([
+                Language.Sig.fresh(SigType(TPat.var("T"), None)),
+                Sig.sig_let(Pat.asc(Pat.var("x"), Typ.var("T"))),
+              ]),
+            ),
+            module_([
+              Mod.mod_type(TPat.var("T"), Typ.int()),
+              Mod.mod_let(Pat.var("x"), int(1)),
+            ]),
+            var("m"),
+          ),
+          {|let m : { type T; let x : T } = { type T = Int; let x = 1 } in m|},
+        )
+      ),
+      test_case("Signature with only an abstract type member", `Quick, () =>
+        exp_check(
+          ty_alias(
+            TPat.var("S"),
+            Typ.sig_([Language.Sig.fresh(SigType(TPat.var("T"), None))]),
+            int(1),
+          ),
+          {|type S = { type T } in 1|},
+        )
+      ),
+      test_case("A semicolon ends a hidden type declaration", `Quick, () =>
+        List.iter(
+          [
+            (
+              "let x : T",
+              Sig.sig_let(Pat.asc(Pat.var("x"), Typ.var("T"))),
+            ),
+            (
+              "module N : {}",
+              Sig.sig_module(MPat.asc(MPat.var("N"), Typ.sig_([]))),
+            ),
+            ("type U = T", Sig.sig_type(TPat.var("U"), Typ.var("T"))),
+          ],
+          ~f=((text, item)) =>
+          exp_check(
+            module_exp(
+              MPat.asc(
+                MPat.var("M"),
+                Typ.sig_([
+                  Language.Sig.fresh(SigType(TPat.var("T"), None)),
+                  item,
+                ]),
+              ),
+              module_([]),
+              int(0),
+            ),
+            "module M : { type T; " ++ text ++ " } = {} in 0",
+          )
+        )
+      ),
+      test_case(
+        "Typing the closing brace preserves members after type T;", `Quick, () =>
+        List.iter(
+          [
+            "1 : { type T; let x : T",
+            "1 : { type T; module M : T",
+            "1 : { type T; type U = T",
+            "{ type T; let x = 1",
+            "{ type T; module M = {}",
+            "{ type T; type U = T",
+          ],
+          ~f=text =>
+          exp_check(parse_exp(text ++ " }"), text)
+        )
+      ),
+      test_case("A local binding can be a whole module item", `Quick, () =>
+        List.iter(
+          ["let x = 1 in x", "type T = Int in 1", "module N = {} in N"],
+          ~f=text =>
+          exp_check(
+            module_exp(
+              MPat.var("M"),
+              module_([
+                Mod.mod_exp(parse_exp(text)),
+                Mod.mod_exp(int(2)),
+              ]),
+              int(2),
+            ),
+            "module M = { " ++ text ++ "; 2 } in 2",
+          )
+        )
+      ),
+      test_case("A local binding after a type still owns its in", `Quick, () =>
+        List.iter(
+          ["let x = 1 in x", "type T = Int in 1", "module N = {} in N"],
+          ~f=text =>
+          exp_check(
+            module_([
+              Mod.mod_type(TPat.var("T"), Typ.int()),
+              Mod.mod_exp(parse_exp(text)),
+              Mod.mod_exp(int(2)),
+            ]),
+            "{ type T = Int\n" ++ text ++ "; 2 }",
+          )
+        )
+      ),
+      test_case("Signature with module item", `Quick, () =>
+        exp_check(
+          let_(
+            Pat.asc(
+              Pat.var("m"),
+              Typ.sig_([
+                Sig.sig_module(
+                  MPat.asc(
+                    MPat.var("Inner"),
+                    Typ.sig_([
+                      Sig.sig_let(Pat.asc(Pat.var("x"), Typ.int())),
+                    ]),
+                  ),
+                ),
+              ]),
+            ),
+            module_([
+              Mod.module_mod(
+                MPat.var("Inner"),
+                module_([Mod.mod_let(Pat.var("x"), int(1))]),
+              ),
+            ]),
+            var("m"),
+          ),
+          {|let m : { module Inner : { let x : Int } } = { module Inner = { let x = 1 } } in m|},
+        )
+      ),
+      test_case(
+        "Signature of only a hole keeps the hole as an item", `Quick, () =>
+        exp_check(
+          let_(
+            Pat.asc(Pat.var("m"), Typ.sig_([Sig.empty_hole()])),
+            empty_hole(),
+            var("m"),
+          ),
+          {|let m : { ? } = ? in m|},
+        )
+      ),
+      test_case(
+        "map_term reaches a nested signature's items",
+        `Quick,
+        () => {
+          let int_to_bool = (continue, t: Language.Typ.t): Language.Typ.t =>
+            switch (t.term) {
+            | Atom(Int) => {
+                ...t,
+                term: Atom(Bool),
+              }
+            | _ => continue(t)
+            };
+          check(
+            exp_typ,
+            "Inner's `let x : Int` is retyped",
+            parse_exp(
+              {|let m : { module Inner : { let x : Bool } } = { module Inner = { let x = 1 } } in m|},
+            ),
+            Language.Exp.map_term(
+              ~f_typ=int_to_bool,
+              parse_exp(
+                {|let m : { module Inner : { let x : Int } } = { module Inner = { let x = 1 } } in m|},
+              ),
+            ),
+          );
+        },
+      ),
+      test_case(
+        "Tuple labels and equals signs are visited throughout a signature",
+        `Quick,
+        () => {
+          let tuple_type = () =>
+            Typ.prod_entries([Typ.labeled("a", Typ.int())]);
+          /* A misplaced type can also be under a nested type pattern. */
+          let binder = TPat.parens(TPat.multi_hole([Typ(tuple_type())]));
+          let item = Sig.sig_type(binder, tuple_type());
+          let labels = ref(0);
+          let equals = ref(0);
+          let _ =
+            Language.Typ.map_term(
+              ~f_label=
+                (go, l) => {
+                  incr(labels);
+                  go(l);
+                },
+              ~f_eq=
+                eq => {
+                  incr(equals);
+                  eq;
+                },
+              Typ.sig_([item]),
+            );
+          check(
+            Alcotest.(pair(int, int)),
+            "label and = of each entry",
+            (2, 2),
+            (labels^, equals^),
+          );
+        },
+      ),
       test_case(
         "A parse repeats itself, and reuses the right skeletons",
         `Quick,
@@ -1200,8 +1910,7 @@ x",
         "Broken and cross-sort items in modules",
         `Quick,
         () => {
-          /* Valid items alongside an ascription (whose Typ operand takes
-             flatten_mod's cross-sort arm), an empty hole, an invalid token,
+          /* Valid items alongside an ascription, an empty hole, an invalid token,
              and a projector (which skel_of's concave-grout scan passes over). */
           let check_mod = (src, expected) => {
             switch (parse_exp(src).term) {
@@ -1215,57 +1924,95 @@ x",
             | _ => Alcotest.fail("expected a module: " ++ src)
             };
           };
-          check_mod("{ let x = 1; x : Int }", [ModLet, ModExp, ModExp]);
-          check_mod("{ let x = 1 1abc }", [ModLet, ModExp]);
+          check_mod("{ let x = 1; x : Int }", [ModLet, ModExp]);
+          check_mod("{ let x = 1 1abc }", [ModLet, Invalid]);
           /* A missing `;` leaves concave grout, which only a skeleton at Mod
              or Sig reads as an item separator: the one recorded at Exp must
              not be reused there. */
-          check_mod("{ let x = 1 let y = 2 }", [ModLet, ModExp]);
+          exp_check(
+            parse_exp("{ let x = 1; let y = 2 }"),
+            "{ let x = 1 let y = 2 }",
+          );
+          let broken = "{ let x = 1; type T = Int; module M = {}; ?; 1abc }";
           check_mod(
-            "{ let x = 1; type T = Int; module M = {}; ?; 1abc }",
+            broken,
             [ModLet, ModType, ModuleMod, EmptyHole, Invalid],
           );
+          switch (parse_exp(broken).term) {
+          | Module([_, _, _, _, { term: Invalid("1abc"), _ }]) => ()
+          | _ => Alcotest.fail("expected the invalid item to keep its text")
+          };
           let misplaced = bracket_at(ModBody, Typ);
           switch (
             parse_seg([tile_at(Exp, ["{", "}"], [[misplaced]])]).term
           ) {
-          | Module([{ term: ModExp({ term: MultiHole([Sig(_)]), _ }), _ }]) =>
+          | Module([
+              {
+                term:
+                  ModExp({
+                    term:
+                      Module([
+                        {
+                          term: ModExp({ term: MultiHole([Sig(_)]), _ }),
+                          _,
+                        },
+                      ]),
+                    _,
+                  }),
+                _,
+              },
+            ]) =>
             ()
-          | _ => Alcotest.fail("expected the signature inside a broken item")
+          | _ => Alcotest.fail("expected the signature's item as a hole")
           };
           check_mod("{ ^^check(true) }", [ModExp]);
           check_mod("{ let x = 1 ^^check(true) }", [ModLet, ModExp]);
-          /* Verify the Typ operand in `{ x : Int }` is wrapped in a cross-sort
-             MultiHole rather than dropped. */
-          switch (parse_exp("{ x : Int }").term) {
-          | Module([
-              { term: ModExp({ term: Var("x"), _ }), _ },
-              { term: ModExp({ term: MultiHole([Typ(_)]), _ }), _ },
-            ]) =>
+          /* An ascription now keeps its type. Give flatten_mod the two
+             children of a broken item directly to exercise its cross-sort arm. */
+          let body = Mod.multi_hole([Exp(var("x")), Typ(Typ.int())]);
+          let tile: Haz3lcore.MakeTerm.tile = (
+            Language.Id.mk(),
+            (F(Compound(ModBody)), [Mod(body)]),
+          );
+          switch (Haz3lcore.MakeTerm.exp_term(Op(([tile], [])))) {
+          | (
+              Module([
+                { term: ModExp({ term: Var("x"), _ }), _ },
+                { term: ModExp({ term: MultiHole([Typ(_)]), _ }), _ },
+              ]),
+              _,
+            ) =>
             ()
-          | _ =>
-            Alcotest.fail(
-              "expected { x : Int } to wrap Typ in a cross-sort ModExp hole",
-            )
+          | _ => Alcotest.fail("expected a cross-sort ModExp hole around Typ")
           };
+          exp_check(
+            module_([Mod.mod_exp(parse_exp("x : Int"))]),
+            "{ x : Int }",
+          );
         },
       ),
       test_case(
         "Broken and cross-sort items in signatures",
         `Quick,
         () => {
-          let check_sig = (src, expected) => {
+          let sig_items = src =>
             switch (parse_exp(src).term) {
-            | Let({ term: Asc(_, { term: Sig(items), _ }), _ }, _, _) =>
-              check(
-                list(sig_cls),
-                src,
-                expected,
-                List.map(~f=s => Language.Sig.cls_of_term(s.term), items),
-              )
+            | Let(
+                { term: Asc(_, { term: Sig(Open(items)), _ }), _ },
+                _,
+                _,
+              ) => items
             | _ => Alcotest.fail("expected a signature ascription: " ++ src)
             };
-          };
+          let check_sig = (src, expected) =>
+            check(
+              list(sig_cls),
+              src,
+              expected,
+              List.map(sig_items(src), ~f=s =>
+                Language.Sig.cls_of_term(s.term)
+              ),
+            );
           check_sig(
             "let s : { let x : Int; type T = Int; ?; 1abc } = ? in s",
             [SigLet, SigType, EmptyHole, Invalid],
@@ -1274,16 +2021,26 @@ x",
             "let s : { let x : Int 1abc } = ? in s",
             [SigLet, MultiHole],
           );
+          /* A declaration can only begin another item. Keep the missing
+             separator as a hole between the two declarations. */
           check_sig(
             "let s : { let x : Int let y : Int } = ? in s",
-            [SigLet, MultiHole],
+            [SigLet, SigLet],
           );
-          check_sig(
-            "let s : { let x : Int; x + 1 } = ? in s",
-            [SigLet, MultiHole, MultiHole],
-          );
-          /* Every non-Sig kid inside a signature is isolated in a cross-sort
-             Sig.MultiHole with deterministic derived IDs. */
+          /* An operator keeps both operands in one broken item. */
+          switch (sig_items("let s : { let x : Int; x + 1 } = ? in s")) {
+          | [
+              { term: SigLet(_), _ },
+              {
+                term: MultiHole([_, _]),
+                annotation: { lexeme: Some("+"), _ },
+              },
+            ] =>
+            ()
+          | _ => Alcotest.fail("expected a signature hole keeping x + 1")
+          };
+          /* The signature hole keeps the whole parenthesized expression.
+             Inside its parens the original kid must keep its sort. */
           List.iter(concrete_sorts, ~f=((sort, tag)) =>
             if (!Language.Sort.equal(sort, Sig)) {
               let sig_body =
@@ -1291,15 +2048,24 @@ x",
               switch (in_alias_def(sig_body).term) {
               | TyAlias(
                   _,
-                  { term: Sig([{ term: MultiHole([kid]), _ }]), _ },
+                  {
+                    term: Sig(Open([{ term: MultiHole([Exp(e)]), _ }])),
+                    _,
+                  },
                   _,
                 ) =>
+                let kid: Language.Any.t =
+                  switch (e.term) {
+                  | Parens({ term: MultiHole([kid]), _ }) => kid
+                  | Parens(body) => Exp(body)
+                  | _ => Alcotest.fail("lost parens in signature: " ++ tag)
+                  };
                 check(
                   Alcotest.string,
                   "flatten_sig " ++ tag,
                   tag,
                   any_sort_tag(kid),
-                )
+                );
               | _ =>
                 Alcotest.fail("expected signature MultiHole wrapping " ++ tag)
               };
@@ -1327,10 +2093,13 @@ x",
               Option.is_none(Haz3lcore.MakeTerm.for_projection(seg)),
             );
           expect_some("Exp", "Exp", seg_of(Exp, "1 + 2"));
+          expect_some("Exp unit", "Exp", seg_of(Exp, "()"));
           expect_none("Exp bare tuple", seg_of(Exp, "1, 2"));
           expect_some("Pat", "Pat", seg_of(Pat, "x"));
+          expect_some("Pat unit", "Pat", seg_of(Pat, "()"));
           expect_none("Pat bare tuple", seg_of(Pat, "x, y"));
           expect_some("Typ", "Typ", seg_of(Typ, "Int"));
+          expect_some("Typ unit", "Typ", seg_of(Typ, "()"));
           expect_none("Typ bare prod", seg_of(Typ, "Int, Bool"));
           expect_some("Drv", "Drv", seg_of(Drv(Exp), "A"));
           expect_none("Drv bare tuple", seg_of(Drv(Exp), "A, B"));
@@ -1713,6 +2482,49 @@ x",
         },
       ),
       test_case(
+        "A constructor payload and its slots have their final types in TermMap",
+        `Quick,
+        () => {
+          open Language;
+          let z = AtOnce.zipper("type T = + Int(_, ^^fold(_)) in ?");
+          let Haz3lcore.MakeTerm.{ term, terms, _ } =
+            Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp);
+          let payload =
+            switch (term.term) {
+            | TyAlias(_, { term: Sum([Variant("Int", _, Some(t))]), _ }, _) => t
+            /* A rejected entry has no payload to inspect. */
+            | _ => fail(Exp.show(term))
+            };
+          let types =
+            switch (payload.term) {
+            | Prod([
+                Unlabeled(
+                  { term: Unknown(Hole(Invalid("_"))), _ } as slot,
+                ),
+                Unlabeled({ term: Projector(_, inner), _ } as folded),
+              ])
+                when Poly.equal(slot.term, inner.term) => [
+                payload,
+                slot,
+                folded,
+                inner,
+              ]
+            /* A plain and a folded underscore must both be invalid types. */
+            | _ => fail(Typ.show(payload))
+            };
+          let at_tile = (t: Language.Typ.t) =>
+            Id.Map.find_exn(terms, Typ.rep_id(t));
+          check(
+            Alcotest.list(
+              Alcotest.testable(Fmt.using(Any.show, Fmt.string), Poly.equal),
+            ),
+            "the editor sees the parsed types",
+            List.map(types, ~f=t => Grammar.Typ(t)),
+            List.map(types, ~f=at_tile),
+          );
+        },
+      ),
+      test_case(
         "labeled constructor payload `=` tiles stay owned by the payload tuple in TermMap and TermData",
         `Quick,
         () => {
@@ -1850,6 +2662,236 @@ x",
           };
         },
       ),
+      /* An unknown operator joining a module item's operands stays one
+         item, an expression holding the operator, so it prints. */
+      test_case(
+        "Unknown operator in a module item",
+        `Quick,
+        () => {
+          let one_item = (e: Language.Exp.t) =>
+            switch (e.term) {
+            | Module([{ term: ModExp(_), _ }]) => ()
+            /* This assertion requires exactly one expression item. Any
+               other shape, including a future item kind, fails it. */
+            | _ =>
+              Alcotest.fail(
+                "expected one expression item: " ++ Language.Exp.show(e),
+              )
+            };
+          let e = parse_exp("{ x === y }");
+          one_item(e);
+          let printed =
+            Haz3lcore.(
+              ExpToSegment.exp_to_segment(
+                ~ctx=ExpToSegment.in_scope_everywhere,
+                ~settings=ExpToSegment.Settings.editable(~inline=true),
+                e,
+              )
+              |> Printer.of_segment(~holes="?", _)
+            );
+          check(Alcotest.string, "printed", "{ x === y }", printed);
+          one_item(parse_exp(printed));
+        },
+      ),
+      ...List.map(
+           ~f=
+             (tok: string) =>
+               test_case(
+                 "Invalid token: " ++ tok,
+                 `Quick,
+                 () => {
+                   exp_check(invalid(tok), tok);
+                   exp_check(
+                     module_([Mod.invalid(tok)]),
+                     "{ " ++ tok ++ " }",
+                   );
+                   /* Term → text → term keeps the same invalid payload. */
+                   let printed =
+                     Haz3lcore.(
+                       ExpToSegment.exp_to_segment(
+                         ~ctx=ExpToSegment.in_scope_everywhere,
+                         ~settings=
+                           ExpToSegment.Settings.editable(~inline=true),
+                         invalid(tok),
+                       )
+                       |> Printer.of_segment(~holes="?", _)
+                     );
+                   exp_check(invalid(tok), printed);
+                 },
+               ),
+           MenhirParser.AST.invalid_token_examples,
+         ),
     ]
-    @ fuzz_parse,
+    @ fuzz_parse
+    @ fuzz_zipper_hash,
   );
+
+/* Reading text with errors in it: what the editor and the CLI make of it,
+   with nothing printed (or the print only checked for crashing). */
+module InvalidText = {
+  open Language;
+  open ReadBack;
+
+  let tests = (
+    "MakeTerm: invalid text",
+    [
+      /* Typed text the parser completes into a paren around a case rule. */
+      test_case("An unclosed paren before a case rule reads", `Slow, () =>
+        List.iter(
+          ["case x ( | a => 1 end", "case x (\n| a => 1 end"], ~f=text =>
+          check(
+            bool,
+            "read " ++ text,
+            true,
+            Option.is_some(Typed.read(text)),
+          )
+        )
+      ),
+      /* Completing a rule's `=>` turns the gap after its pattern from a
+         juxtaposition into the rule's body: the grout there changes shape, or
+         the rules have no operand between them, which Skel.push_output can't
+         handle. */
+      test_case(
+        "Unfinished case rules after an unclosed paren read", `Slow, () =>
+        List.iter(
+          ["case (\n| _\n| end", "case ( => 1\n| _\n| end"],
+          ~f=text => {
+            let term = Typed.read(text);
+            check(bool, "read " ++ text, true, Option.is_some(term));
+            let term = Option.value_exn(term);
+            /* something is missing from each, so of printing only that it
+               doesn't crash and that a reprint reads is checked */
+            check(bool, "incomplete " ++ text, true, is_incomplete(term));
+            check(bool, "prints " ++ text, true, print_reads_back(term));
+          },
+        )
+      ),
+      /* The next two tests require the exact shapes below. Any other term
+         or list of items fails the check. */
+      /* A word that starts a keyword (`th` of `then`) is no operator of an
+         expression: after an ascription's type it joins what is around it
+         at the type's sort, so what follows it is read as a type. */
+      test_case("A keyword's prefix after an ascription's type", `Quick, () =>
+        check(
+          bool,
+          "what follows `th` in 1 : Int th x is a type",
+          true,
+          switch (Option.value_exn(Typed.read("1 : Int th x")).term) {
+          | MultiHole([_, Typ(_)]) => true
+          | _ => false
+          },
+        )
+      ),
+      /* An operator joins `a` and an unfinished expression in one
+         broken pattern. A space lets the second `let` start an item. */
+      test_case(
+        "An unknown operator after a declaration's name",
+        `Quick,
+        () => {
+          let items = (text: string): list(Sig.term) =>
+            switch (Option.value_exn(Typed.read(text)).term) {
+            | Asc(_, { term: Sig(items), _ }) =>
+              List.map(Sig.items(items), ~f=(item: Sig.t) => item.term)
+            | _ => []
+            };
+          let unfinished_let_b = (e: Exp.t) =>
+            switch (e.term) {
+            | Let({ term: Var("b"), _ }, _, _) => is_incomplete(e)
+            | _ => false
+            };
+          check(
+            bool,
+            "joined by an operator",
+            true,
+            switch (items("1 : { let a === let b }")) {
+            | [
+                SigLet({
+                  term: MultiHole([Pat({ term: Var("a"), _ }), Exp(e)]),
+                  _,
+                }),
+              ] =>
+              unfinished_let_b(e)
+            | _ => false
+            },
+          );
+          check(
+            bool,
+            "joined by a space",
+            true,
+            switch (items("1 : { let a let b }")) {
+            | [SigLet({ term: Var("a"), _ }), SigLet({ term: Var("b"), _ })] =>
+              true
+            | _ => false
+            },
+          );
+        },
+      ),
+      /* A signature that is one hole (an operator's, or an expression's form
+         stranded there) keeps that hole's ids for the hole: the ids a
+         signature takes from its body are its `;`s. */
+      test_case("A one-hole signature shares no id with its hole", `Quick, () =>
+        List.iter(
+          [
+            "1 : { x === y }",
+            "1 : { if a then b else c }",
+            "1 : { let a === let b }",
+          ],
+          ~f=text => {
+            let term = Option.value_exn(Typed.read(text));
+            let of_sigs = ref([]);
+            let of_others = ref([]);
+            let other = (continue, x) => {
+              of_others := IdTagged.ids(x) @ of_others^;
+              continue(x);
+            };
+            let _ =
+              Exp.map_term(
+                ~f_typ=
+                  (continue, t) => {
+                    switch (t.term) {
+                    | Sig(_) => of_sigs := IdTagged.ids(t) @ of_sigs^
+                    /* Every non-signature id must be disjoint from the signature. */
+                    | _ => of_others := IdTagged.ids(t) @ of_others^
+                    };
+                    continue(t);
+                  },
+                ~f_exp=other,
+                ~f_pat=other,
+                ~f_sig=other,
+                term,
+              );
+            check(
+              bool,
+              "a signature in " ++ text,
+              false,
+              List.is_empty(of_sigs^),
+            );
+            check(
+              bool,
+              text,
+              false,
+              List.exists(of_sigs^, ~f=id =>
+                List.mem(of_others^, id, ~equal=Id.equal)
+              ),
+            );
+          },
+        )
+      ),
+      /* TODO(#2856): read the hole back whole, not paired with the `let`. */
+      test_case(
+        "A keyword joining a hole pairs with an enclosing form", `Quick, () =>
+        check(
+          bool,
+          "the hole reads back whole",
+          false,
+          !
+            is_incomplete(
+              Option.value_exn(Typed.read("let _ = (1 in 2) in 3")),
+            ),
+        )
+      ),
+    ],
+  );
+};
+
+let invalid_text_tests = InvalidText.tests;

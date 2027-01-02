@@ -6,6 +6,7 @@ open Haz3lcore;
 
 let view =
     (
+      ~classes=?,
       ~extras=?,
       ~globals: Globals.t,
       ~measured,
@@ -19,6 +20,7 @@ let view =
     : Node.t => {
   let code =
     Code.view(
+      ~classes?,
       ~extras?,
       ~measured,
       ~settings=globals.settings,
@@ -33,11 +35,13 @@ let view =
   div_c("code", [span_c("code-text", code)]);
 };
 
-let view_segment = (~extras=?, ~globals: Globals.t, segment: Segment.t) => {
+let view_segment =
+    (~classes=?, ~extras=?, ~globals: Globals.t, segment: Segment.t) => {
   let shape_map = ProjectorCore.Shape.Map.empty; // assume no projectors
   let refractor_rows = Id.Map.empty; //assume no refractors
   let term_data = TermData.empty; //assume no indication/selection decoratinos
   view(
+    ~classes?,
     ~extras?,
     ~globals,
     ~measured=Measured.of_segment(segment, shape_map, refractor_rows),
@@ -76,7 +80,11 @@ let what_shows =
       typ: Language.Typ.t,
     )
     : what_shows => {
-  let typ = Language.Typ.as_displayed(typ);
+  let typ =
+    switch (ctx) {
+    | Some(ctx) => Language.Naming.called_applied(ctx, typ)
+    | None => Language.Typ.as_displayed(typ)
+    };
   if (polys) {
     switch (Language.ImplicitQuantification.split_implicit_poly(typ)) {
     | Some((tp, _)) => Poly_dimmed(Language.TPat.tyvars_of(tp), typ)
@@ -105,10 +113,7 @@ let shown_typ =
   | Poly_left_out(_, typ)
   | Poly_dimmed(_, typ) => typ;
 
-type own_typ = {
-  typ: Language.Typ.t,
-  of_constructor: bool,
-};
+type own_typ = Haz3lcore.TypeReadings.own;
 
 /* Whether the "Implicit quantifiers" setting is on. */
 let shows_polys = (globals: Globals.t): bool =>
@@ -137,6 +142,7 @@ let view_typ_shown =
       ~globals: Globals.t,
       ~settings: ExpToSegment.Settings.t,
       ~ctx: Language.Ctx.t,
+      ~against,
       ~together: list(Language.Typ.t),
       ~beside: option(Language.Typ.names),
       ~link: Id.t => list(Virtual_dom.Vdom.Attr.t),
@@ -146,8 +152,9 @@ let view_typ_shown =
     )
     : Node.t => {
   let show = Language.Typ.show_vars_in(~ctx, ~beside?, together);
-  let (segment, vars) =
-    TypToSegment.typ_to_segment_shown(
+  let (segment, vars, dynamic_ids) =
+    TypToSegment.shown_with_diff_ids(
+      ~against,
       ~settings,
       ~show=
         typ => {
@@ -179,7 +186,8 @@ let view_typ_shown =
         after: Option.value_map(tag, ~default=[], ~f=after_tag),
       });
     };
-  view_segment(~extras, ~globals, segment);
+  let classes = id => Id.Set.mem(dynamic_ids, id) ? ["dynamic"] : [];
+  view_segment(~classes, ~extras, ~globals, segment);
 };
 
 let view_typ =
@@ -187,6 +195,7 @@ let view_typ =
       ~globals: Globals.t,
       ~settings: ExpToSegment.Settings.t,
       ~ctx: option(Language.Ctx.t)=?,
+      ~against=?,
       ~together: option(list(Language.Typ.t))=?,
       ~beside: option(Language.Typ.names)=?,
       ~link: Id.t => list(Virtual_dom.Vdom.Attr.t)=_ => [],
@@ -207,20 +216,30 @@ let view_typ =
   let plain = (~left_out=[], ~part=Fn.id, plain_typ) =>
     switch (ctx) {
     | Some(ctx) =>
+      let shown_here = ty =>
+        what_shows(~polys, ~of_constructor=false, Some(ctx), ty);
       let together =
         switch (together) {
         | None => [shown_typ(shown)]
-        | Some(typs) =>
-          List.map(typs, ~f=typ =>
-            shown_typ(
-              what_shows(~polys, ~of_constructor=false, Some(ctx), typ),
-            )
-          )
+        | Some(typs) => List.map(typs, ~f=ty => shown_typ(shown_here(ty)))
         };
+      let against =
+        Option.map(against, ~f=ty =>
+          (
+            ctx,
+            switch (shown_here(ty)) {
+            | Poly_dimmed(_, ty) =>
+              Language.ImplicitQuantification.strip_typ(ty)
+            | Whole(ty)
+            | Poly_left_out(_, ty) => ty
+            },
+          )
+        );
       view_typ_shown(
         ~globals,
         ~settings,
         ~ctx,
+        ~against,
         ~together,
         ~beside,
         ~link,
@@ -230,7 +249,10 @@ let view_typ =
       );
     | None =>
       part(plain_typ)
-      |> TypToSegment.typ_to_segment_for_view(~settings)
+      |> TypToSegment.typ_to_segment_for_view(
+           ~ctx=ExpToSegment.in_scope_everywhere,
+           ~settings,
+         )
       |> view_segment(~globals)
     };
   switch (shown) {
@@ -264,4 +286,73 @@ let view_typ =
 };
 
 let view_any = (~globals: Globals.t, ~settings, any: Language.Any.t) =>
-  any |> ExpToSegment.any_to_segment(~settings) |> view_segment(~globals);
+  any
+  |> ExpToSegment.any_to_segment(
+       ~ctx=ExpToSegment.in_scope_everywhere,
+       ~settings,
+     )
+  |> view_segment(~globals);
+
+let code_view_settings: Haz3lcore.ExpToSegment.Settings.t = {
+  secondary: AutoFormat,
+  parenthesization: Defensive,
+  label_format: QuoteWhenNecessary,
+  inline: true,
+  fold_case_clauses: false,
+  fold_fn_bodies: `NoFold,
+  hide_fixpoints: false,
+  show_ascriptions: true,
+  show_filters: false,
+  show_unknown_as_hole: true,
+  use_literal_lexemes: false,
+  hole_tiles: false,
+  show_implicit_quantifiers: true,
+  cut_types: true,
+  project_tables: false,
+};
+
+let view_linked_typ =
+    (
+      ~globals: Globals.t,
+      ~settings=code_view_settings,
+      ~against=?,
+      ~ctx,
+      ~together=?,
+      ~of_constructor=false,
+      typ,
+    ) => {
+  open Virtual_dom.Vdom;
+  /* A click follows the link without also focusing or toggling a projector
+     or activating a Problems row. The editor needs right pointerdown to
+     open its context menu, as on the rest of the projector. */
+  let link = site => [
+    Attr.class_("binding-link"),
+    Attr.on_pointerdown_js_of_ocaml(evt =>
+      switch (Pointer.Event.button(evt)) {
+      | Right => Effect.Ignore
+      | Left
+      | MiddleWheel
+      | Back
+      | Forward
+      | Unknown(_) => Effect.Stop_propagation
+      }
+    ),
+    Attr.on_double_click_js_of_ocaml(_ => Effect.Stop_propagation),
+    Attr.on_click(_ =>
+      Effect.Many([
+        Effect.Stop_propagation,
+        globals.inject_global(JumpToTileInActiveEditor(site)),
+      ])
+    ),
+  ];
+  view_typ(
+    ~globals,
+    ~settings,
+    ~against?,
+    ~ctx,
+    ~together?,
+    ~link,
+    ~of_constructor,
+    typ,
+  );
+};

@@ -112,6 +112,26 @@ let with_clean_tutorial_state = f => {
   );
 };
 
+/* Switching to Config opens both editors. For the sidebar checks only
+   their mode matters, so give them short saved programs. The full run
+   also exercises the built-in slides. */
+let small_config = () =>
+  if (QuickAndSlow.is_quick_run) {
+    let slides =
+      List.map(ConfigurationMode.Model.all_of_config_type, ~f=kind =>
+        (
+          ConfigurationMode.Model.persistence_key(kind),
+          Some(
+            CellEditor.Model.from_persistent_zipper(
+              ~root=Exp,
+              Haz3lcore.PersistentZipper.of_slide_text("1"),
+            ),
+          ),
+        )
+      );
+    ConfigurationMode.StoreConfig.save((0, slides));
+  };
+
 /* Defaults */
 
 let init_per_mode_defaults = () =>
@@ -143,6 +163,9 @@ let fresh_visit_by_mode = () =>
       ),
       ~f=mode => {
         HazelDB.kv_clear();
+        if (EditorMode.equal(mode, Config)) {
+          small_config();
+        };
         Editors.StoreMode.save(mode);
         check_page(
           "fresh visit starting in " ++ EditorMode.show(mode),
@@ -229,6 +252,7 @@ let tutorial_closed_survives_scratch = () =>
 
 let config_round_trip_keeps_both_sidebars = () =>
   with_clean_tutorial_state(() => {
+    small_config();
     let tutorial_settings =
       OneLessonPage.first() |> sidebar(SwitchPanel(Settings));
     check_page(

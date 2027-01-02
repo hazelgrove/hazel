@@ -794,6 +794,9 @@ module View = {
         ~edit_mode: EditMode.t(Update.t, unit),
         ~overlays: list(Node.t)=[],
         ~lines: bool,
+        /* Reserve a cell's left margin when there are no line numbers.
+           An inline editor, e.g. a case pattern, has its own padding. */
+        ~gutter: bool=false,
         ~cull: bool=false,
         /* for a caller whose `inject` drops edits. Not the class read-only, which
            turns on the browser's text selection beside Hazel's own */
@@ -926,17 +929,6 @@ module View = {
           @ (
             switch (model.context_menu) {
             | Some(_) => [
-                /* Backdrop for scroll-close. Click handling is done via
-                   ContextMenuListener's document-level event listener. */
-                Node.div(
-                  ~attrs=[
-                    Attr.classes(["context-menu-backdrop"]),
-                    Attr.on_wheel_js_of_ocaml(_ =>
-                      inject(ContextMenu(ContextMenu.Model.Close))
-                    ),
-                  ],
-                  [],
-                ),
                 ContextMenu.view(
                   ~inject=perform_from_menu,
                   ~inject_menu=a => inject(ContextMenu(a)),
@@ -979,8 +971,7 @@ module View = {
       RefractorView.all(
         x => inject(Perform(x)),
         signal(MakeActive),
-        globals.live.font_metrics,
-        ~core_settings=globals.settings.core,
+        ~globals,
         ~visible?,
         ~refractor_rows=model.editor.syntax.refractor_rows,
         refractor_data,
@@ -994,8 +985,7 @@ module View = {
       ProjectorView.all(
         x => inject(Perform(x)),
         signal(MakeActive),
-        globals.live.font_metrics,
-        ~core_settings=globals.settings.core,
+        ~globals,
         ~visible?,
         ProjectorView.Model.mk(
           ~syntax=model.editor.syntax,
@@ -1010,7 +1000,6 @@ module View = {
         ),
         model.editor.syntax.projector_list,
       );
-    ProjectorView.ViewCache.log_frame();
     /* The nut-menu setting paints what was reused (frozen tint). Pending
      * evaluation highlights are transient progress feedback, so keep them on
      * while the worker is running. */
@@ -1150,6 +1139,16 @@ module View = {
         /* Check how many clicks have happened recently
          * and cycle between options on-click */
         switch (click_count mod 3 + 1) {
+        | 1
+            when
+              click_count > 0
+              && Option.exists(
+                   List.last(model.editor.state.zipper.selection.content),
+                   ~f=Piece.is_sequence_separator,
+                 ) =>
+          /* A fourth click extends the statement to its sequence. */
+          MouseState.pointerdown_no_count(loc(mouse));
+          inject(Perform(Select(Term(Current))));
         | 1 =>
           /* prepare to drag if the mouse moves */
           PointerCapture.set(mouse.current_target, pointer_id);
@@ -1240,8 +1239,8 @@ module View = {
         /* not selected: ignore keys (they bubble to Page); focusable via the tabindex below */
         Attr.empty;
       } else {
-        /* Key.listener (not Key.handler): handler adds its own tabindex(0),
-           duplicating this div's tabindex — vdom warns every render */
+        /* This div already has a tabindex. A second one makes vdom warn
+           on every render. */
         Key.listener(~f=key =>
           switch (dispatch_key(model, key)) {
           | Escape(dir) => Effect.Many([Effect.Prevent_default, escape(dir)])
@@ -1264,6 +1263,9 @@ module View = {
               Effect.Prevent_default,
               Effect.Stop_propagation,
             ])
+          /* CodeSelectable drops TAB. Let it reach the next control,
+           * including an abbreviated step label. */
+          | Action(TAB) when read_only => Effect.Ignore
           | Action(action) =>
             Effect.Many([
               Effect.Prevent_default,
@@ -1285,7 +1287,7 @@ module View = {
             | Editable(_) => read_only ? ["drops-edits"] : []
             }
           )
-          @ (display_line_numbers ? ["has-line-numbers"] : []),
+          @ (gutter && !display_line_numbers ? ["with-gutter"] : []),
         ),
         /* always focusable so a click gives DOM focus (caret/accent gated on :focus) */
         Attr.tabindex(0),

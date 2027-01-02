@@ -49,6 +49,15 @@ let tests = (
                 ),
               ]),
             ),
+            (
+              "a",
+              Marks([
+                Mark.DuplicateLabel(
+                  "a",
+                  IdTagged.FreshGrammar.Typ.label("a"),
+                ),
+              ]),
+            ),
           ],
         );
       },

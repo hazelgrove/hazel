@@ -384,7 +384,10 @@ let string_fns: list(BuiltinsUtil.fn) = [
     ret: Atom(String),
     imp: d => {
       let-unbox s = (Atom(String), d);
-      Some(Exp.string(Scanf.unescaped(s)));
+      try(Some(Exp.string(Scanf.unescaped(s)))) {
+      | Scanf.Scan_failure(_)
+      | End_of_file => None
+      };
     },
     custom_statics: None,
   },
@@ -498,7 +501,8 @@ let string_fns: list(BuiltinsUtil.fn) = [
       binary((d1, d2) => {
         let-unbox regexp = (Atom(String), d1);
         let-unbox str = (Atom(String), d2);
-        Some(Exp.bool(HazelString.matches(regexp, str)));
+        let+ found = HazelString.matches(regexp, str);
+        Exp.bool(found);
       }),
     custom_statics: None,
   },
@@ -516,7 +520,8 @@ let string_fns: list(BuiltinsUtil.fn) = [
         let-unbox regexp = (Atom(String), d1);
         let-unbox str = (Atom(String), d2);
         let-unbox repl = (Atom(String), d3);
-        Some(Exp.string(HazelString.replace(regexp, str, repl)));
+        let+ result = HazelString.replace(regexp, str, repl);
+        Exp.string(result);
       }),
     custom_statics: None,
   },
@@ -532,14 +537,16 @@ let string_fns: list(BuiltinsUtil.fn) = [
         let-unbox regexp = (Atom(String), d1);
         let-unbox str = (Atom(String), d2);
         let-unbox idx = (Atom(Int), d3);
-        Some(
-          Exp.int(
-            switch (Bigint.to_int(idx)) {
-            | None => (-1)
-            | Some(idx) => HazelString.search(regexp, str, idx)
-            },
-          ),
-        );
+        let+ found =
+          switch (Bigint.to_int(idx)) {
+          | None when Bigint.(idx < zero) =>
+            HazelString.search(regexp, str, 0)
+          | None =>
+            let+ _ = HazelString.matches(regexp, "");
+            (-1);
+          | Some(idx) => HazelString.search(regexp, str, idx)
+          };
+        Exp.int(found);
       }),
     custom_statics: None,
   },

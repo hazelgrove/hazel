@@ -1,12 +1,6 @@
 module Map = StaticsBase.Map;
 module Info = StaticsBase.Info;
-/* The first label a tuple has of each name: a later one of the same name repeats
-   it, and is the one marked */
-type first_labels;
-let no_labels: first_labels;
-let first_labels: list(TupleEntry.t('e)) => first_labels;
-let first_of_labels: list(Label.t) => first_labels;
-/* How many of a tuple's entries repeat no label */
+/* How many entries a tuple has if those with the same label count as one */
 let count_distinct: list(TupleEntry.t('e)) => int;
 /* The labels a tuple may have, in the order of its type and as a set */
 type expected_labels = {
@@ -14,14 +8,11 @@ type expected_labels = {
   set: String.Set.t,
 };
 /* The error on a tuple entry's label, if it has one that can be seen only
-   from its tuple: the analyzed type lacks it, or it repeats one of the tuple's
-   `first_labels` */
+   from its tuple: the analyzed type lacks it, or it `is_repeated`, as
+   TupleEntry.has_repeated_label says. Each entry with a repeated label has the
+   error, the first too, as none of them has the label's place. */
 let check_label:
-  (
-    ~expected_labels: option(expected_labels),
-    ~first_labels: first_labels,
-    Label.t
-  ) =>
+  (~expected_labels: option(expected_labels), ~is_repeated: bool, Label.t) =>
   list(Mark.t);
 /* The known labels of the product [ana], if it is one */
 let labels_of_ana: (Ctx.t, Typ.t) => option(list(string));
@@ -54,7 +45,8 @@ let literal_entries: Exp.t => option(list(TupleEntry.t(Exp.t)));
 /* The branches of an if or a case, the end of a let, and any other part of an
    expression that gives its value and is of its type */
 let value_positions: Exp.t => list(Exp.t);
-/* The entries of a tuple literal with labels of its own, also in parentheses.
+/* The entries of a tuple literal with labels of its own, also in parentheses,
+   without the labels that it repeats.
    Where a tuple of one label is expected, it is not put into one, as any other
    expression may be. */
 let labeled_literal: Exp.t => option(list(TupleEntry.t(Exp.t)));
@@ -78,8 +70,8 @@ let shape_mismatch_message:
 let hidden_label_message:
   (Ctx.t, ~ana: Typ.t=?, list(Typ.t)) => option(list(Message.part));
 /* Whether the labels a tuple repeats, marked themselves, already say why it
-   does not fit `ana`, given how many entries are `written` and how many of
-   them are `distinct`, those its type has */
+   does not fit `ana`, given how many entries are `written` and how many are
+   `distinct` (count_distinct) */
 let repeats_explain_misfit:
   (Ctx.t, ~ana: Typ.t, ~written: int, ~distinct: int) => bool;
 /* Whether an expression is a constructor or its (full or partial) application,
@@ -91,8 +83,8 @@ let is_constructed_exp: (Ctx.t, Exp.t) => bool;
 let is_constructed_pat: Pat.t => bool;
 /* The type of a tuple's entry that is written without a label, given its value
    and that value's type. It has none when the program runs either, so none may
-   be expected of it, unless it is a hole, which may be filled with one. */
-let type_of_unlabeled: (Exp.t, Typ.t) => TupleEntry.t(Typ.t);
+   be expected of it, unless it is a hole before elaboration. */
+let type_of_unlabeled: (Ctx.t, Exp.t, Typ.t) => TupleEntry.t(Typ.t);
 
 type partial_application = {
   /* The function's fields, each with the argument or deferral that goes there,

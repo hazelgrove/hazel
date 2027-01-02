@@ -116,9 +116,7 @@ let check_family_grouping = (): unit => {
 };
 
 /* family uniqueness: within a family, (out sort -> mold) is a
-   function — rows sharing an out sort must have identical molds
-   (the Dot family's duplicate Typ row — the historical
-   DotTyp/ProdProjection pair — is the one such case). */
+   function — rows sharing an out sort must have identical molds. */
 let check_family_uniqueness = (): unit =>
   List.iter(
     ~f=
@@ -185,7 +183,7 @@ let check_classify = (sort: Sort.t, label: FormLabel.t): unit => {
   check(label_testable, "label: " ++ name, label, Form.label_of(id));
   /* TokInfix is a backup mold, so it is classified only where the token
      has no form of its own at the sort. Var-shaped delimiter prefixes
-     never reach it (Var/TyVar/TyVarP cover all four IDP sorts), but the
+     never reach it (Var/TyVar/TyVarP cover all the IDP sorts), but the
      symbolic prefixes `-` and `=` have operator forms at only some
      sorts, so e.g. `-` at Typ does classify as TokInfix. */
   check(
@@ -337,7 +335,20 @@ let check_remold = (sort: Sort.t, label: FormLabel.t): unit => {
     switch (label) {
     | [t] =>
       Form.is_infix_delimiter_op_prefix(t)
-      && List.mem([Sort.Exp, Pat, Typ, TPat], sort, ~equal=Sort.equal)
+      && List.mem(
+           [
+             Sort.Exp,
+             Pat,
+             Typ,
+             TPat,
+             Drv(Exp),
+             Drv(Pat),
+             Drv(Typ),
+             Drv(TPat),
+           ],
+           sort,
+           ~equal=Sort.equal,
+         )
     | _ => false
     };
   let tok_infix =
@@ -423,6 +434,35 @@ let tests = (
       check_family_grouping,
     ),
     test_case("same-label candidate order", `Quick, check_same_label_order),
+    /* A hole typed where a module item, signature item or module name goes
+       is molded at that sort; with an expression mold there it would be
+       styled as sort-inconsistent rather than as a hole. */
+    test_case(
+      "hole forms have a mold at every sort a hole is typed in", `Quick, () =>
+      List.iter(
+        ~f=
+          (form: Form.atomic_form) => {
+            let (_, molds) = Form.get_atomic_form(form);
+            List.iter(
+              ~f=
+                (sort: Sort.t) =>
+                  check(
+                    bool,
+                    Form.show_atomic_form(form)
+                    ++ " at "
+                    ++ Sort.to_string(sort),
+                    true,
+                    List.exists(
+                      ~f=(m: Mold.t) => Sort.equal(m.out, sort),
+                      molds,
+                    ),
+                  ),
+              Sort.[Exp, Pat, Typ, TPat, Mod, Sig, MPat],
+            );
+          },
+        [Form.ExplicitHole, Form.ImplicitHoleMarker],
+      )
+    ),
     test_case(
       "family uniqueness: (out sort -> mold) is a function; labels agree",
       `Quick,
@@ -815,12 +855,9 @@ let tests = (
         for (i in 1 to 30_000) {
           ignore(Form.base_molds(["x" ++ Int.to_string(i)]));
         };
-        check(
-          bool,
-          "fewer than 20000 kept",
-          true,
-          Form.remembered_tokens() < 20_000,
-        );
+        let (atomic, base) = Form.remembered_tokens();
+        check(bool, "atomic candidates", true, atomic <= 10_000);
+        check(bool, "base candidates", true, base <= 10_000);
         check(
           list(list(mold_testable)),
           "the same molds afterwards",

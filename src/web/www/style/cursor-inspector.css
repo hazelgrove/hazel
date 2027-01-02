@@ -63,7 +63,8 @@
   background-color: var(--ci-icon-bkg);
 }
 
-#cursor-inspector .Pat .gamma {
+#cursor-inspector .Pat .gamma,
+#cursor-inspector .Hyp .gamma {
   background-color: var(--token-pat);
 }
 
@@ -168,7 +169,8 @@
   background-color: var(--surface-accent);
 }
 
-#cursor-inspector .ci-header.ok.Pat .toggle-switch.active {
+#cursor-inspector .ci-header.ok.Pat .toggle-switch.active,
+#cursor-inspector .ci-header.ok.Hyp .toggle-switch.active {
   background-color: var(--token-pat);
 }
 
@@ -200,7 +202,8 @@
   color: var(--text-accent);
 }
 
-#cursor-inspector .ci-header.ok.Pat .toggle-switch .toggle-knob {
+#cursor-inspector .ci-header.ok.Pat .toggle-switch .toggle-knob,
+#cursor-inspector .ci-header.ok.Hyp .toggle-switch .toggle-knob {
   color: var(--token-pat);
 }
 
@@ -239,7 +242,8 @@
   color: var(--text-accent);
 }
 
-#cursor-inspector .ci-header.ok.Pat {
+#cursor-inspector .ci-header.ok.Pat,
+#cursor-inspector .ci-header.ok.Hyp {
   background-color: var(--shard-pat);
   color: var(--token-pat);
 }
@@ -291,7 +295,8 @@
 #cursor-inspector.warning .divider {
   color: var(--warning-hole-stroke) !important;
 }
-#cursor-inspector .Pat .divider {
+#cursor-inspector .Pat .divider,
+#cursor-inspector .Hyp .divider {
   color: var(--token-pat);
 }
 
@@ -338,8 +343,63 @@
   color: var(--ci-status-text);
 }
 
+/* As in Problems, use inline tokens so text-overflow can draw an ellipsis. */
+#cursor-inspector > .status:has(+ .status.warning),
+#cursor-inspector > .status.warning,
+#cursor-inspector > .status.error > .code-box-container:has(+ .ci-note),
+#cursor-inspector .ci-note {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  min-width: 3.5em;
+}
+
+#cursor-inspector > .status.error:has(> .ci-note) {
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* Give the note 3.5em, then grow it only once the type fits. */
+#cursor-inspector > .status.warning,
+#cursor-inspector .ci-note {
+  flex: 1 0 3.5em;
+  max-width: max-content;
+}
+
+#cursor-inspector > .status:has(+ .status.warning) div,
+#cursor-inspector > .status.warning div,
+#cursor-inspector > .status.error > .code-box-container:has(+ .ci-note) div {
+  display: inline;
+}
+
+/* Inline, .implicit-poly loses the gap after its `poly a ->`. */
+#cursor-inspector > .status:has(+ .status.warning) .implicit-poly > .implicit-quantifier,
+#cursor-inspector > .status.error > .code-box-container:has(+ .ci-note) .implicit-poly > .implicit-quantifier {
+  margin-right: 0.5ch;
+}
+
+#cursor-inspector > .status:has(+ .status.warning) > .typ-alias-view {
+  margin-right: 0.5em;
+}
+
+#cursor-inspector > .status:has(+ .status.warning) > .code-box-container,
+#cursor-inspector > .status.warning > div {
+  margin-inline: 0.3em;
+}
+
 #cursor-inspector .status.error {
   color: var(--ci-status-error-text);
+}
+
+/* Keep the count in view when the preceding diagnostic is too wide. */
+#cursor-inspector > .status:has(+ .hidden-errors) {
+  min-width: 0;
+  overflow: hidden;
+}
+
+#cursor-inspector > .hidden-errors {
+  flex-shrink: 0;
 }
 
 #cursor-inspector .status.warning {

@@ -8,7 +8,6 @@ type t = {
   conclusion,
 };
 let exp_to_rule: Exp.t => t;
-let rule_to_typ: t => Typ.t;
 let conclusion_exp: t => Exp.t;
 let can_eq:
   (~info_map: Statics.Map.t, ~env: Environment.t(Exp.t), t, Exp.t) =>

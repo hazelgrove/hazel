@@ -20,7 +20,10 @@ let exp_to_segment_settings: ExpToSegment.Settings.t = {
 };
 
 let segmentize =
-  ExpToSegment.exp_to_segment(~settings=exp_to_segment_settings);
+  ExpToSegment.exp_to_segment(
+    ~ctx=ExpToSegment.in_scope_everywhere,
+    ~settings=exp_to_segment_settings,
+  );
 
 let format =
     (~width=80, ~settings=PrettySegment.default_settings, input: string)
@@ -92,8 +95,323 @@ let test_format =
 
 /* === Flat (fits on one line) === */
 
+/* Programs with minuses before numbers, names and other minuses, and dots
+   after them, spaced as Format writes them but for the space after a minus. */
+let gen_signed_program: QCheck.Gen.t(string) = {
+  open QCheck.Gen;
+  let atom =
+    oneof_list([
+      "x",
+      "1",
+      "1.5",
+      "- 1",
+      "-2.5",
+      "- - 1",
+      "- x",
+      "1 .x",
+      "- 1 .x",
+      "1. .x",
+      "(- 1)(x)",
+      "f(- 1)",
+      "[- 1, 2]",
+      "x.a",
+    ]);
+  let operator = oneof_list([" + ", " - ", " * ", " ** ", " :: ", " == "]);
+  let chain = operand => {
+    let* first = operand;
+    let+ rest = list_size(int_range(0, 3), pair(operator, operand));
+    String.concat([first, ...List.map(rest, ~f=((op, e)) => op ++ e)]);
+  };
+  let form = operand =>
+    oneof([
+      map(e => "case x | - 1 => " ++ e ++ " end", operand),
+      map(e => "(let a = - 1 in " ++ e ++ ")", operand),
+      map(e => "[fun - 1 -> " ++ e ++ "]", operand),
+      map(e => "(" ++ e ++ ")", chain(operand)),
+    ]);
+  chain(oneof_weighted([(4, atom), (1, form(atom))]));
+};
+
+/* A minus with space between it and the digits of its number. */
+let rec loose_sign = (seg: Segment.t): bool =>
+  switch (seg) {
+  | [Tile({ form: Compound(UnaryMinus), _ }), Secondary(_), ...rest] =>
+    switch (List.drop_while(rest, ~f=Piece.is_secondary)) {
+    | [Tile({ form: Tok(n), _ }), ..._]
+        when
+          !Token.begins_with_potential_operator(n)
+          && (Token.is_int(n) || Token.is_float(n)) =>
+      true
+    | _ => loose_sign(rest)
+    }
+  | [Tile(t), ...rest] =>
+    List.exists(t.children, ~f=loose_sign) || loose_sign(rest)
+  | [_, ...rest] => loose_sign(rest)
+  | [] => false
+  };
+
+let read_program = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
+let print_formatted = Printer.of_segment(~holes="?", ~refractors=[]);
+let format_at = (width, text) =>
+  PrettySegment.prettify(
+    ~width,
+    Option.value_exn(Parser.to_segment(text, ~root=Exp)),
+  );
+
+/* Formatting a program keeps the program. */
+let format_keeps_the_program = (~text, ~once) =>
+  Language.Printed.equal.exp(read_program(text), read_program(once));
+
+/* Only comment continuation rows can move, by the opening hash's shift
+   and stopping at column zero. The comment starts the first line. */
+let format_keeps_token_text = (~text, ~once) => {
+  let tokens = source =>
+    AtOnce.zipper(source)
+    |> Zipper.unselect_and_zip
+    |> Test_CompletionScoreboard.tokens_with_ids(
+         ~include_comments_and_projectors=true,
+       )
+    |> List.map(~f=snd);
+  let shift = Token.leading_spaces(once) - Token.leading_spaces(text);
+  let expected = token =>
+    Token.is_comment(token)
+      ? Token.shift_continuation_rows(shift, token) : token;
+  List.equal(
+    String.equal,
+    List.map(tokens(text), ~f=expected),
+    tokens(once),
+  );
+};
+
+/* CLI format prints exactly what the editor's Pretty action prints. */
+let format_matches_editor = (~text, ~once) => {
+  let formatted =
+    Test_Editing.perform(AtOnce.zipper(text), [Format(Pretty)]);
+  String.equal(Printer.of_zipper(~holes="?", formatted), once);
+};
+
+let gen_multiline_program = {
+  open QCheck.Gen;
+  let body = {
+    let* tail = oneof_list([" ", "\t", " \t "]);
+    let* blank = oneof_list(["", "    ", "\t"]);
+    let+ indent = oneof_list(["", " ", "    ", "\t"]);
+    "a" ++ tail ++ "\n" ++ blank ++ "\n" ++ indent ++ "b";
+  };
+  let* margin = oneof_list([" ", "  ", "      "]);
+  let* comment = body;
+  let* label = body;
+  let+ value = body;
+  margin
+  ++ "#"
+  ++ comment
+  ++ "#  \n("
+  ++ Token.label_quote(label)
+  ++ "="
+  ++ Token.string_quote(value)
+  ++ ")";
+};
+
+let formatting_multiline =
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=100,
+    "formatting preserves multiline tokens and their program",
+    QCheck.make(~print=String.escaped, gen_multiline_program),
+    text => {
+      let once =
+        FormatSource.format(~implicit_hole="?", ~width=80, text)
+        |> Option.value_exn;
+      let fails = property =>
+        QCheck.Test.fail_reportf("%s: %S became %S", property, text, once);
+      (
+        format_keeps_token_text(~text, ~once)
+        || fails("format_keeps_token_text")
+      )
+      && (
+        format_keeps_the_program(~text, ~once)
+        || fails("format_keeps_the_program")
+      )
+      && (
+        format_matches_editor(~text, ~once) || fails("format_matches_editor")
+      );
+    },
+  );
+
+/* After Format, every minus of a number stands against its digits. */
+let format_puts_each_minus_on_its_digits = formatted =>
+  !loose_sign(formatted);
+
+/* Formatting a formatted program changes nothing. */
+let format_twice_changes_nothing = (~once, ~twice) =>
+  String.equal(once, twice);
+
+/* Older than the signs: widths count the whitespace inside a tile, so where
+   the first Format broke a line inside one, a second may move line breaks.
+   Excused there, if nothing but whitespace differs. */
+let rec breaks_inside_a_tile = (seg: Segment.t): bool =>
+  List.exists(
+    seg,
+    ~f=
+      fun
+      | Tile(t) =>
+        List.exists(t.children, ~f=child =>
+          List.exists(child, ~f=Piece.is_linebreak)
+          || breaks_inside_a_tile(child)
+        )
+      | _ => false,
+  );
+let same_but_whitespace = (a, b) => {
+  let squeeze = String.filter(~f=c => !Char.is_whitespace(c));
+  String.equal(squeeze(a), squeeze(b));
+};
+
+let formatting_signs = {
+  let compared =
+    QuickAndSlow.aim(~minimum=700, "compared for a second Format");
+  let excused = QuickAndSlow.aim(~maximum=10, "excused a second Format");
+  QuickAndSlow.law(
+    ~quick=10,
+    ~count=1000,
+    ~aims=[compared, excused],
+    "formatting keeps a program with minuses, and its signs on its numbers",
+    QCheck.pair(
+      QCheck.make(~print=Fn.id, gen_signed_program),
+      QCheck.oneof_list([10, 20, 80]),
+    ),
+    ((text, width)) => {
+      let formatted = format_at(width, text);
+      let once = print_formatted(formatted);
+      let twice = print_formatted(format_at(width, once));
+      let fails = property =>
+        QCheck.Test.fail_reportf(
+          "%s: %s formatted as %s",
+          property,
+          text,
+          once,
+        );
+      let excuse =
+        !format_twice_changes_nothing(~once, ~twice)
+        && breaks_inside_a_tile(formatted)
+        && same_but_whitespace(once, twice);
+      QuickAndSlow.reach(excuse ? excused : compared);
+      if (!format_keeps_the_program(~text, ~once)) {
+        fails("format_keeps_the_program");
+      } else if (!format_puts_each_minus_on_its_digits(formatted)) {
+        fails("format_puts_each_minus_on_its_digits");
+      } else {
+        excuse
+        || format_twice_changes_nothing(~once, ~twice)
+        || fails("format_twice_changes_nothing");
+      };
+    },
+  );
+};
+
+/* Faults of Format that are older than the signs, kept so that whoever
+   repairs one sees it here. */
+let known_faults = [
+  test_case(
+    "Known fault: the pattern of a case rule is not laid out", `Quick, () =>
+    check(
+      string,
+      "spaces stay",
+      "case x\n| ( 1 , 2 ) => 7\nend",
+      print_formatted(format_at(80, "case x | ( 1 , 2 ) => 7 end")),
+    )
+  ),
+];
+
 let flat_tests = [
   test_format(~name="Integer literal", ~input="42", ~expected="42", ()),
+  test_format(
+    ~name="Literal negation in the result view",
+    ~input="fun x -> (x - -5, -1.5, - (-2), - x)",
+    ~expected="fun x -> (x - -5, -1.5, - (-2), - x)",
+    (),
+  ),
+  test_format_seg(
+    ~name="A minus hugs the digits but stays apart from another minus",
+    ~input="(- 1, - -2, 1 - -3)",
+    ~expected="(-1, - -2, 1 - -3)",
+    (),
+  ),
+  test_case(
+    "Typed spaces in brackets do not move the breaks",
+    `Quick,
+    () => {
+      let once = print_formatted(format_at(20, "[      1 ] + 2"));
+      check(string, "first", "[1] + 2", once);
+      check(string, "second", once, print_formatted(format_at(20, once)));
+    },
+  ),
+  /* The space that the first Format takes out must not count in its widths. */
+  test_case("A sign's space does not move the breaks", `Quick, () =>
+    List.iter(
+      [
+        (17, "[- 1] + 22", "[-1] + 22"),
+        (16, "(- 1) - y - z", "(-1) - y\n- z"),
+      ],
+      ~f=((width, input, expected)) => {
+        let format = text =>
+          Printer.of_segment(
+            ~holes="?",
+            ~refractors=[],
+            PrettySegment.prettify(
+              ~width,
+              Option.value_exn(Parser.to_segment(text, ~root=Exp)),
+            ),
+          );
+        check(string, "first", expected, format(input));
+        check(string, "second", expected, format(format(input)));
+      },
+    )
+  ),
+  test_case(
+    "A projection dot stays separate from the digits",
+    `Quick,
+    () => {
+      let input = "- 1 .x";
+      let once = format_seg(input);
+      let read = text =>
+        switch (Parser.to_term(text, ~root=Exp)) {
+        | Some(exp) => exp
+        | None => fail("Failed to parse: " ++ text)
+        };
+      check(
+        bool,
+        "same term",
+        true,
+        Language.Printed.equal.exp(read(input), read(once)),
+      );
+      check(string, "spacing", "-1 .x", once);
+      check(string, "stable formatting", once, format_seg(once));
+    },
+  ),
+  test_case(
+    "Compound operands before a projection dot are formatted and wrapped",
+    `Quick,
+    () => {
+      check(
+        string,
+        "tuple before dot formatted",
+        "(aaaa = 1 + 2, bbbb = 3).aaaa",
+        format_seg("(aaaa=1+2,bbbb=3).aaaa"),
+      );
+      check(
+        string,
+        "tuple before dot wrapped at narrow width",
+        "(\n  aaaa = 1 + 2,\n  bbbb = 3\n).aaaa",
+        format_seg(~width=20, "(aaaa=1+2,bbbb=3).aaaa"),
+      );
+      check(
+        string,
+        "module before dot formatted",
+        "{\n  let x = 1;\n  let y = 2\n}.x",
+        format_seg("{let x=1;let y=2}.x"),
+      );
+    },
+  ),
   test_format(
     ~name="Simple let",
     ~input="let x = 5 in x + 1",
@@ -618,6 +936,20 @@ let break_fun_params_tests = [
 /* === Comments (segment-path tests, preserves comments) === */
 
 let comment_tests = [
+  test_format_seg(
+    ~name=
+      "A long continuation row does not push a short comment opener off the line",
+    ~width=20,
+    ~input="1 + #a\n    long continuation# 2",
+    ~expected="1 + #a\n    long continuation# 2",
+    (),
+  ),
+  test_format_seg(
+    ~name="A comment after an operator stays after it",
+    ~input="1 + #c# 2",
+    ~expected="1 + #c# 2",
+    (),
+  ),
   /* Trailing comments stay on same line after comma */
   test_format_seg(
     ~name="Record trailing comments break",
@@ -737,7 +1069,16 @@ test 3 + 3 == 6 end;
 f|},
     (),
   ),
-  /* Hanging delimiter in fun body (paren stays on -> line) */
+  test_format_seg(
+    ~name="The tuple fits below the function header",
+    ~input=
+      "let day = fun crop -> (harvests = crop, totalValue = 2 * crop, bonus = 0, lastQuality = 3) in day(1)",
+    ~expected=
+      {|let day = fun crop ->
+  (harvests = crop, totalValue = 2 * crop, bonus = 0, lastQuality = 3) in
+day(1)|},
+    (),
+  ),
   test_format_seg(
     ~name="Fun hanging delimiter record body",
     ~width=40,
@@ -878,6 +1219,31 @@ x|},
   + 4 + 5
 } in
 x|},
+    (),
+  ),
+  test_format_seg(
+    ~name="A blank line survives even in a group that fits",
+    ~input="1 +\n\n2",
+    ~expected="1 +\n\n2",
+    (),
+  ),
+  test_format_seg(
+    ~name="A wrapped item stays inside an unfinished list",
+    ~width=12,
+    ~input="let x = [(a, b), (c, d) in x",
+    ~expected="let x =\n  [ (a, b),\n    (c, d) in\nx",
+    (),
+  ),
+  test_format_seg(
+    ~name="A blank line survives inside parentheses",
+    ~input="let f = (\nlet a = 1 in\n\nlet b = 2 in\na) in f",
+    ~expected="let f = (\n  let a = 1 in\n\n  let b = 2 in\n  a\n) in\nf",
+    (),
+  ),
+  test_format_seg(
+    ~name="Blank lines before items and closing delimiters",
+    ~input="let x = [1,\n\n2\n\n]\n\nin x",
+    ~expected="let x = [1,\n\n  2\n\n]\n\nin\nx",
     (),
   ),
   /* Blank line preservation between let chains.
@@ -1275,6 +1641,91 @@ let test_respace = (~name, ~input, ~expected, ()): test_case(_) =>
   );
 
 let respace_tests = [
+  test_case(
+    "Formatting a displayed type leaves no space after its hole",
+    `Quick,
+    () => {
+      let displayed = (source, expected) => {
+        let (_, program) =
+          Language.StandaloneProgram.statics_and_elab(AtOnce.exp(source));
+        let text =
+          segmentize(program)
+          |> PrettySegment.prettify(~width=56)
+          |> Printer.of_segment(~holes="?");
+        check(
+          bool,
+          text,
+          true,
+          String.is_substring(text, ~substring=expected),
+        );
+        check(
+          bool,
+          text,
+          false,
+          String.is_substring(text, ~substring="(? )"),
+        );
+      };
+      /* The inferred type keeps its name. Also exercise the constructor
+         directly, where the same hole sits in a sum. */
+      displayed(
+        "fun x -> if x then (if false then Some(true) else None) else x",
+        "Option(?)",
+      );
+      displayed("fun (x : (+ None + Some(?))) -> x", "Some(?)");
+    },
+  ),
+  test_case(
+    "Formatting keeps tokens apart across holes and before a dot", `Quick, () =>
+    List.iter(
+      ["( )", "f( )", "[ ]", "{ }", "_ . ()", "1 . x", "r . x"],
+      ~f=text => {
+        let code = Option.value_exn(Parser.to_segment(text, ~root=Exp));
+        List.iter(
+          [
+            seg => PrettySegment.prettify(seg),
+            SpaceNormalize.go(~canonicalize=true),
+          ],
+          ~f=format => {
+            let formatted = Printer.of_segment(~holes="", format(code));
+            let typed =
+              Option.value_exn(Parser.to_segment(formatted, ~root=Exp));
+            Alcotest.check(
+              EditingPrelude.segment,
+              text,
+              Test_Editing.without_secondary(code),
+              Test_Editing.without_secondary(typed),
+            );
+          },
+        );
+      },
+    )
+  ),
+  test_case(
+    "SpaceNormalize repair separates fusing tight junctions",
+    `Quick,
+    () => {
+      let tok = s => Piece.mk_tile(Form.classify_label(Exp, [s]), []);
+      List.iter(
+        [
+          ([tok("1"), tok("."), tok("x")], "1 .x"),
+          ([tok("+"), tok("."), tok("1")], "+ .1"),
+          ([tok("."), tok(".")], ". ."),
+          ([tok("-"), tok(">")], "- >"),
+          ([tok("x"), tok("."), tok("y")], "x.y"),
+        ],
+        ~f=((seg, expected)) =>
+        check(
+          string,
+          expected,
+          expected,
+          Printer.of_segment(
+            ~holes="",
+            SpaceNormalize.go(~canonicalize=false, seg),
+          ),
+        )
+      );
+    },
+  ),
   test_respace(
     ~name="run collapses to one space",
     ~input="1  +   2",
@@ -1372,6 +1823,8 @@ f(2)",
 ];
 
 let tests = [
+  ("PrettyPrint.Multiline", formatting_multiline),
+  ("PrettyPrint.Signs", formatting_signs @ known_faults),
   ("PrettyPrint.TrailingHoles", trailing_hole_tests),
   ("PrettyPrint.BlockFormBody", block_form_body_tests),
   ("PrettyPrint.Flat", flat_tests),

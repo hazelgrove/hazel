@@ -193,19 +193,10 @@ module M: Projector = {
 
   let init = (any: Language.Any.t) => Option.map(string_of(any), ~f=ignore);
 
-  let focus_keyboard = (id: Id.t, d: Direction.t) => {
-    let area = WebUtil.TextArea.get(Id.cls(id));
-    area##focus;
-    switch (d) {
-    | Left => WebUtil.TextArea.set_caret_to_start(area)
-    | Right => WebUtil.TextArea.set_caret_to_end(area)
-    };
-  };
-
   let focusable =
     Focusable.{
       pointer: Some(FocusEffect.schedule),
-      keyboard: Some(focus_keyboard),
+      keyboard: Some(FocusEffect.schedule_textarea_edge),
     };
   let elaborate_syntax = false;
   let placeholder = (_, info) => {
