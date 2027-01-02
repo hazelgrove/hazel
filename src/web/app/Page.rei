@@ -16,13 +16,13 @@ module Model: {
   let keep_environment: (~live_rows: bool=?, ~from: t, t) => t;
   let reset: unit => t;
 };
+type log_reader = ((string, Model.t) => unit) => unit;
+
 module Store: {
   let load: unit => Model.t;
   let save: (~autosave: bool=?, Model.t) => unit;
   /* Saves the page, then downloads all that is saved. */
-  let export_submission:
-    (~get_log_and: (string => unit) => unit, Model.t, ~filename: string) =>
-    unit;
+  let export_submission: (~get_log_and: log_reader, ~filename: string) => unit;
 };
 module Update: {
   let get_editor: Model.t => CodeEditable.Model.t;
@@ -44,7 +44,7 @@ module Update: {
   let update_model:
     (
       ~import_log: ActionLog.Entry.s => unit,
-      ~get_log_and: (string => unit) => unit,
+      ~get_log_and: log_reader,
       ~schedule_action: t => unit,
       t,
       Model.t
@@ -61,7 +61,7 @@ module Update: {
   let update:
     (
       ~import_log: ActionLog.Entry.s => unit,
-      ~get_log_and: (string => unit) => unit,
+      ~get_log_and: log_reader,
       ~schedule_action: t => unit,
       t,
       Model.t
@@ -106,7 +106,7 @@ module View: {
   let follow_rows: Model.t => option(Update.t);
   let main_view:
     (
-      ~get_log_and: (string => unit) => unit,
+      ~get_log_and: log_reader,
       ~log_model: LogSidebar.Model.t,
       ~inject: Update.t => Ui_effect.t(unit),
       ~cursor: Cursor.cursor(Editors.Update.t),
@@ -116,7 +116,7 @@ module View: {
   let view:
     (
       ~log_model: LogSidebar.Model.t,
-      ~get_log_and: (string => unit) => unit,
+      ~get_log_and: log_reader,
       ~inject: Update.t => Ui_effect.t(unit),
       Model.t
     ) =>
