@@ -17,7 +17,12 @@ type node('source);
    one-line view. A truncated row never carries that item. */
 let from: ('source, node('source)) => node('source);
 let leaf:
-  (~reveal: bool=?, ~inline: int => option(string), int => Segment.t) =>
+  (
+    ~reveal: bool=?,
+    ~segment: Lazy.t(Segment.t)=?,
+    ~inline: int => option(string),
+    int => Segment.t
+  ) =>
   node('source);
 /* In a signature, an entry can introduce a name for the rest of
    this page. The adapter gets precisely the prefix being drawn. */
@@ -51,6 +56,7 @@ let group:
 
 type body('source) =
   | Text(string, option('source))
+  | Segment(Segment.t)
   | Summary(string, string)
   | Reference(string, string, option('source))
   | Pretty(string, Segment.t, int)

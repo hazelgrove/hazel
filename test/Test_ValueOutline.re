@@ -20,7 +20,8 @@ let rec lines = (o: out('source)) =>
       | Text(t, _)
       | Reference(_, t, _)
       | Summary(_, t) => t
-      | Pretty(_, seg, _) => Printer.of_segment(~holes="?", seg)
+      | Pretty(_, seg, _)
+      | Segment(seg) => Printer.of_segment(~holes="?", seg)
       | More(_, n, _, noun) => count_note(n, noun)
       };
     [l ++ text ++ s];

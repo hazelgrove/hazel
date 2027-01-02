@@ -122,6 +122,8 @@ let mk =
       | None => row([text(label ++ s ++ suffix)])
       | Some((render, t)) => row([text(label), render(t), text(suffix)])
       }
+    | Row(label, Segment(seg), suffix) =>
+      row([text(label), view_seg(seg), text(suffix)])
     | Row(label, Summary(key, s), suffix) =>
       row([head(key, Open(true), label ++ s), text(suffix)])
     | Row(label, Reference(key, s, _), suffix) =>

@@ -47,8 +47,9 @@ let operand = (~settings: ExpToSegment.Settings.t, place, t: Typ.t) => {
   phys_equal(grouped, outer) ? t : Typ.fresh(Parens(t));
 };
 
-let fragment = seg =>
+let fragment = (~compare=false, seg) =>
   leaf(
+    ~segment=?compare ? Some(seg) : None,
     ~inline=_ => Some(text(Lazy.force(seg))),
     width => Lazy.force(seg) |> PrettySegment.prettify(~width),
   );
@@ -89,6 +90,7 @@ let rec make =
     | _ => (
         "",
         fragment(
+          ~compare,
           lazy(ExpToSegment.any_to_segment(~settings, ~ctx, Sig(item))),
         ),
       )
@@ -106,9 +108,19 @@ let rec make =
   let variant = (v: ConstructorMap.variant(Typ.t)) =>
     switch (v) {
     | BadEntry(t) => one(t)
-    | Variant(name, _, None) => (
+    | Variant(name, ann, None) => (
         "",
-        fragment(lazy(print(Typ.temp(Var(TyVar.of_written(name)))))),
+        fragment(
+          ~compare,
+          lazy(
+            print(
+              IdTagged.mk_internal(
+                ann.ids,
+                Var(TyVar.of_written(name)): Typ.term,
+              ),
+            )
+          ),
+        ),
       )
     | Variant(name, _, Some(t)) =>
       let inline = limit =>
@@ -123,10 +135,7 @@ let rec make =
         "",
         group(
           ~reveal=Id.Set.mem(reveal, Typ.rep_id(t)),
-          ~inline=
-            limit =>
-              compare && Id.Set.mem(reveal, Typ.rep_id(t))
-                ? None : inline(limit),
+          ~inline=limit => compare ? None : inline(limit),
           ~opener=name ++ "(",
           ~closer=")",
           ~separator="",

@@ -322,6 +322,104 @@ let asymmetric_agree_shows_toggle = () => {
   );
 };
 
+let multiline_abstract_and_sum_highlights = () => {
+  open Alcotest;
+  let int_ty = Typ.fresh(Atom(Int));
+  let bool_ty = Typ.fresh(Atom(Bool));
+  let str_ty = Typ.fresh(Atom(String));
+  let expected_sig =
+    Typ.fresh(
+      Sig(
+        Open([
+          Sig.fresh(SigType(IdTagged.FreshGrammar.TPat.var("T"), None)),
+          Sig.val_item("x", int_ty),
+        ]),
+      ),
+    );
+  let actual_sig =
+    Typ.fresh(
+      Sig(
+        Open([
+          Sig.type_item(~id=Id.mk(), "T", bool_ty),
+          Sig.val_item("x", int_ty),
+        ]),
+      ),
+    );
+  let sig_view =
+    Web.TypeComparisonView.draw(
+      ~place=Panel("abstract-test", 72, 8),
+      ~globals=Test_ContextInspector.globals,
+      ~ctx=Ctx.empty,
+      ~expected=expected_sig,
+      ~actual=actual_sig,
+      () =>
+      []
+    )
+    |> List.hd_exn
+    |> H.unsafe_convert_exn;
+  let cols = H.select(sig_view, ~selector=".compared-type");
+  check(int, "two comparison columns", 2, List.length(cols));
+  check(
+    bool,
+    "abstract type member on expected side is marked",
+    true,
+    !List.is_empty(texts(List.nth_exn(cols, 0), ".mismatch-part")),
+  );
+  let variant = (~payload=?, name) =>
+    ConstructorMap.Variant(
+      name,
+      ConstructorMap.mk_variant_ann(~ids=[Id.mk()], ()),
+      payload,
+    );
+  let sum_expected =
+    Typ.fresh(
+      Sum([
+        variant("A"),
+        variant(~payload=int_ty, "B"),
+        variant(~payload=int_ty, "C"),
+        variant("D"),
+      ]),
+    );
+  let sum_actual =
+    Typ.fresh(
+      Sum([
+        variant("A"),
+        variant(~payload=bool_ty, "B"),
+        variant(~payload=str_ty, "C"),
+        variant("D"),
+        variant("Extra"),
+      ]),
+    );
+  /* Narrow width forces the sum into a multiline block so each variant
+     renders through OutlineType's variant branch. */
+  let sum_view =
+    Web.TypeComparisonView.draw(
+      ~place=Panel("sum-multi", 24, 12),
+      ~globals=Test_ContextInspector.globals,
+      ~ctx=Ctx.empty,
+      ~expected=sum_expected,
+      ~actual=sum_actual,
+      () =>
+      []
+    )
+    |> List.hd_exn
+    |> H.unsafe_convert_exn;
+  let sum_cols = H.select(sum_view, ~selector=".compared-type");
+  let actual_marks = texts(List.nth_exn(sum_cols, 1), ".mismatch-part");
+  check(
+    bool,
+    "second differing payload variant is marked",
+    true,
+    List.mem(actual_marks, "String", ~equal=String.equal),
+  );
+  check(
+    bool,
+    "nullary extra variant is marked",
+    true,
+    List.mem(actual_marks, "Extra", ~equal=String.equal),
+  );
+};
+
 let tests = (
   "OutlineDifference",
   Alcotest.[
@@ -344,6 +442,11 @@ let tests = (
       "asymmetric agree shows toggle",
       `Quick,
       asymmetric_agree_shows_toggle,
+    ),
+    test_case(
+      "multiline abstract and sum highlights",
+      `Quick,
+      multiline_abstract_and_sum_highlights,
     ),
   ]
   @ QuickAndSlow.law(~quick=2, ~count=40, "mismatch", examples, mismatch),
