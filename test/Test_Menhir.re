@@ -3926,6 +3926,20 @@ let found_parse = [
     `Quick,
     () => {
       open AST;
+      let twice =
+        Dot(
+          Var("x"),
+          DynamicErrorHole(
+            DynamicErrorHole(IndicationExp(Label("y")), "DivideByZero"),
+            "DivideByZero",
+          ),
+        );
+      check(
+        testable(pp_exp, equal_exp),
+        "two error marks still name the field",
+        Dot(Var("x"), Label("y")),
+        Conversion.Exp.(of_core(of_menhir_ast(twice))),
+      );
       List.iter(
         ~f=
           e => {
@@ -3946,12 +3960,27 @@ let found_parse = [
             );
           },
         [
+          twice,
           Dot(Var("x"), IndicationExp(Var("y"))),
           Dot(Var("x"), IndicationExp(EmptyHole)),
           Dot(Var("x"), IndicationExp(Atom(Int(Bigint.one)))),
           Dot(
             Var("x"),
             IndicationExp(DynamicErrorHole(Var("y"), "DivideByZero")),
+          ),
+          Dot(
+            Var("x"),
+            DynamicErrorHole(
+              IndicationExp(TupleExp([EmptyHole])),
+              "DivideByZero",
+            ),
+          ),
+          Dot(
+            Var("x"),
+            DynamicErrorHole(
+              IndicationExp(Constructor("Y", None)),
+              "DivideByZero",
+            ),
           ),
           TypAp(
             Var("x"),

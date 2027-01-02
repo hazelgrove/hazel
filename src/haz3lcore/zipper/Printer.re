@@ -4,7 +4,7 @@ open Poly;
 let remove_projector: Piece.t => Segment.t =
   fun
   | Projector(pr) => Triggers.projector_to_invoke(pr)
-  | x => [x];
+  | (Tile(_) | Grout(_) | Secondary(_)) as p => [p];
 
 /* Restore the invocation text with the original term IDs. As in
    Base.segment_to_string, restore manual triggers before descending
