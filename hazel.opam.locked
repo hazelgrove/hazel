@@ -49,7 +49,7 @@ depends: [
   "capitalization" {= "v0.18~preview.133.03+642"}
   "capsule" {= "v0.18~preview.133.03+642"}
   "capsule0" {= "v0.18~preview.133.03+642"}
-  "chrome-trace" {= "3.25.0"}
+  "chrome-trace" {= "3.26.0"}
   "cmdliner" {= "2.1.2"}
   "conf-gmp" {= "5"}
   "conf-pkg-config" {= "5"}
@@ -63,9 +63,9 @@ depends: [
   "css_values" {= "v0.18~preview.133.03+642"}
   "cstruct" {= "6.3.0"}
   "csv" {= "2.4"}
-  "dune" {= "3.25.0"}
-  "dune-build-info" {= "3.25.0"}
-  "dune-configurator" {= "3.25.0"}
+  "dune" {= "3.26.0"}
+  "dune-build-info" {= "3.26.0"}
+  "dune-configurator" {= "3.26.0"}
   "dune-rpc" {= "3.24.2"}
   "dyn" {= "3.24.2"}
   "either" {= "1.0.0"}
@@ -257,7 +257,7 @@ depends: [
   "variantslib" {= "v0.18~preview.133.03+642"}
   "versioned_polling_state_rpc" {= "v0.18~preview.133.03+642"}
   "virtual_dom" {= "v0.18~preview.133.03+642"}
-  "xdg" {= "3.25.0"}
+  "xdg" {= "3.26.0"}
   "yojson" {= "2.2.2"}
   "zarith" {= "1.14"}
   "zarith_stubs_js" {= "v0.18~preview.133.03+642"}
