@@ -182,13 +182,18 @@ def head_broken(h):
 
 def as_read(b, h):
     """The base's result for a program, given the head's. Both sides run the
-    head's programs, so a base with more static errors than the head (syntax
-    the PR adds, say) evaluated another program than the head did: its
-    result is nothing to compare with, unless the head itself crashed or
-    mismatched."""
-    if (not head_broken(h)
-            and b.get("static_errors", 0) > h.get("static_errors", float("inf"))):
+    head's programs, so a base that evaluated another program than the head
+    did — more static errors than the head (syntax the PR adds, say), or a
+    result that is not a value where the head's is one — is nothing to
+    compare with, unless the head itself crashed or mismatched. The other
+    direction stays compared, so a head that introduces errors or stops
+    giving a value is not hidden."""
+    if head_broken(h):
+        return b
+    if b.get("static_errors", 0) > h.get("static_errors", float("inf")):
         return {**b, "status": "static-errors", "steps": None}
+    if b.get("is_value") is False and h.get("is_value") is True:
+        return {**b, "status": "no-value", "steps": None}
     return b
 
 

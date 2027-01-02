@@ -33,7 +33,10 @@ let read_file = (path: string): string => {
 };
 
 type outcome =
-  | Steps(int)
+  | Steps({
+      steps: int,
+      is_value: bool,
+    })
   /* Did not finish within the step limit: likely a program that is meant
      to diverge or wait on input. Compared as a status, not a count. */
   | OverLimit
@@ -73,7 +76,11 @@ let work_or_raise =
       )
     ) {
     | None => OverLimit
-    | Some((_, steps)) => Steps(steps)
+    | Some(((exp, _), steps)) =>
+      Steps({
+        steps,
+        is_value: ValueChecker.is_value(exp),
+      })
     };
   };
 
@@ -90,7 +97,7 @@ let json_of_outcome =
     (path: string, (outcome: outcome, errors: option(int))): Yojson.Safe.t => {
   let (status, steps) =
     switch (outcome) {
-    | Steps(n) => ("ok", `Int(n))
+    | Steps({ steps, _ }) => ("ok", `Int(steps))
     | OverLimit => ("over-limit", `Null)
     | Unparsed => ("unparsed", `Null)
     | Failed(msg) => ("error: " ++ msg, `Null)
@@ -101,6 +108,14 @@ let json_of_outcome =
       ("status", `String(status)),
       ("steps", steps),
     ]
+    @ (
+      switch (outcome) {
+      | Steps({ is_value, _ }) => [("is_value", `Bool(is_value))]
+      | OverLimit
+      | Unparsed
+      | Failed(_) => []
+      }
+    )
     @ (
       switch (errors) {
       | Some(n) => [("static_errors", `Int(n))]
@@ -157,7 +172,10 @@ let () = {
         Printf.eprintf(
           "%s\n%!",
           switch (outcome) {
-          | Steps(n) => string_of_int(n) ++ " steps"
+          | Steps({ steps, is_value }) =>
+            string_of_int(steps)
+            ++ " steps"
+            ++ (is_value ? "" : " (not a value)")
           | OverLimit => "over the step limit"
           | Unparsed => "did not parse"
           | Failed(msg) => msg

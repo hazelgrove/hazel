@@ -538,11 +538,15 @@ class CompareWork(unittest.TestCase):
 
 
 class BaseReadsAnotherProgram(unittest.TestCase):
-    """A base with more static errors than the head on the same program."""
+    """A base with more static errors than the head, or without a value where
+    the head gives one, on the same program."""
 
-    def side(self, steps, errors):
+    def side(self, steps, errors=None, is_value=None):
         side = work_side(a=steps)
-        side["programs"]["a"]["static_errors"] = errors
+        if errors is not None:
+            side["programs"]["a"]["static_errors"] = errors
+        if is_value is not None:
+            side["programs"]["a"]["is_value"] = is_value
         return side
 
     def test_work_is_not_compared(self):
@@ -555,6 +559,58 @@ class BaseReadsAnotherProgram(unittest.TestCase):
         for base, head in ((1, 1), (0, 1)):
             w = pr.compare_work(self.side(1640, base), self.side(3251, head))
             self.assertTrue(w["significant"], (base, head))
+
+    def test_no_value_on_base_is_not_compared_and_reason_is_shown(self):
+        base = work_side(a=150, ok=100)
+        head = work_side(a=3251, ok=100)
+        base["programs"]["a"].update(static_errors=0, is_value=False)
+        head["programs"]["a"].update(static_errors=0, is_value=True)
+        w = pr.compare_work(base, head)
+        self.assertFalse(w["significant"])
+        self.assertEqual(w["compared"], 1)
+        row = next(r for r in w["programs"] if r["program"] == "a")
+        self.assertEqual(row["base_status"], "no-value")
+        self.assertIsNone(row["base"])
+        rep = report(work=w)
+        self.assertEqual(pr.verdict(rep), "false")
+        self.assertIn("| `a` | no-value | 3,251 | – | – |  |",
+                      pr.render(rep, full=False))
+
+    def test_no_value_other_direction_and_missing_field_stay_compared(self):
+        # Base gives a value and head does not (a finding), both have the same
+        # value status, or either side is from an older harness without is_value.
+        for base_v, head_v in (
+            (True, False),
+            (False, False),
+            (True, True),
+            (None, True),
+            (False, None),
+            (None, None),
+        ):
+            with self.subTest(base=base_v, head=head_v):
+                w = pr.compare_work(
+                    self.side(1640, 0, is_value=base_v),
+                    self.side(3251, 0, is_value=head_v),
+                )
+                self.assertTrue(w["significant"])
+                self.assertEqual(w["compared"], 1)
+                self.assertEqual(w["programs"][0]["base_status"], "ok")
+
+    def test_no_value_does_not_hide_head_crash_or_limit(self):
+        base = self.side(150, 0, is_value=False)
+        for status in ("error: Failure", "over-limit"):
+            with self.subTest(status=status):
+                w = pr.compare_work(base, self.side(status, 0))
+                self.assertTrue(w["significant"])
+                self.assertEqual(w["programs"][0]["base_status"], "ok")
+
+    def test_static_errors_precede_no_value(self):
+        w = pr.compare_work(
+            self.side(150, 1, is_value=False),
+            self.side(3251, 0, is_value=True),
+        )
+        self.assertFalse(w["significant"])
+        self.assertEqual(w["programs"][0]["base_status"], "static-errors")
 
     def test_incremental_is_not_compared(self):
         old, new = (incr_program("a.hz", [10.0], [5.0], incr_steps=steps)

@@ -142,7 +142,8 @@ independent parses of the edited program with and without the cache.
 The harness checks the final value and every test result before counting
 steps separately. It lists programs without a literal, with zero scratch
 steps, unfinished results or failing original tests separately. A base
-with more static errors than the head may have read a different program.
+with more static errors than the head, or whose result is not a value
+where the head's is one, may have read a different program.
 Its counts are excluded, while crashes and wrong results on the head
 remain visible.
 
