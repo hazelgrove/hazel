@@ -1053,7 +1053,7 @@ let seam_unchanged =
   && same_non_gap(l_b, pasted, l_a)
   && same_non_gap(r_b, [], r_a)
   && (
-    List.is_empty(r_b)
+    List.for_all(r_b, ~f=unprobed_grout(before))
     || Sort.equal(before_sort, Relatives.sort(~root, after.relatives))
   )
   && !probed_hole_right

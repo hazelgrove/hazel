@@ -940,6 +940,15 @@ let edge_cases =
       check_paste_vs_fresh("let y = 1 ", "in y", "let x = 1 in\n");
       check_paste_vs_fresh("", "#abc#", "1 + 2 +");
       check_paste_vs_fresh("#abc#", "", "| ");
+      /* Empty brackets with only an unprobed hole on the right take the linear
+         path even when the pasted text ends in a different sort. */
+      check_paste_vs_fresh(
+        ~must_be_linear=true,
+        "{",
+        "}",
+        "let x = 1; let y = 2",
+      );
+      check_paste_vs_fresh(~must_be_linear=true, "(", ")", "a : Int");
       /* Module-body pastes keep leading and trailing whitespace */
       check_paste_vs_fresh(
         ~must_be_linear=true,
