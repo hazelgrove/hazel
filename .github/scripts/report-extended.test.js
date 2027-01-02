@@ -80,7 +80,9 @@ async function reportOn(seeds, { open = [], refuse = [], pr = false } = {}) {
   if (pr) {
     env.PR_SEED = '1';
     env.DEV_SHA = 'abc123';
-    fs.writeFileSync(path.join(results, 'old-laws.xml'), seeds[1].xml);
+    if (seeds[1].xml !== undefined) {
+      fs.writeFileSync(path.join(results, 'old-laws.xml'), seeds[1].xml);
+    }
   }
   await run({ github, context, core, env, results });
   return seen;
@@ -224,6 +226,15 @@ test('a PR opens the nightly issue once and never comments on it', async () => {
   assert.deepEqual(next.comments, []);
   const nightly = await reportOn(seeds, { open });
   assert.equal(nightly.comments[0].issue_number, 42);
+});
+
+test('a PR report without confirmed failures fails instead of filing a run issue', async () => {
+  for (const seed of [{ outcome: 'failure' }, pass]) {
+    await assert.rejects(
+      reportOn({ 1: seed }, { pr: true }),
+      /No confirmed dev failures in the PR report/,
+    );
+  }
 });
 
 test('failing parts of a split law share one issue and deduplicate counterexamples', async () => {
