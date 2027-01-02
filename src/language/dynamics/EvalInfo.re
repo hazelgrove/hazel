@@ -25,11 +25,13 @@ type entry = {
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   statics: Id.Map.t(entry),
+  pat_reads: Id.Map.t(list(Var.t)),
   targets: Sample.targets /* IDs of expressions/patterns to sample */
 };
 
 let empty: t = {
   statics: Id.Map.empty,
+  pat_reads: Id.Map.empty,
   targets: Sample.no_targets,
 };
 
@@ -39,6 +41,13 @@ let empty: t = {
  * minted mid-evaluation) have no entry. */
 let find_opt = (id: Id.t, map: t): option(entry) =>
   Id.Map.find(map.statics, id);
+
+let find_pat_reads = (id: Id.t, map: t): list(Var.t) =>
+  if (Id.Map.is_empty(map.pat_reads)) {
+    [];
+  } else {
+    Option.value(Id.Map.find(map.pat_reads, id), ~default=[]);
+  };
 
 /* Statics presence (not targets) is what enables incr-entry snapshots
  * and reuse_check hits. */
@@ -90,6 +99,7 @@ let of_info_map =
       };
     go(items);
   };
+  let pat_reads = ref(Id.Map.empty);
   let statics =
     Id.Map.filter_mapi(info_map, ~f=(~key as id, ~data as info) =>
       switch (info) {
@@ -105,8 +115,17 @@ let of_info_map =
           with_inserted := [program, ...with_inserted^];
         };
         Some(entry_of(program, program.program_term));
+      | InfoPat({ typ_co_ctx, _ }) =>
+        if (!List.is_empty(typ_co_ctx)) {
+          pat_reads :=
+            Id.Map.set(
+              pat_reads^,
+              ~key=id,
+              ~data=List.map(typ_co_ctx, ~f=fst),
+            );
+        };
+        None;
       | InfoDrv(_)
-      | InfoPat(_)
       | InfoTyp(_)
       | InfoTPat(_)
       | InfoMod(_)
@@ -132,6 +151,7 @@ let of_info_map =
        would answer for any of them. A `case` without rules does not have that
        id (MakeTerm.re). */
     statics: Id.Map.remove(statics, Id.invalid),
+    pat_reads: Id.Map.remove(pat_reads^, Id.invalid),
     targets,
   };
 };

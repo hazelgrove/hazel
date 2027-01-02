@@ -148,6 +148,8 @@ let test_reuses_after_the_last_read = () =>
       "let edit = 1 in let y = 0 in let w = edit in let z = 5 in z + y",
       "let edit = 1 in let y = 0 in let edit = edit in let z = 5 in z + y",
       "let edit = 1 in let y = 0 in let (w, edit) = (edit, 2) in let z = 5 in z + y",
+      "module M = { type T = Int; let v = 1 } in let y : M.T = 0 in let z = 5 in z",
+      "module M = { type T = Int; let v = 1 } in let a = 0 in let y : M.T = 0 in let z = 5 in z",
     ],
     ~f=code => {
       let exp = parse_exp(code);
@@ -155,7 +157,8 @@ let test_reuses_after_the_last_read = () =>
       let rec let_z = (e: Exp.t) =>
         switch (e.term) {
         | Let({ term: Var("z"), _ }, _, _) => e
-        | Let(_, _, body) => let_z(body)
+        | Let(_, _, body)
+        | ModuleExp(_, _, body) => let_z(body)
         | _ => fail("no let binds z in " ++ code)
         };
       let (_, _, prev) = eval_incr(exp);
