@@ -274,7 +274,9 @@ let arb_exp_text = (~fuel=?, ()) => {
   );
 };
 
-/* A module body: the text between the braces of a module of these members. */
+/* A module body is the child of the final pair of braces. To keep
+   a free name free, printing can put a binding before the module,
+   as in let x' = x in { let x = _; x' }. */
 let member = ((kind, e, t)): AST.mod_item =>
   switch (kind) {
   | 0 => ModItemExp(e)
@@ -284,10 +286,19 @@ let member = ((kind, e, t)): AST.mod_item =>
   | _ => ModItemModule(VarMPat("M"), e)
   };
 
-let body_text = ((members, inline)) =>
-  print_program(~inline, Module(List.map(~f=member, members)))
-  |> String.chop_prefix_exn(~prefix="{")
-  |> String.chop_suffix_exn(~suffix="}");
+let body_text = ((members, inline)) => {
+  let seg =
+    QCheck_Util.generated_segment(
+      ~settings=ExpToSegment.Settings.editable(~inline),
+      Module(List.map(~f=member, members)),
+    );
+  switch (List.last_exn(seg)) {
+  | Piece.Tile({ form: Compound(ModBody), children: [body], _ }) =>
+    Printer.of_segment(~holes="?", ~refractors=[], body)
+  | _ =>
+    failwith("no module body in " ++ Printer.of_segment(~holes="?", seg))
+  };
+};
 
 let arb_body_text = (~fuel=?, ()) =>
   QCheck.(
@@ -963,6 +974,15 @@ let tests = (
           reads_as_typed(~was, ~zipper_init=was, text, ~root=Exp),
         );
       },
+    ),
+    same(
+      "a module whose print binds a free name before the braces",
+      ~root=Mod,
+      ~min_segment_size=1,
+      body_text((
+        [(1, Deferral, IntType), (0, Var("x"), IntType)],
+        false,
+      )),
     ),
     /* The `;` ends no item of the module, as the type arguments are open. */
     same(

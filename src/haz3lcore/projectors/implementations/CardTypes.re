@@ -55,6 +55,7 @@ let sort_of = (sort: Sort.t): sort =>
   | Rul
   | Mod
   | Sig
+  | Hyp
   | MPat
   | Label => Exp
   };

@@ -14,9 +14,8 @@
    NOT LOOKED AT in the default (Exact) mode: what a builtin gives that has
    statics of its own (labels of tuples), names and
    constructors that are free, terms that did not parse, livelits,
-   theorems and proofs, a partial application that a labeled argument is still to
-   come for. Modules are only in the programs of the documentation, and type
-   definitions in the random ones introduce the program or a recursive binding. */
+   universal quantification, a partial application that a labeled argument is still to
+   come for. */
 
 open Language;
 open Test_Statics_TypeEquality;
@@ -36,20 +35,44 @@ type said =
 let unknown: Typ.t = Unknown(Internal) |> Typ.temp;
 let temp = Typ.temp;
 
-let head = (ty: Typ.t): Typ.term =>
-  Typ.unfold_recursive(Ctx.empty, ty)
-  |> Option.value(~default=ty)
-  |> Typ.term_of;
+let head = (ty: Typ.t): Typ.term => Typ.term_of(Typ.head(Ctx.empty, ty));
+
+/* A definition that depends on a hidden sibling can be checked
+   against this module's choice of representation. References to an
+   enclosing signature, and those bound further in, stay put. */
+let instance = lookup =>
+  Typ.map_dependencies(~f=(~out, ~call, path, ty) =>
+    out == 0
+      ? call ? unknown : Option.value(lookup(path), ~default=unknown) : ty
+  );
+
+/* A seal publishes each abstract declaration as a type member with
+   an erased definition. Check the other components against the resulting
+   equations, including equations mentioning a hidden sibling. */
+let published = ty =>
+  Typ.map_term(
+    ~f_typ=
+      TypWalk.once((continue, t) =>
+        switch (t.term) {
+        | Sig(Closed(s)) =>
+          let items =
+            Sig.realize(ClosedSig.items(s), ~by=(_, _) => Some(unknown));
+          continue(Typ.temp(Sig(Closed(ClosedSig.of_items(items)))));
+        | _ => continue(t)
+        }
+      ),
+    ty,
+  );
 
 /* A cast to a bare unknown does not write a label on a tuple. A
    closed or unknown label on a field of type ? may be present only in
    its type. Use the closed unlabeled entry of an elaborated tuple.
    Opening it instead would disagree with a closed parameter field
    such as _=b when unfolding a recursive application at b = ?. */
-let as_written = t => {
+let as_written = (~of_type=Typ.is_unknown, t) => {
   let field = entry => {
     let ty = Typ.strip_wrappers(TupleEntry.value(entry));
-    Typ.is_unknown(ty) && Option.is_none(TupleEntry.known_label_name(entry))
+    of_type(ty) && Option.is_none(TupleEntry.known_label_name(entry))
       ? TupleEntry.close_type_if(true, Grammar.Unlabeled(ty)) : entry;
   };
   let f_typ = (continue, t: Typ.t) =>
@@ -60,12 +83,51 @@ let as_written = t => {
   Typ.map_term(~f_typ, t);
 };
 
+/* Whether a definition has an entry `?=a` of its parameter `a`. At `?` that is an
+   entry of type `?`, which [as_written] closes in what the definition unfolds to,
+   but not in the definition. */
+let has_open_parameter: Typ.t => bool =
+  Typ.somewhere(t =>
+    switch (t.term) {
+    | TypAbs(tp, body) =>
+      let is_open = entry =>
+        Option.is_none(TupleEntry.known_label_name(entry))
+        && (
+          switch (Typ.term_of(Typ.strip_wrappers(TupleEntry.value(entry)))) {
+          | Var(x) => List.mem(TPat.tyvars_of(tp), x, ~equal=TyVar.equal)
+          /* Only at a parameter is another type put in its place. */
+          | _ => false
+          }
+        );
+      Typ.somewhere(
+        t =>
+          switch (t.term) {
+          | Prod(es) => List.exists(es, ~f=is_open)
+          /* No other form has entries. */
+          | _ => false
+          },
+        body,
+      );
+    /* No other form has parameters. */
+    | _ => false
+    }
+  );
+
 /* Whether [a] says everything [b] says. Use the full precision test on
-   both attempts. A bounded sample of a type can miss a disagreement. */
-let at_least = (a: Typ.t, b: Typ.t): bool =>
-  Typ.is_more_precise(Ctx.empty, a, b)
+   each attempt. A bounded sample of a type can miss a disagreement. Entries
+   closed by their labels alone, whatever their types, are the same ones before
+   and after a definition is unfolded. */
+let at_least = (a: Typ.t, b: Typ.t): bool => {
+  let says_all = (a, b) => Typ.is_more_precise(Ctx.empty, a, b);
+  let closed = as_written(~of_type=_ => true);
+  says_all(a, b)
   || Typ.is_consistent(Ctx.empty, a, b)
-  && Typ.is_more_precise(Ctx.empty, as_written(a), as_written(b));
+  && (
+    says_all(as_written(a), as_written(b))
+    || (has_open_parameter(a) || has_open_parameter(b))
+    && says_all(closed(a), closed(b))
+  );
+};
 let agree = (a: Typ.t, b: Typ.t): bool => at_least(a, b) && at_least(b, a);
 
 /* A ? can leave the pattern in a different order from the value's type. */
@@ -77,11 +139,15 @@ let in_pattern_order = (ps, tys) =>
     tys,
   );
 
+/* Two variables can name the same owner. Identify it by the binder,
+   independently of shadowing and of the type the two variables share. */
+type bindings = list((Var.t, (TyVar.t, found)));
+
 /* What the variables of a pattern are bound to, matched with a value of type
    [ty], as Ascriptions and PatternMatch do. */
-let rec bound = (p: Pat.t, ty: found): list((Var.t, found)) =>
+let rec bound = (p: Pat.t, ty: found): bindings =>
   switch (p.term) {
-  | Var(x) => [(x, ty)]
+  | Var(x) => [(x, (TyVar.at(x, Binder(Pat.rep_id(p))), ty))]
   | Asc(p, inner) => bound(p, Some(inner))
   | Parens(p)
   | Projector(_, p) => bound(p, ty)
@@ -122,7 +188,9 @@ let rec bound = (p: Pat.t, ty: found): list((Var.t, found)) =>
   | MultiHole(_)
   | Wild
   | Atom(_)
+  | Qualified(_)
   | Constructor(_)
+  | TypeParams(_)
   | LabelLit(_) => []
   }
 and element = (ty: found): found =>
@@ -179,7 +247,7 @@ let rec cast_by = (p: Pat.t, ty: Typ.t): Typ.t =>
   };
 
 /* The variables that every program has */
-let builtins: Lazy.t(list((Var.t, found))) =
+let builtins: Lazy.t(bindings) =
   lazy(
     List.filter_map(
       Builtins.ctx_init(Some(Operators.default_mode)).entries,
@@ -187,11 +255,14 @@ let builtins: Lazy.t(list((Var.t, found))) =
         fun
         /* What some give depends on more of the arguments than their type. */
         | Ctx.VarEntry({ name, custom_statics: Some(_), _ }) =>
-          Some((name, None))
-        | VarEntry({ name, typ, custom_statics: None, _ }) =>
-          Some((name, Some(Typ.normalize(Builtins.ctx_init(None), typ))))
+          Some((TyVar.written(name), (name, None)))
+        | VarEntry({ name, typ, custom_statics: None, _ }) => {
+            let ty = Typ.normalize(Builtins.ctx_init(None), typ);
+            Some((TyVar.written(name), (name, Some(ty))));
+          }
         | ConstructorEntry(_)
         | TVarEntry(_)
+        | TheoremEntry(_)
         | LivelitEntry(_) => None,
     )
   );
@@ -204,10 +275,9 @@ let is_library_definition = (name, e) =>
     Equality.semantic.exp(e, Substitution.in_exp(Environment.empty, def))
   );
 
-let builtin_type = name =>
-  Option.join(
-    List.Assoc.find(Lazy.force(builtins), name, ~equal=String.equal),
-  );
+let binding = (env, x) => List.Assoc.find(env, x, ~equal=String.equal);
+let lookup = (env, x) => Option.map(binding(env, x), ~f=snd);
+let builtin_type = name => Option.join(lookup(Lazy.force(builtins), name));
 
 /* A tuple builtin has a declared arrow too. Its result may say more
    at the call site, where LabelOperations gives the type of the
@@ -341,8 +411,68 @@ let check_quotes = (~quoted, drv) => {
 
 type stage =
   | Exact
-  | Elaboration
+  | Elaboration(Statics.Map.t)
   | Residual(bool); /* whether the program was complete */
+
+let owner = (env, e) =>
+  switch (Exp.strip_wrappers(e).term) {
+  | Var(x) => Option.map(binding(env, x), ~f=fst)
+  | _ => None
+  };
+
+/* A plain alias preserves the owner. A pattern with an ascription
+   can seal the module and must get its own binding. */
+let binding_of = (env, p, e, ty) =>
+  switch (Pat.strip_wrappers(p).term, owner(env, e)) {
+  | (Var(x), Some(name)) => [(x, (name, ty))]
+  | _ => bound(p, ty)
+  };
+
+/* Among surviving exports of the same owner use the first
+   label in path order, independent of declaration order. */
+let export_owner = (siblings, name, label) =>
+  Ctx.TyVarMap.update(
+    siblings,
+    name,
+    ~f=
+      fun
+      | Some(Grammar.ValueRoot(old) as root)
+          when Known.compare_places([old], [label]) <= 0 => root
+      | _ => Grammar.ValueRoot(label),
+  );
+
+/* Only a signature that reaches the result can bind its siblings.
+   In particular, selecting a value from it leaves the owner behind. */
+let returned = (exports, outside, ty) => {
+  let local = name =>
+    !List.exists(outside, ~f=((_, (x, _))) => TyVar.equal(x, name));
+  let close = (siblings, ty) => {
+    let leaves = name => Ctx.TyVarMap.mem(siblings, name) && local(name);
+    let reveal =
+      TypWalk.once((go, t) =>
+        switch (t.term) {
+        | Unknown(Erased(path))
+            when Option.exists(Typ.long_path_root(path), ~f=leaves) => path
+        | _ => go(t)
+        }
+      );
+    Typ.bind_paths(~siblings, Typ.map_term(~f_typ=reveal, ty));
+  };
+  Typ.map_term(
+    ~f_typ=
+      TypWalk.once((go, t) =>
+        switch (ObjectTable.find(exports, t)) {
+        | Some(siblings) =>
+          let closed = close(siblings, go(t));
+          /* A captured owner can leave at the enclosing function. */
+          ObjectTable.set(exports, closed, siblings);
+          closed;
+        | None => go(t)
+        }
+      ),
+    ty,
+  );
+};
 
 /* [at] is told of each node and its type. For progress and preservation
    read both the elaboration and residual terms. A failed elimination of a value
@@ -351,19 +481,20 @@ type stage =
 let rec type_of =
         (
           ~stage=Exact,
+          ~exports=lazy(ObjectTable.create()),
           ~at: (Exp.t, said) => unit,
-          env: list((Var.t, found)),
+          env: bindings,
           e: Exp.t,
         )
         : found => {
   open Util.OptUtil.Syntax;
-  let type_of = type_of(~stage);
+  let type_of = type_of(~stage, ~exports);
   let gradual = !Poly.equal(stage, Exact);
   let residual =
     switch (stage) {
     | Residual(_) => true
     | Exact
-    | Elaboration => false
+    | Elaboration(_) => false
     };
   let go = type_of(~at, env);
   /* At elaboration, every argument must supply the input type. A step
@@ -376,11 +507,14 @@ let rec type_of =
   let check_arg = (fn, actual, expected) => {
     let fits =
       switch (stage, Exp.strip_wrappers(fn).term) {
-      | (Exact | Elaboration, _)
+      | (Exact | Elaboration(_), _)
       | (Residual(_), Constructor(_)) => at_least(actual, expected)
       /* A call which does not store data can make a demand at run time. */
       | (Residual(complete), _) =>
-        !complete || Typ.is_consistent(Ctx.empty, actual, expected)
+        !complete
+        || Typ.is_consistent(Ctx.empty, actual, expected)
+        || Typ.hides_members(Ctx.empty, expected)
+        && Typ.is_consistent(Ctx.empty, actual, published(expected))
       };
     if (!fits) {
       at(e, Types([actual, expected]));
@@ -391,7 +525,7 @@ let rec type_of =
     switch (fn.term) {
     | BuiltinFun(name) when gradual => custom_builtin(name)
     | Var(name) when gradual =>
-      switch (List.Assoc.find(env, name, ~equal=String.equal)) {
+      switch (lookup(env, name)) {
       | Some(None) => custom_builtin(name)
       /* A local binding can hide the builtin. */
       | _ => None
@@ -436,7 +570,7 @@ let rec type_of =
     | Atom(c) => Some(Atom(Atom.cls_of_t(c)) |> temp)
     | DrvQuote(drv, sort) =>
       let quoted = (x, expected) =>
-        switch (Option.join(List.Assoc.find(env, x, ~equal=String.equal))) {
+        switch (Option.join(lookup(env, x))) {
         | None => false
         | Some(actual) =>
           at(e, Cast(actual, DrvQuoteTy(expected) |> temp));
@@ -448,7 +582,7 @@ let rec type_of =
     | Undefined => Some(unknown)
     | Var(x) =>
       Option.first_some(
-        Option.join(List.Assoc.find(env, x, ~equal=String.equal)),
+        Option.join(lookup(env, x)),
         Option.first_some(Option.map(custom(e), ~f=snd), indet),
       )
     | DynamicErrorHole(operation, _) => gradual ? go(operation) : None
@@ -458,18 +592,15 @@ let rec type_of =
     | Deferral(_) => indet
     | LabelLit(name) => gradual ? Some(Label(name) |> temp) : None
     | LivelitName(_)
-    | Theorem(_)
-    | ProofObject(_)
     | Forall(_) when !gradual => None
     | LivelitName(name) =>
       switch (Ctx.lookup_livelit(Builtins.ctx_init(None), name)) {
       | None => indet
       | Some(lit) => Some(lit.expansion_t)
       }
-    | Theorem(p, statement, body) =>
+    | Theorem(_, statement, body) =>
       ignore(go(statement));
-      type_of(~at, bound(p, Some(ProofOf(statement) |> temp)) @ env, body);
-    | ProofObject(statement) => Some(ProofOf(statement) |> temp)
+      go(body);
     | Forall(p, body) =>
       ignore(type_of(~at, bound(p, Some(unknown)) @ env, body));
       Some(Atom(Bool) |> temp);
@@ -547,8 +678,8 @@ let rec type_of =
       )
       |> one(~branches=true);
     | Let(p, def, body) =>
-      let def = go(def);
-      type_of(~at, bound(p, def) @ env, body);
+      let ty = go(def);
+      type_of(~at, binding_of(env, p, def, ty) @ env, body);
     | FixF(p, def, _) =>
       /* `fix (p : T) -> def` is bound to itself, so it is of type T, or of `?`
          where its binder says none. Its names are what the pattern p makes of
@@ -577,7 +708,12 @@ let rec type_of =
       at(e, Types([cast_by(p, ty), ty]));
       None;
     | Fun(p, body, Some(ty), _) =>
+      /* Compare the body in its own scope. Close only the signatures
+         in this function's result, where each call gets its own owners. */
       let+ out = type_of(~at, bound(p, Some(ty)) @ env, body);
+      let out =
+        Lazy.is_val(exports)
+          ? returned(Lazy.force(exports), env, out) : out;
       Arrow(ty, out) |> temp;
     | TypFun(tp, body, _) =>
       /* One that implicit quantification put around a term is part of what
@@ -715,6 +851,16 @@ let rec type_of =
       switch (head(ty), l.term) {
       | (Prod(tys), Label(l)) =>
         Option.first_some(Typ.project_type(tys, l), indet)
+      | (Sig(s), Label(l)) =>
+        /* Still unknown to evaluation. Keep the path for a result
+           that may export this same owner under a sibling name. */
+        let owner = gradual ? None : owner(env, e);
+        let erased = path =>
+          Option.map(owner, ~f=name =>
+            temp(Unknown(Erased(Typ.project(temp(Var(name)), path))))
+          );
+        let selected = Sig.find_value(Typ.sig_members(s), l);
+        Option.first_some(Option.map(selected, ~f=instance(erased)), indet);
       /* That of each element */
       | (List(ty), label) =>
         switch (head(ty), label) {
@@ -731,6 +877,112 @@ let rec type_of =
       /* Only tuples, and lists of them, have entries, and only a name is the
          label of one. */
       | _ => indet
+      };
+    /* An item is read with the names of those before it; a member is the last
+       item of its name. */
+    | Module(items) =>
+      /* An exported equation survives a step of the value that
+         supplied it. Check the visible shape against the value before
+         using the equation. Hidden paths impose no runtime demand. */
+      let checked = (item, x, actual) =>
+        switch (List.Assoc.find(Mod.exported(item), x, ~equal=String.equal)) {
+        | Some(ty) when at_least(actual, instance(_ => None, ty)) => ty
+        | _ => actual
+        };
+      let field = (item, x, actual) => Sig.Val(x, checked(item, x, actual));
+      let siblings = ref(Ctx.TyVarMap.empty);
+      let items = ModuleHelpers.exported_names(items);
+      let init = (env, []);
+      let (_, members) =
+        List.fold(items, ~init, ~f=((env, members), (item, names)) =>
+          switch (item.term) {
+          | ModType(tp, ty) => (
+              env,
+              switch (TPat.tyvar_of_utpat(tp)) {
+              | Some(name) => [
+                  Some(
+                    Sig.TypeManifest(
+                      TyVar.written(name),
+                      checked(item, TyVar.written(name), ty),
+                    ),
+                  ),
+                  ...members,
+                ]
+              /* A hole in the name defines no named member yet. */
+              | None => members
+              },
+            )
+          | ModVal(x, value) =>
+            /* A completed binding has already been substituted in later items. */
+            let ty = type_of(~at, env, value);
+            (env, [Option.map(ty, ~f=field(item, x)), ...members]);
+          | ModRenamed(_, _, def)
+          | ModLet(_, def)
+          | ModuleMod(_, def) =>
+            let ty = type_of(~at, env, def);
+            let vars =
+              Option.value_map(Mod.binder(item), ~default=[], ~f=p =>
+                binding_of(env, p, def, ty)
+              );
+            if (!gradual) {
+              List.iter(names.values, ~f=((x, label)) =>
+                switch (binding(vars, x)) {
+                | Some((name, Some(t))) when Typ.is_module(Ctx.empty, t) =>
+                  siblings := export_owner(siblings^, name, label)
+                | _ => ()
+                }
+              );
+            };
+            (
+              vars @ env,
+              List.map(vars, ~f=((x, (_, ty))) =>
+                Option.map(ty, ~f=field(item, Mod.label(item, x)))
+              )
+              @ members,
+            );
+          | ModExp(e) =>
+            ignore(type_of(~at, env, e));
+            (env, members);
+          /* A hole can supply a member required by a cast but contributes
+             no name to the module's own type. Keep all the known names. */
+          | EmptyHole
+          | Invalid(_)
+          | MultiHole(_) => (env, members)
+          }
+        );
+      let+ members = Option.all(members);
+      let last =
+        List.fold(members, ~init=[], ~f=(later, m) =>
+          List.exists(later, ~f=Sig.same_kind(m)) ? later : [m, ...later]
+        );
+      let actual =
+        Sig(
+          Closed(ClosedSig.of_items(List.map(last, ~f=Sig.item_of_member))),
+        )
+        |> temp;
+      if (!Ctx.TyVarMap.is_empty(siblings^)) {
+        ObjectTable.set(Lazy.force(exports), actual, siblings^);
+      };
+      /* The seal carries its public signature on the erased declaration.
+         A residual branch is still at that signature. Check the fields
+         independently before recovering it, including their visible parts. */
+      switch (
+        List.find_map(last, ~f=(m: Sig.member) =>
+          switch (m) {
+          | TypeManifest(
+              _,
+              {
+                term: Unknown(Erased({ term: Sig(Closed(_)), _ } as view)),
+                _,
+              },
+            ) =>
+            Some(view)
+          | _ => None
+          }
+        )
+      ) {
+      | Some(view) when at_least(published(actual), published(view)) => view
+      | _ => actual
       };
     | Seq(e1, e2) =>
       ignore(go(e1));
@@ -758,7 +1010,6 @@ let rec type_of =
     /* See NOT LOOKED AT, above. */
     | TyAlias(_)
     | Use(_)
-    | Module(_)
     | ModuleExp(_) => None
     };
   /* A cast can give the whole a type even when its operand had none. */
@@ -772,6 +1023,7 @@ let rec type_of =
 let text = (e: Exp.t): string =>
   Haz3lcore.ExpToSegment.(
     exp_to_segment(
+      ~ctx=in_scope_everywhere,
       ~settings={
         ...
           Settings.of_core(
@@ -785,6 +1037,33 @@ let text = (e: Exp.t): string =>
     )
   )
   |> EditingPrelude.print_seg;
+
+/* A final result can name the hidden type of a local module or
+   call. The evaluator has erased it already. When the owner is
+   out of scope, require the same declaration at its binder first.
+   A path relative to an exported sibling is still an equation. */
+let at_evaluation = (info, ctx, ty) => {
+  let ty = Typ.erase_hidden(ctx, ty);
+  !Typ.has_projection(ty)
+    ? ty
+    : Typ.map_term(
+        ~f_typ=
+          TypWalk.once((go, t) =>
+            switch (t.term) {
+            | Path(Select(_, TypeStep, _))
+            | TypParamAp(_)
+                when
+                  Test_Statics_Prelude.declared_hidden(
+                    info,
+                    fst(Typ.head_and_args(t)),
+                  ) =>
+              Typ.temp(Unknown(Erased(t)))
+            | _ => go(t)
+            }
+          ),
+        ty,
+      );
+};
 
 /* The expressions of a program whose elaboration does not have the type that
    statics recorded, as text; without [exactly], or more. */
@@ -831,7 +1110,11 @@ let differing =
            put under it, and then the node is not as recorded, nor needs to
            be. */
         | Some((e, ty)) =>
-          let recorded = Typ.normalize(ctx, elab_syn_ty);
+          /* Read the recorded type where evaluation does, after the
+             surrounding names have gone. A sibling may still name the
+             owner. Its equation is part of the exact comparison. */
+          let recorded =
+            Typ.normalize(ctx, elab_syn_ty) |> at_evaluation(info_map, ctx);
           if (!(exactly ? agree(ty, recorded) : at_least(ty, recorded))
               && Exp.fast_equal(e, elab_term)) {
             differences :=
@@ -853,6 +1136,7 @@ let differing =
       | InfoTPat(_)
       | InfoMod(_)
       | InfoSig(_)
+      | InfoHyp(_)
       | InfoMPat(_)
       | Secondary(_) => (),
     info_map,
@@ -955,6 +1239,29 @@ let payload_of = (scope, ty: typ, c): option(typ) =>
   | _ => None
   };
 
+/* Sometimes obtain the same integer through a returned module. Draw
+   the wrapping separately to keep the surrounding program unchanged,
+   including the calls in the recursive function generator. */
+let integer = rs => {
+  let n = Int.to_string(below(10, rs));
+  let rs = Stdlib.Random.State.copy(rs);
+  if (below(10, rs) != 0) {
+    n;
+  } else {
+    let owner = "module M = A";
+    let value = "let v = A.x";
+    let items = pick([owner ++ "; " ++ value, value ++ "; " ++ owner], rs);
+    let (inner, call) = pick([("", ""), ("fun _ -> ", "(0)")], rs);
+    Printf.sprintf(
+      "(let f = fun (n : Int) -> module A : {type T; let x:T; let read:T -> Int} = {type T=Int; let x=n; let read(t)=t} in %s{%s} in let p=f(%s)%s in p.M.read(p.v))",
+      inner,
+      items,
+      n,
+      call,
+    );
+  };
+};
+
 /* The forms of an expression that are recursive functions */
 let recursive_forms = [34, 35, 36, 37];
 
@@ -988,7 +1295,7 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
   /* What only something of this type can be. */
   let of_form = () =>
     switch (unroll(scope.defs, ty)) {
-    | Int => Int.to_string(below(10, rs))
+    | Int => integer(rs)
     | Bool => pick(["true", "false"], rs)
     | List(ty) =>
       switch (below(4, rs)) {
@@ -2025,6 +2332,77 @@ let labels_of_the_type_only =
     )
   );
 
+/* The type of the first branch has T(?) unfolded, and an entry that has no label
+   where the other has `?`. */
+let unfolded_beside_an_entry =
+  Alcotest.(
+    test_case(
+      "a definition with an entry `?=a`, and what it unfolds to",
+      `Quick,
+      () => {
+        let family = "type T(a) = ((Int, ?=a) -> Int, T(?)) in ";
+        let src =
+          family
+          ++ "let z : (T(?), (Int, ?)) = ? in let f : (T(?), (Int, ?)) = if true then ((?, ?), (1, ?)) else z in 0";
+        check(bool, src, true, holds(src));
+        let row = (expected, a, b) => {
+          let (ctx, a', b') =
+            pair_of(family ++ "let x : (" ++ a ++ ", " ++ b ++ ") = ? in 0");
+          let normal = Typ.normalize(ctx);
+          check(
+            bool,
+            a ++ " and " ++ b,
+            expected,
+            agree(normal(a'), normal(b')),
+          );
+        };
+        let unfolded = "((Int, ?=?) -> Int, T(?))";
+        row(true, "T(?)", unfolded);
+        row(true, "(T(?), (Int, ?))", "(" ++ unfolded ++ ", (Int, (?)))");
+        /* Another type, beside it or in it, is still another. */
+        row(false, "(T(?), (Int, ?))", "(" ++ unfolded ++ ", (Int, Int))");
+        row(false, "T(?)", "T(Int)");
+        row(false, "T(?)", "((Int, ?=Int) -> Int, T(?))");
+        row(false, "T(?)", "((Int, l=?) -> Int, T(?))");
+        /* So is an entry without such a definition. */
+        row(false, "((Int, ?), (?=Int, Int))", "((Int, (?)), (Int, Int))");
+      },
+    )
+  );
+
+/* A module is cast where members are left out. */
+let members_left_out =
+  Alcotest.(
+    test_case(
+      "a module with members that its signature does not list", `Quick, () =>
+      List.iter(
+        [
+          "let a : { let x : Int } = { type T = Int; let h = 1; let x : T = h } in a.x",
+          "module A : { module I : { let x : Int } } = { module I = { let h = 1; let x = 2 }; let y = 3 } in A",
+          "(fun (m : { let x : Int }) -> m)({ let h = 1; let x = 2 })",
+          "let w = { let h = 1; let x = 2 } in let a : { let x : Int } = w in (w : { let h : Int })",
+          "let w = { module I = { let h = 1; let x = 2 } } in ((w) : { module I : { let x : Int } })",
+          "let w = { let h = 1; let x = 2 } in module A : { module I : { let x : Int } } = { module I = w } in A",
+          "let m = { module P = { let h = 1; let x = 2; let ? = 0 }; let k = 3 } in let a : { module P : ? } = m in a.P",
+          "let a : { module P : { let x : Int } } = { module P = { let h = 1; let x = 2; let ? = 0 }; let k = 3 } in a.P",
+          "(fun (a : { module I : { let x : Int } }) -> a)({ module I : { let h : Int; let x : Int } = { let h = 1; let x = 2 } })",
+          "let a : { let empty : [Int] } = { let empty = []; let h = 1 } in a",
+          /* With an error, */
+          "let a : { let x : Int } = { let h = 1; let x = true } in a",
+          "let a : { let x : Int } = { let h = 1 } in a",
+          "let w = { let h = 1; let x = 2 } in (fun (m : { let x : Int }) -> m)(w)",
+          /* and with a hole. */
+          "let a : { let x : Int; let y : Int } = { let h = 1; let ? = 2; let x = 3 } in a",
+        ],
+        ~f=src => {
+          let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
+          let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
+          check(list(string), src, [], differing(info_map, elab));
+        },
+      )
+    )
+  );
+
 /* A sum type that repeats a constructor, which is an error, is the type it is. */
 let repeated_constructor =
   Alcotest.(
@@ -2193,6 +2571,58 @@ let tests = (
     label_from_the_type,
     partial_application_labels,
     labels_of_the_type_only,
+    unfolded_beside_an_entry,
+    members_left_out,
+    Alcotest.test_case(
+      "a type argument binds its own sibling references", `Quick, () =>
+      List.iter(
+        [
+          "type T; ?",
+          "type T; let x:T",
+          "type T=Int; let x:T",
+          "type T; type V={?}",
+        ],
+        ~f=members => {
+          let src =
+            "type S={type T;let v:T} in let f:poly a -> Int -> S=fun _ -> {type T=Bool;let v=true} in f@<{"
+            ++ members
+            ++ "}>(1).v";
+          Alcotest.(check(bool))(src, true, holds(src));
+        },
+      )
+    ),
+    Alcotest.test_case(
+      "a module exports its owner and value together", `Quick, () =>
+      List.iter(
+        [
+          {|type Key = { type T; let make : Int -> T; let read : T -> Int } in
+module A : Key = { type T = Int; let make = fun n -> n; let read = fun t -> t } in
+let f3 = fun (n : Int) ->
+  module Local : Key = A in
+  {module M = Local; let key = Local.make(n)} in
+let p = f3(1) in
+p.M.read(p.key)|},
+          {|type C = { type T; let v : T; let read : T -> Int } in
+let mk = typfun a -> fun (x : Int) -> ({ type T = Int; let v = x; let read = fun y -> y + 1 } : C) in
+let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
+{ module H = B; let y = mk@<B.T>(1).v }) in mk@<r.H.T>(1).read(r.y)|},
+          {|type C = { type T; let v : T; let read : T -> Int } in
+let mk = typfun a -> fun (x : Int) -> ({ type T = Int; let v = x; let read = fun y -> y + 1 } : C) in
+let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
+{ module H = B; let y = mk@<B.T>(1).v }) in r|},
+          {|type C = { type T; let v : T; let read : T -> Int } in
+let mk = typfun a -> fun (x : Int) -> ({ type T = Int; let v = x; let read = fun y -> y + 1 } : C) in
+let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
+{ module H = B; let y = mk@<B.T>(1).v }) in r.y|},
+          {|type S = { type T; let v : T; let rd : T -> Int } in let p = (module A : S = { type T = Int; let v = 1; let rd(x : T) = x } in { module M = A; type U=A.T;let k:U=A.v }) in p.M.rd(p.k)|},
+          {|type S = { type T; let v : T; let rd : T -> Int } in let p = (module A : S = { type T = Int; let v = 1; let rd(x : T) = x } in { module M = A; let k = A.v }) in p.M.rd(p.k)|},
+          {|let p = (let f : Int -> { type T; let v : T; let rd : T -> Int } = fun _ -> { type T = Int; let v = 1; let rd(x : T) = x } in { let k = f(1).v; let f = f }) in p.f(1).rd(p.k)|},
+          {|type S = { type T; let v : T; let rd : T -> Int } in let p = (module A : S = { type T = Int; let v = 1; let rd(x : T) = x } in { module I={ module M=A }; let k=A.v }) in p.I.M.rd(p.k)|},
+        ],
+        ~f=src =>
+        Alcotest.(check(bool))(src, true, holds(src))
+      )
+    ),
     repeated_constructor,
     slides(
       ~speed_level=`Quick,

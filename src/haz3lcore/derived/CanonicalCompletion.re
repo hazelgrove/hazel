@@ -66,7 +66,8 @@
  *   deleting the second `let` of a chain must not absorb the first
  *   definition), a SORT CLAMP (a clippable interior slot shrinks to
  *   a fitting span: `let a = 1 in let b = 2 in b` with the second
- *   `let` deleted restores at `b`), and unmatched-opener crossing.
+ *   `let` deleted restores at `b`), the sort after a closer, and
+ *   unmatched-opener crossing.
  * - RULE MACHINERY (the variadic-emulation family — dissolves if
  *   case ever becomes one n-ary form): a NAKED rule tile only exists
  *   once a case is broken, so rules wall placement for shards whose
@@ -228,7 +229,9 @@ let sort_fits = (out: Sort.t, s: Sort.t): bool =>
  * falls back to the status quo (no clip), never to a wrong clip.
  * Returns the index (relative to the given pieces) of the first
  * unfittable tile, or None. */
-let scan_frontier = (~start: Sort.t, pieces: list(Piece.t)): option(int) => {
+let scan_frontier =
+    (~pattern_tail=false, ~start: Sort.t, pieces: list(Piece.t))
+    : option(int) => {
   let rec go = (j, sorts: list(Sort.t), ps) =>
     switch (ps) {
     | [] => None
@@ -246,7 +249,14 @@ let scan_frontier = (~start: Sort.t, pieces: list(Piece.t)): option(int) => {
             |> List.filter(~f=(m: Mold.t) =>
                  List.exists(~f=sr => sort_fits(m.out, sr), sorts)
                );
-          if (List.is_empty(fitting)) {
+          /* A comma can continue the type OR return to the surrounding
+             pattern. Either reading suffices, even before a literal. */
+          if (pattern_tail
+              && List.exists(molds, ~f=(m: Mold.t) =>
+                   Sort.equal(m.out, Pat) && Mold.is_infix_op(m)
+                 )) {
+            None;
+          } else if (List.is_empty(fitting)) {
             Some(j);
           } else {
             let opened =
@@ -361,8 +371,8 @@ let prefix_of_witness =
   };
 
 /* A whole span can inhabit a slot if the frontier scan never fires */
-let span_fits_sort = (ps: Segment.t, s: Sort.t): bool =>
-  Option.is_none(scan_frontier(~start=s, ps));
+let span_fits_sort = (~pattern_tail=false, ps: Segment.t, s: Sort.t): bool =>
+  Option.is_none(scan_frontier(~pattern_tail, ~start=s, ps));
 
 /* Only non-Exp slots clip: nearly every label has an Exp mold, so an
  * Exp frontier is vacuous. Rul defers to the case-wrap machinery. */
@@ -370,6 +380,7 @@ let clippable_sort = (s: Sort.t): bool =>
   switch (s) {
   | Pat
   | TPat
+  | Hyp
   | MPat
   | Typ => true
   | Exp
@@ -576,7 +587,12 @@ type opener_action =
  * position asc, same-position ties later-tile-first (later closer
  * outermost). */
 let opener_schedule =
-    (subseg: Segment.t, ~only: option(Id.t)=None, incomplete: list(Tile.t))
+    (
+      ~sort,
+      subseg: Segment.t,
+      ~only: option(Id.t)=None,
+      incomplete: list(Tile.t),
+    )
     : list((int, int, Tile.t, opener_action)) => {
   /* ~only restricts which tiles get PLACED; the full incomplete list
      still provides context (crossing clamps against other unmatched
@@ -739,6 +755,17 @@ let opener_schedule =
         };
       go(at, inside, at);
     };
+    /* The frontier only grows, so a rejected tile rules out every
+       start up to that tile. Restart beyond it to visit each stretch
+       once, even when several annotations precede the closer. */
+    let earliest_start = (start, at, idx) => {
+      let rec fit = (j, span) =>
+        switch (scan_frontier(~start, span)) {
+        | None => j
+        | Some(k) => fit(j + k + 1, List.drop(span, k + 1))
+        };
+      at >= idx ? at : fit(at, List.take(List.drop(subseg, at), idx - at));
+    };
     /* Sort clamp: a convex-left opener whose interior slot is a
        clippable sort can't absorb left material that won't inhabit
        it — the head restored to `... in b = 2 in b` lands at b (Pat
@@ -748,22 +775,88 @@ let opener_schedule =
       let last = Tile.l_shard(t) - 1;
       let (head_l, _) = Mold.nibs(~index=0, Tile.mold(t));
       let (_, slot_r) = Mold.nibs(~index=last, Tile.mold(t));
-      let slice = (a, b) =>
-        ListUtil.split_n(b, subseg) |> fst |> ListUtil.split_n(a) |> snd;
       switch (head_l.shape) {
       | Concave(_) => at
       | Convex =>
         if (clippable_sort(slot_r.sort)) {
-          let rec fit = j =>
-            j >= idx || span_fits_sort(slice(j, idx), slot_r.sort)
-              ? j : fit(j + 1);
-          let j = fit(at);
+          let j = earliest_start(slot_r.sort, at, idx);
           j == at ? at : skip_space(idx, j);
         } else {
           at;
         }
       };
     };
+    /* A fold or an operand hole has no mold. Use the same local
+       sort as the definition scan, starting at this segment's sort. */
+    let local_sorts =
+      lazy(
+        List.folding_map(subseg, ~init=sort, ~f=(local, piece) =>
+          switch (piece) {
+          | Piece.Tile(t) => (Segment.next_sort(local, t), local)
+          | Secondary(_)
+          | Grout(_)
+          | Projector(_) => (local, local)
+          }
+        )
+        |> Array.of_list
+      );
+    let start_sort = j =>
+      switch (pieces[j]) {
+      /* A label names a field. The opener wraps the whole field,
+         whose sort comes from the surrounding tuple. */
+      | Tile({ sort: Label, _ })
+      | Projector(_)
+      | Grout({ shape: Convex, _ }) => Some(Lazy.force(local_sorts)[j])
+      | Tile(o) => Some(Tile.mold(o).out)
+      | Secondary(_)
+      | Grout({ shape: Concave, _ }) => None
+      };
+    /* A closer ends the sort changes inside its brackets. Restart the
+       frontier at the wrapped operand's sort: in `x : Int) -> Int`,
+       the arrow continues a type but cannot continue a pattern.
+       Try each sort once, keeping the maximal span if none fits. */
+    let clamp_continuation = (t: Tile.t, at, idx) =>
+      switch (snd(Tile.shapes(t))) {
+      | Concave(_) => at
+      | Convex =>
+        let first = skip_space(idx, at);
+        let after = lazy(List.drop(subseg, idx + 1));
+        /* A type cannot wrap a later pattern ascription. */
+        let earliest_type = lazy(earliest_start(Typ, first, idx));
+        let rec fit = (j, rejected) =>
+          if (j >= idx) {
+            at;
+          } else {
+            switch (start_sort(j)) {
+            | Some(s) when j == first || !operand_to_left(pieces, j) =>
+              /* In a pattern the receiver of a qualified constructor
+                 is an expression. The brackets enclose the whole
+                 pattern, so its continuation must still fit Pat. */
+              let s =
+                Sort.equal(sort, Pat) && Sort.equal(s, Exp) ? Sort.Pat : s;
+              let pattern_tail =
+                Sort.equal(s, Typ)
+                && List.mem(rejected, Sort.Pat, ~equal=Sort.equal);
+              if (pattern_tail && j < Lazy.force(earliest_type)) {
+                fit(Lazy.force(earliest_type), rejected);
+              } else if (List.mem(rejected, s, ~equal=Sort.equal)) {
+                fit(j + 1, rejected);
+              } else if (!clippable_sort(s)
+                         || span_fits_sort(
+                              ~pattern_tail,
+                              Lazy.force(after),
+                              s,
+                            )) {
+                j == first ? at : j;
+              } else {
+                fit(j + 1, [s, ...rejected]);
+              };
+            | None
+            | Some(_) => j == first ? at : fit(j + 1, rejected)
+            };
+          };
+        fit(first, []);
+      };
     /* Leading junction drops: a CONCAVE-LEFT leading shard (rules —
        bin-molded tiles) is shape-qualified to fill an operator hole,
        so it takes a unique sort-legal junction within its span over
@@ -924,6 +1017,7 @@ let opener_schedule =
                   ),
                   idx,
                 );
+              let at = clamp_continuation(t, at, idx);
               switch (witness_for(t, at, idx)) {
               | Some((j, sp)) => (j, idx, t, ReplaceWitness(sp))
               | None =>
@@ -941,10 +1035,15 @@ let opener_schedule =
 };
 
 let insert_openers =
-    (subseg: Segment.t, ~only: option(Id.t)=None, incomplete: list(Tile.t))
+    (
+      ~sort,
+      subseg: Segment.t,
+      ~only: option(Id.t)=None,
+      incomplete: list(Tile.t),
+    )
     : (Segment.t, list((Id.t, Language.IdTagged.IdTag.shard_prefix))) => {
   let scheduled =
-    opener_schedule(subseg, ~only, incomplete)
+    opener_schedule(~sort, subseg, ~only, incomplete)
     |> List.map(~f=((at, idx, t: Tile.t, act)) =>
          (at, idx, leading_shards(t), t.id, act)
        );
@@ -1011,9 +1110,14 @@ let shard_trailing_hole = (t: Tile.t, shard_idx: int): option(Grout.shape) => {
  * computed insertion index. Openers absorb existing content rightward,
  * so no hole follows. */
 let leading_insertions =
-    (subseg: Segment.t, ~only: option(Id.t)=None, incomplete: list(Tile.t))
+    (
+      ~sort,
+      subseg: Segment.t,
+      ~only: option(Id.t)=None,
+      incomplete: list(Tile.t),
+    )
     : list(insertion) =>
-  opener_schedule(subseg, ~only, incomplete)
+  opener_schedule(~sort, subseg, ~only, incomplete)
   |> List.filter_map(~f=((at, _, t: Tile.t, act)) =>
        List.nth(subseg, at)
        |> Option.map(~f=p =>
@@ -1327,8 +1431,8 @@ let partition_segment =
  * original shards (fully synthetic); printing deletes the tile and
  * splices its content back out (see ExpToSegment strip pass). The tile
  * id derives deterministically from the first rule tile so reparses are
- * stable across keystrokes. Incomplete rule tiles (missing =>) are not
- * wrapped in v1: wrap detection runs before trailing completion. */
+ * stable across keystrokes. A rule that was missing its => can be
+ * wrapped on the pass after trailing completion. */
 /* Rule-chain nodes anywhere in the partition skel: nodes whose root
  * pieces are complete ["|","=>"] rule tiles. Each yields the index span
  * (leftmost..rightmost, kids included: scrutinee + clauses) to wrap in a
@@ -1946,28 +2050,41 @@ let verify_holes =
    semicolons. Give the opener the same form it would have at the start
    of an item, before completing any missing delimiters. Keep the grout
    marking the gap, and leave complete expressions and operands alone. */
-let module_items = (~only_tile, ~sort, ~after_gap, seg: Segment.t): Segment.t => {
+let module_items = (~only_tile, ~sort, seg: Segment.t) => {
   let ((_, changed), items) =
     List.fold_map(
-      seg, ~init=(after_gap, false), ~f=((at_item, changed), p: Piece.t) =>
-      switch (p) {
-      | Secondary(_) => ((at_item, changed), p)
-      | Grout(g) => ((Poly.equal(g.shape, Concave), changed), p)
-      | Tile(t) when Tile.is_semi(t) => ((true, changed), p)
-      | Tile(t)
+      seg, ~init=(`Operand, false), ~f=((place, changed), p: Piece.t) =>
+      switch (place, p) {
+      | (`Child, _)
+      | (_, Secondary(_)) => ((place, changed), p)
+      | (_, Grout(g)) => (
+          (Poly.equal(g.shape, Concave) ? `Item : `Operand, changed),
+          p,
+        )
+      | (_, Tile(t)) when Tile.is_semi(t) => ((`Item, changed), p)
+      | (`Item, Tile(t))
           when
-            at_item
-            && Option.for_all(only_tile, ~f=Id.equal(t.id))
+            Option.for_all(only_tile, ~f=Id.equal(t.id))
             && Tile.is_definition_form(t)
             && Tile.has_end(Left, t)
             && !Tile.has_end(Right, t) =>
         /* A theorem has no item form. A signature's let or module has
            only one token, so it cannot take an already typed equals sign. */
-        switch (Form.Expansion.try_get(sort, Tile.token(t, 0))) {
-        | Some((label, _)) when Tile.r_shard(t) < List.length(label) =>
+        let item =
+          switch (sort, t.form, Tile.r_shard(t)) {
+          /* "type" alone would choose the abstract form. */
+          | (Sort.Sig, Compound(TypeAlias), 1) => Some(["type", "="])
+          | _ =>
+            Option.map(
+              Form.Expansion.try_get(sort, Tile.token(t, 0)),
+              ~f=fst,
+            )
+          };
+        switch (item) {
+        | Some(label) when Tile.r_shard(t) < List.length(label) =>
           let (form, sort) = Form.classify_label(sort, label);
           (
-            (false, true),
+            (`Operand, true),
             Piece.Tile({
               ...t,
               form,
@@ -1975,44 +2092,41 @@ let module_items = (~only_tile, ~sort, ~after_gap, seg: Segment.t): Segment.t =>
             }),
           );
         | Some(_)
-        | None => ((false, changed), p)
-        }
-      | Tile(_)
-      | Projector(_) => ((false, changed), p)
+        | None => ((`Child, changed), p)
+        };
+      /* Past an unclosed form the rest belongs to its child. A
+         semicolon in `(x; let y` cannot start a signature item. */
+      | (_, Tile(t)) when !Tile.has_end(Right, t) => ((`Child, changed), p)
+      | (_, Tile(_) | Projector(_)) => ((`Operand, changed), p)
       }
     );
-  after_gap || changed ? Segment.remold(items, sort) : seg;
+  (changed, items);
 };
 
-/* After a missing semicolon, a type or pattern can have taken the
-   following item as its own (even the word module as a type name).
-   Remold each run at its own sort before completion regrouts it. */
+/* Recognize declarations before splitting at the gaps. An opening
+   `let` that belongs to a signature has no `in` to wait for. Another
+   declaration may follow it on the same line. */
 let item_lines = (~only_tile, sort, seg: Segment.t) => {
-  let first = seg =>
-    Sort.equal(sort, Mod)
-      ? module_items(~only_tile, ~sort, ~after_gap=false, seg) : seg;
-  if (!List.exists(seg, ~f=Piece.is_grout)) {
-    first(seg);
-  } else {
-    let pieces = Array.of_list(seg);
-    let split = (i, p) =>
-      Segment.is_item_gap(pieces, i) ? Either.Second(p) : Either.First(p);
-    let (lines, gaps) = Util.Aba.split(Fn.id, List.mapi(seg, ~f=split));
-    let (head, tail) = Util.ListUtil.split_first(lines);
-    let rest =
-      List.map2_exn(gaps, tail, ~f=(gap, line) =>
-        [gap, ...module_items(~only_tile, ~sort, ~after_gap=true, line)]
+  let (changed, items) = module_items(~only_tile, ~sort, seg);
+  Segment.map_item_lines(items, ~f=(after_gap, line) =>
+    if (after_gap) {
+      /* Start as after a semicolon. A line such as `rec x -> a` may
+         otherwise have been read at the preceding item's type. */
+      fst(
+        Segment.settle_reading(~was=[], ~keep_forms=_ => false, line, sort),
       );
-    first(head) @ List.concat(rest);
-  };
+    } else {
+      changed ? Segment.remold(line, sort) : line;
+    }
+  );
 };
 
 /* SEQUENTIAL MATERIALIZATION: complete ONE tile per partition per
    pass — strongest evidence first (witness > junction > fallback),
    weak ties innermost-first — then recurse on the result. The
    suggestion set is the trace, so joint application reproduces the
-   computed result by construction. Each pass strictly reduces the
-   incomplete-tile count, or finds a form that opens only at the new sort of
+   computed result by construction. Each pass reduces the incomplete-tile
+   count, wraps a stray rule, or finds a form that opens only at the new sort of
    its place, as the `let` of `type t = ? { let x : a }`, and that once for
    each: recursion continues exactly while it does.
    `completed` are the tiles in `seg` that have added delimiters already. */
@@ -2058,6 +2172,7 @@ let rec complete_segment =
     | Rul
     | Mod
     | Sig
+    | Hyp
     | MPat
     | Label
     | Drv(_) => []
@@ -2137,7 +2252,9 @@ let rec complete_segment =
         };
       let leading =
         Tile.l_shard(t) > 0
-          ? switch (opener_schedule(subseg, ~only=Some(t.id), incomplete)) {
+          ? switch (
+              opener_schedule(~sort, subseg, ~only=Some(t.id), incomplete)
+            ) {
             | [(_, _, _, ReplaceWitness(_)), ..._] => 0
             | [(_, _, _, ReplaceJunction), ..._] => 1
             | _ => 2
@@ -2238,7 +2355,12 @@ let rec complete_segment =
              (
                Option.is_none(chosen_id)
                  ? []
-                 : leading_insertions(subseg, ~only=chosen_id, incomplete)
+                 : leading_insertions(
+                     ~sort,
+                     subseg,
+                     ~only=chosen_id,
+                     incomplete,
+                   )
              )
              @ middle_insertions(chosen)
              @ wrap_ins;
@@ -2268,7 +2390,7 @@ let rec complete_segment =
            let (subseg, opener_abs) =
              Option.is_none(chosen_id)
                ? (subseg, [])
-               : insert_openers(subseg, ~only=chosen_id, incomplete);
+               : insert_openers(~sort, subseg, ~only=chosen_id, incomplete);
            let (subseg, trail_ins, abs) =
              place_trailing_shards(
                ~aggregate_anchor,
@@ -2363,14 +2485,37 @@ let rec complete_segment =
            | p => p
            }
          );
+    /* A declaration that moved from a signature can take its `=` from
+       a token that had its own id. Remember the whole token just as
+       we remember a partially written delimiter. */
+    let joined_items = ref([]);
+    let joined = (token: Tile.t, shard: Tile.t) =>
+      switch (shard.form, shard.shards) {
+      | (Compound(ModLet | ModuleMod), [1])
+          when !Id.equal(token.id, shard.id) =>
+        Option.iter(prefix_of_witness(Tile(token), 1), ~f=part =>
+          joined_items :=
+            [
+              {
+                tile_id: shard.id,
+                original_shards: [0],
+                prefixes: [part],
+              },
+              ...joined_items^,
+            ]
+        )
+      | _ => ()
+      };
     let reassembled =
       Segment.settle(
         ~was=seg,
+        ~joined,
         ~keep_tokens=has_completed,
         deep_reassemble(regrouted),
         sort,
       );
 
+    let shard_records = List.rev_append(joined_items^, shard_records);
     /* Regrout again: remold may have changed shapes */
     let completed_seg =
       Segment.regrout(
@@ -2385,8 +2530,17 @@ let rec complete_segment =
     let remaining =
       Option.is_some(only_tile)
         ? [] : Segment.incomplete_tiles_deep(completed_seg);
+    /* Finishing a rule (or enclosing its former case in another
+       form) can leave it at the top level. Give it the same case
+       wrapper as a rule that was already complete. Making that
+       wrapper also counts as progress: there can still be a `test`
+       around it waiting for its end. */
+    let has_rules =
+      Option.is_none(only_tile)
+      && (Sort.equal(sort, Exp) || Sort.equal(sort, Any))
+      && List.exists(completed_seg, ~f=Piece.is_case_rule);
     let retry =
-      if (List.is_empty(remaining)) {
+      if (List.is_empty(remaining) && !has_rules) {
         None;
       } else {
         /* Keep the original tiles for projecting later-pass anchors. */
@@ -2399,6 +2553,9 @@ let rec complete_segment =
           );
         List.length(remaining) < List.length(before)
         || !List.is_empty(reopened)
+        || !List.is_empty(wrap_records)
+        && List.count(completed_seg, ~f=Piece.is_case_rule)
+        < List.count(seg, ~f=Piece.is_case_rule)
           ? Some((
               before,
               List.fold(reopened, ~init=completed, ~f=Id.Set.add),
@@ -2555,17 +2712,41 @@ and complete_deep =
   let seg =
     Sort.equal(sort, Mod) || Sort.equal(sort, Sig)
       ? item_lines(~only_tile, sort, seg) : seg;
+  /* A missing delimiter beside a brace may decide whether the
+     brace encloses definitions or declarations. Do not add delimiters
+     inside it until the enclosing form has taken its place. A child
+     left unfinished here is completed by the next pass. */
+  let outer_first =
+    Option.is_none(only_tile)
+    && List.exists(seg, ~f=p => !Piece.is_complete(p));
+  let has_unfinished_item =
+    Segment.exists_deep(
+      ~f=
+        fun
+        | Piece.Tile(t) =>
+          (Sort.equal(t.sort, Mod) || Sort.equal(t.sort, Sig))
+          && !Tile.is_complete(t)
+        | _ => false,
+    );
   let complete_children = (t: Tile.t): list(completion_result) =>
     Tile.sorted_children(t)
     |> List.map(~f=((sort, child)) =>
-         complete_deep(
-           ~case_id,
-           ~use_indent_heuristic,
-           ~only_tile,
-           ~completed,
-           ~sort,
-           child,
-         )
+         if (outer_first && has_unfinished_item(child)) {
+           {
+             completed_seg: child,
+             insertions: [],
+             shard_records: [],
+           };
+         } else {
+           complete_deep(
+             ~case_id,
+             ~use_indent_heuristic,
+             ~only_tile,
+             ~completed,
+             ~sort,
+             child,
+           );
+         }
        );
 
   let (seg_with_completed_children, child_results) =
@@ -2736,8 +2917,6 @@ let derive_insertions =
         | None => t.shards
         }
       : [];
-  let shard_original = (t: Tile.t, i: int): bool =>
-    List.mem(originals_of(t), i, ~equal=Int.equal);
   let prefix_of = (t: Tile.t, i: int) =>
     switch (rec_of(t.id)) {
     | Some(r) =>
@@ -2747,6 +2926,18 @@ let derive_insertions =
       )
     | None => None
     };
+  /* A whole token that became a delimiter is still visible at its
+     original id. It anchors other insertions and needs none itself. */
+  let shard_original = (t: Tile.t, i: int): bool =>
+    /* Completion supplies missing parts of forms, never a single-token
+       form. A written delimiter can become one on its own, as the '='
+       of a definition re-read in a signature. Its new id cannot anchor
+       anything in the original buffer. */
+    !Tile.is_multidelimiter(t)
+    || List.mem(originals_of(t), i, ~equal=Int.equal)
+    || Option.exists(prefix_of(t, i), ~f=sp =>
+         sp.len == Token.length(Tile.token(t, i))
+       );
   let rec leaves = (sg: Segment.t): list((leaf, bool)) =>
     List.concat_map(
       ~f=
@@ -2796,7 +2987,10 @@ let derive_insertions =
           right
             ? !List.is_empty(os) && i == List.last_exn(os)
             : !List.is_empty(os) && i == List.hd_exn(os);
-        qualifies ? Some(t.id) : None;
+        switch (prefix_of(t, i)) {
+        | Some(sp) => Some(sp.token_id)
+        | None => qualifies ? Some(t.id) : None
+        };
       };
     };
   let arr = Array.of_list(ls);

@@ -3,9 +3,8 @@ open Language;
 open Test_Evaluator_Prelude;
 module H = Virtual_dom_test_helpers.Node_helpers;
 
-/* Steps that substitute into a body (let, theorem, function and type
-   application, fixpoint unrolling, case selection) record which names they
-   substitute, so the stepper can show them next to the step. */
+/* A step records which names it substitutes, so the stepper can show
+   them next to the step. A theorem step records the name of its fact. */
 
 let step_kind =
   testable(Fmt.using(Transition.show_step_kind, Fmt.string), Poly.equal);
@@ -116,6 +115,18 @@ let names_shown_once =
     },
   );
 
+/* A theorem's name replaces nothing. */
+let popup_headings = () => {
+  let heading = kind =>
+    Web.SingleStep.justification_view(kind)
+    |> H.unsafe_convert_exn
+    |> H.select_first_exn(~selector=".substitutions-label")
+    |> H.inner_text;
+  let names = ["addition_is_commutative"];
+  check(string, "let", "substituted", heading(LetBind(names)));
+  check(string, "theorem", "theorem", heading(TheoremBind(names)));
+};
+
 /* A user can choose between substituting the whole right-hand side and
    stepping inside it. Only an abbreviated label should offer a popup. */
 let offered_labels = {
@@ -158,6 +169,7 @@ let tests = (
   offered_labels
   @ [
     QCheck_alcotest.to_alcotest(~speed_level=`Quick, names_shown_once),
+    test_case("The popup says what its names are", `Quick, popup_headings),
     test_case("Short names stand in the line, however many", `Quick, () =>
       check_step(
         "let (a, b, c, d) = (1, 2, 3, 4) in a + d",
@@ -284,11 +296,11 @@ let tests = (
         ~hover_vars=[],
       )
     ),
-    test_case("Theorem substitution names the theorem", `Quick, () =>
+    test_case("The theorem step names the fact", `Quick, () =>
       check_step(
         "theorem p = 1 in 2",
         ~kind=TheoremBind(["p"]),
-        ~justification="theorem substitution for p",
+        ~justification="theorem p",
         ~hover_vars=[],
       )
     ),
@@ -340,6 +352,14 @@ let tests = (
           ~justification="apply type function, substituting b1, b",
           ~hover_vars=[],
         );
+        /* Mentioning the renamed parameter must not also displace
+           its sibling. */
+        check_step(
+          "let f : ? = typfun b, ? -> fun (x : b) -> x in let g : poly a, b -> ? = f in g@<Int, Bool>",
+          ~kind=TypFunAp(["b1", "b"]),
+          ~justification="apply type function, substituting b1, b",
+          ~hover_vars=[],
+        );
       },
     ),
     test_case(
@@ -350,6 +370,30 @@ let tests = (
         ~justification="apply type function",
         ~hover_vars=[],
       )
+    ),
+    test_case(
+      "Module bindings show exported names in pattern order",
+      `Quick,
+      () => {
+        check_step(
+          "{ let (a=x,b=y) = (a=1,b=2) }",
+          ~kind=ModuleBind(["x", "y"]),
+          ~justification="module binding for x, y",
+          ~hover_vars=[],
+        );
+        check_step(
+          "{ let (alpha, beta, gamma, delta) = (1,2,3,4) }",
+          ~kind=ModuleBind(["alpha", "beta", "gamma", "delta"]),
+          ~justification="module binding for ...",
+          ~hover_vars=["alpha", "beta", "gamma", "delta"],
+        );
+        check_step(
+          "{ let _ = 1 }",
+          ~kind=ModuleBind([]),
+          ~justification="module binding",
+          ~hover_vars=[],
+        );
+      },
     ),
     test_case(
       "Non-binding steps name nothing",

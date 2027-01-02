@@ -39,9 +39,174 @@ let named_case = (name, bindings, into, expected) => {
   );
 };
 
+let type_hole = x => Typ.unknown(Hole(MultiHole([Exp(x)])));
+
 let tests = (
   "Substitution",
   [
+    named_case(
+      "renaming a module changes its type paths and leaves the type namespace alone",
+      [("y", "m")],
+      "module m={type T=Bool} in type m=(T=Int) in ((true:m.T),(1:m..T),y)",
+      "module m'={type T=Bool} in type m=(T=Int) in ((true:m'.T),(1:m..T),m)",
+    ),
+    named_case(
+      "a path free in an inserted term cannot be captured",
+      [("y", "(1:m.T)")],
+      "fun m -> ((true:m.T), y)",
+      "fun m' -> ((true:m'.T), (1:m.T))",
+    ),
+    named_case(
+      "freshening avoids a name used only as a path root",
+      [("y", "m")],
+      "fun m -> ((true:m'.T), y)",
+      "fun m'' -> ((true:m'.T), m)",
+    ),
+    test_case(
+      "a path inserted below a signature member stays free",
+      `Quick,
+      () => {
+        let parse = Test_Evaluator_Prelude.parse_exp;
+        let n = parse("n");
+        let check_outer = source =>
+          List.iter(
+            [n, Language.Exp.fresh(Closure(Environment.empty, n))],
+            ~f=definition => {
+              let env = Environment.of_bindings([("m", definition)]);
+              let taken = Substitution.in_exp(env, parse(source));
+              check(
+                list(string),
+                Test_Menhir.print_exp(taken),
+                ["n"],
+                Language.Exp.free_vars(taken),
+              );
+            },
+          );
+        List.iter(
+          [
+            "let v:{module n:{type T=Int};let x:m.T;let y:n.T} = ? in v.y",
+            "let v:{let n:Int;module P:{let x:m.T}} = ? in v.P.x",
+            "let v:{module f:{} -> {type T=Int};module n:{};let x:f(m).T;let y:f(n).T} = ? in v.y",
+          ],
+          ~f=check_outer,
+        );
+      },
+    ),
+    test_case(
+      "a free path in the rest of a module stays outside its signature",
+      `Quick,
+      () => {
+        let parse = Test_Evaluator_Prelude.parse_exp;
+        let env = Environment.of_bindings([("m", parse("n"))]);
+        let before = value => [
+          Language.Mod.fresh(ModVal("a", parse(value))),
+        ];
+        let check_free = (expected, taken) =>
+          check(
+            list(string),
+            Test_Menhir.print_exp(taken),
+            expected,
+            Language.Exp.free_vars(taken),
+          );
+        List.iter(
+          [
+            "{let v:{module n:{type T=Int};let x:m.T}=?}",
+            "{type S={module f:{} -> {type T=Int};module n:{};let x:f(m).T}}",
+            "{module v:{module n:{};let x:m.T}=?}",
+          ],
+          ~f=source => {
+            let d = parse(source);
+            let items =
+              switch (d.term) {
+              | Module(items) => items
+              | _ => fail(source)
+              };
+            let stuck = Language.Exp.fresh(Closure(env, d));
+            let joined =
+              Substitution.with_items_in_front(before("1"), stuck);
+            check_free(["n"], joined);
+            check_free(
+              ["m'", "n"],
+              Substitution.with_items_in_front(before("m'"), stuck),
+            );
+            check_free(["n"], Substitution.in_mod_items(env, items));
+            check_free(
+              ["m'", "n"],
+              Substitution.in_mod_items(~prefix=before("m'"), env, items),
+            );
+          },
+        );
+      },
+    ),
+    named_case(
+      "the new name is outside the signature, the call to its sibling stays inside",
+      [("m", "n")],
+      "fun (v:{module f:{} -> {type T=Int};module n:{};module m':{};let x:f(m).T;let y:f(n).T}) -> v.x",
+      "module m''=n in fun (v:{module f:{} -> {type T=Int};module n:{};module m':{};let x:f(m'').T;let y:f(n).T}) -> v.x",
+    ),
+    named_case(
+      "an internal renaming skips a public signature label",
+      [("y", "m")],
+      "fun m -> (y, (?:{module m':{};let x:m.T}))",
+      "fun m'' -> (m, (?:{module m':{};let x:m''.T}))",
+    ),
+    test_case(
+      "a signature member scopes over an expression in a later hole",
+      `Quick,
+      () => {
+        let env = Environment.of_list([("x", Exp.int(42))]);
+        let item = (x, t) =>
+          Language.Sig.fresh(SigLet(Pat.asc(Pat.var(x), t)));
+        let ty =
+          Language.Typ.fresh(
+            Sig(
+              Open([
+                item("x", Typ.int()),
+                item("p", type_hole(Exp.var("x"))),
+              ]),
+            ),
+          );
+        let fn =
+          Exp.fn(Pat.asc(Pat.var("v"), ty), Exp.var("v"), None, None);
+        check(
+          named,
+          "x belongs to the signature",
+          fn,
+          Substitution.in_exp(env, fn),
+        );
+      },
+    ),
+    named_case(
+      "a signature member shields the path after it",
+      [("m", "n")],
+      "let v : {let x:m.T;module m:{type T=Bool};let y:m.T} = ? in v.y",
+      "let v : {let x:n.T;module m:{type T=Bool};let y:m.T} = ? in v.y",
+    ),
+    named_case(
+      "a module binder avoids capturing an inserted name",
+      [("y", "a")],
+      "module a = { let x = 1 } in a.x + y",
+      "module a' = { let x = 1 } in a'.x + a",
+    ),
+    test_case(
+      "a module binding scopes only over the body",
+      `Quick,
+      () => {
+        let free = s => Language.Exp.free_vars(AtOnce.exp(s));
+        check(
+          list(string),
+          "local",
+          [],
+          free("module a = { let x = 1 } in a.x"),
+        );
+        check(
+          list(string),
+          "definition",
+          ["a"],
+          free("module a = { let x = a } in a.x"),
+        );
+      },
+    ),
     // Basic variable substitution
     test_case(
       "substitute variable with integer",
@@ -113,6 +278,169 @@ let tests = (
         check(exp, "f -> g, g -> h in fix f. f", expected, result);
       },
     ),
+    /* A binder that would capture is renamed, and the member keeps its
+       label. */
+    test_case(
+      "a module member's binder is renamed, its label is not",
+      `Quick,
+      () => {
+        let env =
+          Environment.of_list([("x", Exp.var("x")), ("y", Exp.var("x"))]);
+        let expr =
+          Exp.module_([
+            Mod.mod_let(Pat.var("x"), Exp.int(1)),
+            Mod.mod_let(Pat.var("z"), Exp.var("y")),
+          ]);
+        let result = Substitution.in_exp(env, expr);
+        let expected =
+          Exp.module_([
+            Language.Mod.fresh(
+              ModRenamed([("x'", "x")], Pat.var("x'"), Exp.int(1)),
+            ),
+            Mod.mod_let(Pat.var("z"), Exp.var("x")),
+          ]);
+        check(exp, "the outer x is not captured", expected, result);
+        check(
+          list(string),
+          "the member is still x",
+          ["x", "z"],
+          switch (result.term) {
+          | Module(items) => List.concat_map(~f=Language.Mod.labels, items)
+          /* Substitution keeps the form. */
+          | _ => []
+          },
+        );
+      },
+    ),
+    /* Renaming one binder of a pattern must not take a name another binder in
+       the same pattern already uses. */
+    test_case(
+      "a renamed module binder avoids sibling binders in the same pattern",
+      `Quick,
+      () => {
+        let env = Environment.of_list([("z", Exp.var("x"))]);
+        let expr =
+          Exp.module_([
+            Mod.mod_let(
+              Pat.tuple([Pat.var("x"), Pat.var("x'")]),
+              Exp.tuple([Exp.int(1), Exp.int(2)]),
+            ),
+            Mod.mod_let(
+              Pat.var("y"),
+              Exp.tuple([Exp.var("x"), Exp.var("x'"), Exp.var("z")]),
+            ),
+          ]);
+        let result = Substitution.in_exp(env, expr);
+        let expected =
+          Exp.module_([
+            Language.Mod.fresh(
+              ModRenamed(
+                [("x''", "x")],
+                Pat.tuple([Pat.var("x''"), Pat.var("x'")]),
+                Exp.tuple([Exp.int(1), Exp.int(2)]),
+              ),
+            ),
+            Mod.mod_let(
+              Pat.var("y"),
+              Exp.tuple([Exp.var("x''"), Exp.var("x'"), Exp.var("x")]),
+            ),
+          ]);
+        check(named, "x and x' stay distinct", expected, result);
+      },
+    ),
+    /* What a binder is renamed to can be captured further in. */
+    test_case(
+      "a block in a block does not capture what a binder is renamed to",
+      `Quick,
+      () => {
+        let env = Environment.of_list([("y", Exp.var("x"))]);
+        let block = (x, inner, used) =>
+          Exp.module_([
+            Mod.mod_let(Pat.var(x), Exp.int(1)),
+            Mod.mod_let(
+              Pat.var("m"),
+              Exp.module_([
+                inner,
+                Mod.mod_let(Pat.var("z"), Exp.tuple(used)),
+              ]),
+            ),
+          ]);
+        let expr =
+          block(
+            "x",
+            Mod.mod_let(Pat.var("x'"), Exp.int(2)),
+            [Exp.var("x"), Exp.var("x'"), Exp.var("y")],
+          );
+        let result = Substitution.in_exp(env, expr);
+        let free_below =
+          switch (result.term) {
+          | Module([
+              _,
+              { term: ModLet(_, { term: Module([_, z]), _ }), _ },
+            ]) =>
+            Language.Exp.free_vars({
+              ...result,
+              term: Module([z]),
+            })
+          /* Substitution keeps the form. */
+          | _ => []
+          };
+        check(
+          int,
+          "the outer x, that of the block and x' are three",
+          3,
+          List.length(free_below),
+        );
+        check(
+          list(string),
+          "only the outer x is free",
+          ["x"],
+          Language.Exp.free_vars(result),
+        );
+      },
+    ),
+    /* And a later item sees the member, not the substitution. */
+    test_case(
+      "a later item sees the member it follows",
+      `Quick,
+      () => {
+        let env = Environment.of_list([("x", Exp.int(9))]);
+        let expr =
+          Exp.module_([
+            Mod.mod_let(Pat.var("x"), Exp.int(1)),
+            Mod.mod_let(Pat.var("z"), Exp.var("x")),
+          ]);
+        let result = Substitution.in_exp(env, expr);
+        let expected =
+          Exp.module_([
+            Mod.mod_let(Pat.var("x"), Exp.int(1)),
+            Mod.mod_let(Pat.var("z"), Exp.var("x")),
+          ]);
+        check(exp, "x is the member, not 9", expected, result);
+      },
+    ),
+    /* An evaluated binding is not a binder: the step that made it already
+       substituted its value into the items that follow, so shadowing here
+       would swallow that substitution and leave them stuck. */
+    test_case(
+      "an evaluated binding does not shadow the items that follow",
+      `Quick,
+      () => {
+        let env = Environment.of_list([("x", Exp.int(9))]);
+        let expr =
+          Exp.module_([
+            Language.Mod.fresh(ModVal("x", Exp.int(9))),
+            Mod.mod_let(Pat.var("z"), Exp.var("x")),
+          ]);
+        let expected =
+          Exp.module_([
+            Language.Mod.fresh(ModVal("x", Exp.int(9))),
+            Mod.mod_let(Pat.var("z"), Exp.int(9)),
+          ]);
+        let result = Substitution.in_exp(env, expr);
+        check(exp, "z sees the value x was bound to", expected, result);
+      },
+    ),
     /* A let's binder scopes over its body, not its definition: in
        `let x = (x, 2) in x` the definition's x is the OUTER x. The binder
        is renamed away from capture (x is in env), and the definition once
@@ -138,6 +466,12 @@ let tests = (
           );
         check(exp, "x -> 1 in let x = (x, 2) in x", expected, result);
       },
+    ),
+    named_case(
+      "a theorem's name binds no variable",
+      [("t", "5")],
+      "theorem t = 1 == 1 in t + 1",
+      "theorem t = 1 == 1 in 5 + 1",
     ),
     named_case(
       "an argument's free variable is not captured",
@@ -227,32 +561,6 @@ let tests = (
       [("y", "x")],
       "case y | x => (x, y) end",
       "case x | x' => (x', x) end",
-    ),
-    /* A theorem's name scopes over its body, not its statement. */
-    test_case(
-      "a theorem's binder is renamed, its statement is outside it",
-      `Quick,
-      () => {
-        let env = Environment.of_list([("y", Exp.var("x"))]);
-        let expr =
-          Exp.theorem(
-            Pat.var("x"),
-            Exp.var("y"),
-            Exp.tuple([Exp.var("x"), Exp.var("y")]),
-          );
-        let expected =
-          Exp.theorem(
-            Pat.var("x'"),
-            Exp.var("x"),
-            Exp.tuple([Exp.var("x'"), Exp.var("x")]),
-          );
-        check(
-          named,
-          "y -> x in theorem x = y in (x, y)",
-          expected,
-          Substitution.in_exp(env, expr),
-        );
-      },
     ),
     /* A FixF's own environment is substituted in, and its binder is
        renamed away from a name free in a value from that environment. */
@@ -381,7 +689,7 @@ let tests = (
       `Quick,
       () => {
         let list = x =>
-          Exp.list_lit(~ty=Typ.list(Typ.proof_of(x)), [Exp.var("y")]);
+          Exp.list_lit(~ty=Typ.list(type_hole(x)), [Exp.var("y")]);
         let env =
           Environment.of_list([("x", Exp.int(1)), ("y", Exp.int(2))]);
         check(
@@ -389,9 +697,9 @@ let tests = (
             Fmt.using(Language.Exp.show, Fmt.string),
             Language.Exp.fast_equal,
           ),
-          "[y] : [[proof_of x]]",
+          "[y] : [[a hole containing x]]",
           Exp.list_lit(
-            ~ty=Typ.list(Typ.proof_of(Exp.int(1))),
+            ~ty=Typ.list(type_hole(Exp.int(1))),
             [Exp.int(2)],
           ),
           Substitution.in_exp(env, list(Exp.var("x"))),
@@ -401,15 +709,31 @@ let tests = (
         let under = (y, x) =>
           Exp.fn(
             Pat.var(y),
-            Exp.list_lit(~ty=Typ.proof_of(x), []),
+            Exp.list_lit(~ty=type_hole(x), []),
             None,
             None,
           );
         check(
           named,
-          "fun y -> [] : [proof_of x]",
+          "fun y -> [] : [a hole containing x]",
           under("y'", Exp.var("y")),
           Substitution.in_exp(env, under("y", Exp.var("x"))),
+        );
+      },
+    ),
+    test_case(
+      "Retired proof syntax leaves the rest of the program runnable",
+      `Quick,
+      () => {
+        let run = Test_Evaluator_Prelude.parse_and_evaluate;
+        List.iter(
+          [
+            "let p : proof_of 1 == 1 end = ? in 7",
+            "(fun (x : proof_of(1)) -> 7)(?)",
+            "let proof_of = 3 in let proof_object = 4 in proof_of + proof_object",
+          ],
+          ~f=source =>
+          check(exp, source, Exp.int(7), run(source))
         );
       },
     ),
@@ -424,11 +748,13 @@ let tests = (
         let env = Environment.of_list([("x", Exp.int(1))]);
         let sig_typ = value =>
           Language.Typ.fresh(
-            Sig([
-              Language.Sig.fresh(
-                SigLet(Pat.asc(Pat.var("x"), Typ.proof_of(value))),
-              ),
-            ]),
+            Sig(
+              Open([
+                Language.Sig.fresh(
+                  SigLet(Pat.asc(Pat.var("x"), type_hole(value))),
+                ),
+              ]),
+            ),
           );
         let fn_with = ty =>
           Exp.fn(Pat.asc(Pat.var("m"), ty), Exp.var("m"), None, None);
@@ -443,7 +769,7 @@ let tests = (
             Hole(
               MultiHole([
                 Language.Grammar.Pat(
-                  Pat.asc(Pat.var("p"), Typ.proof_of(value)),
+                  Pat.asc(Pat.var("p"), type_hole(value)),
                 ),
               ]),
             ),
@@ -467,10 +793,10 @@ let tests = (
           named,
           "evaluation substitutes into the pattern",
           Test_Evaluator_Prelude.parse_and_evaluate(
-            "fun (m : + A({ let x : proof_of(1) } 1)) -> (m, 1)",
+            "fun (m : + A({ let x : test 1 end } 1)) -> (m, 1)",
           ),
           Test_Evaluator_Prelude.parse_and_evaluate(
-            "let a = 1 in fun (m : + A({ let x : proof_of(a) } 1)) -> (m, a)",
+            "let a = 1 in fun (m : + A({ let x : test a end } 1)) -> (m, a)",
           ),
         );
       },

@@ -355,6 +355,21 @@ let test_with_settings = (~settings, ~name, ~acts, ~goal): test_case(_) =>
 
 let basic_tests = [
   test(
+    ~name="Two sum signs leave a space for the missing variant",
+    ~acts=mk({|type  = + +C in ¦|}),
+    ~goal={|type?  = + ?+C in ¦?|},
+  ),
+  test(
+    ~name="Missing variant after an infix sum sign",
+    ~acts=mk({|type T = A + +C in 0¦|}),
+    ~goal={|type T = A + ?+C in 0¦|},
+  ),
+  test(
+    ~name="A comment between sum signs leaves the variant missing",
+    ~acts=mk({|type T = + #gap# +A in 0¦|}),
+    ~goal={|type T = + #gap# ?+A in 0¦|},
+  ),
+  test(
     ~name="Initialize caret position from string",
     ~acts=mk("¦foo"),
     ~goal="¦foo",
@@ -486,13 +501,12 @@ let basic_tests = [
   test(
     ~name="Delete leading constructor in sum type with prefix plus",
     ~acts=mk("1:(+A¦ +A)") @ [Destruct(Local(Left, ByChar))],
-    // suceeds but crashes later with split_kids
-    ~goal={|1:(+¦ +A)|},
+    ~goal={|1:(+¦? +A)|},
   ),
   test(
     ~name="Split ++ op in type sort context",
     ~acts=mk({|1:(++A)¦|}) @ mv_l(3) @ [Insert(" ")],
-    ~goal={|1:(+ ¦+A)|},
+    ~goal={|1:(+?¦+A)|},
   ),
   test(
     ~name="Split !! infix op !s into prefix ops !]",
@@ -505,10 +519,10 @@ let basic_tests = [
     ~acts=mk("! ! X¦") @ mv_l(3) @ [Destruct(Local(Left, ByChar))],
     ~goal={|!¦! X|},
   ),
-  // wrong caret placement (and its in weird escapee mode...)
   test(
     ~name="Merge + + ops in type sort context",
-    ~acts=mk({|1:(+ ¦+A)|}) @ [Destruct(Local(Left, ByChar))],
+    /* Cross the new hole to reach the space. */
+    ~acts=mk({|1:(+ +A)¦|}) @ mv_l(4) @ [Destruct(Local(Left, ByChar))],
     ~goal={|1:(?+¦+A)|},
   ),
 ];
@@ -880,9 +894,9 @@ let insertion_tests = [
     ~goal={|type T = A  +¦B|},
   ),
   test(
-    ~name="Amphibious Plus - Before - 4",
+    ~name="Inserting a leading plus before another leaves a missing variant",
     ~acts=mk({|type T = ¦ + A + B|}) @ [Insert("+")],
-    ~goal={|type T = +¦ + A + B|},
+    ~goal={|type T = +¦? + A + B|},
   ),
   /* DROPPING */
   test(
@@ -1209,6 +1223,65 @@ let insertion_tests = [
   ),
 ];
 
+/* Removing a whole operand leaves its ID on a hole at exactly that
+   position, with the caret on the same side as the deletion key. */
+let replacement_in_place = ((before, operand, after, offset)) => {
+  let check_key = (operand, d, chunk, pos) => {
+    let (l, r) = Token.split_nth(operand, pos);
+    let start = before ++ l ++ caret_char ++ r ++ after;
+    let z = parse_with_caret(start);
+    let result = perform(z, [Destruct(Local(d, chunk))]);
+    let hole = Poly.(d == Right) ? "?¦" : "¦?";
+    check(string, start, before ++ hole ++ after, printer(result));
+    let ids = z => Segment.IDs.all(Zipper.zip(z));
+    check(
+      bool,
+      "piece ids in order",
+      true,
+      List.equal(Id.equal, ids(z), ids(result)),
+    );
+  };
+  check_key(operand, Right, ByToken, offset);
+  check_key(operand, Left, ByToken, offset);
+  check_key("1", Right, ByChar, 0);
+  check_key("1", Left, ByChar, 1);
+  true;
+};
+
+let replacement_law = {
+  let draws = rs => {
+    open QCheck.Gen;
+    let gap = () => QCheck_Util.fuzz_whitespace([|int_bound(5, rs)|], " ");
+    let (l, r) =
+      oneof_list(
+        [
+          ("", ""),
+          ("(", ")"),
+          ("(1 +", ")"),
+          ("#comment#", "+ 2"),
+          ("let x = 5 in", "+ 2"),
+          ("if true then", "else 3"),
+          ("[1,", ", 3]"),
+        ],
+        rs,
+      );
+    let name =
+      oneof_list(["total", "v" ++ Int.to_string(int_bound(9999, rs))], rs);
+    let suffix = String.equal(r, ")") && bool(rs) ? r : gap() ++ r;
+    (l ++ gap(), name, suffix, int_range(1, String.length(name) - 1, rs));
+  };
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=200,
+    "A replacement hole occupies the deleted operand's place and inherits its ID",
+    QCheck.make(
+      ~print=((l, x, r, i)) => Printf.sprintf("%S %s %S at %d", l, x, r, i),
+      draws,
+    ),
+    replacement_in_place,
+  );
+};
+
 let destruct_tests = [
   /* DESTRUCTION: BASIC */
   test(
@@ -1342,10 +1415,9 @@ let destruct_tests = [
     ~goal={|type T = ¦ A + B + C|},
   ),
   test(
-    ~name="Amphibious Plus Destruct 8",
+    ~name="Deleting the first variant leaves a hole after the leading plus",
     ~acts=mk({|type T = + A¦ + B + C|}) @ [Destruct(Local(Left, ByChar))],
-    /* Ideally this would have a hole but okay-ish */
-    ~goal={|type T = + ¦ + B + C|},
+    ~goal={|type T = + ¦? + B + C|},
   ),
   test(
     ~name="Amphibious Plus Destruct 9",
@@ -1353,10 +1425,9 @@ let destruct_tests = [
     ~goal={|type T = + A + B ¦~ C|},
   ),
   test(
-    ~name="Amphibious Plus Destruct 10",
+    ~name="Deleting a middle variant leaves a hole between the plus signs",
     ~acts=mk({|type T = + A + B¦ + C|}) @ [Destruct(Local(Left, ByChar))],
-    /* Ideally this would have a hole but okay-ish */
-    ~goal={|type T = + A + ¦ + C|},
+    ~goal={|type T = + A + ¦? + C|},
   ),
   /* Regressions */
   test(
@@ -2000,6 +2071,24 @@ else f|});
     },
   ),
   test(
+    ~name="Select term from a module item's definition selects the item",
+    ~acts=
+      mk({|let m = { let x = ¦1; let y = 2 } in m|})
+      @ [Action.Select(Term(Current)), Action.Select(Term(Current))],
+    ~goal={|let m = { §let x = 1¦; let y = 2 } in m|},
+  ),
+  test(
+    ~name="Select term from a selected module item selects the module",
+    ~acts=
+      mk({|let m = { let x = ¦1; let y = 2 } in m|})
+      @ [
+        Action.Select(Term(Current)),
+        Action.Select(Term(Current)),
+        Action.Select(Term(Current)),
+      ],
+    ~goal={|let m = §{ let x = 1; let y = 2 }¦ in m|},
+  ),
+  test(
     ~name="Move to right from selection",
     ~acts=mk({|¦(1,2,3,4,5)|}) @ [Action.Select(Term(Current))] @ mv_r(1),
     ~goal={|(1,2,3,4,5)¦|},
@@ -2256,6 +2345,28 @@ else f|});
       mk({|1 ¦+ 2|})
       @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§1 + 2¦|},
+  ),
+  test_from_parse(
+    ~name="Triple-click ends at the sequence separator",
+    ~init="test 2 + 2 == 4 end¦;\nlet x = 1 in\nx",
+    ~acts=[Select(Smart(2, Right)), Select(Smart(3, Right))],
+    ~goal="§test 2 + 2 == 4 end;¦\nlet x = 1 in\nx",
+  ),
+  test_from_parse(
+    ~name="Triple-click includes the whole preceding statement",
+    ~init="a; (b +\n c);¦ d",
+    ~acts=[Select(Smart(2, Left)), Select(Smart(3, Left))],
+    ~goal="a; §(b +\n c);¦ d",
+  ),
+  test_from_parse(
+    ~name="Expanding a statement selects its sequence",
+    ~init="a; b¦; c; d",
+    ~acts=[
+      Select(Smart(2, Right)),
+      Select(Smart(3, Right)),
+      Select(Term(Current)),
+    ],
+    ~goal="a; §b; c; d¦",
   ),
   /* --- Tile edge Smart(2): select indicated child, not delimiter --- */
   test(
@@ -2658,6 +2769,36 @@ else f|});
         Select(Term(Current)),
       ],
     ~goal={|§((c))¦|},
+  ),
+  test(
+    ~name="Cmd+D keeps the projection when expanding to its module binding",
+    ~acts=
+      mk({|module M = { let x = 1 } in M.x¦|})
+      @ [Select(Term(Current)), Select(Term(Current))],
+    ~goal={|§module M = { let x = 1 } in M.x¦|},
+  ),
+  test(
+    ~name="Cmd+D expands from a module body through the surrounding let",
+    ~acts=
+      mk({|let y = 1 in module M = { let x = y } in M.x¦|})
+      @ [
+        Select(Term(Current)),
+        Select(Term(Current)),
+        Select(Term(Current)),
+      ],
+    ~goal={|§let y = 1 in module M = { let x = y } in M.x¦|},
+  ),
+  test(
+    ~name="Triple-click on a module body selects the whole binding",
+    ~acts=
+      mk({|module M = {} in ¦0|})
+      @ [Select(Smart(2, Right)), Select(Smart(3, Right))],
+    ~goal={|§module M = {} in 0¦|},
+  ),
+  test(
+    ~name="Selecting the module keyword leaves the body out",
+    ~acts=mk({|¦module M = {} in 0|}) @ [Select(Term(Current))],
+    ~goal={|§module M = {} in¦ 0|},
   ),
   test(
     ~name="Cmd+D on let body: select body",
@@ -3284,6 +3425,51 @@ let paste_tests = [
 let y = 2 in
 x + y¦|},
   ),
+  /* A second item typed before its predecessor's `;` is an expression
+     `let` owed an `in`; adding the `;` puts it in the module body, where
+     its shards spell the item form, so no `in` stays in the backpack. */
+  test_complete(
+    ~name="Module: a let typed before the missing ; becomes an item",
+    ~acts=
+      mk({|{¦}|})
+      @ string_to_ltr_actions("let x = 1 let y = 2")
+      @ mv_l(10)
+      @ [Insert(";")],
+    ~goal={|{let x = 1 ;¦let y = 2}|},
+  ),
+  test_complete(
+    ~name="Module: a type typed before the missing ; becomes an item",
+    ~acts=
+      mk({|{¦}|})
+      @ string_to_ltr_actions("let x = 1 type T = Int")
+      @ mv_l(13)
+      @ [Insert(";")],
+    ~goal={|{let x = 1 ;¦type T = Int}|},
+  ),
+  test_complete(
+    ~name="Module: a module item typed before the missing ; becomes an item",
+    ~acts=
+      mk({|{ module Inner = { let y = 1 } ¦let x = Inner.y }|})
+      @ [Insert(";")],
+    ~goal={|{ module Inner = { let y = 1 } ;¦let x = Inner.y }|},
+  ),
+  test_complete(
+    ~name=
+      "Module: a tuple-pattern let typed before the missing ; becomes an item",
+    ~acts=mk({|{ let x = 1 ¦let (a, b) = (2, 3) }|}) @ [Insert(";")],
+    ~goal={|{ let x = 1 ;¦let (a, b) = (2, 3) }|},
+  ),
+  test_complete(
+    ~name=
+      "Signature: a type member typed before the missing ; becomes an item",
+    ~acts=
+      mk(
+        {|let m : { let x : Int ¦type T = Int } = { let x = 1; type T = Int } in m.x|},
+      )
+      @ [Insert(";")],
+    ~goal=
+      {|let m : { let x : Int ;¦type T = Int } = { let x = 1; type T = Int } in m.x|},
+  ),
 ];
 
 /* ===== MODULE EDITING TESTS =====
@@ -3392,6 +3578,81 @@ let module_tests = [
         Select(Term(Current)),
       ],
     ~goal={|let m = §{ let a = 1; let b = 2; let c = 3 }¦ in m|},
+  ),
+];
+
+/* A signature's `type` starts a declaration. A following `=` makes
+   it a definition. In a module body every `type` needs a definition. */
+let sig_abstract_tests = [
+  Alcotest.test_case(
+    "A displayed pattern or cast reads the checked signature", `Quick, () =>
+    List.iter(
+      [
+        "let m : {type T} = {type T=Int} in 1",
+        "let m : {type T = {type U}} = {type T = {type U}} in 1",
+        "({type T=Int} : {type T})",
+        "({type T = {type U}} : {type T = {type U}})",
+        "case {type T=Bool} | (m : {type T=Bool}) => 0 end",
+        "case ({type T=Bool}:{type T}) | (m : {type T}) => 0 end",
+        "(fun (m : {type T}) -> 1)({type T=Int})",
+      ],
+      ~f=src => {
+        let e = Test_Evaluator_Prelude.parse_exp(src);
+        let checked =
+          CachedStatics.init_from_term(
+            ~settings=default_settings,
+            ~is_dynamic_term=true,
+            e,
+          );
+        check(bool, src, true, List.is_empty(checked.error_ids));
+      },
+    )
+  ),
+  test_complete(
+    ~name="Sig abstract: bare type member typed left-to-right",
+    ~acts=
+      mk(
+        {|let m : { type T; let x : T } = { type T = Int; let x = 1 } in m¦|},
+      ),
+    ~goal=
+      {|let m : { type T; let x : T } = { type T = Int; let x = 1 } in m¦|},
+  ),
+  test_complete(
+    ~name="Sig abstract: = upgrades a bare member to a manifest one",
+    ~acts=
+      mk({|let m : { type T¦ } = 1 in m|}) @ string_to_ltr_actions(" = Int"),
+    ~goal={|let m : { type T = Int¦ } = 1 in m|},
+  ),
+  /* The hole lands before the space, as it does when `=` is put down after
+     `type ` in a module body or an expression. */
+  test_complete(
+    ~name="Sig abstract: = after a hole type pattern",
+    ~acts=
+      mk({|let m : { type ¦ } = 1 in m|}) @ string_to_ltr_actions("= Int"),
+    ~goal={|let m : { type? = Int¦ } = 1 in m|},
+  ),
+  test(
+    ~name="Sig abstract: = typed before the closing brace",
+    ~acts=mk({|let m : { type T¦|}) @ string_to_ltr_actions(" = Int"),
+    ~goal={|let m : { type T = Int¦|},
+  ),
+  test(
+    ~name="Sig abstract: no upgrade across a semicolon",
+    ~acts=mk({|let m : { type T; ¦} = 1 in m|}) @ [Insert("=")],
+    ~goal={|let m : { type T;? =¦?} = 1 in m|},
+  ),
+  /* The declaration between the pattern and the signature is a term. */
+  test(
+    ~name="Sig abstract Cmd+D: type pattern, then the declaration",
+    ~acts=
+      mk({|let m : { type ¦T; let x : T } = 1 in m|})
+      @ [Select(Term(Current)), Select(Term(Current))],
+    ~goal={|let m : { §type T¦; let x : T } = 1 in m|},
+  ),
+  test_complete(
+    ~name="Mod: type in a module body still expands to a definition",
+    ~acts=mk({|{ type T = Int; let x = 1 }¦|}),
+    ~goal={|{ type T = Int; let x = 1 }¦|},
   ),
 ];
 
@@ -3909,63 +4170,301 @@ let segment_cache_tests = [
 let find_tiles_by_label = (label: list(string)) =>
   EditingPrelude.find_tiles(t => Tile.has_label(t, label));
 
+/* The tiles with this label, in document order, have their molds in these
+   sorts. */
+let test_tile_sorts =
+    (~name, ~acts, ~label, ~sorts: list(Sort.t)): test_case(_) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let z = acts |> perform(Zipper.init());
+      switch (find_tiles_by_label(label, Zipper.zip(z))) {
+      | [] =>
+        Alcotest.fail("No tile labeled " ++ String.concat(~sep=" ", label))
+      | tiles =>
+        check(
+          testable(Fmt.(list(string)), List.equal(String.equal)),
+          "mold sorts",
+          List.map(~f=Sort.show, sorts),
+          List.map(~f=(t: Tile.t) => Sort.show(Tile.mold(t).out), tiles),
+        )
+      };
+    },
+  );
+
 let remold_sort_tests = [
   /* BUG: Type `1:(Int)`, place caret inside parens at `1:(Int|)`,
    * press space. The parentheses should remain molded as Typ (they
    * are in the type position of an ascription), but they get
    * incorrectly remolded as Exp. */
-  test_case(
-    "Remold: space inside type parens preserves Typ sort",
-    `Quick,
-    () => {
-      let z = mk({|1:(Int¦)|}) @ [Insert(" ")] |> perform(Zipper.init());
-      let seg = Zipper.zip(z);
-      let paren_tiles = find_tiles_by_label(["(", ")"], seg);
-      switch (paren_tiles) {
-      | [] => Alcotest.fail("No paren tiles found in segment")
-      | _ =>
-        List.iter(
-          ~f=
-            (t: Tile.t) =>
-              if (!Sort.equal(Tile.mold(t).out, Sort.Typ)) {
-                Alcotest.fail(
-                  Printf.sprintf(
-                    "Paren tile has mold.out=%s, expected Typ",
-                    Sort.show(Tile.mold(t).out),
-                  ),
-                );
-              },
-          paren_tiles,
-        )
-      };
-    },
+  test_tile_sorts(
+    ~name="Remold: space inside type parens preserves Typ sort",
+    ~acts=mk({|1:(Int¦)|}) @ [Insert(" ")],
+    ~label=["(", ")"],
+    ~sorts=[Typ],
   ),
   /* Baseline: the same program without the space edit should have Typ parens. */
+  test_tile_sorts(
+    ~name="Baseline: type parens in 1:(Int) have Typ sort",
+    ~acts=mk({|1:(Int¦)|}),
+    ~label=["(", ")"],
+    ~sorts=[Typ],
+  ),
+];
+
+/* The delimiters each incomplete tile still owes, in document order: one
+   list per run of missing shards. */
+let owed_delimiters = (z: Zipper.t): list(list(string)) =>
+  Zipper.unselect_and_zip(~erase_buffer=true, z)
+  |> Segment.incomplete_tiles_deep
+  |> List.concat_map(~f=Tile.missing_shards)
+  |> List.map(~f=Tile.effective_label);
+
+/* The printed state, and the delimiters owed across the program. Compared
+   as a set: which delimiters are owed is the property, not their order. */
+let test_owed =
+    (~name, ~acts, ~goal, ~owed: list(list(string))): test_case(_) =>
   test_case(
-    "Baseline: type parens in 1:(Int) have Typ sort",
+    name,
     `Quick,
     () => {
-      let z = mk({|1:(Int¦)|}) |> perform(Zipper.init());
-      let seg = Zipper.zip(z);
-      let paren_tiles = find_tiles_by_label(["(", ")"], seg);
-      switch (paren_tiles) {
-      | [] => Alcotest.fail("No paren tiles found in segment")
-      | _ =>
-        List.iter(
-          ~f=
-            (t: Tile.t) =>
-              if (!Sort.equal(Tile.mold(t).out, Sort.Typ)) {
-                Alcotest.fail(
-                  Printf.sprintf(
-                    "Paren tile has mold.out=%s, expected Typ",
-                    Sort.show(Tile.mold(t).out),
-                  ),
-                );
-              },
-          paren_tiles,
-        )
-      };
+      let z = acts |> perform(Zipper.init());
+      check(
+        testable(Fmt.string, String.equal),
+        "printer output",
+        goal,
+        printer(z),
+      );
+      let sorted = List.sort(~compare=List.compare(String.compare));
+      check(
+        testable(
+          Fmt.(list(list(string))),
+          List.equal(List.equal(String.equal)),
+        ),
+        "owed delimiters",
+        sorted(owed),
+        sorted(owed_delimiters(z)),
+      );
     },
+  );
+
+let backspace = (n: int): list(Action.t) =>
+  List.init(n, ~f=_ => Action.Destruct(Local(Left, ByChar)));
+
+/* Module and signature bodies mold their keywords in their own sorts, so
+   a `let` there owes only what its item form owes. */
+let module_obligation_tests = [
+  test_owed(
+    ~name="Module body: let owes only its =",
+    ~acts=string_to_ltr_actions("{ let"),
+    ~goal={|{ let¦?|},
+    ~owed=[["="], ["}"]],
+  ),
+  test_owed(
+    ~name="Module body: type after an item owes only its =",
+    ~acts=string_to_ltr_actions("{ let x = 1; type"),
+    ~goal={|{ let x = 1; type¦?|},
+    ~owed=[["="], ["}"]],
+  ),
+  test_owed(
+    ~name="Module body: module owes only its =",
+    ~acts=string_to_ltr_actions("{ module"),
+    ~goal={|{ module¦?|},
+    ~owed=[["="], ["}"]],
+  ),
+  test_tile_sorts(
+    ~name="Signature: { after : is a signature body",
+    ~acts=string_to_ltr_actions("let m : {"),
+    ~label=["{", "}"],
+    ~sorts=[Typ],
+  ),
+  test_owed(
+    ~name="Signature: let is complete alone",
+    ~acts=string_to_ltr_actions("let m : { let"),
+    ~goal={|let m : { let¦?|},
+    ~owed=[["}"], ["="], ["in"]],
+  ),
+  test_owed(
+    ~name="Signature: type is complete alone",
+    ~acts=string_to_ltr_actions("let m : { type"),
+    ~goal={|let m : { type¦?|},
+    ~owed=[["}"], ["="], ["in"]],
+  ),
+  test_owed(
+    ~name="Signature: module is complete alone",
+    ~acts=string_to_ltr_actions("let m : { module"),
+    ~goal={|let m : { module¦?|},
+    ~owed=[["}"], ["="], ["in"]],
+  ),
+  test_owed(
+    ~name="Module body after a signature: { owes } inside the let",
+    ~acts=string_to_ltr_actions("let m : { let x : Int } = {"),
+    ~goal={|let m : { let x : Int } = {¦?|},
+    ~owed=[["}"], ["in"]],
+  ),
+  test_tile_sorts(
+    ~name="Module body after a signature: signature then module body",
+    ~acts=string_to_ltr_actions("let m : { let x : Int } = {"),
+    ~label=["{", "}"],
+    ~sorts=[Typ, Exp],
+  ),
+  /* What a deleted keyword leaves is read as on its own: the lone `=` spells the
+     labeled-tuple form, and the `->` of `poly` the arrow type. The keyword
+     typed again takes it back. */
+  test_owed(
+    ~name="Module: deleting an item's let leaves the = to itself",
+    ~acts=mk({|{ let¦ x = 1 }|}) @ backspace(3),
+    ~goal={|{ ¦ x = 1 }|},
+    ~owed=[],
+  ),
+  test_owed(
+    ~name="Module: an item's let typed again takes the = back",
+    ~acts=
+      mk({|{ let¦ x = 1 }|}) @ backspace(3) @ string_to_ltr_actions("let"),
+    ~goal={|{ let¦ x = 1 }|},
+    ~owed=[],
+  ),
+  test_owed(
+    ~name="Module: deleting an item's type leaves the = to itself",
+    ~acts=mk({|{ type¦ T = Int }|}) @ backspace(4),
+    ~goal={|{ ¦ T = Int }|},
+    ~owed=[],
+  ),
+  test_owed(
+    ~name="Module: an item's type typed again takes the = back",
+    ~acts=
+      mk({|{ type¦ T = Int }|})
+      @ backspace(4)
+      @ string_to_ltr_actions("type"),
+    ~goal={|{ type¦ T = Int }|},
+    ~owed=[],
+  ),
+  test_owed(
+    ~name="Module: deleting an item's module leaves the = to itself",
+    ~acts=mk({|{ module¦ M = { let y = 1 } }|}) @ backspace(6),
+    ~goal={|{ ¦ M = { let y = 1 } }|},
+    ~owed=[],
+  ),
+  test_owed(
+    ~name="Module: an item's module typed again takes the = back",
+    ~acts=
+      mk({|{ module¦ M = { let y = 1 } }|})
+      @ backspace(6)
+      @ string_to_ltr_actions("module"),
+    ~goal={|{ module¦ M = { let y = 1 } }|},
+    ~owed=[],
+  ),
+  test_owed(
+    ~name="Type: deleting poly leaves the -> to itself",
+    ~acts=mk({|let f : poly¦ X -> Int = 1 in f|}) @ backspace(4),
+    ~goal={|let f : ¦ X -> Int = 1 in f|},
+    ~owed=[],
+  ),
+  test_owed(
+    ~name="Type: poly typed again takes the -> back",
+    ~acts=
+      mk({|let f : poly¦ X -> Int = 1 in f|})
+      @ backspace(4)
+      @ string_to_ltr_actions("poly"),
+    ~goal={|let f : poly¦ X -> Int = 1 in f|},
+    ~owed=[],
+  ),
+];
+
+/* Typing in this order reaches the term that typing `goal` left to right
+   reaches, not only its text: a piece molded before its tile was complete
+   can keep the wrong sort and still print the same. */
+let test_same_term_as_ltr = (~name, ~acts, ~goal): test_case(_) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let z = acts |> perform(Zipper.init());
+      check(
+        testable(Fmt.string, String.equal),
+        "printer output",
+        goal,
+        printer(z),
+      );
+      let term = (z: Zipper.t) =>
+        MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+      let ltr =
+        goal
+        |> Token.to_list
+        |> List.filter(~f=c => !String.equal(c, caret_char))
+        |> Token.of_list
+        |> string_to_ltr_actions
+        |> perform(Zipper.init());
+      check(
+        testable(
+          Fmt.using(Language.Exp.show, Fmt.string),
+          Language.Equality.(
+            equality({
+              ...syntactic_settings,
+              ignore_parens: true,
+              ignore_projectors: true,
+            }).
+              exp
+          ),
+        ),
+        "term of left-to-right typing",
+        term(ltr),
+        term(z),
+      );
+    },
+  );
+
+/* A piece typed after a tile still owed shards is that tile's next child,
+   whatever the sort of what came before the tile. */
+let incomplete_child_sort_tests = [
+  test_tile_sorts(
+    ~name="Module body: a binder typed after a type item's let is a pattern",
+    ~acts=string_to_ltr_actions("{ type T = Int let x"),
+    ~label=["x"],
+    ~sorts=[Pat],
+  ),
+  test_tile_sorts(
+    ~name="Expression: a binder typed after an alias's let is a pattern",
+    ~acts=string_to_ltr_actions("type T = Int let x"),
+    ~label=["x"],
+    ~sorts=[Pat],
+  ),
+  test_same_term_as_ltr(
+    ~name="Module: an annotated let typed after a type item, ; added later",
+    ~acts=mk({|{ type T = Int ¦let x : T = 5 }|}) @ [Insert(";")],
+    ~goal={|{ type T = Int ;¦let x : T = 5 }|},
+  ),
+  test_same_term_as_ltr(
+    ~name="Module: a tuple let typed after a type item, ; added later",
+    ~acts=mk({|{ type T = Int ¦let (a, b) = (1, 2) }|}) @ [Insert(";")],
+    ~goal={|{ type T = Int ;¦let (a, b) = (1, 2) }|},
+  ),
+  test_same_term_as_ltr(
+    ~name="Expression: an annotated let typed after an alias, in added later",
+    ~acts=
+      mk({|type T = Int ¦let x : T = 5 in x|}) @ string_to_ltr_actions("in "),
+    ~goal={|type T = Int in ¦let x : T = 5 in x|},
+  ),
+  test_complete(
+    ~name="Module: items typed into the {} token",
+    ~acts=mk({|{¦}|}) @ string_to_ltr_actions(" let x = 1 "),
+    ~goal={|{ let x = 1 ¦}|},
+  ),
+  /* Other orders a module program is typed in reach linear typing's term. */
+  test_same_term_as_ltr(
+    ~name="Signature: members typed into the {} token",
+    ~acts=
+      mk({|let m : {¦} = { let x = 1 } in m.x|})
+      @ string_to_ltr_actions(" let x : Int "),
+    ~goal={|let m : { let x : Int ¦} = { let x = 1 } in m.x|},
+  ),
+  test_same_term_as_ltr(
+    ~name="Signature: annotation added to an existing module binding",
+    ~acts=
+      mk({|let m¦ = { let x = 1 } in m.x|})
+      @ string_to_ltr_actions(" : { let x : Int }"),
+    ~goal={|let m : { let x : Int }¦ = { let x = 1 } in m.x|},
   ),
 ];
 
@@ -8308,13 +8807,10 @@ let retype_opener_tests = [
     ~missing=["=", "in"],
   ),
   test_reconnection(
-    ~name="Retype proof_of in a type missing its =",
+    ~name="Retype abs in a type missing its =",
     ~acts=
-      mk("type T =¦ proof_of 1 end")
-      @ [backspace]
-      @ mv_r(10)
-      @ retype("proof_of"),
-    ~goal="type T ~ proof_of¦ 1 end",
+      mk("type T =¦ abs a -> a") @ [backspace] @ mv_r(5) @ retype("abs"),
+    ~goal="type T ~ abs¦ a -> a",
     ~missing=["=", "in"],
   ),
   test_reconnection(
@@ -8629,6 +9125,7 @@ let hole_parens_tests = {
           term_of(mk("x:a b(c)¦") @ [Destruct(Local(Left, ByChar))]);
         let printed =
           ExpToSegment.exp_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
             ~settings=ExpToSegment.Settings.editable(~inline=true),
             term,
           )
@@ -8656,7 +9153,7 @@ let tests = [
   ("Editing.SmartSelection", smart_selection_tests),
   ("Editing.Basic", basic_tests),
   ("Editing.Insertion", insertion_tests),
-  ("Editing.Destruction", destruct_tests),
+  ("Editing.Destruction", replacement_law @ destruct_tests),
   ("Editing.Format", format_tests),
   ("Editing.CaseIndent", case_indent_tests),
   ("Editing.NestedCase", nested_case_tests),
@@ -8667,11 +9164,14 @@ let tests = [
   ("Editing.Rescan", rescan_tests),
   ("Editing.Paste", paste_tests),
   ("Editing.Module", module_tests),
+  ("Editing.SigAbstract", sig_abstract_tests),
   ("Editing.ShardTheft", shard_theft_tests),
   ("Editing.UnfinishedForm", unfinished_form_tests),
   ("Editing.SegmentCache", segment_cache_tests),
   ("Editing.RemoldSort", remold_sort_tests),
   ("Editing.LabelSort", label_sort_tests),
+  ("Editing.ModuleObligation", module_obligation_tests),
+  ("Editing.IncompleteChildSort", incomplete_child_sort_tests),
   ("Editing.WrapSelection", wrap_selection_tests),
   ("Editing.WrapCalculate", wrap_calculate_test),
   ("Editing.UnwrapQuote", unwrap_quote_tests),

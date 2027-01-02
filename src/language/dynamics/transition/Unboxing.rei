@@ -1,10 +1,9 @@
 type unboxed_tfun =
-  | TypFun(TPat.t, Exp.t, option(string));
+  | TypFun(TPat.t, Exp.t, option(string), option(Environment.t(Exp.t)));
 [@deriving show({ with_path: false })]
 type unboxed_fun =
   | Constructor(string)
-  | FunEnv(Pat.t, Exp.t, Environment.t(Exp.t))
-  | FunNoEnv(Pat.t, Exp.t)
+  | Fun(Pat.t, Exp.t, option(Environment.t(Exp.t)))
   | BuiltinFun(string)
   | DeferredAp(DHExp.t, list(TupleEntry.t(DHExp.t)));
 /* What a labeled projection reaches into: a tuple's entries, or the
@@ -23,6 +22,7 @@ type unbox_request('a) =
   | Cons: unbox_request((DHExp.t, DHExp.t))
   | SumNoArg(string): unbox_request(unit)
   | SumWithArg(string): unbox_request(DHExp.t)
+  | Variant: unbox_request((string, option(DHExp.t)))
   | TypFun: unbox_request(unboxed_tfun)
   | Fun: unbox_request(unboxed_fun)
   | TupleElementPivot(LabeledTuple.label)
@@ -37,3 +37,11 @@ type unboxed('a) =
   | Matches('a);
 let ( let* ): (unboxed('a), 'a => unboxed('b)) => unboxed('b);
 let unbox: (unbox_request('a), DHExp.t) => unboxed('a);
+
+/* Look through value wrappers on data, rejecting a failed cast.
+   For a function, use unbox to keep its closure. */
+let read_data: (unbox_request('a), DHExp.t) => option('a);
+let read_pair: DHExp.t => option((DHExp.t, DHExp.t));
+let read_triple: DHExp.t => option((DHExp.t, DHExp.t, DHExp.t));
+/* Known items and the unreadable tail, if any. */
+let list_prefix: DHExp.t => (list(DHExp.t), option(DHExp.t));

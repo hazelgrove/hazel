@@ -12,6 +12,7 @@ let primitives =
   @ List.map(~f=fn_builtin, BuiltinsBase.pair_fns)
   @ List.map(~f=of_atom_builtin, Atom.converter_builtins)
   @ List.map(~f=fn_builtin, BuiltinsADT.ord_builtins)
+  @ List.map(~f=fn_builtin, BuiltinsHtml.builtins)
   @ List.map(~f=of_atom_builtin, Operators.builtins)
   @ List.map(~f=fn_builtin, BuiltinsBase.numeric_fns)
   @ List.map(~f=const_builtin, BuiltinsBase.numeric_constants)
@@ -40,42 +41,56 @@ let ctx_entries =
       BuiltinsColorScheme.type_aliases,
     );
 
-/* A builtin type is named by the builtin site, and the builtins' types mention
-   each other by those names, so nothing a program binds under a builtin's
-   written name captures them. */
+/* A builtin type or value is named by the builtin site, and the builtins'
+   types mention each other by those names, so nothing a program binds
+   under a builtin's written name captures them. */
 let ctx_entries = {
+  let at = (name: TyVar.t) => TyVar.at(TyVar.written(name), Builtin);
   let named =
     List.map(
       ~f=
-        fun
-        | Ctx.TVarEntry(e) =>
-          Ctx.TVarEntry({
-            ...e,
-            name: TyVar.at(TyVar.written(e.name), Builtin),
-          })
-        | (VarEntry(_) | ConstructorEntry(_) | LivelitEntry(_)) as entry => entry,
+        (entry: Ctx.entry) =>
+          switch (entry) {
+          | TVarEntry(e) =>
+            Ctx.TVarEntry({
+              ...e,
+              name: at(e.name),
+            })
+          | VarEntry(e) =>
+            VarEntry({
+              ...e,
+              name: at(e.name),
+            })
+          | ConstructorEntry(_)
+          | TheoremEntry(_)
+          | LivelitEntry(_) => entry
+          },
       ctx_entries,
     );
   let resolve = Typ.resolve_vars(Ctx.of_entries(named));
   List.map(
     ~f=
-      fun
-      | Ctx.TVarEntry({ kind: Singleton(ty), _ } as e) =>
-        Ctx.TVarEntry({
-          ...e,
-          kind: Singleton(resolve(ty)),
-        })
-      | VarEntry(e) =>
-        VarEntry({
-          ...e,
-          typ: resolve(e.typ),
-        })
-      | ConstructorEntry(e) =>
-        ConstructorEntry({
-          ...e,
-          typ: resolve(e.typ),
-        })
-      | (TVarEntry({ kind: Abstract | Called(_), _ }) | LivelitEntry(_)) as entry => entry,
+      (entry: Ctx.entry) =>
+        switch (entry) {
+        | TVarEntry({ kind: Singleton(ty), _ } as e) =>
+          Ctx.TVarEntry({
+            ...e,
+            kind: Singleton(resolve(ty)),
+          })
+        | VarEntry(e) =>
+          VarEntry({
+            ...e,
+            typ: resolve(e.typ),
+          })
+        | ConstructorEntry(e) =>
+          ConstructorEntry({
+            ...e,
+            typ: resolve(e.typ),
+          })
+        | TVarEntry({ kind: Abstract | Called(_), _ })
+        | TheoremEntry(_)
+        | LivelitEntry(_) => entry
+        },
     named,
   );
 };
@@ -86,7 +101,8 @@ let builtins_ctx = Ctx.of_entries(ctx_entries);
 let ctx_init: option(Operators.mode) => Ctx.t =
   Ctx.set_use_mode(builtins_ctx);
 
-let forms_init: forms = List.filter_map(~f=form_of_builtin, builtins);
+let forms_init: forms =
+  List.filter_map(~f=form_of_builtin, builtins) @ BuiltinsHtml.forms;
 
 /* Each Hazel-defined builtin is closed over the names its body refers to,
    taken from those before it, so they resolve there and not in the scope of

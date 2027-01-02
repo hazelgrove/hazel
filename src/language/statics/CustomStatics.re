@@ -99,9 +99,10 @@ let analyze_table_argument = (module S: ExpressionStatics, ~ctx, m, table) => {
         | Projector(_)
         | Rec(_)
         | Poly(_)
-        | ProofOf(_)
+        | Path(_)
         | ProdProjection(_)
         | ProdExtension(_)
+        | TypeMember(_)
         | Sig(_) => Failure
         },
     m,
@@ -124,7 +125,6 @@ let is_malformed_label = (label: Exp.t): bool =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)

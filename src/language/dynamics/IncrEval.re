@@ -161,8 +161,9 @@ let copy_descendant_entries =
     (~root_id: Id.t, ~root: Exp.t, ~prev: t('state), incr: t('state))
     : t('state) => {
   let acc = ref(incr);
-  let f_exp = (continue, e: Exp.t): Exp.t => {
-    let sub_id = Exp.rep_id(e);
+  /* A module item can start a cached suffix. */
+  let copy = (continue, e: IdTagged.t(_)) => {
+    let sub_id = IdTagged.rep_id(e);
     if (!Id.equal(sub_id, root_id)) {
       switch (Id.Map.find(prev.entries, sub_id)) {
       | Some(sub_entry) => acc := add_entry(sub_id, sub_entry, acc^)
@@ -171,7 +172,7 @@ let copy_descendant_entries =
     };
     continue(e);
   };
-  let _ = TermBase.Exp.map_term(~f_exp, root);
+  let _ = TermBase.Exp.map_term(~f_exp=copy, ~f_mod=copy, root);
   acc^;
 };
 
@@ -184,17 +185,41 @@ let copy_descendant_entries =
 let ids_under =
     (~finished=empty, entries: Id.Map.t(entry('state))): list(Id.t) => {
   let acc = ref([]);
+  let covered = id =>
+    Id.Map.mem(entries, id) || Id.Map.mem(finished.entries, id);
+  /* Module items carry surface ids of their own. */
+  let f_mod = (continue, item: Mod.t): Mod.t => {
+    acc := [Mod.rep_id(item), ...acc^];
+    continue(item);
+  };
   Id.Map.iteri(
     entries,
     ~f=(~key as root_id, ~data as entry) => {
       let f_exp = (continue, e: Exp.t): Exp.t => {
         let id = Exp.rep_id(e);
         acc := [id, ...acc^];
-        Id.equal(id, root_id)
-        || !(Id.Map.mem(entries, id) || Id.Map.mem(finished.entries, id))
-          ? continue(e) : e;
+        if (!Id.equal(id, root_id) && covered(id)) {
+          e;
+        } else {
+          switch (e.term) {
+          | Module(items) =>
+            /* The next cached suffix has its own walk, just like a
+               nested let. Stop before its first item. */
+            let items =
+              List.take_while(items, ~f=item =>
+                Option.for_all(Mod.suffix_id(item), ~f=id =>
+                  Id.equal(id, root_id) || !covered(id)
+                )
+              );
+            continue({
+              ...e,
+              term: (Module(items): Exp.term),
+            });
+          | _ => continue(e)
+          };
+        };
       };
-      ignore(TermBase.Exp.map_term(~f_exp, entry.prev_program_term));
+      ignore(TermBase.Exp.map_term(~f_exp, ~f_mod, entry.prev_program_term));
     },
   );
   acc^;
@@ -336,8 +361,7 @@ let project = (~parent, scope, names) => {
   };
 };
 
-// For builtins
-let clean_reuse_map_of_env = (env: Environment.t(Exp.t)): reuse_map =>
+let clean_bindings = (env: Environment.t(Exp.t)): reuse_map =>
   env
   |> Environment.to_list
   |> List.fold_left(
@@ -355,6 +379,16 @@ let clean_reuse_map_of_env = (env: Environment.t(Exp.t)): reuse_map =>
        ~init=empty_reuse_map,
      );
 
+/* Every evaluation starts with the same clean bindings for the same
+   immutable environment. Only nonempty environments are JS objects. */
+let clean_reuse_map_of_env = {
+  let maps = ObjectTable.create();
+  fun
+  | Environment.Empty => empty_reuse_map
+  | (E(_) | Fact(_)) as env =>
+    ObjectTable.find_or_add(maps, env, () => clean_bindings(env));
+};
+
 let remove_pat_bindings = (pat: Pat.t, reuse_map: reuse_map): reuse_map =>
   List.fold_left(
     ~f=(acc, name) => Maps.StringMap.remove(acc, name),
@@ -366,12 +400,14 @@ let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
   let rec go =
           (path: list(projection), pat: Pat.t): list((string, provenance)) =>
     switch (pat.term) {
+    | TypeParams(_)
     | EmptyHole
     | MultiHole(_)
     | Wild
     | Invalid(_)
     | Atom(_)
     | LabelLit(_)
+    | Qualified(_)
     | Constructor(_) => []
     | Var(name) => [
         (

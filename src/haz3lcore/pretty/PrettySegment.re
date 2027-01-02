@@ -621,7 +621,7 @@ let is_trailing_hole = (p: Piece.t): bool =>
 
 /* A "block form" is a compound expression whose layout naturally spans
    multiple lines: compound prefixes (let/fun/if/...) and compound operand
-   forms ending in "end" (case/end, test/end, proof_of/end, ...). We use
+   forms ending in "end" (case/end, test/end, ...). We use
    this to decide when to force a HardBreak before an expression so that
    block-like expressions always land on their own line. */
 let is_block_form = (p: Piece.t): bool =>
@@ -747,11 +747,19 @@ let split_at_items = (s: doc_context, child: Segment.t): list(Segment.t) => {
         is_comment(p) && Id.Map.mem(s.trailing, Piece.id(p));
       let (after, comments) =
         List.split_while(List.rev(gap), ~f=p => !is_trailing(p));
-      go(
-        [List.rev(line) @ [hole, ...List.rev(comments)], ...lines],
-        after,
-        next,
-      );
+      /* The hole can follow the comment as well as precede it. A
+         standalone comment before the hole belongs on its own line,
+         outside the previous item's right-hand side. Keep the hole
+         and all comments in their original order. */
+      let finish = line =>
+        List.rev_append(line, [hole, ...List.rev(comments)]);
+      let (before, item) = List.split_while(line, ~f=Piece.is_secondary);
+      let (own, beside) = List.split_while(before, ~f=p => !is_trailing(p));
+      let lines =
+        List.exists(own, ~f=is_comment)
+          ? [finish(own), List.rev(beside @ item), ...lines]
+          : [finish(line), ...lines];
+      go(lines, after, next);
     | [p, ...rest] => go(lines, [p, ...line], rest)
     };
   go([], [], child);
@@ -1203,8 +1211,8 @@ and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
     | _ => fallback()
     }
 
-  /* Other operand forms ending in "end": proof_of/end, proof_object/end.
-     Same treatment as case/end (Space after keyword, Break before end). */
+  /* Other operand forms ending in "end". Same treatment as case/end
+     (Space after keyword, Break before end). */
   | _ when Tile.ends_with_end(t) =>
     switch (triples) {
     | [(_, body_child, _)] =>
@@ -1442,12 +1450,13 @@ and seg_loop =
     | _ => seg_loop(s, [Cat(rule_doc, HardBreak), ...acc_rev], remaining)
     };
 
-  /* Keep a projection on one line. */
+  /* Keep a projection on one line, while formatting compound left operands
+     such as tuples and modules via segment_to_doc. */
   | [p, op, ...rest] when is_infix(op) && Piece.is_dot(op) =>
     let sep = joins_dot(p) ? Space : Empty;
     seg_loop(
       s,
-      [cats([piece_doc(p), sep, piece_doc(op)]), ...acc_rev],
+      [cats([segment_to_doc(s, [p]), sep, piece_doc(op)]), ...acc_rev],
       rest,
     );
 

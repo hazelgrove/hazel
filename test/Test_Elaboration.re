@@ -3,10 +3,9 @@ open Language;
 
 /*Create a testable type for dhexp which requires
   an equal function (dhexp_eq) and a print function (dhexp_print) */
-let dhexp_typ =
-  testable(
-    Fmt.using(Exp.show, Fmt.string),
-    // This is syntactic with ignore_wrappers=true
+let dhexp_typ = {
+  // This is syntactic with ignore_wrappers=true
+  let equal =
     Equality.(
       equality({
         ...syntactic_settings,
@@ -18,8 +17,13 @@ let dhexp_typ =
         ignore_list_types: true,
       })
     ).
-      exp,
+      exp;
+  /* Expectations are written in plain names, and statics names each type
+     binding by its site, so elaborations are compared as written. */
+  testable(Fmt.using(Exp.show, Fmt.string), (a, b) =>
+    equal(TyVar_Util.exp_as_written(a), TyVar_Util.exp_as_written(b))
   );
+};
 
 let dhexp_of_uexp = u => {
   let (_, elab) =
@@ -86,7 +90,6 @@ let adt_node_ids = exp => {
     | Projector(_, e)
     | Asc(e, _)
     | Use(_, e)
-    | ProofObject(e)
     | Closure(_, e) => go(e)
     | Deferral(_) => ()
     | Fun(_, body, _, _)
@@ -1049,76 +1052,129 @@ in 1|},
       )
     ),
     /* ===== MODULE ELABORATION TESTS =====
-       NOTE: Modules currently elaborate to labeled tuples.
-       These tests will need updating when modules get their own
-       semantics separate from labeled tuples (Phase 2). */
-    test_case("Module single binding elaborates to labeled tuple", `Quick, () =>
+       Modules elaborate to modules: each item keeps its elaborated
+       definition, and the signature annotation
+       stays a signature type. */
+    test_case("Module single binding elaborates to a module", `Quick, () =>
       alco_check(
-        {|{ let x = 1 } => let x = 1 in (x=x)|},
-        Exp.(
-          let_(
-            Pat.var("x"),
-            int(1),
-            tuple_entries([labeled("x", var("x"))]),
-          )
-        ),
+        {|{ let x = 1 }|},
+        Exp.(module_([Mod.mod_let(Pat.var("x"), int(1))])),
         dhexp_of_uexp(parse_exp({|{ let x = 1 }|})),
       )
     ),
-    test_case(
-      "Module multiple bindings elaborates to labeled tuple", `Quick, () =>
+    test_case("Module multiple bindings elaborates to a module", `Quick, () =>
       alco_check(
         {|{ let x = 1; let y = true }|},
         Exp.(
-          let_(
-            Pat.var("x"),
-            int(1),
-            let_(
-              Pat.var("y"),
-              bool(true),
-              tuple_entries([
-                labeled("x", var("x")),
-                labeled("y", var("y")),
-              ]),
-            ),
-          )
+          module_([
+            Mod.mod_let(Pat.var("x"), int(1)),
+            Mod.mod_let(Pat.var("y"), bool(true)),
+          ])
         ),
         dhexp_of_uexp(parse_exp({|{ let x = 1; let y = true }|})),
       )
     ),
-    test_case("Module in let binding preserves type", `Quick, () =>
+    test_case("Module type items are retained by elaboration", `Quick, () =>
+      alco_check(
+        {|{ type T = Int; let x = 1 }|},
+        Exp.(
+          module_([
+            Mod.mod_type(TPat.var("T"), Typ.int()),
+            Mod.mod_let(Pat.var("x"), int(1)),
+          ])
+        ),
+        dhexp_of_uexp(parse_exp({|{ type T = Int; let x = 1 }|})),
+      )
+    ),
+    /* Built by hand: the parser does not put a pattern or a type inside a
+       hole. */
+    test_case("A hole item keeps only its expression children", `Quick, () =>
+      alco_check(
+        "a hole item with a pattern child",
+        Exp.(
+          module_([Mod.mod_let(Pat.var("x"), int(1)), Mod.empty_hole()])
+        ),
+        dhexp_of_uexp(
+          Exp.(
+            module_([
+              Mod.mod_let(Pat.var("x"), int(1)),
+              Mod.multi_hole([Grammar.Pat(Pat.var("y"))]),
+            ])
+          ),
+        ),
+      )
+    ),
+    test_case("A hole pattern keeps only its pattern children", `Quick, () =>
+      Alcotest.(check(bool))(
+        "a hole pattern with a type child is an empty hole",
+        true,
+        switch (
+          dhexp_of_uexp(
+            Exp.(
+              let_(
+                Pat.multi_hole([Grammar.Typ(Typ.int())]),
+                int(2),
+                int(1),
+              )
+            ),
+          ).
+            term
+        ) {
+        | Let({ term: EmptyHole, _ }, _, _) => true
+        | _ => false
+        },
+      )
+    ),
+    test_case("Module in let binding elaborates in place", `Quick, () =>
       alco_check(
         {|let m = { let x = 1 } in m.x|},
-        dhexp_of_uexp(parse_exp({|let m = (let x = 1 in (x=x)) in m.x|})),
+        Exp.(
+          let_(
+            Pat.var("m"),
+            module_([Mod.mod_let(Pat.var("x"), int(1))]),
+            dot(var("m"), Language.IdTagged.FreshGrammar.Label.label("x")),
+          )
+        ),
         dhexp_of_uexp(parse_exp({|let m = { let x = 1 } in m.x|})),
       )
     ),
-    test_case("Module with sig annotation elaborates labels", `Quick, () =>
+    test_case("Module with sig annotation keeps the signature", `Quick, () =>
       alco_check(
-        {|let m : { let x : Int; let y : Bool } = { let x = 1; let y = true } in m|},
-        dhexp_of_uexp(
-          parse_exp(
-            {|let m : (x=Int, y=Bool) = (let x = 1 in let y = true in (x=x, y=y)) in m|},
-          ),
+        {|let m : { let x : Int } = { let x = 1 } in m|},
+        Exp.(
+          let_(
+            Pat.asc(
+              Pat.var("m"),
+              Language.Typ.temp(
+                Sig(
+                  Closed(
+                    Language.ClosedSig.of_items([
+                      Sig.sig_let(Pat.asc(Pat.var("x"), Typ.int())),
+                    ]),
+                  ),
+                ),
+              ),
+            ),
+            module_([Mod.mod_let(Pat.var("x"), int(1))]),
+            var("m"),
+          )
         ),
         dhexp_of_uexp(
-          parse_exp(
-            {|let m : { let x : Int; let y : Bool } = { let x = 1; let y = true } in m|},
-          ),
+          parse_exp({|let m : { let x : Int } = { let x = 1 } in m|}),
         ),
       )
     ),
     test_case(
-      "An equal module signature adds no cast under an ascription (2955/F24)",
+      "A module binding keeps its signature, also where its body is of another type (2955/F24)",
       `Quick,
       () => {
-        /* The body, `true`, is checked against `B.T` where `B` is the inner
-           module, whose `T` is Bool; outside, `B.T` is Int, so the binding
-           is ascribed. */
+        /* The body, `true`, is checked against the outer `B.T`, Int, also where
+           `B` is the inner module, whose `T` is Bool: the error is there, and
+           the binding needs no ascription of its own. */
         let elab =
           dhexp_of_uexp(
             parse_exp(
-              {|module B = { type T = Int } in let f = fun (x : B.T) -> x in f(module B : { let a : Int; let b : Int } = { type T = Bool; let a = 1; let b = 2 } in true)|},
+              {|module B = { type T = Int } in let f = fun (x : B.T) -> x in f(module B : { type T = Bool; let a : Int; let b : Int } = { type T = Bool; let a = 1; let b = 2 } in true)|},
             ),
           );
         let bindings = ref([]);
@@ -1142,7 +1198,7 @@ in 1|},
           );
         Alcotest.(check(list(string)))(
           "bindings, outermost first",
-          ["B", "ascribed", "B"],
+          ["B", "annotated"],
           List.rev(bindings^),
         );
       },
@@ -1171,11 +1227,10 @@ in 1|},
     ),
     /* Normalization stops at its cap without raising, so a loop between
        aliases shows only in the type it leaves. */
-    test_case(
-      "A type alias of itself elaborates to a recursive type", `Quick, () =>
+    test_case("A type that is only an alias of itself is unknown", `Quick, () =>
       alco_check(
-        "(()) @< (rec x -> x) >",
-        parse_exp("(()) @< (rec x -> x) >"),
+        "(()) @< ? >",
+        Exp.(typ_ap(parens(tuple([])), Typ.unknown(Internal))),
         dhexp_of_uexp(parse_exp("type x = x in (()) @< x >")),
       )
     ),
@@ -1560,10 +1615,11 @@ module EmbeddedTypes = {
       Ctx.extend(
         int_ctx,
         VarEntry({
-          name: "x",
+          name: TyVar.of_written("x"),
           id: Id.mk(),
           typ: ty,
           custom_statics: None,
+          known: Known.nothing,
         }),
       );
     check(
@@ -1574,6 +1630,101 @@ module EmbeddedTypes = {
     );
   };
 
+  let by_path = () => {
+    let bind = (ctx, name, typ) =>
+      Ctx.extend(
+        ctx,
+        VarEntry({
+          name: TyVar.of_written(name),
+          id: Id.mk(),
+          typ,
+          custom_statics: None,
+          known: Known.nothing,
+        }),
+      );
+    let m = (ty: Typ.t) =>
+      Typ.fresh(
+        Sig(
+          Closed(ClosedSig.of_items([Sig.type_item(~id=Id.mk(), "T", ty)])),
+        ),
+      );
+    let int = Typ.fresh(Atom(Int));
+    let bool_ty = Typ.fresh(Atom(Bool));
+    let first = bind(Ctx.empty, "m", m(int));
+    let path = Typ.project(var("m"), ["T"]);
+    let given = StaticsBase.embedded_typ(first, path);
+    check(typ, "first module", int, given);
+    check(
+      bool,
+      "unrelated value",
+      true,
+      phys_equal(
+        given,
+        StaticsBase.embedded_typ(bind(first, "x", int), path),
+      ),
+    );
+    let shadows = bind(first, "m", int);
+    check(
+      typ,
+      "non-module hides m",
+      Typ.normalize(shadows, path),
+      StaticsBase.embedded_typ(shadows, path),
+    );
+    check(
+      typ,
+      "replacement module",
+      bool_ty,
+      StaticsBase.embedded_typ(bind(shadows, "m", m(bool_ty)), path),
+    );
+    check(
+      bool,
+      "back in first module",
+      true,
+      phys_equal(given, StaticsBase.embedded_typ(first, path)),
+    );
+    let hidden = Sig.item_of_member(TypeAbstract("T", []));
+    let abstract =
+      bind(
+        first,
+        "m",
+        Typ.fresh(Sig(Closed(ClosedSig.of_items([hidden])))),
+      );
+    let list = Typ.fresh(List(path));
+    let erased = StaticsBase.embedded_typ(abstract, list);
+    check(
+      typ,
+      "the hidden selection is erased",
+      Typ.fresh(List(Typ.fresh(Unknown(Erased(path))))),
+      erased,
+    );
+    check(
+      typ,
+      "checking the elaboration again with its owner recovers the selection",
+      list,
+      Typ.resolve_vars(abstract, erased),
+    );
+    check(
+      typ,
+      "a visible declaration of the same name cannot open the erased type",
+      erased,
+      Typ.resolve_vars(first, erased),
+    );
+    check(
+      bool,
+      "the erased type is shared too",
+      true,
+      phys_equal(
+        erased,
+        StaticsBase.embedded_typ(bind(abstract, "x", int), list),
+      ),
+    );
+    check(
+      typ,
+      "a visible use of the same path",
+      Typ.fresh(List(int)),
+      StaticsBase.embedded_typ(first, list),
+    );
+  };
   /* `L` mentions `a`, which has no meaning outside of the binder. */
   let under_binder = () => {
     let ctx = Ctx.empty |> alias("L", Typ.fresh(List(var("a"))));
@@ -1619,9 +1770,8 @@ module EmbeddedTypes = {
     );
   };
 
-  /* What `normalize` answers for a name past its depth limit, the name's
-     definition as it is written, is not the name's normal form. */
-  let past_the_limit = () => {
+  /* However deep a name stands, it has the one normal form. */
+  let deep_inside = () => {
     let ctx =
       Ctx.empty
       |> alias("B", Typ.fresh(Atom(Int)))
@@ -1631,7 +1781,7 @@ module EmbeddedTypes = {
     let _: Typ.t = StaticsBase.embedded_typ(ctx, nested);
     check(
       typ,
-      "found first past the limit",
+      "found first in a thousand lists",
       Typ.fresh(List(Typ.fresh(Atom(Int)))),
       StaticsBase.embedded_typ(ctx, var("A")),
     );
@@ -1640,9 +1790,10 @@ module EmbeddedTypes = {
   let tests = [
     test_case("Equal types are one object", `Quick, one_object),
     test_case("Types in many scopes", `Quick, many_scopes),
-    test_case("A type past the depth limit", `Quick, past_the_limit),
+    test_case("A name deep inside a type", `Quick, deep_inside),
     test_case("A type is resolved in its own scope", `Quick, by_scope),
     test_case("A name in and out of a binder", `Quick, under_binder),
+    test_case("Normal forms follow the root of a path", `Quick, by_path),
   ];
 };
 
@@ -1656,9 +1807,8 @@ module RuntimeSafeElaboration = {
 
   /* The type names in `elab` that nothing in it binds, in every type an
      expression holds: written on it, stored on a function, or carried by a
-     constructor, which map_term passes over. A `proof_of` quotes the program's
-     proposition as it was written, and a hole what could not be read as a type,
-     so names within those are the program's (Typ.free_vars leaves them out). */
+     constructor, which map_term passes over. Typ.free_vars leaves out names in
+     holes, where the original text could not be read as a type. */
   let unresolved_type_names = (elab: Exp.t): list(string) => {
     let unresolved = ref([]);
     let note = (~bound, ty: Typ.t) => {
@@ -1722,72 +1872,209 @@ module RuntimeSafeElaboration = {
       },
     );
 
-  /* The same of any program. A random one hardly ever uses a name it
-     declares, so in each one the number and truth value types are written by
-     an alias, and the constructors are those of an alias's sum. */
+  /* Every type in an elaboration is closed under the binders around it. */
+  let elaboration_has_no_unresolved_type_names = elab =>
+    switch (unresolved_type_names(elab)) {
+    | [] => ()
+    | names =>
+      QCheck.Test.fail_reportf(
+        "[elaboration_has_no_unresolved_type_names] unresolved names {%s} in:\n%s",
+        String.concat(~sep=", ", names),
+        QCheck_Util.show_core_exp(elab),
+      )
+    };
+
+  let statics_of = (e: Exp.t) =>
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), e);
+
+  /* In the empty runtime context the unknown branch's cast must mean the
+     type of the conditional, even when a functor guard surrounds its operand. */
+  let branch_cast_has_result_type = (info, branch, operand, elab) => {
+    let cast =
+      Exp.find_subterm(elab, ~f=e => IdTagged.is_elab_ascription(e, operand));
+    switch (cast) {
+    | Some({ term: Asc(_, ty), _ }) =>
+      let expected = elaborated_type(info, branch);
+      if (!Typ.equal_up_to_aliases(Ctx.empty, expected, ty)) {
+        QCheck.Test.fail_reportf(
+          "[branch_cast_has_result_type] expected %s, got %s",
+          QCheck_Util.show_core_typ(expected),
+          QCheck_Util.show_core_typ(ty),
+        );
+      };
+    | _ =>
+      QCheck.Test.fail_report("[branch_cast_has_result_type] missing cast")
+    };
+  };
+
+  /* Replace names throughout the drawn term and also use one in a branch
+     opposite an unknown value. Even a draw with no type in it needs a cast. */
   let no_alias_in_any_elaboration = {
     module T = IdTagged.FreshGrammar.Typ;
     module TP = IdTagged.FreshGrammar.TPat;
-    let with_aliases =
+    module P = IdTagged.FreshGrammar.Pat;
+    module M = IdTagged.FreshGrammar.Mod;
+    module MP = IdTagged.FreshGrammar.MPat;
+    let alias_path = t => Test_Statics_Prelude.parse_typ("AliasMod." ++ t);
+    let option_of = ty => T.typ_param_ap(T.var("Option"), ty);
+    let either = () =>
+      T.typ_param_ap(
+        T.var("Either"),
+        T.typ_tuple([T.var("Number"), T.var("Choice")]),
+      );
+    let signature = () =>
+      Test_Statics_Prelude.parse_typ(
+        "{ type U; let x : U; let opt : Option(U); let j : JSON }",
+      );
+    let functor_type = () => T.arrow(signature(), signature());
+    let named = (variant, ty: Typ.t, continue) =>
+      switch (variant, ty.term) {
+      | (`Builtin, Atom(Int)) => T.var("Ord")
+      | (`Recursive, Atom(Int)) => T.var("Rec")
+      | (`Module, Atom(Int)) => alias_path("T")
+      | (`Abstract, Atom(Int)) => signature()
+      | (`Functor, Atom(Int)) => functor_type()
+      | (`User, Atom(Int)) => T.var("Number")
+      | (`Builtin, Atom(Bool)) => option_of(T.var("Number"))
+      | (`Module, Atom(Bool)) => alias_path("Opt")
+      /* All remaining families share Choice and Either for these atoms. */
+      | (_, Atom(Bool)) => T.var("Choice")
+      | (`Builtin, Atom(String)) => T.var("JSON")
+      | (`Module, Atom(String)) => alias_path("J")
+      /* Either combines the two local names in each remaining family. */
+      | (_, Atom(String)) => either()
+      /* Other forms can contain these atoms at any depth. */
+      | _ => continue(ty)
+      };
+    let with_aliases = (variant, e: Exp.t) => {
+      let ctr_name =
+        switch (variant) {
+        | `Builtin => "Some"
+        | `Recursive => "RecNil"
+        | `Module
+        | `User
+        | `Abstract
+        | `Functor => "Yes"
+        };
       Exp.map_term(
         ~f_exp=
           (continue, e) =>
             switch (e.term) {
-            | Constructor(_) => E.constructor("Yes", None)
-            /* any other expression is kept */
+            | Constructor(_) => E.constructor(ctr_name, None)
+            /* Recurse to constructors under any other expression. */
             | _ => continue(e)
             },
         ~f_pat=
           (continue, p) =>
             switch (p.term) {
-            | Constructor(_) =>
-              IdTagged.FreshGrammar.Pat.constructor("Yes", None)
-            /* any other pattern is kept */
+            | Constructor(_) => P.constructor(ctr_name, None)
+            /* Recurse to constructors under any other pattern. */
             | _ => continue(p)
             },
-        ~f_typ=
-          (continue, ty) =>
-            switch (ty.term) {
-            | Atom(Int) => T.var("Number")
-            | Atom(Bool) => T.var("Choice")
-            /* any other type is kept, with those in it named */
-            | _ => continue(ty)
-            },
+        ~f_typ=(continue, ty) => named(variant, ty, continue),
+        e,
       );
-    let choice = Test_Statics_Prelude.parse_typ("+ Yes(Number) + No");
-    let names_none = e => {
-      let program =
-        E.ty_alias(
-          TP.var("Number"),
-          T.int(),
-          E.ty_alias(TP.var("Choice"), choice, with_aliases(e)),
-        );
-      switch (unresolved_type_names(dhexp_of_uexp(program))) {
-      | [] => true
-      | names =>
-        QCheck.Test.fail_reportf("names %s", String.concat(~sep=", ", names))
-      };
     };
-    let law = (~speed_level, ~count, name, programs) =>
-      QCheck_alcotest.to_alcotest(
-        ~speed_level,
-        QCheck.Test.make(~name, ~count, programs, names_none),
+    let branch = (variant, operand) => {
+      let other =
+        switch (variant) {
+        | `Builtin => E.constructor("None", None)
+        | `User => E.asc(E.empty_hole(), T.var("Choice"))
+        | `Recursive => E.asc(E.empty_hole(), T.var("Rec"))
+        | `Module => E.asc(E.empty_hole(), alias_path("Opt"))
+        | `Abstract => E.asc(E.empty_hole(), signature())
+        | `Functor => E.asc(E.empty_hole(), functor_type())
+        };
+      E.if_(E.bool(true), operand, other);
+    };
+    let choice = Test_Statics_Prelude.parse_typ("+ Yes(Number) + No");
+    let rec_def =
+      Test_Statics_Prelude.parse_typ("+ RecNil + RecCons(Number, Rec)");
+    let wrap_program = body =>
+      E.ty_alias(
+        TP.var("Number"),
+        T.int(),
+        E.ty_alias(
+          TP.var("Choice"),
+          choice,
+          E.ty_alias(
+            TP.var("Rec"),
+            rec_def,
+            E.module_exp(
+              MP.var("AliasMod"),
+              E.module_([
+                M.mod_type(TP.var("T"), T.var("Number")),
+                M.mod_type(TP.var("Opt"), option_of(T.var("Choice"))),
+                M.mod_type(TP.var("J"), T.var("JSON")),
+              ]),
+              body,
+            ),
+          ),
+        ),
       );
-    /* The generator of every form takes a second to build. */
-    [
-      law(
-        ~speed_level=`Quick,
-        ~count=50,
-        "No type in an elaborated term names an alias",
-        QCheck_Util.arb_exp(~minimal_idents=true, 20),
-      ),
-      law(
-        ~speed_level=`Slow,
-        ~count=500,
-        "No type in an elaborated term names an alias, of every form",
-        QCheck_Util.arb_exp_full(),
-      ),
+    let slow_exp_arb = () => {
+      let full = QCheck_Util.arb_exp_full(~loose_rules=true, ());
+      let sized = QCheck_Util.arb_exp(~minimal_idents=true, 30);
+      let progs =
+        Programs.arb({
+          ...Programs.running,
+          shadows: true,
+          size: 2,
+        });
+      QCheck.make(
+        ~print=QCheck_Util.show_core_exp,
+        QCheck.Gen.oneof_weighted([
+          (2, full.gen),
+          (2, sized.gen),
+          (1, progs.gen),
+        ]),
+      );
+    };
+    let aim = name => QuickAndSlow.aim(~minimum=40, "branches with " ++ name);
+    let inserted =
+      QuickAndSlow.aim(~minimum=500, "branches with an inserted cast");
+    let variants = [
+      (`Builtin, aim("Option")),
+      (`User, aim("a user alias")),
+      (`Recursive, aim("a recursive alias")),
+      (`Module, aim("a module type path")),
+      (`Abstract, aim("an abstract type")),
+      (`Functor, aim("a functor type")),
     ];
+    let case_arb = (exp_arb: QCheck.arbitrary(Exp.t)) =>
+      QCheck.make(
+        ~print=((_, _, _, e)) => QCheck_Util.show_core_exp(e),
+        QCheck.Gen.(
+          pair(oneof_list(variants), exp_arb.gen)
+          |> map((((variant, aim), e)) => {
+               let operand = E.asc(with_aliases(variant, e), T.empty_hole());
+               let body = branch(variant, operand);
+               (aim, operand, body, wrap_program(body));
+             })
+        ),
+      );
+    let quick_cases =
+      case_arb(QCheck_Util.arb_exp(~minimal_idents=true, 20));
+    let slow_cases =
+      QuickAndSlow.is_quick_run ? quick_cases : case_arb(slow_exp_arb());
+    QuickAndSlow.law(
+      ~quick=6,
+      /* Keep the same slow draws when tuning the quick budget. */
+      ~parts=9,
+      ~count=500,
+      ~slow_cases,
+      ~aims=[inserted, ...List.map(variants, ~f=snd)],
+      "Elaborated types are closed and branch casts have the result type",
+      quick_cases,
+      ((aim, operand, body, program)) => {
+        let (info, elab) = statics_of(program);
+        elaboration_has_no_unresolved_type_names(elab);
+        branch_cast_has_result_type(info, body, operand, elab);
+        QuickAndSlow.reach(inserted);
+        QuickAndSlow.reach(aim);
+        true;
+      },
+    );
   };
 
   /* As [names_no_alias], of a program with an error of its own. */
@@ -1802,6 +2089,22 @@ module RuntimeSafeElaboration = {
     );
 
   let alias_tests = [
+    erroneous_names_no_alias(
+      "an annotation on a malformed fact name",
+      "type Number = Int in theorem _ : Number = true in ()",
+    ),
+    erroneous_names_no_alias(
+      "a free annotation on a malformed fact name",
+      "theorem [] : x = true in ()",
+    ),
+    erroneous_names_no_alias(
+      "a free type name in a theorem statement",
+      "theorem t = use x in () in ()",
+    ),
+    erroneous_names_no_alias(
+      "a local annotation inside a tuple in a fact name",
+      "type A = Bool in theorem (x, y : A) = true in ()",
+    ),
     erroneous_names_no_alias(
       "a sum with an entry that is no constructor",
       "type T = Int in () @<(+ [T])>",
@@ -1861,16 +2164,53 @@ module RuntimeSafeElaboration = {
       "a case with a branch of unknown type",
       "type T = Int in let v : ? = 1 in case 0 | 1 => (2 : T) | _ => v end",
     ),
-    /* A fixpoint's body is cast each time it is checked. */
+    names_no_alias("a fixpoint", "type T = Int in fix x : T -> (1 : ?)"),
+    /* The type in a branch, a list or a type application reaches runtime. */
     names_no_alias(
-      ~elaborates_to_itself=false,
-      "a fixpoint",
-      "type T = Int in fix x : T -> (1 : ?)",
+      "a list with builtin Option alias",
+      "let v : ? = Some(3) in [v, None]",
+    ),
+    names_no_alias(
+      "an if branch with builtin Option alias",
+      "let v : ? = Some(3) in if true then v else None",
+    ),
+    names_no_alias(
+      "a case branch with builtin Option alias",
+      "let v : ? = Some(3) in case 1 | 1 => v | _ => None end",
+    ),
+    names_no_alias(
+      "a cons onto a tail with builtin Option alias",
+      "let v : ? = Some(3) in None :: [v]",
+    ),
+    names_no_alias(
+      "a parameter and type application with builtin Option alias",
+      "let v : ? = Some(3) in ((fun (o : Option(Int)) -> o)(v), (typfun X -> fun (x : X) -> x)@<Option(Int)>(v))",
+    ),
+    names_no_alias(
+      "written ascriptions with builtin Ord and JSON aliases",
+      "let v : ? = Lt in (v : (Option(Int), [Ord], JSON))",
+    ),
+    names_no_alias(
+      "a recursive alias in list, pattern ascription, and constructor",
+      "type R = + N + C(Int, R) in let v : ? = N in let (r : R) = v in ([v, C(1, N)], case r | C(_, N) => 1 | _ => 2 end)",
+    ),
+    names_no_alias(
+      "a module type alias wrapping builtin Option and JSON",
+      "module M = { type T = Option(Int); type J = JSON; let x : T = (Some(1) : ?) } in let y : ? = Null in (M.x, (y : M.J))",
+    ),
+    names_no_alias(
+      "a module with builtin aliases cast through ?",
+      "let m : { let o : Option(Int); let j : JSON; let r : Ord } = ({ let o = Some(1); let j = Null; let r = Lt } : ?) in (m.o, m.j, m.r)",
+    ),
+    names_no_alias(
+      "a signature with a hidden type inside Option",
+      "type S = { type U; let opt : Option(U) } in fun (m : S) -> m",
+    ),
+    names_no_alias(
+      "a functor over a signature with a hidden type",
+      "type S = { type U; let opt : Option(U) } in module F(X : S) : S = X in (F : S -> S)",
     ),
   ];
-
-  let statics_of = (e: Exp.t) =>
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), e);
 
   let check_marks = (expected: list(Mark.t), e: Exp.t, info_map) =>
     switch (Statics.Map.lookup_exp(Exp.rep_id(e), info_map)) {

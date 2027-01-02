@@ -20,7 +20,10 @@ let exp_to_segment_settings: ExpToSegment.Settings.t = {
 };
 
 let segmentize =
-  ExpToSegment.exp_to_segment(~settings=exp_to_segment_settings);
+  ExpToSegment.exp_to_segment(
+    ~ctx=ExpToSegment.in_scope_everywhere,
+    ~settings=exp_to_segment_settings,
+  );
 
 let format =
     (~width=80, ~settings=PrettySegment.default_settings, input: string)
@@ -158,6 +161,82 @@ let format_at = (width, text) =>
 /* Formatting a program keeps the program. */
 let format_keeps_the_program = (~text, ~once) =>
   Language.Printed.equal.exp(read_program(text), read_program(once));
+
+/* Only comment continuation rows can move, by the opening hash's shift
+   and stopping at column zero. The comment starts the first line. */
+let format_keeps_token_text = (~text, ~once) => {
+  let tokens = source =>
+    AtOnce.zipper(source)
+    |> Zipper.unselect_and_zip
+    |> Test_CompletionScoreboard.tokens_with_ids(
+         ~include_comments_and_projectors=true,
+       )
+    |> List.map(~f=snd);
+  let shift = Token.leading_spaces(once) - Token.leading_spaces(text);
+  let expected = token =>
+    Token.is_comment(token)
+      ? Token.shift_continuation_rows(shift, token) : token;
+  List.equal(
+    String.equal,
+    List.map(tokens(text), ~f=expected),
+    tokens(once),
+  );
+};
+
+/* CLI format prints exactly what the editor's Pretty action prints. */
+let format_matches_editor = (~text, ~once) => {
+  let formatted =
+    Test_Editing.perform(AtOnce.zipper(text), [Format(Pretty)]);
+  String.equal(Printer.of_zipper(~holes="?", formatted), once);
+};
+
+let gen_multiline_program = {
+  open QCheck.Gen;
+  let body = {
+    let* tail = oneof_list([" ", "\t", " \t "]);
+    let* blank = oneof_list(["", "    ", "\t"]);
+    let+ indent = oneof_list(["", " ", "    ", "\t"]);
+    "a" ++ tail ++ "\n" ++ blank ++ "\n" ++ indent ++ "b";
+  };
+  let* margin = oneof_list([" ", "  ", "      "]);
+  let* comment = body;
+  let* label = body;
+  let+ value = body;
+  margin
+  ++ "#"
+  ++ comment
+  ++ "#  \n("
+  ++ Token.label_quote(label)
+  ++ "="
+  ++ Token.string_quote(value)
+  ++ ")";
+};
+
+let formatting_multiline =
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=100,
+    "formatting preserves multiline tokens and their program",
+    QCheck.make(~print=String.escaped, gen_multiline_program),
+    text => {
+      let once =
+        FormatSource.format(~implicit_hole="?", ~width=80, text)
+        |> Option.value_exn;
+      let fails = property =>
+        QCheck.Test.fail_reportf("%s: %S became %S", property, text, once);
+      (
+        format_keeps_token_text(~text, ~once)
+        || fails("format_keeps_token_text")
+      )
+      && (
+        format_keeps_the_program(~text, ~once)
+        || fails("format_keeps_the_program")
+      )
+      && (
+        format_matches_editor(~text, ~once) || fails("format_matches_editor")
+      );
+    },
+  );
 
 /* After Format, every minus of a number stands against its digits. */
 let format_puts_each_minus_on_its_digits = formatted =>
@@ -307,6 +386,30 @@ let flat_tests = [
       );
       check(string, "spacing", "-1 .x", once);
       check(string, "stable formatting", once, format_seg(once));
+    },
+  ),
+  test_case(
+    "Compound operands before a projection dot are formatted and wrapped",
+    `Quick,
+    () => {
+      check(
+        string,
+        "tuple before dot formatted",
+        "(aaaa = 1 + 2, bbbb = 3).aaaa",
+        format_seg("(aaaa=1+2,bbbb=3).aaaa"),
+      );
+      check(
+        string,
+        "tuple before dot wrapped at narrow width",
+        "(\n  aaaa = 1 + 2,\n  bbbb = 3\n).aaaa",
+        format_seg(~width=20, "(aaaa=1+2,bbbb=3).aaaa"),
+      );
+      check(
+        string,
+        "module before dot formatted",
+        "{\n  let x = 1;\n  let y = 2\n}.x",
+        format_seg("{let x=1;let y=2}.x"),
+      );
     },
   ),
   test_format(
@@ -1554,20 +1657,33 @@ let respace_tests = [
     "Formatting a displayed type leaves no space after its hole",
     `Quick,
     () => {
-      let source = "fun x -> if x then (if false then Some(true) else None) else x";
-      let (_, program) =
-        Language.StandaloneProgram.statics_and_elab(AtOnce.exp(source));
-      let text =
-        segmentize(program)
-        |> PrettySegment.prettify(~width=56)
-        |> Printer.of_segment(~holes="?");
-      check(
-        bool,
-        text,
-        true,
-        String.is_substring(text, ~substring="Some(?)"),
+      let displayed = (source, expected) => {
+        let (_, program) =
+          Language.StandaloneProgram.statics_and_elab(AtOnce.exp(source));
+        let text =
+          segmentize(program)
+          |> PrettySegment.prettify(~width=56)
+          |> Printer.of_segment(~holes="?");
+        check(
+          bool,
+          text,
+          true,
+          String.is_substring(text, ~substring=expected),
+        );
+        check(
+          bool,
+          text,
+          false,
+          String.is_substring(text, ~substring="(? )"),
+        );
+      };
+      /* The inferred type keeps its name. Also exercise the constructor
+         directly, where the same hole sits in a sum. */
+      displayed(
+        "fun x -> if x then (if false then Some(true) else None) else x",
+        "Option(?)",
       );
-      check(bool, text, false, String.is_substring(text, ~substring="(? )"));
+      displayed("fun (x : (+ None + Some(?))) -> x", "Some(?)");
     },
   ),
   test_case(
@@ -1719,6 +1835,7 @@ f(2)",
 ];
 
 let tests = [
+  ("PrettyPrint.Multiline", formatting_multiline),
   ("PrettyPrint.Signs", formatting_signs @ known_faults),
   ("PrettyPrint.TrailingHoles", trailing_hole_tests),
   ("PrettyPrint.BlockFormBody", block_form_body_tests),

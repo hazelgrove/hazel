@@ -26,19 +26,8 @@ type difference = {
 };
 
 /* A finished result in the form the evaluator returns it: functions
-   substituted into, not closed over, so checked in substitution mode. In
-   environment mode a substituted function would still step to a closure,
-   and a finished program would count as indeterminate. */
-let rec check_value = (~in_closure=?, env, d) =>
-  ValueChecker.CV.transition(
-    check_value,
-    ~mode=`Substitution,
-    ~in_closure?,
-    env,
-    d,
-  );
-let is_value = (exp: Exp.t): bool =>
-  check_value(Environment.empty, exp) == ValueChecker.Value;
+   substituted into, not closed over. */
+let is_value = ValueChecker.is_value;
 
 /* Literals are compared with (==), under which nan is not nan. Both sides
    computing nan at the same place is agreement, so each nan becomes the same
@@ -75,6 +64,7 @@ let same_exp = (a: Exp.t, b: Exp.t): bool =>
 let show = (exp: Exp.t): string =>
   exp
   |> ExpToSegment.exp_to_segment(
+       ~ctx=ExpToSegment.in_scope_everywhere,
        ~settings=ExpToSegment.Settings.editable(~inline=true),
        _,
      )

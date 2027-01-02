@@ -51,6 +51,7 @@ let terms_have_right_sorts =
     | Drv(_) => "Drv"
     | Mod(_) => "Mod"
     | Sig(_) => "Sig"
+    | Hyp(_) => "Hyp"
     | MPat(_) => "MPat"
     | Label(_) => "Label"
     | Any(_) => "Any";
@@ -69,6 +70,7 @@ let terms_have_right_sorts =
       ~f_tpat=see(tp => Grammar.TPat(tp)),
       ~f_mod=see(m => Grammar.Mod(m)),
       ~f_sig=see(s => Grammar.Sig(s)),
+      ~f_hyp=see(h => Grammar.Hyp(h)),
       ~f_mpat=see(mp => Grammar.MPat(mp)),
       ~f_label=see(l => Grammar.Label(l)),
       term,
@@ -341,6 +343,9 @@ let programs_parse_right = () =>
     [
       "let f = fun (a=x, y) -> case x | 1 => [y] | _ => [] end in\nlet t : (Int, [Bool]) = (1, [true]) in\ntype T = Int + Bool in f(t)",
       "?:1(",
+      "{ ? !!! 1 }",
+      "{ let x = 1 let y = 2 }",
+      "1 : { let a let b }",
       ...Array.to_list(programs),
     ],
     ~f=s => {
@@ -619,6 +624,7 @@ let any_sort_tag = (a: Language.Any.t): string =>
   | Drv(_) => "Drv"
   | Mod(_) => "Mod"
   | Sig(_) => "Sig"
+  | Hyp(_) => "Hyp"
   | MPat(_) => "MPat"
   | Label(_) => "Label"
   | Any(_) => "Any"
@@ -633,6 +639,7 @@ let concrete_sorts: list((Haz3lcore.Sort.t, string)) = [
   (Mod, "Mod"),
   (Sig, "Sig"),
   (MPat, "MPat"),
+  (Hyp, "Hyp"),
   (Label, "Label"),
 ];
 
@@ -700,6 +707,10 @@ let tests =
             parse_exp("1 : { let x; ? === let y }"),
             "1 : { let x; === let y }",
           );
+          exp_check(parse_exp("{ ? === 1 }"), "{ === 1 }");
+          exp_check(parse_exp("1 : { ? === 1 }"), "1 : { === 1 }");
+          exp_check(parse_exp("{ ? + 1 }"), "{ + 1 }");
+          exp_check(parse_exp("1 : { ? + 1 }"), "1 : { + 1 }");
         },
       ),
       /* The fuzz's few quick cases rarely leave a hole inside a child: these
@@ -895,7 +906,11 @@ let tests =
       test_case("Operator after a missing type or pattern", `Quick, () =>
         List.iter(
           ~f=((bare, written)) => exp_check(parse_exp(written), bare),
-          [("1 : .a", "1 : ?.a"), ("fun (=a) -> 1", "fun (?=a) -> 1")],
+          [
+            ("1 : .a", "1 : ?.a"),
+            ("1 : ..a", "1 : ?..a"),
+            ("fun (=a) -> 1", "fun (?=a) -> 1"),
+          ],
         )
       ),
       /* A form keeps the sorts it has on its own where it was molded as
@@ -1386,7 +1401,7 @@ x",
         "Signature with a module",
         `Quick,
         () => {
-          let sig_typ = items => Language.Typ.fresh(Sig(items));
+          let sig_typ = items => Language.Typ.fresh(Sig(Open(items)));
           exp_check(
             asc(
               int(1),
@@ -1584,6 +1599,209 @@ x",
           )
         }
       ),
+      test_case("Signature with abstract type member", `Quick, () =>
+        exp_check(
+          let_(
+            Pat.asc(
+              Pat.var("m"),
+              Typ.sig_([
+                Language.Sig.fresh(SigType(TPat.var("T"), None)),
+                Sig.sig_let(Pat.asc(Pat.var("x"), Typ.var("T"))),
+              ]),
+            ),
+            module_([
+              Mod.mod_type(TPat.var("T"), Typ.int()),
+              Mod.mod_let(Pat.var("x"), int(1)),
+            ]),
+            var("m"),
+          ),
+          {|let m : { type T; let x : T } = { type T = Int; let x = 1 } in m|},
+        )
+      ),
+      test_case("Signature with only an abstract type member", `Quick, () =>
+        exp_check(
+          ty_alias(
+            TPat.var("S"),
+            Typ.sig_([Language.Sig.fresh(SigType(TPat.var("T"), None))]),
+            int(1),
+          ),
+          {|type S = { type T } in 1|},
+        )
+      ),
+      test_case("A semicolon ends a hidden type declaration", `Quick, () =>
+        List.iter(
+          [
+            (
+              "let x : T",
+              Sig.sig_let(Pat.asc(Pat.var("x"), Typ.var("T"))),
+            ),
+            (
+              "module N : {}",
+              Sig.sig_module(MPat.asc(MPat.var("N"), Typ.sig_([]))),
+            ),
+            ("type U = T", Sig.sig_type(TPat.var("U"), Typ.var("T"))),
+          ],
+          ~f=((text, item)) =>
+          exp_check(
+            module_exp(
+              MPat.asc(
+                MPat.var("M"),
+                Typ.sig_([
+                  Language.Sig.fresh(SigType(TPat.var("T"), None)),
+                  item,
+                ]),
+              ),
+              module_([]),
+              int(0),
+            ),
+            "module M : { type T; " ++ text ++ " } = {} in 0",
+          )
+        )
+      ),
+      test_case(
+        "Typing the closing brace preserves members after type T;", `Quick, () =>
+        List.iter(
+          [
+            "1 : { type T; let x : T",
+            "1 : { type T; module M : T",
+            "1 : { type T; type U = T",
+            "{ type T; let x = 1",
+            "{ type T; module M = {}",
+            "{ type T; type U = T",
+          ],
+          ~f=text =>
+          exp_check(parse_exp(text ++ " }"), text)
+        )
+      ),
+      test_case("A local binding can be a whole module item", `Quick, () =>
+        List.iter(
+          ["let x = 1 in x", "type T = Int in 1", "module N = {} in N"],
+          ~f=text =>
+          exp_check(
+            module_exp(
+              MPat.var("M"),
+              module_([
+                Mod.mod_exp(parse_exp(text)),
+                Mod.mod_exp(int(2)),
+              ]),
+              int(2),
+            ),
+            "module M = { " ++ text ++ "; 2 } in 2",
+          )
+        )
+      ),
+      test_case("A local binding after a type still owns its in", `Quick, () =>
+        List.iter(
+          ["let x = 1 in x", "type T = Int in 1", "module N = {} in N"],
+          ~f=text =>
+          exp_check(
+            module_([
+              Mod.mod_type(TPat.var("T"), Typ.int()),
+              Mod.mod_exp(parse_exp(text)),
+              Mod.mod_exp(int(2)),
+            ]),
+            "{ type T = Int\n" ++ text ++ "; 2 }",
+          )
+        )
+      ),
+      test_case("Signature with module item", `Quick, () =>
+        exp_check(
+          let_(
+            Pat.asc(
+              Pat.var("m"),
+              Typ.sig_([
+                Sig.sig_module(
+                  MPat.asc(
+                    MPat.var("Inner"),
+                    Typ.sig_([
+                      Sig.sig_let(Pat.asc(Pat.var("x"), Typ.int())),
+                    ]),
+                  ),
+                ),
+              ]),
+            ),
+            module_([
+              Mod.module_mod(
+                MPat.var("Inner"),
+                module_([Mod.mod_let(Pat.var("x"), int(1))]),
+              ),
+            ]),
+            var("m"),
+          ),
+          {|let m : { module Inner : { let x : Int } } = { module Inner = { let x = 1 } } in m|},
+        )
+      ),
+      test_case(
+        "Signature of only a hole keeps the hole as an item", `Quick, () =>
+        exp_check(
+          let_(
+            Pat.asc(Pat.var("m"), Typ.sig_([Sig.empty_hole()])),
+            empty_hole(),
+            var("m"),
+          ),
+          {|let m : { ? } = ? in m|},
+        )
+      ),
+      test_case(
+        "map_term reaches a nested signature's items",
+        `Quick,
+        () => {
+          let int_to_bool = (continue, t: Language.Typ.t): Language.Typ.t =>
+            switch (t.term) {
+            | Atom(Int) => {
+                ...t,
+                term: Atom(Bool),
+              }
+            | _ => continue(t)
+            };
+          check(
+            exp_typ,
+            "Inner's `let x : Int` is retyped",
+            parse_exp(
+              {|let m : { module Inner : { let x : Bool } } = { module Inner = { let x = 1 } } in m|},
+            ),
+            Language.Exp.map_term(
+              ~f_typ=int_to_bool,
+              parse_exp(
+                {|let m : { module Inner : { let x : Int } } = { module Inner = { let x = 1 } } in m|},
+              ),
+            ),
+          );
+        },
+      ),
+      test_case(
+        "Tuple labels and equals signs are visited throughout a signature",
+        `Quick,
+        () => {
+          let tuple_type = () =>
+            Typ.prod_entries([Typ.labeled("a", Typ.int())]);
+          /* A misplaced type can also be under a nested type pattern. */
+          let binder = TPat.parens(TPat.multi_hole([Typ(tuple_type())]));
+          let item = Sig.sig_type(binder, tuple_type());
+          let labels = ref(0);
+          let equals = ref(0);
+          let _ =
+            Language.Typ.map_term(
+              ~f_label=
+                (go, l) => {
+                  incr(labels);
+                  go(l);
+                },
+              ~f_eq=
+                eq => {
+                  incr(equals);
+                  eq;
+                },
+              Typ.sig_([item]),
+            );
+          check(
+            Alcotest.(pair(int, int)),
+            "label and = of each entry",
+            (2, 2),
+            (labels^, equals^),
+          );
+        },
+      ),
       test_case(
         "A parse repeats itself, and reuses the right skeletons",
         `Quick,
@@ -1779,7 +1997,11 @@ x",
         () => {
           let sig_items = src =>
             switch (parse_exp(src).term) {
-            | Let({ term: Asc(_, { term: Sig(items), _ }), _ }, _, _) => items
+            | Let(
+                { term: Asc(_, { term: Sig(Open(items)), _ }), _ },
+                _,
+                _,
+              ) => items
             | _ => Alcotest.fail("expected a signature ascription: " ++ src)
             };
           let check_sig = (src, expected) =>
@@ -1799,9 +2021,11 @@ x",
             "let s : { let x : Int 1abc } = ? in s",
             [SigLet, MultiHole],
           );
+          /* A declaration can only begin another item. Keep the missing
+             separator as a hole between the two declarations. */
           check_sig(
             "let s : { let x : Int let y : Int } = ? in s",
-            [SigLet, MultiHole],
+            [SigLet, SigLet],
           );
           /* An operator keeps both operands in one broken item. */
           switch (sig_items("let s : { let x : Int; x + 1 } = ? in s")) {
@@ -1824,7 +2048,10 @@ x",
               switch (in_alias_def(sig_body).term) {
               | TyAlias(
                   _,
-                  { term: Sig([{ term: MultiHole([Exp(e)]), _ }]), _ },
+                  {
+                    term: Sig(Open([{ term: MultiHole([Exp(e)]), _ }])),
+                    _,
+                  },
                   _,
                 ) =>
                 let kid: Language.Any.t =
@@ -1866,10 +2093,13 @@ x",
               Option.is_none(Haz3lcore.MakeTerm.for_projection(seg)),
             );
           expect_some("Exp", "Exp", seg_of(Exp, "1 + 2"));
+          expect_some("Exp unit", "Exp", seg_of(Exp, "()"));
           expect_none("Exp bare tuple", seg_of(Exp, "1, 2"));
           expect_some("Pat", "Pat", seg_of(Pat, "x"));
+          expect_some("Pat unit", "Pat", seg_of(Pat, "()"));
           expect_none("Pat bare tuple", seg_of(Pat, "x, y"));
           expect_some("Typ", "Typ", seg_of(Typ, "Int"));
+          expect_some("Typ unit", "Typ", seg_of(Typ, "()"));
           expect_none("Typ bare prod", seg_of(Typ, "Int, Bool"));
           expect_some("Drv", "Drv", seg_of(Drv(Exp), "A"));
           expect_none("Drv bare tuple", seg_of(Drv(Exp), "A, B"));
@@ -2252,6 +2482,49 @@ x",
         },
       ),
       test_case(
+        "A constructor payload and its slots have their final types in TermMap",
+        `Quick,
+        () => {
+          open Language;
+          let z = AtOnce.zipper("type T = + Int(_, ^^fold(_)) in ?");
+          let Haz3lcore.MakeTerm.{ term, terms, _ } =
+            Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp);
+          let payload =
+            switch (term.term) {
+            | TyAlias(_, { term: Sum([Variant("Int", _, Some(t))]), _ }, _) => t
+            /* A rejected entry has no payload to inspect. */
+            | _ => fail(Exp.show(term))
+            };
+          let types =
+            switch (payload.term) {
+            | Prod([
+                Unlabeled(
+                  { term: Unknown(Hole(Invalid("_"))), _ } as slot,
+                ),
+                Unlabeled({ term: Projector(_, inner), _ } as folded),
+              ])
+                when Poly.equal(slot.term, inner.term) => [
+                payload,
+                slot,
+                folded,
+                inner,
+              ]
+            /* A plain and a folded underscore must both be invalid types. */
+            | _ => fail(Typ.show(payload))
+            };
+          let at_tile = (t: Language.Typ.t) =>
+            Id.Map.find_exn(terms, Typ.rep_id(t));
+          check(
+            Alcotest.list(
+              Alcotest.testable(Fmt.using(Any.show, Fmt.string), Poly.equal),
+            ),
+            "the editor sees the parsed types",
+            List.map(types, ~f=t => Grammar.Typ(t)),
+            List.map(types, ~f=at_tile),
+          );
+        },
+      ),
+      test_case(
         "labeled constructor payload `=` tiles stay owned by the payload tuple in TermMap and TermData",
         `Quick,
         () => {
@@ -2410,6 +2683,7 @@ x",
           let printed =
             Haz3lcore.(
               ExpToSegment.exp_to_segment(
+                ~ctx=ExpToSegment.in_scope_everywhere,
                 ~settings=ExpToSegment.Settings.editable(~inline=true),
                 e,
               )
@@ -2435,6 +2709,7 @@ x",
                    let printed =
                      Haz3lcore.(
                        ExpToSegment.exp_to_segment(
+                         ~ctx=ExpToSegment.in_scope_everywhere,
                          ~settings=
                            ExpToSegment.Settings.editable(~inline=true),
                          invalid(tok),
@@ -2507,9 +2782,8 @@ module InvalidText = {
           },
         )
       ),
-      /* Inside the first declaration, the second `let` opens an expression.
-         The operator joins `a` and that unfinished expression in one broken
-         pattern. A space leaves `let a` an item of its own. */
+      /* An operator joins `a` and an unfinished expression in one
+         broken pattern. A space lets the second `let` start an item. */
       test_case(
         "An unknown operator after a declaration's name",
         `Quick,
@@ -2517,7 +2791,7 @@ module InvalidText = {
           let items = (text: string): list(Sig.term) =>
             switch (Option.value_exn(Typed.read(text)).term) {
             | Asc(_, { term: Sig(items), _ }) =>
-              List.map(items, ~f=(item: Sig.t) => item.term)
+              List.map(Sig.items(items), ~f=(item: Sig.t) => item.term)
             | _ => []
             };
           let unfinished_let_b = (e: Exp.t) =>
@@ -2545,8 +2819,8 @@ module InvalidText = {
             "joined by a space",
             true,
             switch (items("1 : { let a let b }")) {
-            | [SigLet({ term: Var("a"), _ }), MultiHole([Exp(e)])] =>
-              unfinished_let_b(e)
+            | [SigLet({ term: Var("a"), _ }), SigLet({ term: Var("b"), _ })] =>
+              true
             | _ => false
             },
           );

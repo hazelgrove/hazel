@@ -311,6 +311,7 @@ let is_keyword_for_sort = (sort: Sort.t, t: t): bool =>
     | Exp
     | Mod
     | Sig
+    | Hyp
     | MPat
     | Label
     | Drv(Jdmt | Ctx | Prop | Exp | Pat | TPat) => false
@@ -501,6 +502,7 @@ let label_breaking_words = [
   "case",
   "debug",
   "else",
+  "end",
   "eval",
   "fix",
   "forall",
@@ -520,8 +522,6 @@ let label_breaking_words = [
   "of_prop",
   "pause",
   "poly",
-  "proof_object",
-  "proof_of",
   "rec",
   "test",
   "then",

@@ -1,4 +1,4 @@
-[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type t =
   | Drv(Drv.Any.cls)
   | Exp(Exp.cls)
@@ -10,5 +10,6 @@ type t =
   | Mod(Mod.cls)
   | Sig(Sig.cls)
   | MPat(MPat.cls)
-  | Label(Label.cls);
+  | Label(Label.cls)
+  | Hyp(Hyp.cls);
 let elements_noun: t => string;

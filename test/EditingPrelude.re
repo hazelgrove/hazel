@@ -25,7 +25,26 @@ let tokens_at = (text: string): list((int, string)) => {
 /* Where a hole stands among spaces is not part of what was typed, nor is
    whether it stands in for one of them: a space typed between two operators
    makes the hole there, and one typed before the second does not. */
-let rec holes_before = (~boundary, seg: Segment.t): Segment.t => {
+let rec holes_before_at = (~boundary, sort, seg: Segment.t): Segment.t => {
+  /* Between two items either side of the line break denotes the
+     very same missing semicolon. Keep its shape and all the secondary
+     in order, and compare it before the whole run. */
+  let item_gaps_first = seg =>
+    if ((sort == Sort.Mod || sort == Sort.Sig)
+        && List.exists(seg, ~f=Piece.is_linebreak)) {
+      let pieces = Array.of_list(seg);
+      let boundary = ((i, p)) =>
+        !Piece.is_secondary(p) && !Segment.is_item_gap(pieces, i);
+      List.mapi(seg, ~f=(i, p) => (i, p))
+      |> List.group(~break=(p, q) => boundary(p) || boundary(q))
+      |> List.concat_map(~f=run => {
+           let (gaps, rest) =
+             List.partition_tf(List.map(run, ~f=snd), ~f=Piece.is_grout);
+           gaps @ rest;
+         });
+    } else {
+      seg;
+    };
   seg
   |> List.concat_map(~f=(p: Piece.t) =>
        switch (p) {
@@ -41,6 +60,7 @@ let rec holes_before = (~boundary, seg: Segment.t): Segment.t => {
        | Projector(_) => [p]
        }
      )
+  |> item_gaps_first
   |> List.group(~break=(p, q) => boundary(p) || boundary(q))
   |> List.concat_map(~f=run => {
        let (holes, rest) = List.partition_tf(run, ~f=Piece.is_grout);
@@ -52,7 +72,10 @@ and normalize_piece = (~boundary, p: Piece.t) =>
   | Tile(t) =>
     Piece.Tile({
       ...t,
-      children: List.map(t.children, ~f=holes_before(~boundary)),
+      children:
+        List.map(Tile.sorted_children(t), ~f=((s, child)) =>
+          holes_before_at(~boundary, s, child)
+        ),
     })
   | Projector(pr) =>
     Piece.Projector({
@@ -63,13 +86,15 @@ and normalize_piece = (~boundary, p: Piece.t) =>
   | Secondary(_) => p
   };
 
-let holes_first =
-  holes_before(~boundary=p => !(Piece.is_space(p) || Piece.is_grout(p)));
+let holes_first_at =
+  holes_before_at(~boundary=p => !(Piece.is_space(p) || Piece.is_grout(p)));
+
+let holes_first = holes_first_at(Exp);
 
 /* A hole may stand on either side of a comment or line break in the
    same gap. Keep every secondary, in order, including its exact kind. */
 let holes_before_layout =
-  holes_before(~boundary=p => !Segment.skip_secondary_and_grout(p));
+  holes_before_at(~boundary=p => !Segment.skip_secondary_and_grout(p), Exp);
 
 // Id ignoring equality for tiles
 let rec equal_segment = (a: segment, b: segment) => {

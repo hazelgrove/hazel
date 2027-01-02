@@ -203,6 +203,8 @@ let random_laws =
 let forms = () =>
   List.iter(
     [
+      "theorem t = fun _ -> undefined in undefined",
+      "module M={} in type S=+M in theorem t = M==M in 1",
       /* The tuple type crosses the module boundary inside an ascription. */
       "((module M = { type T = (Int, Int) } in ((1, 2) : M.T)), 7) : ((Int, Int), Int)",
       "(x=()):: (module x = () in _)",
@@ -212,15 +214,21 @@ let forms = () =>
          a module binding keeps its own id. */
       "hint `x` (_=_) test true end",
       "(module M = () in _) : (x=())",
-      "let y = 1 in proof_object y == 3 end",
+      "let y = 1 in theorem t = y == 3 in ()",
+      "theorem (x, y) = true in fun z -> z",
+      /* Outside definitions the elaboration still has the whole pattern. */
+      "case undefined | _ @< ? > => () end",
+      "fun (x::xs) @< t > -> ()",
+      "{ let x = 1; let f = fun (p:{ ? }) -> p; type S = { ? } }",
       "let f = ((fun x -> x) : Int -> Int) in f",
       "let f : ? = (fun n -> f(n)) in f",
       "((1 : ?)) : Int",
       /* A cast that the ascription makes needless */
       "(\"s\", ?=1) : (a=String, ?=Int)",
       "let y : ? = 1 in module M = { let a = (let x : Int = y in x) } in M.a",
-      /* The second a must be a dependency again at c. */
+      /* The later a hides the earlier one, but b still names the first. */
       "module M = { let a = 1; let _ = a; let a = 2; let c = 3 } in M.a",
+      "{ module a = { type T = Int; let x = 1 }; module b = a; module a = {}; let c : b.T = b.x }",
       /* Labels that are inferred, or lifted around a value */
       "let p : (a=(y=Int), b=Int) = ({ let y = 1 }, 2) in p",
       "let p : (a=(y=Int)) = { let y = 1 } in p",
@@ -235,11 +243,16 @@ let forms = () =>
       "let v : ? = 1 in let f = fun (x : Int, y : Int) -> x in f((v), _)(2)",
       /* A typfun that is put in around a value or a function */
       "let p : (l=a -> a) = fun x -> x in p.l",
+      /* The tuple and its field both introduce a type function. */
+      "let f : poly a -> (x=poly b -> [b]) = [] in f",
+      "module m : poly a -> (x=poly b -> Int) = 1 in m",
       "let y = 1 in let f : a -> Int = fun x -> y in f(2)",
       "let f : a -> a = fun x -> f(x) in f(1)",
       "let g : (a -> a) -> Int = fun h -> 1 in g(fun x -> x)",
       "let f : a -> a = ((fun x -> x) : ?) in f(1)",
       "let f = fun (x : a) -> x in f(1)",
+      /* A tuple's type out of a module, inside an ascribed tuple (3538/F11) */
+      "((module M = { type T = (Int, Int) } in ((1, 2) : M.T)), 7) : ((Int, Int), Int)",
       /* A module binding that a cast is put around */
       "module B = { type T = Bool } in let y : B.T = (module B = { type T = Int } in true) in y",
       "type T = Int in module B = { type T = Bool; let x = true } in B.x",
@@ -285,7 +298,7 @@ let quick_programs =
     [
       "docs/reference/cards.hz",
       "docs/reference/livelits-builtins.hz",
-      "docs/reference/modules.hz",
+      "docs/reference/module-signatures.hz",
       "docs/reference/probes.hz",
       "docs/reference/projectors.hz",
       "docs/reference/tables.hz",

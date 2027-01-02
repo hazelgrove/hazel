@@ -703,27 +703,29 @@ let is_alone = (place: Form.Expansion.place, t: Tile.t): bool => {
 /* Only settled code tells whether every delimiter belongs to a form
    and every pair of adjacent operands has an operator between them. */
 let is_program = (~root, seg) => {
-  let rec finished = (place, seg: Segment.t) =>
-    List.for_all(
-      seg,
-      ~f=
-        fun
-        | Piece.Tile(t) => {
-            incr(Segment.pieces_searched);
-            Tile.is_complete(t)
-            && !is_alone(place, t)
-            && List.for_alli(t.children, ~f=(i, child) =>
-                 finished(
-                   Segment.place_inside(~in_case=place.in_case, t, i),
-                   child,
-                 )
-               );
-          }
-        | Grout({ shape: Concave, _ }) => false
-        | Grout({ shape: Convex, _ })
-        | Secondary(_)
-        | Projector(_) => true,
+  let rec finished = (place, seg: Segment.t) => {
+    let pieces = lazy(Array.of_list(seg));
+    List.for_alli(seg, ~f=(i, p) =>
+      switch (p) {
+      | Piece.Tile(t) =>
+        incr(Segment.pieces_searched);
+        Tile.is_complete(t)
+        && !is_alone(place, t)
+        && List.for_alli(t.children, ~f=(i, child) =>
+             finished(
+               Segment.place_inside(~in_case=place.in_case, t, i),
+               child,
+             )
+           );
+      | Grout({ shape: Concave, _ }) =>
+        (Sort.equal(place.parent, Mod) || Sort.equal(place.parent, Sig))
+        && Segment.is_item_gap(Lazy.force(pieces), i)
+      | Grout({ shape: Convex, _ })
+      | Secondary(_)
+      | Projector(_) => true
+      }
     );
+  };
   finished(Form.Expansion.at_root(root), seg);
 };
 
@@ -839,6 +841,144 @@ let original_at = (source: Segment.t) => {
     let (tile, n, pieces) = skip(cursor^);
     cursor := (n + length, pieces);
     tile;
+  };
+};
+
+/* The opener owns the ID of its form. Where it is missing, the
+   first remaining shard does, even a lone ')' before which '()' is
+   pasted. Only look these up if a later shard actually changed ID. */
+let carries_id = tokens => {
+  let first =
+    lazy({
+      let table = Hashtbl.create((module Id.Key));
+      List.iter(tokens, ~f=(p: Piece.t) =>
+        switch (p) {
+        | Tile(t) =>
+          ignore(Hashtbl.find_or_add(table, t.id, ~default=() => t))
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => ()
+        }
+      );
+      table;
+    });
+  (t: Tile.t) =>
+    Tile.has_end(Left, t)
+    || phys_equal(t, Hashtbl.find_exn(Lazy.force(first), t.id));
+};
+
+/* Expansion replaces the invocation to the left of the caret. Its
+   argument travels with its IDs, possibly inside a projector. Once
+   the invocation is gone, even an equal word at the same byte can
+   belong to the paste. Check identity here in case the argument
+   itself starts with an identical invocation. */
+let invocation = (t: Tile.t) => {
+  let word = Tile.token(t, Tile.l_shard(t));
+  Option.is_some(Token.of_projector_invoke(word)) || Token.is_livelit(word);
+};
+
+/* Measure the old prefix from the start, the suffix from the end.
+   A name extended on the right of the paste keeps its ID too, even
+   when a previous word briefly took it ('a b' before 'x'). */
+let match_side = (~remember, side, old, now) => {
+  let at = original_at(now);
+  List.fold_until(old, ~init=(), ~finish=Fn.id, ~f=((), p) =>
+    switch (p, at(byte_length(p))) {
+    | (Tile(t), Some(u)) when Id.equal(t.id, u.id) => Continue()
+    | (Tile(t), Some(_) | None) when side == `Prefix && invocation(t) =>
+      Stop()
+    | (Tile(t), Some(u)) =>
+      let word = Tile.token(t, Tile.l_shard(t));
+      let next = Tile.token(u, Tile.l_shard(u));
+      if (String.equal(word, next)
+          || side == `Suffix
+          && Token.is_potential_operand(next)
+          && String.is_suffix(next, ~suffix=word)) {
+        remember(t, u);
+      };
+      Continue();
+    | (Tile(_), None)
+    | (Grout(_) | Secondary(_) | Projector(_), Some(_) | None) => Continue()
+    }
+  );
+};
+
+/* Neither selected tokens nor the token cut by an inner caret are
+   wholly on either side. A selection includes both boundary pieces. */
+let outside_paste = (was: t, old) => {
+  let (l, r) = List.split_n(old, Relatives.tokens_before(was.relatives));
+  let skip =
+    switch (was.caret, was.selection.content) {
+    | (Inner(_), []) => 1
+    | (Outer, selected)
+    | (Inner(_), [_, ..._] as selected) => Segment.count_tokens(selected)
+    };
+  (l, List.drop(r, skip));
+};
+
+/* A trigger can put its probe on an ID temporarily borrowed from the
+   suffix. add_manual prepends a fresh entry even for the same kind and
+   model, and shares the entries it leaves alone. Only the new entries
+   follow the rename. Restore any old entry they displaced, but don't
+   bring back a probe that already moved off a filled hole. */
+let rename_new_manuals = (~was: t, rename, z: t) => {
+  let before = was.refractors.manuals;
+  let now = z.refractors.manuals;
+  if (phys_equal(before, now)) {
+    z;
+  } else {
+    let old = Id.Map.of_list(before);
+    let added =
+      List.filter_map(now, ~f=((id, entry)) =>
+        Option.exists(Id.Map.find(old, id), ~f=phys_equal(entry))
+          ? None : Some((rename(id), entry))
+      );
+    let current = Id.Map.of_list(now);
+    let targets = Id.Map.of_list(added);
+    let kept =
+      List.filter(before, ~f=((id, _)) =>
+        Id.Map.mem(current, id) && !Id.Map.mem(targets, id)
+      );
+    ZipperBase.update_manuals(_ => added @ kept, z);
+  };
+};
+
+/* A paste is a single edit. Its intermediate keys may have given the ID
+   to another piece ('a(' before 'x') or lost it altogether ('fix ' before
+   'x' in '[x]'). Rename all shards together, leaving old probes at their IDs. */
+let preserve_ids = (~was: t, edit, z: t): t => {
+  let old = Zipper.zip(was);
+  if (!List.exists(old, ~f=p => Option.is_some(Piece.is_tile(p)))) {
+    z;
+  } else {
+    let old = taken_apart(old);
+    let now = taken_apart(Zipper.zip(z));
+    let (l, r) =
+      switch (edit) {
+      | `Paste => outside_paste(was, old)
+      | `Recut => (old, [])
+      };
+    let changes = Hashtbl.create((module Id.Key));
+    let (before, after) = (carries_id(old), carries_id(now));
+    let remember = (t, u) =>
+      if (before(t) && after(u)) {
+        Hashtbl.set(changes, ~key=u.id, ~data=t.id);
+        /* This ID may still be on a pasted piece. A surviving tile's
+           own assignment takes precedence, in either discovery order. */
+        ignore(Hashtbl.find_or_add(changes, t.id, ~default=Id.mk));
+      };
+    match_side(~remember, edit == `Paste ? `Prefix : `Recut, l, now);
+    if (!List.is_empty(r)) {
+      match_side(~remember, `Suffix, List.rev(r), List.rev(now));
+    };
+    if (Hashtbl.is_empty(changes)) {
+      z;
+    } else {
+      let rename = id =>
+        Option.value(Hashtbl.find(changes, id), ~default=id);
+      Zipper.map_segments(~ancestor_id=rename, Segment.IDs.map(rename), z)
+      |> rename_new_manuals(~was, rename);
+    };
   };
 };
 
@@ -1026,8 +1166,11 @@ let past_a_type =
     switch (place.local, place.parent) {
     | (Typ, Exp | Mod | Rul) => ends_it(~in_exp=true) ? Exp : Typ
     | (Typ, Pat) => ends_it(~in_exp=false) ? Pat : Typ
-    | (Typ, Typ | TPat | MPat | Sig | Label | Drv(_) | Any) => Typ
-    | (Exp | Mod | Rul | Pat | TPat | MPat | Sig | Label | Drv(_) | Any, _) =>
+    | (Typ, Typ | TPat | Hyp | MPat | Sig | Label | Drv(_) | Any) => Typ
+    | (
+        Exp | Mod | Rul | Pat | TPat | Hyp | MPat | Sig | Label | Drv(_) | Any,
+        _,
+      ) =>
       place.local
     };
   {
@@ -1176,6 +1319,19 @@ let read_finished =
           );
       let is_it = shard =>
         String.equal(Tile.token(shard, Tile.l_shard(shard)), token);
+      /* A missing semicolon between lines ends a member just as a
+         written one does. Decide this before the next opener can take
+         the 'in' of a definition outside the module. */
+      let (place, member) =
+        Segment.after_item_gap(place, acc)
+          ? (
+            {
+              ...place,
+              local: place.parent,
+            },
+            None,
+          )
+          : (place, member);
       let taken =
         switch (waiting, member) {
         | (

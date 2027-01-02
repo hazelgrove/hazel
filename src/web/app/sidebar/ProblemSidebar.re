@@ -47,7 +47,6 @@ let problem_status_view = (~globals, ci: Language.Info.t): Node.t =>
   /* Warnings share one rendering across all sorts. Errors take precedence. */
   | _ when Language.Info.is_warning(ci) && !Language.Info.is_error(ci) =>
     CursorInspector.warning_view(
-      ~globals,
       ~in_sidebar=true,
       Language.Info.warnings_of(ci),
     )
@@ -62,10 +61,13 @@ let problem_status_view = (~globals, ci: Language.Info.t): Node.t =>
      defer entirely to the cursor inspector's drv_view rather than building
      a generic problem-row from cls/marks/message like the cases above. */
   | InfoDrv(ci) => DrvCursorInspector.drv_view(~globals, ci)
-  | InfoLabel(info) => CursorInspector.label_info_view(info)
-  | InfoMPat(_)
-  | InfoSig(_) => CursorInspector.item_view(ci)
-  | InfoMod({ cls, _ }) =>
+  | InfoLabel(info) => CursorInspector.label_info_view(~globals, info)
+  | InfoMPat({ cls, user_term, marks, _ }) =>
+    CursorInspector.mpat_view(cls, user_term, marks)
+  | InfoMod({ cls, user_term, marks, ty, ctx, _ }) =>
+    CursorInspector.mod_view(~globals, ~ctx, cls, ~user_term, ~marks, ~ty)
+  | InfoSig(info) => CursorInspector.sig_view(~globals, info)
+  | InfoHyp({ cls, _ }) =>
     span_c("problem-description", [text(Language.Cls.show(cls))])
   | Secondary(_) => div([])
   };

@@ -384,8 +384,18 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
       ~operators="+ | - | :: | @ | ... | . | ; | && | == | ⧖ | , | , | = | =",
     );
   };
+  let path_arguments = {
+    let* label = choice("a = | _ = | ");
+    let* value = choice("1 | B . x");
+    let+ rest = choice(" | , 2 | , b = 2");
+    label ++ " " ++ value ++ " " ++ rest;
+  };
   let places = [
+    (path_arguments, "x : A (", ")"),
+    (path_arguments, "x : (", ")"),
     (typ, "type t =", "in 1"),
+    (typ_entries, "type t = ^^fold(¿) ,", "in 1"),
+    (typ_entries, "use", ", ^^fold(¿) in 1"),
     (typ, "let x :", "= 1 in 2"),
     (typ, "fun x :", "-> 1"),
     (typ, "case 1 | x :", "=> 1 end"),
@@ -548,6 +558,31 @@ let random_texts = {
 /* What the law found, or a review did, by the reason in Parser.mly or
    Lexer.mll. Giving up is as good as agreeing, so either passes. */
 let found = [
+  ("Folded grout in a tuple type", ["type T = ^^fold(¿), Int in 1"]),
+  (
+    "literals outside a call cannot form a tuple type",
+    ["x:(1,2)", "x:(a=1,B)", "x:[Int,2]", "x@<A,2>"],
+  ),
+  (
+    "unfinished fact names",
+    [
+      "theorem 1 = true in 0",
+      "theorem _ = true in 0",
+      "theorem (x, y) = true in 0",
+      "theorem (t) = true in 0",
+      "theorem t : Bool = true in 0",
+      "theorem t@<a> = true in 0",
+      "theorem M.C = true in 0",
+      "theorem M.N.C(x) = true in 0",
+      "theorem ^^fold(x) = 1 in x",
+      "( A :: theorem ^^fold(x) = 1 in x )",
+      "{let x=1 ; theorem ^^fold(x) = 1 in x }",
+      "theorem ^^fold(?) = true in ()",
+      "theorem ^^fold(^o^) = true in ()",
+      "theorem ^^fold(^^fold(x)) = true in ()",
+      "theorem ^^probe(^^fold(x)) = true in ()",
+    ],
+  ),
   ("A wildcard module binder", ["x : {module _ : Int}"]),
   (
     "An invalid module name agrees when accepted",
@@ -595,6 +630,17 @@ let found = [
       "1 + 2 ⧖ ¿",
       "(x ⧖ ¿)",
       "let y = x ⧖ ¿ in y",
+    ],
+  ),
+  (
+    "a missing operator at a line break can start another item",
+    [
+      "{ type t = _⧖\n`a-b` + rec t-> t -> A }",
+      "type t = { let x ⧖\r\nA (? =\rx ) } in 1 ",
+      "{ type t = A . A ( Int )⧖\r( _ = A ,  ? = B) + Void }#c#",
+      "type s = { type t = + A ( Int )\n⧖ + ^^probe(Int) + A } in 1",
+      "{ let x = 0 ⧖ #comment#\nlet y = 1 }",
+      "type t = {type T = Int \n #comment# ⧖ let x : T} in 1",
     ],
   ),
   (
@@ -753,9 +799,9 @@ let found = [
   (
     "multi-token type operand after a dot",
     [
-      "type t = A . proof_of 1 end in 1",
-      "type t = (A . proof_of 1 end) in 1",
-      "x : A . proof_of 1 end",
+      "type t = A . poly a -> a in 1",
+      "type t = (A . poly a -> a) in 1",
+      "x : A . poly a -> a",
       "type t = A . Unknown Internal in 1",
       "x : A . Unknown Internal",
     ],
@@ -779,6 +825,15 @@ let found = [
       "x . 007",
       "x . 1.00",
       "x . 1.",
+      "x @< Int>. 1e3 ",
+      "x @< Int> . 1e3",
+      "M@<Int>.1e3",
+      "x@<Int>.1",
+      "x @< Int> . 1",
+      "(x). 1e3",
+      "x@<Int>.007",
+      "x@<Int>. # c # 1.00",
+      "x@<M@<Int>.T>.1e2",
       "x.007",
       "x . # c # 007",
       "x . (007)",
@@ -797,6 +852,44 @@ let found = [
 
 /* These the editor reads as it reads any program, so Menhir must too. */
 let agree = [
+  (
+    "a type definition owns its commas up to the next member",
+    [
+      "module M = {type T = Int, Bool} in 1",
+      "module M : {type T = Int, Bool} = {} in 1",
+      "{type T = a=Int, b=Bool -> Int; let x = 1}",
+      "type S = {type T = a=Int, b=Bool -> Int; type U} in 1",
+      "{let x = 1 : Int, true}",
+    ],
+  ),
+  (
+    "a call in a type path can take a nested tuple of literals",
+    ["x:F((1,2),3).T", "x:F(A,(a=1,b=B.x)).T"],
+  ),
+  (
+    "a floating-point comparison keeps a numeric operand",
+    ["x >. 1e3", "x@<Int> >. 1.00"],
+  ),
+  (
+    "fact names and ordinary identifiers",
+    [
+      "theorem t = true in t",
+      "theorem ? = false in ()",
+      "theorem ^^probe(t) = true in t",
+      "theorem ^^statics(t) = true in t",
+      "theorem (^^fold(t)) = true in ()",
+      "let proof_of = 1 in let proof_object = 2 in proof_of + proof_object",
+    ],
+  ),
+  (
+    "a separator after a broken abstract type still starts the next item",
+    [
+      "1:{type ^_^; type B}",
+      "1:{type ^_^; ?}",
+      "{ type y = { type#c#?_? ; type(o(z)) } }",
+      "^o^ @< {type i; type ^_^; ?; ?} > @< Nat >",
+    ],
+  ),
   (
     "a saved trigger separates its argument from the preceding keyword",
     [
@@ -971,7 +1064,7 @@ let module_with_int_type = text => {
         term.
         term
     ) {
-    | Asc(_, { term: Sig([item, ..._]), _ }) => item
+    | Asc(_, { term: Sig(Open([item, ..._])), _ }) => item
     | _ => Alcotest.fail(text)
     };
   switch (item.term) {

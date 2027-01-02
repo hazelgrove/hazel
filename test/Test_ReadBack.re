@@ -78,8 +78,6 @@ let typed_invalid_forms = {
     QuickAndSlow.aim(~minimum=190, "finished or the same term over lines");
   let argument =
     QuickAndSlow.aim(~maximum=6, "excused, a paren after a hole's piece");
-  let split =
-    QuickAndSlow.aim(~maximum=6, "excused, an item split out of a hole");
   let count = (aim, holds) =>
     if (holds) {
       QuickAndSlow.reach(aim);
@@ -89,7 +87,7 @@ let typed_invalid_forms = {
     ~slow_cases=
       QCheck.pair(QCheck_Util.arb_exp_full(~size=20, ()), QCheck.nat_small),
     ~count=200,
-    ~aims=[finished, still, over_lines, argument, split],
+    ~aims=[finished, still, over_lines, argument],
     "ReadBack: typed invalid input prints stably and reads back",
     QCheck.pair(
       QCheck_Util.arb_exp_full(~size=3, ~fuel=2, ()),
@@ -111,7 +109,6 @@ let typed_invalid_forms = {
         count(still, holds_still(p));
         count(over_lines, is_finished || same_term_over_lines(term));
         count(argument, is_finished && p.argument_after_hole);
-        count(split, is_finished && has_split_piece(term));
         check_prints(~typed, p);
       };
     },
@@ -150,6 +147,7 @@ let print = s =>
   switch (Parser.to_term(s, ~root=Exp)) {
   | Some(term) =>
     ExpToSegment.exp_to_segment(
+      ~ctx=ExpToSegment.in_scope_everywhere,
       ~settings=ExpToSegment.Settings.editable(~inline=true),
       term,
     )
@@ -356,7 +354,6 @@ let invalid_input_tests = (
         "use Int in 2",
         "module M = 1 in 2",
         "theorem y = 1 in 2",
-        "proof_object 1 end",
         "of_jdmt |- A end",
         "undefined",
         "^slider",
@@ -688,6 +685,50 @@ let invalid_input_tests = (
         },
       )
     ),
+    /* A type the reader splits out still belongs after the ascription.
+       Putting it after a semicolon would make it a constructor. */
+    test_case(
+      "A type split out of a module item reads back as a type",
+      `Quick,
+      () => {
+        let typed = "{ let x = 9 : w SInt }";
+        let printed = Option.value_exn(reprint(typed));
+        List.iter([typed, printed], ~f=text =>
+          check(
+            bool,
+            text,
+            true,
+            switch (Option.value_exn(Typed.read(text)).term) {
+            | Module([
+                { term: ModLet(_), _ },
+                { term: ModExp({ term: MultiHole([Typ(_)]), _ }), _ },
+              ]) =>
+              true
+            | _ => false
+            },
+          )
+        );
+        List.iter(
+          [
+            typed,
+            "{ let x = 9 : w SInt; let y = x }",
+            "{ let x = 1 : Int ? }",
+            "1 : { a x === = () }",
+          ],
+          ~f=text => {
+            let term = Option.value_exn(Typed.read(text));
+            check(
+              bool,
+              text,
+              true,
+              !is_incomplete(term)
+              && check_prints(~typed=text, prints(term))
+              && same_term_over_lines(term),
+            );
+          },
+        );
+      },
+    ),
     /* The stray `w` leaves `SInt` outside the ascription's type; the hole
        joining the item and `SInt` is split so that `x` still binds, and `SInt`,
        a type, is an item of its own. The print writes no `;` between two items
@@ -748,13 +789,15 @@ let invalid_input_tests = (
           ("1 : { let a; === b }", "=== b"),
           ("1 : { a; b === c; d }", "a; b === c; d"),
           ("1 : { truetype\n? =\nFloat; let x }", "? = Float"),
+          /* The gap is itself written on one line. Only a line
+             break prints as a semicolon. */
           ("1 : { let w x }", "let w  x"),
+          ("1 : { let w\nx }", "let w; x"),
         ],
         ~f=check_kept,
       )
     ),
-    /* print_reads_back skips term equality for the unfinished binding
-       and the split type. Check the whole text on both prints. */
+    /* Check the whole text on both prints, even for the unfinished binding. */
     test_case(
       "Incomplete and split module items print stably",
       `Quick,
@@ -823,7 +866,9 @@ let invalid_input_tests = (
       List.iter(
         [
           ("{ module B = w ? }", "module B = w  ?"),
+          ("{ module B = w\n? }", "module B = w; ?"),
           ("{ let x = 1 ^w^ }", "let x = 1  ^w^"),
+          ("{ let x = 1\n^w^ }", "let x = 1; ^w^"),
         ],
         ~f=check_kept,
       )
@@ -1011,6 +1056,8 @@ let invalid_input_tests = (
           "{ 5; let a = 1 ) }",
           "{ type t = Int; module M = ) x }",
           "typfun (x @< Int >) -> 1",
+          "case 0 | x@<a> | _ => 1 => 2 end",
+          "case 0 | `x` @< ? > | _ => y@<a, b> => 2 end",
           "type T(if a then b else c) = Int in 1",
           "use\npoly x -> Int\ntrue",
         ],
@@ -1209,7 +1256,7 @@ let invalid_input_tests = (
         let text =
           defensive_print(
             Exp.fresh(
-              Asc(Exp.fresh(EmptyHole), Typ.fresh(Sig([sig_let]))),
+              Asc(Exp.fresh(EmptyHole), Typ.fresh(Sig(Open([sig_let])))),
             ),
           );
         check(
@@ -1239,12 +1286,12 @@ let invalid_input_tests = (
       )
     ),
     test_case(
-      "A proof in the place of a binder keeps its keywords", `Quick, () =>
+      "An expression in the place of a binder keeps its keywords", `Quick, () =>
       List.iter(
         [
-          ("typfun (proof_object x end) -> x", "proof_object"),
+          ("typfun (test x end) -> x", "test"),
           ("typfun (theorem x = 1 in x) -> x", "theorem"),
-          ("module proof_object x end = 1 in 1", "proof_object"),
+          ("module test x end = 1 in 1", "test"),
         ],
         ~f=check_kept,
       )
@@ -1331,26 +1378,30 @@ let invalid_input_tests = (
         },
       )
     ),
-    /* A `;` that nobody typed would change what follows. */
     test_case(
-      "A signature without a `;` between its items",
+      "An unfinished expression after a gap in a signature stays an expression",
       `Quick,
-      () => {
-        let typed = "y : {let (_ = _) let";
-        let term = Option.value_exn(Typed.read(typed));
-        check(
-          bool,
-          typed,
-          true,
-          check_prints(~typed, prints(term)) && same_term_over_lines(term),
-        );
-      },
+      () =>
+      List.iter(
+        ["y : {let (_ = _) let", "y : {let x let y", "y : {let x module N"],
+        ~f=typed => {
+          let term = Option.value_exn(Typed.read(typed));
+          check(
+            bool,
+            typed,
+            true,
+            check_prints(~typed, prints(term)) && same_term_over_lines(term),
+          );
+        },
+      )
     ),
     test_case("Unfinished programs keep their grouping", `Quick, () =>
       List.iter(
         [
           /* The next line stays apart from an unfinished item. */
           "x : w {type\n(?) Void",
+          "x : w {let\n(?) Void",
+          "x : w {module\n(?) Void",
           "() w : {module\nx : ()",
           "(type A = { let _ ===; type o = Void; let _ } in 1",
           "x \"a\nb\"",
@@ -1383,9 +1434,12 @@ let invalid_input_tests = (
           "x:{type t; let x : Int}",
           "x:{module M y x : Int}",
           "x:{module === x : ?}",
-          "x:{proof_of 1 end; let y : Int}",
+          "x:{poly a -> a; let y : Int}",
           "x:{rec a -> {let a = 1}}",
           "x:{let x poly; let y : Int}",
+          "x:{type ^_^; let y : Bool}",
+          "x:{type 1; type T = Int}",
+          "{type ^_^; let x = 0}",
           "x:{module _ : Int ()}",
           "x:{module $_$ : Int () ()}",
           "x:{module M : Int () ()}",
@@ -1426,7 +1480,7 @@ let delete_separator = (left, right) => {
 
 /* Deleting the semicolon preserves every item, both in the editor and
    when the edited text is read afresh. Compare even the unprojected items. */
-let same_items = ((left, right)) => {
+let same_items = (~print=false, (left, right)) => {
   let (z, edited) = delete_separator(left, right);
   let term = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
   let expected = term(z);
@@ -1438,8 +1492,10 @@ let same_items = ((left, right)) => {
          defensive_print(expected),
          defensive_print(actual),
        );
+  let reread = Option.value_exn(Typed.read(left ++ right));
   same("backspace", term(edited))
-  && same("reread", Option.value_exn(Typed.read(left ++ right)));
+  && same("reread", reread)
+  && (!print || print_reads_back(reread));
 };
 
 let module_definition = (i, (kind, value)) => {
@@ -1462,7 +1518,15 @@ let module_definition = (i, (kind, value)) => {
    previous expression's argument, leaving no gap to recover. */
 let semicolon_cases = {
   open QCheck.Gen;
-  let expressions = ["test true end", "f(1)", "2", "use Int in 1"];
+  let expressions = [
+    "test true end",
+    "f(1)",
+    "2",
+    "use Int in 1",
+    "let x = 1 in x",
+    "type T = Int in 1",
+    "module N = {} in N",
+  ];
   let* n = int_range(2, 5);
   let* cut = int_range(1, n - 1);
   let* gap = oneof_list(["\n", "\n  ", " #before#\n ", "\n#after# ", "\n\n"]);
@@ -1496,13 +1560,86 @@ let semicolon_cases = {
 };
 
 let missing_semicolon =
-  QuickAndSlow.law(
-    ~quick=4,
-    ~count=150,
-    "deleting a semicolon preserves module and signature items",
-    QCheck.make(~print=((l, r)) => l ++ ";¦" ++ r, semicolon_cases),
-    same_items,
-  );
+  [
+    /* Keep examples of both separators in a quick run. Exercise the
+       Cartesian products of declarations and following forms below. */
+    test_case(
+      "Neighboring declarations and fresh lines preserve the printed items",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          ("type S = { type T", " let y : Bool } in 1"),
+          ("type S = { module M : {}", " type U } in 1"),
+          ("1 : { type T = w", "\nrec u -> Int }"),
+          ("1 : { module M : w", "\n{ let x : Int } }"),
+          ("{ type T = w", "\nabs u -> u }"),
+        ],
+        ~f=((left, right) as pair) =>
+        check(bool, left ++ right, true, same_items(~print=true, pair))
+      )
+    ),
+    test_case(
+      "A declaration begins a signature item on the same line", `Slow, () =>
+      List.iter(
+        [
+          "let x : Int",
+          "type T = Int",
+          "module M : {}",
+          "let z:Int; let x:Int",
+          "type T",
+          "type T\nlet x:Int",
+        ],
+        ~f=before =>
+        List.iter(
+          ["let y : Bool", "type U = Bool", "module N : {}", "type U"],
+          ~f=after => {
+            let left = "type S = { " ++ before;
+            let right = " " ++ after ++ " } in 1";
+            check(bool, left ++ right, true, same_items((left, right)));
+          },
+        )
+      )
+    ),
+    test_case(
+      "A fresh line has the same forms as after a semicolon", `Slow, () =>
+      List.iter(
+        [
+          "rec u -> Int",
+          "poly u -> u",
+          "abs u -> u",
+          "rec ^o^ -> Void",
+          "{ let x : Int }",
+        ],
+        ~f=rhs =>
+        List.iter(
+          [
+            "1 : { type T = w",
+            "1 : { let x : w",
+            "1 : { module M : w",
+            "{ type T = w",
+          ],
+          ~f=left => {
+            let right = "\n" ++ rhs ++ " }";
+            check(
+              bool,
+              left ++ right,
+              true,
+              same_items(~print=true, (left, right)),
+            );
+          },
+        )
+      )
+    ),
+  ]
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=150,
+      "deleting a semicolon preserves module and signature items",
+      QCheck.make(~print=((l, r)) => l ++ ";¦" ++ r, semicolon_cases),
+      pair =>
+      same_items(pair)
+    );
 
 /* Where an operator is missing between two operands of an item of a module or a
    signature, both stay in that item when the print is read. A labeled entry of
@@ -1554,6 +1691,123 @@ let tests = [
       QCheck.make(~print=Fn.id, item_gaps),
       item_gap_reads_back,
     ),
+  ),
+  (
+    "ReadBack: narrowed exceptions",
+    [
+      test_case(
+        "ReadBack.characters keeps blanks and punctuation inside string literals",
+        `Quick,
+        () => {
+          check(
+            bool,
+            "space inside string matters",
+            false,
+            keeps_the_text({|"hello world"|}, {|"helloworld"|}),
+          );
+          check(
+            bool,
+            "punctuation inside string matters",
+            false,
+            keeps_the_text({|"a (b)? ; #c#"|}, {|"ab"|}),
+          );
+          check(
+            bool,
+            "outside blanks still ignored while string stays intact",
+            true,
+            keeps_the_text(
+              {|let x = "a (b)? ; #c#" in (x)|},
+              {|let x="a (b)? ; #c#" in x|},
+            ),
+          );
+          check(
+            bool,
+            "quote inside a backtick label does not open a string literal",
+            true,
+            keeps_the_text(
+              "{let ) (\n`a\"b`\"s\"\n= _}",
+              "{ let)(\n`a\"b`  \"s\"=_ }",
+            ),
+          );
+        },
+      ),
+      test_case(
+        "same_outside_argument_holes still catches changes outside the excused hole",
+        `Quick,
+        () => {
+          let ok_a =
+            Option.value_exn(Typed.read("let x = 1 + 2 in w (1, 2)"));
+          let ok_b =
+            Option.value_exn(Typed.read("let x = 1 + 2 in w(1, 2)"));
+          let bad_b =
+            Option.value_exn(Typed.read("let x = 1 * 2 in w(1, 2)"));
+          /* Build an explicit MultiHole [w, (1, 2)] as evaluation produces. */
+          let with_argument_hole = input =>
+            Exp.map_term(
+              ~f_exp=
+                (continue, e) =>
+                  switch (e.term) {
+                  | Ap(Forward, { term: Var("w"), _ } as f, arg) =>
+                    Exp.fresh(MultiHole([Exp(f), Exp(arg)]))
+                  /* Only w marks the hole. Walk every other expression
+                     unchanged to keep its spelling in the comparison. */
+                  | _ => continue(e)
+                  },
+              input,
+            );
+          let with_hole = with_argument_hole(ok_a);
+          check(
+            bool,
+            "unchanged sibling passes",
+            true,
+            same_outside_argument_holes(with_hole, ok_b),
+          );
+          check(
+            bool,
+            "broken sibling outside hole is caught",
+            false,
+            same_outside_argument_holes(with_hole, bad_b),
+          );
+          let nullary_a = Option.value_exn(Typed.read("(w (1, 2), f())"));
+          let unit_b = Option.value_exn(Typed.read("(w(1, 2), f(()))"));
+          let nullary_with_hole = with_argument_hole(nullary_a);
+          check(
+            bool,
+            "nullary application vs explicit unit argument is caught",
+            false,
+            same_outside_argument_holes(nullary_with_hole, unit_b),
+          );
+        },
+      ),
+      test_case(
+        "reported programs hold still from the second print on", `Quick, () =>
+        List.iter(
+          [
+            "1 : poly a -> 1 : 2() 3",
+            "1:{p;\nlet,\nlet,\nx",
+            "use x y)z",
+            "{7 type x; x}",
+            "\"a\nb\"",
+          ],
+          ~f=src => {
+            let term = Option.value_exn(Typed.read(src));
+            let p = prints(term);
+            check(
+              bool,
+              src ++ " keeps the text",
+              true,
+              keeps_the_text(src, p.first),
+            );
+            check(
+              bool,
+              src ++ " holds still from second print",
+              true,
+              holds_still(p),
+            );
+          },
+        )
+      ),
+    ],
   ),
   ("ReadBack: module and signature items", missing_semicolon),
   valid_input_tests,

@@ -10,6 +10,7 @@ let is_drv_exp: t => option(DrvTermBase.Exp.t);
 let drv_hole: list(TermBase.Any.t) => DrvTermBase.type_hole;
 let is_mod: t => option(TermBase.Mod.t);
 let is_sig: t => option(TermBase.Sig.t);
+let is_hyp: t => option(TermBase.Hyp.t);
 let is_mpat: t => option(TermBase.MPat.t);
 let is_rul: t => option(TermBase.Rul.t);
 let is_label: t => option(TermBase.Label.t);

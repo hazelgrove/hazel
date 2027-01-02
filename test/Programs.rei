@@ -7,7 +7,7 @@ open Language;
    - type functions applied at several types, aliases, annotations that say less
      than is known (`?`), sums, and labels that an annotation gives to an
      expression without them; a label can be written `_` or be a hole,
-   - `let`, `type`, `use`, `test` and `module` at the top, inside expressions,
+   - `let`, `type`, `use`, `test`, `theorem` and `module` at the top, inside expressions,
      functions and modules; patterns of several names; one or two recursive
      functions, a call always on a smaller argument; functions with their
      parameter on the left,
@@ -22,7 +22,8 @@ open Language;
    - ^slider, ^emotion and ^js with literal models, and variables of the same
      names with shadowing,
    - tests, with a hint or without, that run once or several times: in a
-     function, or for each entry of a list,
+     function, or for each entry of a list. A test inside an expression
+     can repeat the statement of a theorem using a name they share,
    - functions from Void, the most of them a `case` without rules,
    - what leaves out a part (`if`, `case`, `&&`, `||`), with definitions in it,
    - functions and modules that leave their quantifiers out, those of
@@ -75,6 +76,79 @@ let running: options;
    it shows one of the results, chosen at random. */
 let gen: (~one_result: bool=?, options) => QCheck.Gen.t(string);
 let parse: string => Exp.t;
+/* Read a member equal to 7 by its label, by let or by case. */
+let gen_member_read: QCheck.Gen.t(string);
+
+/* Return an Int after matching a recursive signature projection. */
+let projected: (~family: bool, ~nested: bool, string) => string;
+
+/* How the inner module of Box(s) gets its signature. The parameter can
+   be hidden behind a previous declaration of the same signature. */
+type box_path =
+  | Direct
+  | Alias
+  | Identity
+  | NamedApplication
+  | Deferred
+  | Member
+  | NestedMember
+  | AppliedMember
+  | DependentMember
+  | Projection
+  | Field
+  | Extension;
+/* One to three steps, optionally passed through an ordinary or recursive
+   family, a tuple or a signature entry, or an applied entry. */
+type route;
+/* [suffix] leads from the instance to the module of the argument, and
+   [written] spells out the signature of the instance around another
+   signature in the argument's place. [hides_beside]: a step declares a
+   hidden type of its own. */
+type box = {
+  intro: string,
+  view: string,
+  impl: option(string),
+  suffix: string,
+  hides_beside: bool,
+  written: string => string,
+};
+
+let gen_route: QCheck.Gen.t(route);
+/* For evaluation, only families with a finite implementation. */
+let gen_finite_route: QCheck.Gen.t(route);
+let shrink_route: (route, route => unit) => unit;
+let route_aims:
+  (~finite: bool, ~minimum: int) => list((string, QuickAndSlow.aim));
+let drawn:
+  (list((string, QuickAndSlow.aim)), route) => list(QuickAndSlow.aim);
+let computed_box:
+  (~direct: bool=?, ~argument: string, ~body: string, route) => box;
+let gen_box: QCheck.Gen.t(box_path);
+/* A declaration of Box, the instance, an implementation, and the way to the
+   module of the argument. */
+let box:
+  (~argument: string, ~body: string, box_path) =>
+  (string, string, string, string);
+
+module SignaturePrograms: {
+  type observation =
+    | Accept
+    | Mismatch(string)
+    | Unbound(string, string)
+    | Gap(string)
+    | Captured(string);
+  type example = {
+    source: string,
+    observation,
+    client: string,
+  };
+  let law: (string, example => unit) => list(Alcotest.test_case(unit));
+};
+
+/* A law over complete clients using a hidden type through two names. */
+let hidden_law:
+  (~quick: int, ~count: int, ~parts: int=?, string, string => bool) =>
+  list(Alcotest.test_case(unit));
 
 /* Read, printed over several lines, and shrunk */
 let arb: options => QCheck.arbitrary(Exp.t);
@@ -111,6 +185,7 @@ let has: (Exp.term => bool, Exp.t) => bool;
 /* Forms relevant to the coverage of laws. */
 let has_quotation: Exp.t => bool;
 let has_empty_case: Exp.t => bool;
+let has_theorem: Exp.t => bool;
 let has_test: Exp.t => bool;
 let has_module: Exp.t => bool;
 

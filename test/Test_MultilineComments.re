@@ -759,23 +759,13 @@ let tests = (
       );
     }),
     run("CLI format moves continuation rows with their first row", () => {
-      /* Cli.format_hazel: strip code indentation, parse, prettify */
-      let cli_format = text => {
-        let text =
-          String.split(Token.trim_leading_code_whitespace(text), ~on='\n')
-          |> List.map(~f=String.rstrip)
-          |> String.concat(~sep="\n");
-        Zipper.unselect_and_zip(~erase_buffer=true, parse(text))
-        |> PrettySegment.prettify
-        |> Printer.of_segment(~holes="");
-      };
+      let input = "let f = fun x ->\n      # note one\n        note two #\n  x + 1 in f(1)";
       check(
         string,
         "reindented",
         "let f = fun x ->\n  # note one\n    note two #\n  x + 1 in\nf(1)",
-        cli_format(
-          "let f = fun x ->\n      # note one\n        note two #\n  x + 1 in f(1)",
-        ),
+        FormatSource.format(~implicit_hole="", ~width=80, input)
+        |> Option.value_exn,
       );
     }),
     run("copy and paste keep continuation rows under the opening #", () => {

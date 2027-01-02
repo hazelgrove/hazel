@@ -81,6 +81,7 @@ module InductionCaseHelpers = {
         ~root=Exp,
         Zipper.unzip(
           ExpToSegment.exp_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
             ~settings=ExpToSegment.Settings.editable(~inline=true),
             pattern_exp,
           ),
@@ -821,10 +822,11 @@ let tests = (
         // Need to add xs to context with List type for IH generation to work
         let xs_entry: Ctx.entry =
           VarEntry({
-            name: "xs",
+            name: TyVar.of_written("xs"),
             id: Id.invalid,
             typ: List(Atom(Int) |> Typ.temp) |> Typ.temp,
             custom_statics: None,
+            known: Known.nothing,
           });
         let ctx_with_xs =
           Ctx.extend(Builtins.ctx_init(Some(Int)), xs_entry);

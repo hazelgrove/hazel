@@ -6,6 +6,17 @@ open Node;
 open JsUtil;
 open Js_of_ocaml;
 
+/* A bool property, set again on every draw, as virtual_dom sets value: it
+   sets any other property only when the drawing changes, so a click that the
+   model turns down would stay on the page. */
+let bool_property = (name: string, b: bool): Attr.t =>
+  Attr.property(
+    name,
+    Js_of_ocaml.Js.Unsafe.(
+      meth_call(global, "SoftSetHook", [|inject(Js_of_ocaml.Js.bool(b))|])
+    ),
+  );
+
 let clss = Attr.classes;
 
 let div_c = cls => div(~attrs=[Attr.class_(cls)]);

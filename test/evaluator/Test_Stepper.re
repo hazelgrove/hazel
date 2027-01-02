@@ -135,6 +135,52 @@ let offered_steps =
   | AvailableSteps(steps) => steps
   };
 
+let module_bind_steps = (x: string, exp: Exp.t) =>
+  offered_steps(exp)
+  |> List.filter(~f=step =>
+       Transition.equal_step_kind(
+         EvaluatorStep.get_step_kind(step),
+         ModuleBind([x]),
+       )
+     );
+
+/* The types written in [exp], outermost first, printed */
+let written_types = (exp: Exp.t): list(string) => {
+  let found = ref([]);
+  ignore(
+    Exp.map_term(
+      ~f_typ=
+        (_, ty: Typ.t) => {
+          found := [Typ.pretty_print(ty), ...found^];
+          ty;
+        },
+      exp,
+    ),
+  );
+  List.rev(found^);
+};
+
+let printed = (exp: Exp.t): string =>
+  Haz3lcore.ExpToSegment.exp_to_segment(
+    ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
+    ~settings=
+      Haz3lcore.ExpToSegment.Settings.of_core(
+        ~inline=true,
+        ~fold_fn_bodies=`NoFold,
+        CoreSettings.off,
+      ),
+    exp,
+  )
+  |> EditingPrelude.print_seg;
+
+let rec step_to_end = (fuel, exp) =>
+  switch (offered_steps(exp)) {
+  | [first, ..._] when fuel > 0 =>
+    EvaluatorStep.take_step(first)
+    |> Option.value_map(~default=exp, ~f=step_to_end(fuel - 1))
+  | _ => exp
+  };
+
 /* A step saved with `persist` must be found again in the state that offered
    it. */
 let check_refreshes_to_itself = (exp: Exp.t, step: EvaluatorStep.step) =>
@@ -210,9 +256,29 @@ let pause_fac_program = (body: string): Exp.t =>
     ),
   );
 
+/* Whether the filter in `src` takes the first step by itself. */
+let is_hidden = src =>
+  switch (
+    EvaluatorStep.get_status(
+      ~settings=CoreSettings.on,
+      elaborate(parse_exp(src)),
+      Environment.empty,
+    )
+  ) {
+  | AutoStep(_) => true
+  | AvailableSteps(_) => false
+  };
+
 let tests = (
   "Evaluator.Stepper",
   [
+    regression("a filter hides the step it spells out", () =>
+      is_hidden("hide 1 + 2 in 1 + 2")
+    ),
+    /* Statics leaves $e and $v variables. Equality looks for constructors. */
+    known_fault("$e and $v in a filter match nothing", () =>
+      is_hidden("hide $e in 1 + 2") || is_hidden("hide $v + $v in 1 + 2")
+    ),
     test_case(
       "Simple arithmetic",
       `Quick,
@@ -271,6 +337,255 @@ let tests = (
         ),
       )
     }),
+    /* Stepping substitutes, where the evaluator closes over an environment:
+       a module binding has to reach the items that follow it either way. */
+    test_case("Module bindings reach the items that follow", `Quick, () => {
+      check(
+        step_limited,
+        "{ let a = 1; let b = a * 2 } -> { let a = 1; let b = 2 }",
+        LimitedCompleted((
+          elaborate(parse_exp({|{ let a = 1; let b = 2 }|})),
+          EvaluatorState.empty,
+        )),
+        full_small_step_reduction(
+          elaborate(parse_exp({|{ let a = 1; let b = a * 2 }|})),
+        ),
+      )
+    }),
+    /* As in the evaluator, where an evaluated member's closure never sees
+       the bindings after it. */
+    test_case(
+      "A module binding does not reach the members before it",
+      `Quick,
+      () => {
+        let source = {|{ let g = fun u -> h; let h = 1; let k = 2 }|};
+        check(
+          step_limited,
+          source ++ " is a value as written",
+          LimitedCompleted((
+            elaborate(parse_exp(source)),
+            EvaluatorState.empty,
+          )),
+          full_small_step_reduction(elaborate(parse_exp(source))),
+        );
+      },
+    ),
+    /* The binding rewrites the whole module, but the step belongs to the item:
+       that is what the stepper highlights and what the user clicks. */
+    test_case(
+      "A module binding step is anchored on its item",
+      `Quick,
+      () => {
+        let exp = elaborate(parse_exp({|{ let a = 1; let b = a * 2 }|}));
+        let item_id =
+          switch (Exp.term_of(exp)) {
+          | Module([item, ..._]) => Mod.rep_id(item)
+          | _ => fail("expected a module with items")
+          };
+        switch (module_bind_steps("a", exp)) {
+        | [step, ..._] =>
+          check(
+            id_testable,
+            "the item, not the module",
+            item_id,
+            EvaluatorStep.get_step_id(step),
+          )
+        | [] => fail("expected a module binding step")
+        };
+      },
+    ),
+    /* The item is rendered as its expression, so the step highlights that;
+       the stepper refreshes every id after a step, so the comparison is
+       within one state. */
+    test_case(
+      "Discarding a bare expression item is anchored on the expression",
+      `Quick,
+      () => {
+        let discard_step = exp =>
+          offered_steps(exp)
+          |> List.find(~f=step =>
+               switch (EvaluatorStep.get_step_kind(step)) {
+               | ModuleDiscardExp => true
+               | _ => false
+               }
+             );
+        let rec to_discard = (fuel, exp) =>
+          switch (discard_step(exp), offered_steps(exp)) {
+          | (Some(step), _) => Some((exp, step))
+          | (None, [first, ..._]) when fuel > 0 =>
+            Option.bind(
+              EvaluatorStep.take_step(first),
+              ~f=to_discard(fuel - 1),
+            )
+          | (None, _) => None
+          };
+        switch (
+          to_discard(
+            10,
+            elaborate(parse_exp({|{ let a = 1; a + 1; let b = 2 }|})),
+          )
+        ) {
+        | Some((exp, step)) =>
+          let expression_id =
+            switch (Exp.term_of(exp)) {
+            | Module(items) =>
+              List.find_map(
+                ~f=
+                  (item: Mod.t) =>
+                    switch (item.term) {
+                    | ModExp(e) => Some(Exp.rep_id(e))
+                    | _ => None
+                    },
+                items,
+              )
+            | _ => None
+            };
+          check(
+            option(id_testable),
+            "the expression item",
+            expression_id,
+            Some(EvaluatorStep.get_step_id(step)),
+          );
+        | None => fail("expected a discard step")
+        };
+      },
+    ),
+    /* Binding `N` and then `z` before `N`'s body is evaluated substitutes
+       the body into `z`, so the same pending item appears twice. The stepper
+       selects a step by id, so each copy's step needs its own. */
+    test_case(
+      "Each copy of a substituted module item has its own step",
+      `Quick,
+      () => {
+        let bind = (x, exp) =>
+          switch (module_bind_steps(x, exp)) {
+          | [step, ..._] =>
+            EvaluatorStep.take_step(step)
+            |> Util.OptUtil.get_or_fail("expected the binding to step")
+          | [] => fail("expected a binding step for " ++ x)
+          };
+        let exp =
+          elaborate(
+            parse_exp({|{ module N = { let x = 1 + 1 }; let z = N.x }|}),
+          )
+          |> bind("N")
+          |> bind("z");
+        switch (module_bind_steps("x", exp)) {
+        | [s1, s2] =>
+          check(
+            bool,
+            "distinct step ids",
+            false,
+            Id.equal(
+              EvaluatorStep.get_step_id(s1),
+              EvaluatorStep.get_step_id(s2),
+            ),
+          )
+        | steps =>
+          fail(
+            Printf.sprintf(
+              "expected two binding steps for x, got %d",
+              List.length(steps),
+            ),
+          )
+        };
+      },
+    ),
+    /* Every step's id must be in the rendered program, or it can't be
+       clicked. replace_all_ids mirrors the stepper's refresh. */
+    test_case(
+      "Every module step is anchored on rendered syntax",
+      `Quick,
+      () => {
+        let rec go = (fuel, exp) =>
+          switch (offered_steps(exp)) {
+          | [] => ()
+          | [first, ..._] as steps =>
+            let rendered =
+              exp
+              |> Haz3lcore.ExpToSegment.exp_to_segment(
+                   ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
+                   ~settings=
+                     Haz3lcore.ExpToSegment.Settings.of_core(
+                       ~inline=false,
+                       CoreSettings.on,
+                     ),
+                 )
+              |> Haz3lcore.Segment.ids;
+            List.iter(
+              ~f=
+                step =>
+                  check(
+                    bool,
+                    Transition.show_step_kind(
+                      EvaluatorStep.get_step_kind(step),
+                    )
+                    ++ " is anchored on rendered syntax",
+                    true,
+                    List.exists(
+                      ~f=Id.equal(EvaluatorStep.get_step_id(step)),
+                      rendered,
+                    ),
+                  ),
+              steps,
+            );
+            if (fuel > 0) {
+              EvaluatorStep.take_step(first) |> Option.iter(~f=go(fuel - 1));
+            };
+          };
+        List.iter(
+          ~f=
+            source =>
+              go(20, elaborate(parse_exp(source)) |> Exp.replace_all_ids),
+          [
+            {|{ (); let x = 1 + 1; let y = x * 2 }|},
+            {|{ let x = 1 + 1; (); let y = x * 2 }|},
+          ],
+        );
+      },
+    ),
+    /* The variable of a `typfun` is named once, by its site, and a copy of the
+       function keeps the name: a type of the outer `a` still means it under the
+       inner one, before and after a step. */
+    no_marks_when_stepped(
+      "Stepper: a value of the outer of two types of one name, under the inner",
+      "let keep = typfun a -> fun (x : a) -> typfun a -> fun (y : a) -> x in keep@<Int>(1)@<Bool>(true)",
+    ),
+    /* Types are written out before the program runs, so none is left that
+       names a module: a member of a module whose signature has a hole is
+       unknown. */
+    test_case("A type names no value while a program runs", `Quick, () =>
+      List.iter(
+        [
+          "let f = fun (m : { ? }) -> fun (x : m.T) -> x in (f, f)",
+          "let f = fun (m : { ? }) -> fun (x : m.N.T) -> if false then f(m)(x) else x in f",
+          "(fun (m : { ? }) -> fun (x : m.T) -> x)({ type T = Int })",
+          "(fun (m : ?) -> fun (x : m.T) -> x)(5)",
+        ],
+        ~f=program =>
+        List.iter(
+          [
+            ("evaluated", parse_and_evaluate(program)),
+            (
+              "stepped",
+              elaborate(parse_exp(program))
+              |> Exp.replace_all_ids
+              |> step_to_end(10),
+            ),
+          ],
+          ~f=((how, result)) =>
+          check(
+            list(string),
+            program ++ ", " ++ how ++ ": types that name something",
+            [],
+            List.filter(
+              written_types(result),
+              ~f=String.is_substring(~substring="m."),
+            ),
+          )
+        )
+      )
+    ),
     /* Regression: `{ let y = 1; let y = y }` lowers to
        `let y = 1 in let y = y in …`; small-step substitution must not
        capture the inner definition's `y` (found by the confluence
@@ -305,6 +620,76 @@ let tests = (
         | (_, StepLimitExceeded) =>
           Alcotest.fail("evaluation hit step limit")
         };
+      },
+    ),
+    /* The value put into `w` mentions a `y` that is not the member (#2493/F53).
+       Keep the export and name the free variable outside the module. */
+    test_case(
+      "Stepper: a module item does not capture a value's variable",
+      `Quick,
+      () => {
+        let states = ref([]);
+        let result =
+          step_through(
+            ~on_state=
+              (exp, _) => {
+                let shown = printed(exp);
+                if (!List.mem(states^, shown, ~equal=String.equal)) {
+                  states := [shown, ...states^];
+                };
+              },
+            elaborate(
+              parse_exp("(fun x -> { let y = 1; let w = x }.w == 1)(y)"),
+            ),
+          );
+        check(string, "the outer y", "y == 1", printed(result));
+        check(
+          list(string),
+          "every state reads as it means",
+          [
+            "(fun x -> { let y = 1; let w = x }.w == 1)(y)",
+            "(let y' = y in { let y = 1; let w = y' }).w == 1",
+            "y == 1",
+          ],
+          List.rev(states^),
+        );
+      },
+    ),
+    test_case(
+      "Stepper: a renamed member is reached by its label",
+      `Quick,
+      () => {
+        let result = src =>
+          printed(
+            step_through(
+              ~on_state=(_, _) => (),
+              elaborate(parse_exp(src)),
+            ),
+          );
+        check(
+          string,
+          "in a tuple pattern, and under the signature",
+          "(1, y, 1 + y)",
+          result(
+            "(fun x -> let m : { let y : Int; let w : Int; let u : Int } = { let (y, _) = (1, 2); let w = x; let u = y + x } in (m.y, m.w, m.u))(y)",
+          ),
+        );
+        check(
+          string,
+          "a later member of the same name",
+          "(2, y)",
+          result(
+            "(fun x -> let m = { let y = 1; let w = x; let y = y + 1 } in (m.y, m.w))(y)",
+          ),
+        );
+        check(
+          string,
+          "a tuple pattern whose second binder has the next name",
+          "(1, 2, (1, 2, y))",
+          result(
+            "(fun x -> let m = { let (y, y') = (1, 2); let u = (y, y', x) } in (m.y, m.y', m.u))(y)",
+          ),
+        );
       },
     ),
     /* The same program without the module wrapper. */
@@ -386,7 +771,7 @@ mirror@<Int>(Node(Leaf, 1, Node(Leaf, 2, Leaf)))|},
     steps_to_value(
       "Stepper: a signature's recursive member under an implicit typfun",
       {|let m : { type L(b) = + Nil + Cons(b, L(b)); let two : a -> L(a) } =
-  { let two = fun x -> Cons(x, Cons(x, Nil)) } in
+  { type L(b) = + Nil + Cons(b, L(b)); let two = fun x -> Cons(x, Cons(x, Nil)) } in
 m.two@<Int>(4)|},
     ),
     no_marks_when_stepped(
@@ -835,7 +1220,7 @@ m.two@<Int>(4)|},
              as type patterns, as `$a` is. */
           (
             "let $a = of_alfa_tpat a end in of_alfa_typ rec $a is Num end",
-            "of_alfa_typ rec a is Num -> end",
+            "of_alfa_typ rec a is Num -> ? end",
           ),
           (
             "let $p = of_prop Truth end in of_prop $p $p end",
@@ -903,7 +1288,7 @@ m.two@<Int>(4)|},
     ),
     /* Otherwise the unfinished definition is no derivation term, for good. */
     test_case(
-      "What is quoted is bound only once it has a value",
+      "Steps in a module remain available and only values enter quotations",
       `Quick,
       () => {
         let rec go = (choose, fuel, exp) =>
@@ -929,6 +1314,19 @@ m.two@<Int>(4)|},
               "case (if true then of_alfa_exp 2 end else of_alfa_exp 3 end) | $x => of_alfa_exp $x + 1 end end",
               "of_alfa_exp 2 + 1 end",
             ),
+            (
+              "{ let $x = if true then of_alfa_exp 2 end else of_alfa_exp 3 end; let y = of_alfa_exp $x + 1 end }",
+              "{ let $x = of_alfa_exp 2 end; let y = of_alfa_exp 2 + 1 end }",
+            ),
+            (
+              "{ let n = 2; let $x = if true then of_alfa_exp 2 end else of_alfa_exp 3 end; module M = { let y = of_alfa_exp $x + 1 end } }.M.y",
+              "of_alfa_exp 2 + 1 end",
+            ),
+            ({|{ let x = 1 + 1; let ? = 0 }|}, {|{ let x = 2; let ? = 0 }|}),
+            (
+              {|{ let x = 1 + 1; let y = 1 + 1; let ? = 1 }|},
+              {|{ let x = 2; let y = 2; let ? = 1 }|},
+            ),
             /* What does not quote it can be bound before. */
             ("let $x = of_alfa_exp 2 end in 1 + 1", "2"),
           ],
@@ -953,7 +1351,7 @@ m.two@<Int>(4)|},
       },
     ),
     test_case(
-      "Only a step that binds a quoted name waits for the value",
+      "A step waits before quoting or discarding an unfinished expression",
       `Quick,
       () => {
         /* With the step of a `case` shown, as a hidden one waits anyway. */
@@ -989,6 +1387,18 @@ m.two@<Int>(4)|},
         List.iter(
           [
             (Transition.LetBind(["$x"]), "let $x = 1 + 1 in 2", true),
+            (ModuleBind(["$x"]), "{ let $x = 1 + 1; let y = 2 }", true),
+            (ModuleDiscardExp, "{ 1 + 1; let y = 2 }", false),
+            (
+              ModuleBind(["$x"]),
+              "{ let $x = 1 + 1; let y = of_alfa_exp $x end }",
+              false,
+            ),
+            (
+              ModuleBind(["$x"]),
+              "{ let $x = 1 + 1; let $x = of_alfa_exp 2 end; let y = of_alfa_exp $x end }",
+              true,
+            ),
             (LetBind(["$x"]), "let $x = 1 + 1 in of_alfa_exp $x end", false),
             (CaseApply(["$x"]), "case 1 + 1 | $x => 2 end", true),
             (
@@ -1050,6 +1460,22 @@ m.two@<Int>(4)|},
           );
         },
       )
+    ),
+    test_case(
+      "a theorem doesn't hide a variable of its name",
+      `Quick,
+      () => {
+        let program = "let t = 5 in theorem t = 1 == 1 in t + 1";
+        check(
+          step_limited,
+          program,
+          LimitedCompleted((
+            IdTagged.FreshGrammar.Exp.int(6),
+            EvaluatorState.empty,
+          )),
+          full_small_step_reduction(elaborate(parse_exp(program))),
+        );
+      },
     ),
   ],
 );

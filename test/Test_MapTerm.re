@@ -20,7 +20,14 @@ let annotation = {
         Atom("tag"),
         switch (tag) {
         /* Keep fresh tags short, including in failure reports. */
-        | { ids: [id], secondary: ([], []), incomplete: [], lexeme: None } =>
+        | {
+            ids: [id],
+            secondary: ([], []),
+            incomplete: [],
+            lexeme: None,
+            checked: Unchecked,
+            called: Names([]),
+          } =>
           Id.sexp_of_t(id)
         | _ => IdTagged.IdTag.sexp_of_t(tag)
         },
@@ -30,7 +37,7 @@ let annotation = {
 
 /* The sexp deriver sees every field of every constructor. Look for annotated
    records anywhere in it, without knowing which forms have children.
-   Any wrappers (at the root and in MultiHole) have no id of their own. */
+   Any wrappers (at the root and in holes) have no id of their own. */
 let expected = (~wrapped, sexp) => {
   let visits = ref([]);
   let add = v => visits := [v, ...visits^];
@@ -39,6 +46,10 @@ let expected = (~wrapped, sexp) => {
     | List([List([Atom("term"), term]), List([Atom("annotation"), id])]) => {
         add(Node(id));
         walk(term);
+      }
+    | List([Atom("SigHole"), List(pieces), args]) => {
+        List.iter(pieces, ~f=wrapper);
+        walk(args);
       }
     | List([Atom("MultiHole"), List(pieces)]) =>
       List.iter(pieces, ~f=wrapper)
@@ -140,6 +151,7 @@ let check_core = (~wrapped=false, name, sexp_of, map, x) => {
     `Mod,
     `Sig,
     `MPat,
+    `Hyp,
     `Label,
     `Eq,
     `Any,
@@ -161,6 +173,7 @@ let check_core = (~wrapped=false, name, sexp_of, map, x) => {
         ~f_mod=?on(`Mod, visit(add)),
         ~f_sig=?on(`Sig, visit(add)),
         ~f_mpat=?on(`MPat, visit(add)),
+        ~f_hyp=?on(`Hyp, visit(add)),
         ~f_label=?on(`Label, visit(add)),
         ~f_eq=?
           on(
@@ -221,6 +234,7 @@ let holds = (any: Any.t) => {
   | Rul(r) => check_core("Rul", Grammar.sexp_of_rul_t, Rul.map_term, r)
   | Mod(m) => check_core("Mod", Grammar.sexp_of_mod_t, Mod.map_term, m)
   | Sig(s) => check_core("Sig", Grammar.sexp_of_sig_t, Sig.map_term, s)
+  | Hyp(h) => check_core("Hyp", Grammar.sexp_of_hyp_t, Hyp.map_term, h)
   | MPat(mp) => check_core("MPat", Grammar.sexp_of_mpat_t, MPat.map_term, mp)
   | Label(l) =>
     check_core("Label", Grammar.sexp_of_label_t, Label.map_term, l)
@@ -291,6 +305,7 @@ let keeps_results = (any: Any.t) => {
         ~f_mod=f,
         ~f_sig=f,
         ~f_mpat=f,
+        ~f_hyp=f,
         ~f_any,
         ~f_typ=?on(f),
         ~f_tpat=?on(f),
@@ -351,20 +366,38 @@ module Coverage = {
 
   let required: Cls.t => list(string) =
     fun
-    /* Secondary is formatting. Typ.Constructor and Drv.Pat.Ap are
-       inspector classes with no corresponding term constructor. */
+    /* Secondary is formatting. A module reference and its label
+       describe positions along a path. Like Typ.Constructor and
+       Drv.Pat.Ap they have no separate term constructor. */
     | Secondary(_)
-    | Typ(Constructor)
+    | Typ(Constructor | ModuleRef | ModuleMember)
     | Drv(Pat(Ap)) => []
     | Exp(LivelitAp) => ["Exp.Ap"]
+    /* The same dot, classified by its receiver and its member. */
+    | Exp(TupleProjection | ModuleProjection | ModuleMember) => ["Exp.Dot"]
     | Exp(Filter) => ["Exp.Filter", "Filter.Filter", "Filter.Residue"]
     | Exp(c) => ["Exp." ++ name(Exp.sexp_of_cls(c))]
-    | Pat(ApCons | ApFunc) => ["Pat.Ap"]
+    | Pat(ApCons) => ["Pat.Ap"]
+    | Pat(ApFunc) => ["Pat.Ap", "Pat.TypeParams"]
+    | Pat(Constructor) => ["Pat.Constructor", "Pat.Qualified"]
     | Pat(c) => ["Pat." ++ name(Pat.sexp_of_cls(c))]
+    | Typ(ModuleProjection) => [
+        "Path.Select",
+        "Path.Literal",
+        "Path.Call",
+        "Path.Instantiate",
+        "Path.Narrow",
+      ]
+    | Typ(Sig) => ["Sig.Open", "Sig.Closed"]
+    | Typ(Internal) => ["Typ.Internal", "Typ.Erased"]
     | Typ(c) => ["Typ." ++ name(Typ.sexp_of_cls(c))]
     | TPat(c) => ["TPat." ++ name(TPat.sexp_of_cls(c))]
+    | Mod(ModLet) => ["Mod.ModLet", "Mod.ModRenamed"]
     | Mod(c) => ["Mod." ++ name(Mod.sexp_of_cls(c))]
+    | Sig(MultiHole) => ["Sig.MultiHole", "Sig.SigHole"]
     | Sig(c) => ["Sig." ++ name(Sig.sexp_of_cls(c))]
+    | Hyp(c) => ["Hyp." ++ name(Hyp.sexp_of_cls(c))]
+    | MPat(Asc) => ["MPat.Asc", "MPat.Arguments", "MPat.TypeParams"]
     | MPat(c) => ["MPat." ++ name(MPat.sexp_of_cls(c))]
     | Label(c) => ["Label." ++ name(Label.sexp_of_cls(c))]
     | Rul(Rule) => ["Rul.Invalid", "Rul.MultiHole", "Rul.Rules"]
@@ -431,6 +464,7 @@ module Coverage = {
       | Rul(_)
       | Mod(_)
       | Sig(_)
+      | Hyp(_)
       | MPat(_)
       | Label(_)
       | Any () => ()
@@ -452,11 +486,19 @@ module Coverage = {
     };
     let f_typ = (continue, t: Typ.t) => {
       switch (t.term) {
-      | Sum(entries) => List.iter(entries, ~f=v => seen(entry(v)))
-      /* Every type is recorded by its class below. Only sums have entries here. */
-      | _ => ()
+      | Sum(entries) =>
+        seen("Typ.Sum");
+        List.iter(entries, ~f=v => seen(entry(v)));
+      | Path(p) =>
+        seen("Path." ++ name(Grammar.sexp_of_path_step(ignore_tag, p)))
+      | Sig(s) =>
+        seen("Sig." ++ name(Grammar.sexp_of_signature(ignore_tag, s)))
+      | Unknown(Erased(_)) => seen("Typ.Erased")
+      /* All other constructors are distinguished by their class. */
+      | term =>
+        seen("Typ." ++ name(Typ.sexp_of_cls(Typ.cls_of_term(term))))
       };
-      note("Typ", t => Typ.sexp_of_cls(Typ.cls_of_term(t)), continue, t);
+      continue(t);
     };
     let f_rul = (continue, r: Rul.t) => {
       seen(
@@ -482,7 +524,16 @@ module Coverage = {
           },
         ~f_tpat=note("TPat", Grammar.sexp_of_tpat_term(ignore_tag)),
         ~f_mod=note("Mod", Grammar.sexp_of_mod_term(ignore_tag)),
-        ~f_sig=note("Sig", Grammar.sexp_of_sig_term(ignore_tag)),
+        ~f_sig=
+          (continue, s: Sig.t) =>
+            switch (s.term) {
+            | SigType(_, None) =>
+              seen("Sig.SigTypeAbstract");
+              continue(s);
+            | _ =>
+              note("Sig", Grammar.sexp_of_sig_term(ignore_tag), continue, s)
+            },
+        ~f_hyp=note("Hyp", Grammar.sexp_of_hyp_term(ignore_tag)),
         ~f_mpat=note("MPat", Grammar.sexp_of_mpat_term(ignore_tag)),
         ~f_label=note("Label", Grammar.sexp_of_label_term(ignore_tag)),
       );

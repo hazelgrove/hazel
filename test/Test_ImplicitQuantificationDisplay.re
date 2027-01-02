@@ -21,7 +21,12 @@ let parse_exp = AtOnce.exp;
 module H = Virtual_dom_test_helpers.Node_helpers;
 
 let mk_globals =
-    (~show_fn_bodies=false, ~show_implicit_quantifiers: bool, ())
+    (
+      ~show_fn_bodies=false,
+      ~enable_proof=?,
+      ~show_implicit_quantifiers: bool,
+      (),
+    )
     : Web.Globals.t => {
   let settings = Web.Settings.Model.init;
   Web.Globals.Model.init(
@@ -33,6 +38,11 @@ let mk_globals =
         evaluation: {
           ...settings.core.evaluation,
           show_fn_bodies,
+          enable_proof:
+            Option.value(
+              enable_proof,
+              ~default=settings.core.evaluation.enable_proof,
+            ),
         },
       },
     },
@@ -79,6 +89,7 @@ let exp_infos_of_map = (info_map: Statics.Map.t): list(Info.exp) =>
     | InfoMod(_)
     | InfoSig(_)
     | InfoLabel(_)
+    | InfoHyp(_)
     | InfoMPat(_)
     | InfoDrv(_)
     | Secondary(_) => acc
@@ -130,7 +141,7 @@ let probe_text_value = (code: string): string => {
       elaborated,
     );
   let probe_map = EvaluatorState.get_probes(state);
-  let rendered = ProbeText.of_zipper(~probe_map, z);
+  let rendered = ProbeText.of_zipper(~info_map, ~probe_map, z);
   switch (String.substr_index(rendered, ~pattern=" ≡ ")) {
   | Some(i) => String.drop_prefix(rendered, i + String.length(" ≡ "))
   | None => failf("expected probe value divider in: %s", rendered)
@@ -397,7 +408,7 @@ let tests = (
               "(Bad : Int -> Res(Int, Bool))",
               ": Int -> Res ( Int , Bool ) equals expected type",
             ),
-            ("module Good = { let x = 1 } in Good", ": ( x = Int )"),
+            ("module Good = { let x = 1 } in Good", ": { let x : Int }"),
           ],
           ~f=((src, text)) =>
           check(string, src, text, shown(res ++ src))
@@ -776,13 +787,13 @@ let g : b -> a -> ? = f in g|},
               "a variable dropped by a module's alias",
               "g",
               {|module M = { type Const(x, y) = x; let f : Const(Int, a) -> Int = fun x -> x } in let g = M.f in g|},
-              ": Int -> Int",
+              ": M . Const ( Int , a ) -> Int",
             ),
             (
               "a variable dropped by a signature's alias",
               "g",
-              {|module M : { type Const(x, y) = x; let f : Const(Int, a) -> Int } = { let f = fun x -> x } in let g = M.f in g|},
-              ": Int -> Int",
+              {|module M : { type Const(x, y) = x; let f : Const(Int, a) -> Int } = { type Const(x, y) = x; let f = fun x -> x } in let g = M.f in g|},
+              ": M . Const ( Int , a ) -> Int",
             ),
             (
               "a variable dropped by a local alias",
@@ -794,7 +805,7 @@ let g : b -> a -> ? = f in g|},
               "variables reordered by a module's alias",
               "g",
               {|module M = { type Swap(x, y) = (y, x); let f : Swap(a, b) -> (a, b) = fun (y, x) -> (x, y) } in let g = M.f in g|},
-              ": ( b , a ) -> ( a , b )",
+              ": M . Swap ( a , b ) -> ( a , b )",
             ),
             (
               "with a variable in it that has no name there",
@@ -830,9 +841,11 @@ let g : b -> a -> ? = f in g|},
             )
             |> List.filter(~f=(entry: Language.Ctx.entry) =>
                  switch (entry) {
-                 | VarEntry({ name, _ }) => String.equal(name, "id")
+                 | VarEntry({ name, _ }) =>
+                   String.equal(TyVar.written(name), "id")
                  | TVarEntry(_) => true
                  | ConstructorEntry(_)
+                 | TheoremEntry(_)
                  | LivelitEntry(_) => false
                  }
                );
@@ -1860,6 +1873,7 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
                 (),
               ),
             ExpToSegment.exp_to_segment(
+              ~ctx=ExpToSegment.in_scope_everywhere,
               ~settings=
                 ExpToSegment.Settings.of_core(~inline=true, on_fn_settings),
               stepped,
@@ -2131,7 +2145,7 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
        step indices when filtering out ids missing from syntax.term_data, so
        clicking a sibling .step-next tile dispatches its true index. */
     test_case(
-      "StepperEditor.View.deco preserves step click indices when an earlier id is absent (2955/F7)",
+      "A primary click steps immediately outside proofs and keeps the step index (2043, 2955/F7)",
       `Quick,
       () => {
         let (_, _, stepper) =
@@ -2157,59 +2171,86 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
           | AxiomStep(_)
           | AlgebriteStep(_) => fail("expected MissingStep")
           };
-        /* The event sent by clicking the one decoration of class [cls],
-           where the first of two ids is absent. */
-        let clicked = (~next_steps, ~refls, cls) => {
+        /* Click the only visible tile. Its index must still be 1. */
+        let ids = [Id.mk(), real_step_id];
+        let clicked = (~proof, ~selected, ~button=0, ~refl=false, ()) => {
+          let globals =
+            mk_globals(
+              ~enable_proof=proof,
+              ~show_implicit_quantifiers=true,
+              (),
+            );
           let events = ref([]);
-          let deco_nodes =
-            Web.StepperEditor.View.deco(
-              ~syntax=editor.editor.syntax,
-              ~font_metrics=Web.FontMetrics.init,
-              ~inject=_ => Ui_effect.Ignore,
-              ~selected_id=Some(real_step_id),
-              ev => {
-                events := [ev, ...events^];
-                Ui_effect.Ignore;
-              },
+          let record = ev =>
+            Ui_effect.of_sync_fun(() => events := [ev, ...events^], ());
+          let root =
+            Web.StepperEditor.View.view(
+              ~globals,
+              ~selected=true,
+              ~selected_id=selected ? Some(real_step_id) : None,
+              ~inject=action => record(`Edit(action)),
+              ~signal=event => record(`Signal(event)),
               Web.StepperEditor.Model.{
                 editor,
                 taken_steps: [],
-                next_steps,
-                refls,
+                next_steps: refl ? [] : ids,
+                refls: refl ? ids : [],
               },
-            );
-          let deco_root =
-            Virtual_dom.Vdom.Node.div(deco_nodes) |> H.unsafe_convert_exn;
-          let nodes = H.select(deco_root, ~selector="." ++ cls);
-          check(int, "one ." ++ cls ++ " rendered", 1, List.length(nodes));
+            )
+            |> H.unsafe_convert_exn;
+          let nodes =
+            H.select(root, ~selector=refl ? ".step-refl" : ".step-next");
+          check(int, "one visible tile", 1, List.length(nodes));
           let clickable =
             find_with_handler("onmousedown", List.hd_exn(nodes))
             |> Option.value_exn(~message="expected onmousedown handler");
-          H.trigger(clickable, ~event_name="onmousedown");
+          H.trigger(
+            clickable,
+            ~event_name="onmousedown",
+            ~extra_fields=[
+              ("button", Js_of_ocaml.Js.Unsafe.inject(button)),
+            ],
+          );
           events^;
         };
-        let ids = [Id.mk(), real_step_id];
+        open Web.StepperEditor.View;
+        open Poly;
+        let syntax = editor.editor.syntax;
+        let range =
+          TermData.extreme_measures(
+            real_step_id,
+            syntax.term_data,
+            syntax.measured,
+          )
+          |> Option.value_exn(~message="missing step range");
+        check(bool, "the step spans text", true, fst(range) != snd(range));
+        let select = [
+          `Edit(Web.CodeSelectable.Update.Select(PointToPoint(range))),
+        ];
+        let step = [`Signal(TakeStep(1))];
+        let ordinary = clicked(~proof=false);
+        let proof = clicked(~proof=true);
+        let presses = [
+          ("ordinary", ordinary(~selected=false, ()), step),
+          ("ordinary selected", ordinary(~selected=true, ()), step),
+          ("middle", ordinary(~selected=false, ~button=1, ()), []),
+          ("right", ordinary(~selected=false, ~button=2, ()), []),
+          ("proof", proof(~selected=false, ()), select),
+          ("proof selected", proof(~selected=true, ()), step),
+          ("reflexivity", proof(~selected=false, ~refl=true, ()), select),
+          (
+            "reflexivity selected (2955/F13)",
+            proof(~selected=true, ~refl=true, ()),
+            [`Signal(Refl(1))],
+          ),
+        ];
         check(
-          bool,
-          "clicking surviving .step-next dispatches original index 1",
-          true,
-          switch (clicked(~next_steps=ids, ~refls=[], "step-next")) {
-          | [Web.StepperEditor.View.TakeStep(i)] => i == 1
-          | [MakeActive | Refl(_)]
-          | []
-          | [_, _, ..._] => false
-          },
-        );
-        check(
-          bool,
-          "clicking surviving .step-refl dispatches original index 1 (2955/F13)",
-          true,
-          switch (clicked(~next_steps=[], ~refls=ids, "step-refl")) {
-          | [Web.StepperEditor.View.Refl(i)] => i == 1
-          | [MakeActive | TakeStep(_)]
-          | []
-          | [_, _, ..._] => false
-          },
+          list(string),
+          "presses that sent the wrong action",
+          [],
+          List.filter_map(presses, ~f=((name, actual, expected)) =>
+            actual == expected ? None : Some(name)
+          ),
         );
       },
     ),
