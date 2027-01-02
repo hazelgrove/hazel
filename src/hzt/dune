@@ -1,0 +1,23 @@
+; The reader of .hzt text apart from `web`, as the incremental benchmark reads
+; lessons too. bench/perf-compare.sh copies this directory into the base.
+
+(library
+ (name hzt)
+ (wrapped false)
+ (flags
+  (:standard -open Core))
+ (libraries core util haz3lcore)
+ (js_of_ocaml)
+ (instrumentation
+  (backend bisect_ppx --exclusions scripts/bisect.exclude)
+  (deps %{project_root}/scripts/bisect.exclude))
+ (preprocess
+  (pps ppx_fuse_fun ppx_enumerate ppx_deriving.eq)))
+
+(env
+ (dev
+  (js_of_ocaml
+   (flags :standard --debuginfo --noinline --dynlink --linkall --sourcemap)))
+ (release
+  (js_of_ocaml
+   (flags :standard))))
