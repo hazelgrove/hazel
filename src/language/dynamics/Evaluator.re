@@ -512,6 +512,7 @@ let prepare_evaluation =
       d: DHExp.t,
     )
     : (unit => EvaluatorState.t, Trampoline.t(DHExp.t)) => {
+  TypHash.start_over();
   /* The reuse map is only ever consumed by reuse_check or by incr-entry
    * snapshots, both of which need statics in eval_info (reuse_check also
    * needs a non-empty prev). When neither can fire — e.g. `hazel run`,
@@ -530,7 +531,12 @@ let prepare_evaluation =
   let cache = ref(IncrEval.empty);
   let result =
     evaluate(
-      ~same=Equality.syntactic_with_annotations_remembering(),
+      ~same=
+        Equality.for_evaluation(
+          ~remember=true,
+          ~targets=eval_info.targets,
+          (),
+        ),
       ~prev,
       ~track_reuse,
       ~eval_info,
