@@ -490,8 +490,14 @@ let complete_binder = (info_map, id, pat: Language.Info.pat) => {
     |> List.fold(~init=String.Set.empty, ~f=(acc, b: Binding.t) =>
          Id.equal(b.id, id) ? acc : Set.add(acc, b.name)
        );
-  let co_ctx =
-    VarMap.filter(((name, _)) => !Set.mem(siblings, name), pat.co_ctx);
+  let co_ctx = {
+    ...pat.co_ctx,
+    uses:
+      VarMap.filter(
+        ((name, _)) => !Set.mem(siblings, name),
+        pat.co_ctx.uses,
+      ),
+  };
   Info.InfoPat({
     ...pat,
     co_ctx,

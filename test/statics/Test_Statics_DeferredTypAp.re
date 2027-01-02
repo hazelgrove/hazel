@@ -662,7 +662,7 @@ let tests = (
           List.sort(
             ~compare=String.compare,
             [
-              "ExpectationMismatch",
+              "CtrExtraArg",
               "InexhaustiveMatch",
               "Redundant",
               "TypKindMismatch",
