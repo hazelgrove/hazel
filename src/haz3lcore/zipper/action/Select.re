@@ -1033,10 +1033,13 @@ let all = (z: t): t =>
   /* Without a first step the walk leaves the focus where it was. */
   | [] => z
   | [_, ..._] as content => {
-      ...Zipper.unzip([]),
+      ...z,
       selection: Selection.mk(~focus=Right, Segment.reassemble(content)),
-      refractors: z.refractors,
-      clamped_comments: z.clamped_comments,
+      relatives: {
+        siblings: ([], []),
+        ancestors: [],
+      },
+      caret: Outer,
     }
   };
 
