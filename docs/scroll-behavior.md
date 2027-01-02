@@ -1,6 +1,6 @@
 # Scroll Behavior
 
-Last updated 2026-12-29
+Last updated 2027-01-01
 
 ## The Problem
 
@@ -65,7 +65,7 @@ can always see where the caret ended up.
 
 ### Actions that trigger scroll-to-caret
 
-The `scroll_active` flag (set per-action in `CodeEditable.Update.update`)
+The `Updated.scroll` request (set per action in `CodeEditable.Update.update`)
 controls this. The key rule is: **`Point(_)` actions — those originating
 from mouse position — do not scroll.** Everything else does:
 
@@ -89,6 +89,9 @@ from mouse position — do not scroll.** Everything else does:
     syntax node by ID.
   - Next/previous problem (`Move(Goal(NextProblem(Right/Left)))`) — Tab key
     or keyboard shortcuts. Jumps to the nearest problem in the given direction.
+  - Moving to a hole, stepping into a probe, and moving to the start or end
+    of the program. Extending a selection to either program boundary
+    counts as a jump too. Tab completing syntax is an edit.
 
   Jump commands are the most important case for scroll-to-caret because
   the destination is often completely off-screen. (Note: Cmd+click first
@@ -119,18 +122,24 @@ destinations, the scroll request takes these steps.
 3. Finds the nearest ancestor that the user can scroll vertically (walks up
    the DOM looking for an element with `scrollHeight > clientHeight` whose
    `overflow-y` is `auto` or `scroll`)
-4. Computes a **margin** of up to 10% of the container height
+4. Uses zero vertical margin for typing and local movement. Only
+   `Updated.Jump` requests up to 10% of the container height at each end.
 5. If the caret is above `container.top + margin`, scrolls up just enough
    to place it at that boundary. If below `container.bottom - margin`,
    scrolls down. Otherwise does nothing.
 
-On each axis, let the two margins share the spare space equally, up to
+Where requested, the two margins share the spare space equally, up to
 10% each. When the caret itself is larger than the pane, align its start
 with the near edge. Moving along the same row in a short window then
 leaves the vertical scroll still. Each request runs once.
 
+The caret shadow scales with the font. Local moves and edits leave a fully
+visible row in place even when its shadow extends below the pane. For a
+row that fits, they also ignore corrections of at most one pixel at the
+edge. Larger corrections use the full distance.
+
 **Key files:**
-- `CodeEditable.re` — `scroll_active` in `Updated.return`
+- `CodeEditable.re` — `scroll` in `Updated.return`
 - `Main.re` — `scroll_to_caret` ref, `after_display` hook
 - `EditorLayout.re` — keeps the requests for the selected cell until layout
 - `AfterLayout.re` — places displays, scrolls, then measures and writes the final positions
