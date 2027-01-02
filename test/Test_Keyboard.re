@@ -1256,6 +1256,61 @@ let tests = [
           },
         )
       ),
+      test_case(
+        "equivalent physical modifiers conflict and reassign cleanly",
+        `Quick,
+        () => {
+          on(
+            PC,
+            () => {
+              let meta2_ctrl =
+                A.S.string_of_binding(Bound([Meta2, Ctrl], "x"));
+              let meta_alt = A.S.string_of_binding(Bound([Meta, Alt], "x"));
+              check(
+                option(string),
+                "Meta2+Ctrl matches Meta+Alt on PC",
+                meta_alt,
+                meta2_ctrl,
+              );
+              check(
+                option(string),
+                "duplicate physical ctrl deduplicates on PC",
+                Some("ctrl+x"),
+                A.S.string_of_binding(Bound([Meta, Ctrl], "x")),
+              );
+              let send = browser();
+              let page = page_actions();
+              reaches_action(
+                ~overrides=[(A.label(Statics), meta_alt)],
+                send,
+                PC,
+                page,
+                Statics,
+                "ctrl+alt+x",
+              );
+              let overrides = [
+                (A.label(Fold), meta2_ctrl),
+                (A.label(Statics), meta_alt),
+              ];
+              check(
+                list(string),
+                "conflict reported across equivalent modifier spellings",
+                ["Ctrl+Alt+X runs Fold. Choose another key for Statics."],
+                A.conflicts(~overrides),
+              );
+              reaches_action(~overrides, send, PC, page, Fold, "ctrl+alt+x");
+            },
+          );
+          on(Mac, () =>
+            check(
+              option(string),
+              "duplicate physical ctrl deduplicates on Mac",
+              Some("ctrl+x"),
+              A.S.string_of_binding(Bound([Meta2, Ctrl], "x")),
+            )
+          );
+        },
+      ),
       test_case("clearing Pretty Print frees lowercase s", `Quick, () =>
         on_both(sys => {
           let mac = Poly.equal(sys, Key.Mac);

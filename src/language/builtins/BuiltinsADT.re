@@ -773,18 +773,18 @@ module Shortcut = {
     | Alt => "alt"
     };
 
-  /* Canonical modifier order so a rendered chord is stable; hotkeys-js
-     compares sorted key codes, so the order is display only. */
+  /* Canonical physical modifier order: ownership checks, hotkey registration,
+     and display compare resolved chords directly. */
+  let physical_mods = ["cmd", "ctrl", "alt", "shift"];
+
   let string_of_chord = (mods: list(key_mod), key: string): string => {
+    let resolved = List.map(~f=string_of_key_mod, mods);
     let ordered =
       List.filter(
-        ~f=m => List.mem(mods, m, ~equal=equal_key_mod),
-        all_key_mods,
+        ~f=m => List.mem(resolved, m, ~equal=String.equal),
+        physical_mods,
       );
-    String.concat(
-      ~sep="+",
-      List.map(~f=string_of_key_mod, ordered) @ [key],
-    );
+    String.concat(~sep="+", ordered @ [key]);
   };
 
   let string_of_binding = (b: binding): option(string) =>
