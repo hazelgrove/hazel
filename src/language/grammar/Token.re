@@ -221,6 +221,38 @@ let quote_after_cluster = (quote, cluster) =>
   | None => quote
   };
 
+/* Remember the byte position of the opening delimiter. Hashes in strings
+   and quoted labels do not open comments, and wide emoji clusters such as
+   `#️⃣` do not start one. A backslash is an ordinary character, as in
+   is_string. */
+let unclosed_at_end = (s: string): option((string, char)) => {
+  let step = (pos, quote, c) =>
+    switch (quote) {
+    | Some((q, _)) => Char.equal(c, q) ? None : quote
+    | None => Some((c, pos))
+    };
+  let open_delim =
+    if (Unicode.is_simple_ascii(s)) {
+      String.foldi(s, ~init=None, ~f=(pos, quote, c) =>
+        is_delim_char(c) ? step(pos, quote, c) : quote
+      );
+    } else {
+      let rec go = (pos, quote) =>
+        fun
+        | [] => quote
+        | [cluster, ...rest] => {
+            let quote =
+              switch (delimiter_of_cluster(cluster)) {
+              | Some(c) => step(pos, quote, c)
+              | None => quote
+              };
+            go(pos + String.length(cluster), quote, rest);
+          };
+      go(0, None, to_list(s));
+    };
+  Option.map(open_delim, ~f=((c, pos)) => (String.prefix(s, pos), c));
+};
+
 /* A clipboard can start inside a token. String contents keep their
    exact code points, while names on either side use NFC. */
 let nfc_outside_strings = (~inside=?, s) =>

@@ -1255,6 +1255,21 @@ let cold_editor_tests = {
       },
     ),
     budget(
+      "Print one probe in a sequence of 100 tests",
+      ~budget=145000,
+      () => {
+        let text =
+          "^^probe(0); " ++ parts(~sep="; ", 100, _ => "test true end");
+        let z = PersistentZipper.from_backup_text(text, ~root=Exp);
+        let seg = Zipper.unselect_and_zip(z);
+        let pins = z.refractors.manuals;
+        check(int, "one probe", 1, List.length(pins));
+        let print = () => Printer.of_segment(~refractors=pins, seg);
+        check(string, "the probe stays in place", text, print());
+        () => ignore(print());
+      },
+    ),
+    budget(
       "Paste a list of 64 items",
       ~budget=363000,
       () => {

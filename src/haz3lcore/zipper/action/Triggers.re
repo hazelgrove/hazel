@@ -135,7 +135,7 @@ let replace_left = (~l: Segment.t, seg: Segment.t, z: t): t =>
     seg,
   );
 
-let expand_projector = (z: t): option(t) => {
+let expand_projector = (~on_projector=?, z: t): option(t) => {
   switch (z.relatives.siblings |> fst |> List.rev) {
   | [Tile(arg), Tile(nt), ...rest]
       when
@@ -172,6 +172,7 @@ let expand_projector = (z: t): option(t) => {
       )
     | None =>
       let+ piece = invoked_projector(trigger, syntax);
+      Option.iter(on_projector, ~f=notify => notify(nt.id, Piece.id(piece)));
       replace([piece]);
     };
   /* Invocation requires adjacent tiles for the name and argument.
@@ -270,19 +271,15 @@ let expand_livelit = (~ctx, z: t): option(t) =>
  * conditionally perform a syntax operation which may (or may not) take caret
  * position into account. Morally these should be mutually exclusive;
  * otherwise the order below is load-bearing. */
-let insert = (~ci: option(Language.Info.t), z: t): t => {
+let insert = (~on_projector=?, ~ci: option(Language.Info.t), z: t): t => {
   let ctx =
     Option.value_map(
       ci,
       ~default=Language.Ctx.empty,
       ~f=Language.Info.ctx_of,
     );
-  let triggers = [expand_projector, expand_livelit(~ctx)];
-  List.fold_left(
-    ~f=(z, f) => Option.value(f(z), ~default=z),
-    ~init=z,
-    triggers,
-  );
+  let z = Option.value(expand_projector(~on_projector?, z), ~default=z);
+  Option.value(expand_livelit(~ctx, z), ~default=z);
 };
 
 /* These are just alternate conditional deletion logic, for a Backspace right
@@ -328,147 +325,65 @@ let refractor_seg_to_seg_with =
       refractors: Zipper.Refractor.RefractorList.t,
       seg: Segment.t,
     )
-    : (Zipper.Refractor.RefractorList.t, Segment.t) => {
-  /* This function transforms a segment by wrapping terms that have refractors
-   * with their invocation syntax (e.g., ^^probe(...)).
-   *
-   * Key insight: We recursively process ALL child skeletons (including those
-   * inside compound operator Abas), interleaving their results with slices
-   * from the original segment to preserve Secondary (whitespace/comments).
-   *
-   * The Aba structure for a compound operator like `let x = 1 in`:
-   *   ([let_idx, eq_idx, in_idx], [pat_skel, def_skel])
-   * The children between delimiters must be recursively processed. */
-
-  /* Process an Aba root, returning segment from first_a to last_a (inclusive).
-   * Recursively processes all child skeletons in the Aba. */
-  let rec go_aba =
-          (map: Zipper.Refractor.RefractorList.t, root: Skel.root)
-          : (Zipper.Refractor.RefractorList.t, Segment.t) => {
-    let indices = Aba.get_as(root);
-    let children = Aba.get_bs(root);
-    switch (indices, children) {
-    | ([single_idx], []) =>
-      /* Atomic operator: just slice around this single index */
-      (map, ListUtil.sublist((single_idx, single_idx + 1), seg))
-    | ([first_idx, ...rest_indices], children) =>
-      /* Compound operator: interleave index slices with processed children.
-       * For indices [i0, i1, i2] and children [c0, c1]:
-       *   slice(i0, c0_start) @ go(c0) @ slice(c0_end+1, i1) @
-       *   slice(i1, c1_start) @ go(c1) @ slice(c1_end+1, i2) @ slice(i2, i2+1) */
-      let rec go_interleave =
-              (
-                map: Zipper.Refractor.RefractorList.t,
-                prev_idx: int,
-                indices: list(int),
-                children: list(Skel.t),
-              )
-              : (Zipper.Refractor.RefractorList.t, Segment.t) =>
-        switch (indices, children) {
-        | ([], []) =>
-          /* After last index: include slice for the final token */
-          (map, ListUtil.sublist((prev_idx, prev_idx + 1), seg))
-        | ([next_idx, ...rest_indices], [child, ...rest_children]) =>
-          /* Process: slice from prev token to child, then child, then continue */
-          let (child_start, child_end) = Skel.range(child);
-          let before_child = ListUtil.sublist((prev_idx, child_start), seg);
-          let (map, child_result) = go(map, child);
-          let after_child = ListUtil.sublist((child_end + 1, next_idx), seg);
-          let (map, rest_result) =
-            go_interleave(map, next_idx, rest_indices, rest_children);
-          (map, before_child @ child_result @ after_child @ rest_result);
-        | _ => failwith("Aba invariant violated: indices/children mismatch")
-        };
-      go_interleave(map, first_idx, rest_indices, children);
-    | ([], _) => failwith("Aba invariant violated: empty indices")
-    };
-  }
-  and go =
-      (map: Zipper.Refractor.RefractorList.t, skel: Skel.t)
-      : (Zipper.Refractor.RefractorList.t, Segment.t) => {
-    let (map, result) =
-      switch (skel) {
-      | Op(root) =>
-        /* Operator (may be compound like tuple): process the Aba */
-        go_aba(map, root)
-
-      | Pre(root, child) =>
-        /* Prefix operator: root Aba comes before the trailing child */
-        let root_indices = Aba.get_as(root);
-        let root_end = List.last_exn(root_indices);
-        let (child_start, _) = Skel.range(child);
-
-        let (map, root_result) = go_aba(map, root);
-        let between = ListUtil.sublist((root_end + 1, child_start), seg);
-        let (map, child_result) = go(map, child);
-
-        (map, root_result @ between @ child_result);
-
-      | Post(child, root) =>
-        /* Postfix operator: child comes before root Aba */
-        let (_, child_end) = Skel.range(child);
-        let root_indices = Aba.get_as(root);
-        let root_start = List.hd_exn(root_indices);
-
-        let (map, child_result) = go(map, child);
-        let between = ListUtil.sublist((child_end + 1, root_start), seg);
-        let (map, root_result) = go_aba(map, root);
-
-        (map, child_result @ between @ root_result);
-
-      | Bin(left, root, right) =>
-        /* Binary operator: left @ (root Aba) @ right */
-        let (_, left_end) = Skel.range(left);
-        let (right_start, _) = Skel.range(right);
-        let root_indices = Aba.get_as(root);
-        let root_start = List.hd_exn(root_indices);
-        let root_end = List.last_exn(root_indices);
-
-        let (map, left_result) = go(map, left);
-        let before_root = ListUtil.sublist((left_end + 1, root_start), seg);
-        let (map, root_result) = go_aba(map, root);
-        let after_root = ListUtil.sublist((root_end + 1, right_start), seg);
-        let (map, right_result) = go(map, right);
-
-        (
-          map,
-          left_result @ before_root @ root_result @ after_root @ right_result,
-        );
-      };
-
-    /* Check if this term needs to be wrapped with a refractor invocation */
-    let root_id = Segment.root_id(skel, seg);
-    switch (List.Assoc.find(map, root_id, ~equal=Id.equal)) {
-    | Some(entry) => (
-        List.Assoc.remove(map, root_id, ~equal=Id.equal),
-        wrapper(entry, result),
-      )
-    | None => (map, result)
-    };
-  };
-
+    : (Zipper.Refractor.RefractorList.t, Segment.t) =>
   if (List.is_empty(refractors)) {
     (refractors, seg);
   } else {
-    /* Segment.skel throws exceptions for incomplete/malformed segments
-     * (e.g., "1 +" without the right operand). In such cases, return
-     * the segment unchanged. */
     try({
       let skel = Segment.skel(seg);
-      let (skel_start, skel_end) = Skel.range(skel);
-      let (map, new_seg) = go(refractors, skel);
-      /* Preserve any leading/trailing Secondary (whitespace/comments) that
-       * fall outside the skel range, since skel only tracks tile indices */
-      let leading = ListUtil.sublist((0, skel_start), seg);
-      let trailing =
-        ListUtil.sublist((skel_end + 1, List.length(seg)), seg);
-      (map, leading @ new_seg @ trailing);
+      let pieces = Array.of_list(seg);
+      let pending = ref(Id.Map.of_list(List.rev(refractors)));
+      /* Visit pieces in source order. Copy each gap (spaces and comments)
+         once, keeping it outside any wrapper on the following term. */
+      let next = ref(0);
+      let rec copy_to = (acc, stop) =>
+        if (next^ >= stop) {
+          acc;
+        } else {
+          let piece = pieces[next^];
+          incr(next);
+          copy_to([piece, ...acc], stop);
+        };
+      let rec go = (acc, skel) => {
+        let root = Skel.root(skel);
+        let id = Piece.id(pieces[Aba.first_a(root)]);
+        let emit_root = acc =>
+          Aba.fold_left(
+            i => copy_to(acc, i + 1),
+            (acc, child, i) => copy_to(go(acc, child), i + 1),
+            root,
+          );
+        let emit = acc =>
+          switch (skel) {
+          | Op(_) => emit_root(acc)
+          | Pre(_, right) => go(emit_root(acc), right)
+          | Post(left, _) => emit_root(go(acc, left))
+          | Bin(left, _, right) => go(emit_root(go(acc, left)), right)
+          };
+        switch (Id.Map.find(pending^, id)) {
+        | None => emit(acc)
+        | Some(entry) =>
+          let start = ref(next^);
+          while (Piece.is_secondary(pieces[start^])) {
+            incr(start);
+          };
+          let acc = copy_to(acc, start^);
+          pending := Id.Map.remove(pending^, id);
+          let inside = List.rev(emit([]));
+          List.rev_append(wrapper(entry, inside), acc);
+        };
+      };
+      /* The skeleton can omit a prefix of an unfinished segment. */
+      let (first, _) = Skel.range(skel);
+      let rev = go(copy_to([], first), skel);
+      let rest =
+        List.filter(refractors, ~f=((id, _)) => Id.Map.mem(pending^, id));
+      (rest, List.rev(copy_to(rev, Array.length(pieces))));
     }) {
     | Skel.Nonconvex_segment
     | Failure(_) => (refractors, seg)
     };
   };
-};
 
 /* Standard version using ^^probe(...) syntax */
 let refractor_seg_to_seg_recording =
