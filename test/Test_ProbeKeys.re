@@ -706,6 +706,66 @@ let focused_ephemeral_probe = () => {
   );
 };
 
+let focused_single_user_multi_probe_clears_anchor = () => {
+  let model =
+    mk_editor("let x = 1+2 in\nx")
+    |> step_editor(Perform(Move(Start)))
+    |> step_editor(Perform(Probe(ToggleManual)));
+  let plus_id =
+    switch (root_exp(model).term) {
+    | Let(_, def, _) => Language.Exp.rep_id(def)
+    /* Fixed literal above always parses to Let. */
+    | _ => fail("expected Let")
+    };
+  check(
+    list(string),
+    "let toggle adds user multi-probe on 1+2",
+    [Id.to_string(plus_id)],
+    List.map(active_probe_ids(model), ~f=Id.to_string),
+  );
+  let (after, _) = focus_and_press(plus_id, model);
+  check(
+    list(string),
+    "focused single-probe user multi is removed",
+    [],
+    List.map(active_probe_ids(after), ~f=Id.to_string),
+  );
+  check(
+    bool,
+    "single user multi anchor is cleared",
+    true,
+    Id.Map.is_empty(after.editor.state.zipper.refractors.multis.ids),
+  );
+};
+
+let focused_user_multi_probe_under_autoprobe = () => {
+  let model =
+    mk_editor("let x = 1+2 in\nx")
+    |> step_editor(Perform(Move(Start)))
+    |> step_editor(Perform(Probe(ToggleManual)))
+    |> calc_editor(~autoprobe_mode=AutoProbe.All, ~is_edited=false);
+  let plus_id =
+    switch (root_exp(model).term) {
+    | Let(_, def, _) => Language.Exp.rep_id(def)
+    /* Fixed literal above always parses to Let. */
+    | _ => fail("expected Let")
+    };
+  check(
+    bool,
+    "1+2 is probed under autoprobe with existing user multi anchor",
+    true,
+    List.mem(active_probe_ids(model), plus_id, ~equal=Id.equal),
+  );
+  let (after, _) =
+    focus_and_press(~autoprobe_mode=AutoProbe.All, plus_id, model);
+  check(
+    bool,
+    "focused probe stays hidden when another multi anchor remains",
+    false,
+    List.mem(active_probe_ids(after), plus_id, ~equal=Id.equal),
+  );
+};
+
 let focused_let_probe_does_not_drill = () => {
   let model = mk_editor("let a = let b = 1 in b in a");
   let inner_let_id =
@@ -995,6 +1055,16 @@ let tests = [
         "Probe key hides focused ephemeral probe",
         `Quick,
         focused_ephemeral_probe,
+      ),
+      test_case(
+        "Probe key clears single-probe user multi anchor",
+        `Quick,
+        focused_single_user_multi_probe_clears_anchor,
+      ),
+      test_case(
+        "Probe key hides focused user multi probe under autoprobe",
+        `Quick,
+        focused_user_multi_probe_under_autoprobe,
       ),
       test_case(
         "Probe key removes focused let probe without drilling",
