@@ -663,10 +663,51 @@ let in_alias_def = bracket =>
     ...hole_seg(),
   ]);
 
+/* Removing the t releases the equals sign. The remaining in still owns it. */
+let copy_across_caret = () => {
+  open Haz3lcore;
+  let move = (dir, n) =>
+    List.init(n, ~f=_ => Action.Move(Local(dir, ByChar)));
+  let z =
+    EditorWork.perform(
+      EditorWork.zipper_of("let x = 1 in x"),
+      move(Left, 11) @ [Destruct(Local(Left, ByChar)), ...move(Right, 5)],
+    );
+  let complete = z =>
+    CanonicalCompletion.for_make_term(Zipper.zip(z)).completed_seg;
+  let (l, r) = z.relatives.siblings;
+  check(string, "left", "le x =", Test_RoundtripFuzz.print_g(l));
+  check(string, "right", " 1 in x", Test_RoundtripFuzz.print_g(r));
+  let expected = complete(z);
+  check(
+    string,
+    "owner took back =",
+    "let x = 1 in x",
+    Test_RoundtripFuzz.print_g(expected),
+  );
+  let check_copy = (name, z) =>
+    check(
+      EditingPrelude.segment,
+      name,
+      expected,
+      complete(EditorWork.fresh_copy(z)),
+    );
+  check_copy("caret after =", z);
+  check_copy(
+    "selected =",
+    EditorWork.perform(z, [Select(Resize(Local(Left, ByChar)))]),
+  );
+};
+
 let tests =
   Fresh.(
     "MakeTerm",
     Exp.[
+      test_case(
+        "A fresh copy keeps the owner across the caret",
+        `Quick,
+        copy_across_caret,
+      ),
       test_case(
         "Two inner offsets in 123 hash differently",
         `Quick,
