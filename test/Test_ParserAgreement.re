@@ -75,11 +75,7 @@ let point_at = (text: string, offset: int): Util.Point.t => {
 };
 
 let is_known_trigger = (token: string): bool =>
-  Option.bind(
-    Token.of_projector_invoke_base(token),
-    ~f=ProjectorKind.of_name_opt,
-  )
-  |> Option.is_some;
+  Token.is_projector_invoke(token) || Triggers.is_refractor_trigger(token);
 
 /* Non-trigger, non-implicit-hole tokens of `text` with their direct
    character positions. All trigger wrappers (both kept and dropped) are
