@@ -244,6 +244,15 @@ let is_apart = (~loading, ~last, z: Zipper.t, cs) =>
   (ended(~last, z) || loading && z.caret == Outer && starts_trigger(cs))
   && Option.is_none(Zipper.in_comment(z));
 
+let has_quote_delim = (q: char, s: string): bool =>
+  String.contains(s, q)
+  && (
+    Util.Unicode.is_simple_ascii(s)
+    || List.exists(Token.to_list(s), ~f=c =>
+         Option.equal(Char.equal, Token.delimiter_of_cluster(c), Some(q))
+       )
+  );
+
 /* Only a typed quote supplies its own mate. Keep an unmatched quote
    in a file or paste as written, with the following code still live. */
 let bare_quote = (~following="", ~root, z, key, rest) => {
@@ -261,8 +270,8 @@ let bare_quote = (~following="", ~root, z, key, rest) => {
       when
         !Zipper.within_string_or_label(z)
         && Option.is_none(Zipper.in_comment(z))
-        && !List.exists(rest, ~f=s => String.contains(s, q))
-        && !String.contains(following, q) =>
+        && !List.exists(rest, ~f=has_quote_delim(q))
+        && !has_quote_delim(q, following) =>
     let q_str = String.make(1, q);
     let next =
       Settle.step(

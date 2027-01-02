@@ -95,6 +95,11 @@ let toggles = ((text, start, stop, expected)) => {
 };
 
 let cases = [
+  example("a lone quote before a wide quote cluster stays verbatim", () => {
+    let text = "\"a \"\xcc\x81\xef\xb8\x8f";
+    same(text, load(text));
+    same(text, perform(Zipper.init(), [Paste(text)]));
+  }),
   example("deleting another hash keeps the new caret", () => {
     let z =
       perform(
