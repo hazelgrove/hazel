@@ -311,47 +311,33 @@ let untouched_configuration_stays_untouched = () => {
   );
 };
 
-let drop_configuration = (json: Yojson.Safe.t): Yojson.Safe.t =>
-  switch (json) {
-  | `Assoc(fields) =>
-    `Assoc(
-      List.filter(
-        ~f=((k, _)) => !String.equal(k, "configuration"),
-        fields,
-      ),
-    )
-  | _ => fail("export is not a JSON object")
-  };
-
-/* exports made before the configuration field existed still import */
-let pre_configuration_export_imports = () => {
+/* The store can still hold unreadable data after the page has loaded defaults. */
+let export_uses_loaded_configuration = () => {
   HazelDB.kv_clear();
   leave_out_lessons();
-  let all =
-    export()
-    |> Export.yojson_of_all
-    |> drop_configuration
-    |> Export.all_of_yojson;
-  check(string, "configuration defaults to empty", "", all.configuration);
-};
-
-/* ...and leave the Configuration already stored alone */
-let pre_configuration_import_keeps_configuration = () => {
-  HazelDB.kv_clear();
-  leave_out_lessons();
-  let old_export =
-    export()
-    |> Export.yojson_of_all
-    |> drop_configuration
-    |> Export.all_of_yojson;
-  let edited = edited_config();
-  CM.StoreConfig.save(edited);
-  import(old_export);
+  HazelDB.kv_save(CM.StoreConfig.key_string, "damaged");
   check(
     string,
-    "stored configuration is unchanged",
-    CM.StoreConfig.serialize(edited),
-    CM.StoreConfig.export(),
+    "the new submission contains the configuration in use",
+    CM.StoreConfig.serialize(CM.StoreConfig.default()),
+    export().configuration,
+  );
+};
+
+/* An export missing a required field must fail before any store is touched. */
+let incomplete_export_is_rejected = field => {
+  let fields =
+    Test_LivePage.small_export(Off)
+    |> Export.yojson_of_all
+    |> Yojson.Safe.Util.to_assoc;
+  let incomplete =
+    `Assoc(List.Assoc.remove(fields, field, ~equal=String.equal));
+  switch (Export.all_of_yojson(incomplete)) {
+  | exception (Ppx_yojson_conv_lib.Yojson_conv.Of_yojson_error(_)) => ()
+  | _ => fail("accepted an export without " ++ field)
+  };
+  check_raises("reject incomplete import", Updated.InvalidAction, () =>
+    ignore(Export.import_just_log(Yojson.Safe.to_string(incomplete)))
   );
 };
 
@@ -589,6 +575,38 @@ let malformed_share = () =>
     );
   });
 
+/* Reject a different editor format before the backup or any store is read. */
+let reject_other_format = () => {
+  open Haz3lcore;
+  let saved = {
+    ...PersistentZipper.of_text("1:¿+2"),
+    format: 1,
+  };
+  let file = {
+    ...Test_LivePage.small_export(Off),
+    format: 1,
+  };
+  let reject = label =>
+    check_raises(
+      label,
+      Failure("Unsupported Hazel editor format 1 (expected 2)"),
+    );
+  reject("bundled zipper", () =>
+    ignore(PersistentZipper.unpersist(saved, ~root=Exp))
+  );
+  reject("saved zipper", () =>
+    ignore(PersistentZipper.t_of_sexp(PersistentZipper.sexp_of_t(saved)))
+  );
+  reject("JSON zipper", () =>
+    ignore(
+      PersistentZipper.t_of_yojson(PersistentZipper.yojson_of_t(saved)),
+    )
+  );
+  reject("export", () =>
+    ignore(Export.all_of_yojson(Export.yojson_of_all(file)))
+  );
+};
+
 let tests = (
   "ExportAll",
   share_roundtrip
@@ -640,14 +658,20 @@ let tests = (
       untouched_configuration_stays_untouched,
     ),
     test_case(
-      "exports without a configuration field still parse",
+      "unreadable stored configuration stays out of submissions",
       `Quick,
-      pre_configuration_export_imports,
+      export_uses_loaded_configuration,
     ),
     test_case(
-      "importing an export without configuration keeps the stored one",
+      "reject a different editor format",
       `Quick,
-      pre_configuration_import_keeps_configuration,
+      reject_other_format,
+    ),
+    test_case("an export requires its format number", `Quick, () =>
+      incomplete_export_is_rejected("format")
+    ),
+    test_case("an export requires its configuration field", `Quick, () =>
+      incomplete_export_is_rejected("configuration")
     ),
     test_case(
       "Share on a derivation slide removes the share params",

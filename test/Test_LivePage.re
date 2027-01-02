@@ -151,6 +151,7 @@ let small_export = (mode: Haz3lcore.AutoProbe.t): Export.all => {
     autoprobe_mode: mode,
   });
   let all: Export.all = {
+    format: Haz3lcore.PersistentZipper.current_format,
     settings: Settings.Store.export(),
     explainThisModel: ExplainThisModel.Store.export(),
     scratch: Lazy.force(empty_slide),
@@ -386,7 +387,9 @@ let live_state_outlives_the_page = {
       let tutorial = Lazy.force(start);
       let start = waiting ? Lazy.force(waiting_start) : tutorial;
       HazelDB.kv_clear();
-      ScratchMode.Persist.import_all("doc", Lazy.force(empty_slide));
+      Lazy.force(empty_slide)
+      |> Updated.decode_sexp_import(ScratchMode.Model.persistent_of_sexp)
+      |> ScratchMode.Persist.import_all("doc");
       CrashHandling.last_known_good := Some(start.model);
       let check_step = ((before, drawn), step) => {
         let after = run(step, before);
@@ -574,9 +577,131 @@ let window_blur_releases_cmd = () => {
   check(bool, "Cmd is held after the window's blur", false, held());
 };
 
+/* A rejected file must leave the editor and its history available. */
+let rejected_imports = () => {
+  let m = Lazy.force(waiting_start);
+  let rejected = (label, action) => {
+    let after = update(action, m);
+    let crashed = Option.is_some(CrashHandling.current_exception^);
+    if (crashed) {
+      ignore(update(Globals(ClearException), m));
+    };
+    check(bool, label ++ " did not crash", false, crashed);
+    check(
+      bool,
+      label ++ " kept the page and history",
+      true,
+      phys_equal(m, after),
+    );
+  };
+  let current = small_export(Off);
+  let saved = {
+    ...current,
+    format: 1,
+  };
+  let file = saved |> Export.yojson_of_all |> Yojson.Safe.to_string;
+  let unsupported = {
+    ...Haz3lcore.PersistentZipper.of_text("1"),
+    format: 1,
+  };
+  let editor =
+    CellEditor.Model.from_persistent_zipper(~root=Exp, unsupported);
+  let scratch =
+    editor |> CellEditor.Model.sexp_of_persistent |> Sexplib.Sexp.to_string;
+  rejected("submission", Globals(FinishImportAll(Some(file))));
+  rejected("log", Globals(Log(FinishImport(Some(file)))));
+  rejected(
+    "scratchpad",
+    Editors(Scratch(FinishImportScratchpad(Some(scratch)))),
+  );
+  /* The outer format can be current even when one editor is not. A late
+     rejection would already have overwritten the stored scratchpads. */
+  Page.Store.save(page_of(m));
+  let slides = () => HazelDB.kv_get(ScratchMode.Persist.meta_key("scratch"));
+  let before = slides();
+  let nested = (label, submission) => {
+    let data = submission |> Export.yojson_of_all |> Yojson.Safe.to_string;
+    rejected(label, Globals(FinishImportAll(Some(data))));
+    check(
+      option(string),
+      label ++ " kept the saved slides",
+      before,
+      slides(),
+    );
+  };
+  let unsupported_format =
+    String.substr_replace_first(~pattern="(format 2)", ~with_="(format 1)");
+  let exercise =
+    ExercisesMode.Store.export(
+      ~settings=Language.CoreSettings.on,
+      ~instructor_mode=false,
+    )
+    |> unsupported_format;
+  nested(
+    "exercise editor",
+    {
+      ...current,
+      exercise,
+    },
+  );
+  let lesson = List.hd_exn(TutorialSettings.lessons);
+  let tutorial =
+    {
+      TutorialsMode.Model.cur_exercise: lesson.id,
+      exercise_data: [(lesson.id, [(Tutorial.YourImpl, unsupported)])],
+    }
+    |> TutorialsMode.Store.sexp_of_exercise_export
+    |> Sexplib.Sexp.to_string;
+  nested(
+    "tutorial editor",
+    {
+      ...current,
+      tutorial,
+    },
+  );
+  let collection =
+    ScratchMode.Persist.export_all(
+      "scratch",
+      ~default_names=[],
+      ~default_current=0,
+    )
+    |> unsupported_format;
+  nested(
+    "scratch editor",
+    {
+      ...current,
+      scratch: collection,
+    },
+  );
+  nested(
+    "documentation editor",
+    {
+      ...current,
+      documentation: collection,
+    },
+  );
+  let configuration =
+    ConfigurationMode.StoreConfig.serialize((
+      0,
+      [(ConfigurationMode.Model.persistence_key(Shortcuts), Some(editor))],
+    ));
+  nested(
+    "configuration editor",
+    {
+      ...current,
+      configuration,
+    },
+  );
+};
+
 let tests = (
   "LivePage",
   [
+    test_case(
+      "unsupported imports keep the editor usable",
+      `Quick,
+      rejected_imports,
+    ),
     test_case(
       "a crash in calculate keeps the live page's state",
       `Quick,

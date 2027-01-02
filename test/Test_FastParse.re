@@ -208,6 +208,62 @@ let reads_what_is_written =
 let tests = (
   "FastParse",
   [
+    test_case(
+      "a saved gap records its origin",
+      `Quick,
+      () => {
+        let gap = Grout.mk(Convex);
+        let sexp = Grout.sexp_of_t(gap) |> Sexplib.Sexp.to_string;
+        check(
+          bool,
+          "explicit false",
+          true,
+          String.is_substring(sexp, ~substring="(written false)"),
+        );
+        check(
+          bool,
+          "S-expression",
+          false,
+          Grout.t_of_sexp(Sexplib.Sexp.of_string(sexp)).written,
+        );
+        check(
+          bool,
+          "JSON",
+          false,
+          Grout.t_of_yojson(Grout.yojson_of_t(gap)).written,
+        );
+      },
+    ),
+    test_case(
+      "a saved hole requires its origin in S-expressions",
+      `Quick,
+      () => {
+        let sexp =
+          Grout.mk(Convex)
+          |> Grout.sexp_of_t
+          |> Sexplib.Sexp.to_string
+          |> String.substr_replace_all(~pattern="(written false)", ~with_="")
+          |> Sexplib.Sexp.of_string;
+        switch (Grout.t_of_sexp(sexp)) {
+        | exception (Sexplib.Conv.Of_sexp_error(_)) => ()
+        | _ => fail("accepted a hole without written")
+        };
+      },
+    ),
+    test_case(
+      "a saved hole requires its origin in JSON",
+      `Quick,
+      () => {
+        let fields =
+          Grout.mk(Convex) |> Grout.yojson_of_t |> Yojson.Safe.Util.to_assoc;
+        let json =
+          `Assoc(List.Assoc.remove(fields, "written", ~equal=String.equal));
+        switch (Grout.t_of_yojson(json)) {
+        | exception (Ppx_yojson_conv_lib.Yojson_conv.Of_yojson_error(_)) => ()
+        | _ => fail("accepted a hole without written")
+        };
+      },
+    ),
     semantic("nullary module parameter", "module M () = x in x"),
     semantic("last module parameter is empty", "module M(X)() = x in x"),
     semantic("nullary module item", "{ module M() = x }"),
@@ -498,28 +554,28 @@ let tests = (
         );
       },
     ),
-    test_case(
-      "refractor pins collected and reprinted",
-      `Quick,
-      () => {
-        let text = "let a = 1 in\n^^probe(a + 1)";
-        let z = PersistentZipper.from_backup_text(text, ~root=Exp);
-        check(int, "one manual pin", 1, List.length(z.refractors.manuals));
-        let (_, entry: ZipperBase.Refractor.entry) =
-          List.hd_exn(z.refractors.manuals);
-        check(
-          bool,
-          "pin is a Probe",
-          true,
-          entry.kind == Language.ProjectorKind.Probe,
-        );
-        check(
-          string,
-          "pin reprints as its trigger",
-          text,
-          String.strip(MarkerParse.to_text(z)),
-        );
-      },
+    test_case("refractor pins collected and reprinted", `Quick, () =>
+      List.iter(
+        ["let a = 1 in\n^^probe(a + 1)", "^^probe(A : +A + B)"],
+        ~f=text => {
+          let z = PersistentZipper.from_backup_text(text, ~root=Exp);
+          check(int, "one manual pin", 1, List.length(z.refractors.manuals));
+          let (_, entry: ZipperBase.Refractor.entry) =
+            List.hd_exn(z.refractors.manuals);
+          check(
+            bool,
+            "pin is a Probe",
+            true,
+            entry.kind == Language.ProjectorKind.Probe,
+          );
+          check(
+            string,
+            "pin reprints as its trigger",
+            text,
+            String.strip(MarkerParse.to_text(z)),
+          );
+        },
+      )
     ),
     test_case(
       "nested triggers: refractor pinned on a projector",

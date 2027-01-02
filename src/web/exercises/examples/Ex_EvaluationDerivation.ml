@@ -11,12 +11,13 @@ let exercise : Exercise.t =
          max_points = 10;
          prelude =
            {
+             format = 2;
              zipper =
                "((selection((focus Left)(content())(mode Normal)(anchor_caret \
                 Outer)(smart_rounded \
                 false)))(relatives((siblings(()((Grout((id \
                 4142fcba-10d7-46a5-aa4f-39e5e83fea37)(shape Convex)(spaces \
-                0))))))(ancestors())))(caret \
+                0)(written false))))))(ancestors())))(caret \
                 Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
                 -1)(pinned_stack())(indicated_call())(time())(seq \
                 0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
@@ -24,12 +25,13 @@ let exercise : Exercise.t =
            };
          setup =
            {
+             format = 2;
              zipper =
                "((selection((focus Left)(content())(mode Normal)(anchor_caret \
                 Outer)(smart_rounded \
                 false)))(relatives((siblings(()((Grout((id \
                 54bc9a91-0c32-4fce-a146-23a705a914c1)(shape Convex)(spaces \
-                0))))))(ancestors())))(caret \
+                0)(written false))))))(ancestors())))(caret \
                 Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
                 -1)(pinned_stack())(indicated_call())(time())(seq \
                 0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
@@ -43,6 +45,7 @@ let exercise : Exercise.t =
                    {
                      jdmt =
                        {
+                         format = 2;
                          zipper =
                            "((selection((focus Left)(content())(mode \
                             Normal)(anchor_caret Outer)(smart_rounded \

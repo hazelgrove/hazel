@@ -231,6 +231,12 @@ let rec exp_end = function
 (* An expression left of an infix operator: as left_pat. *)
 let left_exp e =
   match exp_end e with
+  (* The leading plus of an expression annotation ends with the colon.
+     A loose binder in its last entry can still take the operator. *)
+  | Ascription (SumTyp entries) -> (
+      match List.last entries with
+      | Some (BadEntry t) when open_for_colon t -> give_up ()
+      | Some (BadEntry _ | Variant _) | None -> e)
   | Ascription t when open_for_colon t -> give_up ()
   | Ascription _ | BodyAfterIn | OtherExp -> e
 
@@ -723,20 +729,24 @@ noLeadSumRest:
     | t = binderTyp(outer) { t }
     | t1 = self; DASH_ARROW; t2 = self { ArrowType(left_typ t1, t2) }
 
+(* A leading plus. What follows is one entry, or a sum without it, whose
+   entries are then this one's: `+ A + B -> C` is `+ ((A + B) -> C)`. *)
+%inline leading_sum:
+    | PLUS; t = typ_no_hole { led_by_plus t }
+
 typ_inner:
     | t = typ_core(typ_inner, typ) { t }
-    (* A leading plus. What follows is one entry, or a sum without it, whose
-       entries are then this one's: `+ A + B -> C` is `+ ((A + B) -> C)`. *)
-    | PLUS; t = typ_no_hole { led_by_plus t }
+    | t = leading_sum { t }
     (* Sums without the leading plus: `Nil + Cons(Int, T)`. LR tells the head
        from a plain typ on the PLUS lookahead. *)
     | h = noLeadSumTerm; PLUS; rest = noLeadSumRest { sum_of h rest }
 
-(* An expression ascription's type: typ without a top-level sum.
-   MakeTerm ends an expression ascription before `+` (`x : SInt + 1` is
-   `(x : SInt) + 1`, and `x : A ... B + C` is `(x : A ... B) + C`), so the
-   sum reading must not be on offer here, after `...` either. Nor with a
-   leading plus: `x : + A` is `(x : ?) + A`. *)
+(* As in Segment.ends_a_type, only a plus immediately after the colon
+   introduces a sum. Otherwise `x : A ... B + C` is `(x : A ... B) + C`. *)
+exp_annotation:
+    | t = leading_sum { t }
+    | t = exp_asc_typ { t }
+
 exp_asc_typ:
     | t1 = exp_asc_typ_inner; TUPLE_EXTENSION; t2 = exp_asc_typ { ProdExtension(left_typ t1, t2) }
     | t = exp_asc_typ_inner { t } %prec TYP_END
@@ -953,7 +963,7 @@ exp:
     | l = QUOTED_LABEL { Label(l) }
     | c = CONSTRUCTOR_IDENT; SLASH_TILDE; { Constructor(c, Some(None)) }
     | c = CONSTRUCTOR_IDENT; TILDE; t = typ_no_hole;  { Constructor(c, Some(Some(t))) }
-    | e = exp; COLON; t = exp_asc_typ { Asc(left_exp e, t) }
+    | e = exp; COLON; t = exp_annotation { Asc(left_exp e, t) }
     | s = STRING { Atom (String s)}
     | OPEN_TRIPLE_CURLY; e = exp; CLOSE_TRIPLE_CURLY { IndicationExp(e) }
     | OPEN_PAREN; e = exp; CLOSE_PAREN { ParenExp(e) }

@@ -68,7 +68,7 @@ module Store: {
   let import:
     (
       ~settings: 'a,
-      string,
+      exercise_export,
       ~tutorial_lessons: list(TutorialText.lesson),
       ~instructor_mode: bool
     ) =>

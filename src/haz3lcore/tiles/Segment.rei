@@ -97,7 +97,14 @@ let settle_reading:
   ) =>
   (t, bool);
 let presplit_orphans: t => t;
-let ends_a_type: (~in_exp: bool, Tile.t) => bool;
+let sum_start_piece:
+  Piece.t =>
+  [
+    | `Skip
+    | `Starts
+    | `Blocks
+  ];
+let ends_a_type: (~in_exp: bool, ~leading_plus: bool, Tile.t) => bool;
 let in_item: Sort.t => Sort.t;
 let next_sort: (Sort.t, Tile.t) => Sort.t;
 

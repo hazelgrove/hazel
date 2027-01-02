@@ -835,6 +835,7 @@ let import_log_from =
     |> Page.Model.with_live(live);
   let data =
     Export.yojson_of_all({
+      format: Haz3lcore.PersistentZipper.current_format,
       settings: "",
       explainThisModel: "",
       scratch: "",

@@ -1692,9 +1692,14 @@ let (parse_cases, agreement_cases, read_back_cases) =
           "a list type ending in a comma",
           ["type t = [Int,] in 1"],
         ),
-        gives_up_on_each_test(
+        agrees_on_each_test(
           "a leading plus after an expression ascription",
-          ["x : + A + B"],
+          [
+            "x : + A + B",
+            "A:+A::[]",
+            "(x : + A, 1 : Int + 2)",
+            "{x : + A + B; 1}",
+          ],
         ),
         gives_up_on_each_test(
           "a leading plus after an expression ascription's arrow",

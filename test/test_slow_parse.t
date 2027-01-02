@@ -10,9 +10,9 @@ keeping the excerpt on the same line.
   $ sed -n 's/^SLOW PARSE (cli, .* | head: /head: /p' notes
   head: let x = f y in\nx
 
-A submission saved by an older Hazel loads from its backup text. The warning
+A damaged zipper in a current submission loads from its backup text. The warning
 must stay out of the grades on stdout, which are read as JSON. The id is that
-of the Recursive Fibonacci exercise, and "stale" no longer decodes as a zipper.
+of the Recursive Fibonacci exercise, and "damaged" cannot decode as a zipper.
 
   $ cat > exercise.sexp <<'EOF'
   > ((cur_exercise 12f5e34d-d211-4332-91e2-815e9e183885)
@@ -20,7 +20,7 @@ of the Recursive Fibonacci exercise, and "stale" no longer decodes as a zipper.
   >   ((12f5e34d-d211-4332-91e2-815e9e183885
   >     (PCode
   >      ((editors
-  >        ((YourImpl ((zipper stale) (backup_text "let x = 1 in x")))))
+  >        ((YourImpl ((format 2) (zipper damaged) (backup_text "let x = 1 in x")))))
   >       (title t) (hidden_bugs ()) (prompt p)
   >       (point_distribution
   >        ((test_validation 1) (mutation_testing 1) (impl_grading 1)))
@@ -29,10 +29,10 @@ of the Recursive Fibonacci exercise, and "stale" no longer decodes as a zipper.
   > EOF
   $ node -e 'const fs = require("fs");
   > fs.writeFileSync("submission.json", JSON.stringify({
-  >   settings: "", explainThisModel: "", scratch: "", tutorial: "",
+  >   format: 2, configuration: "", settings: "", explainThisModel: "", scratch: "", tutorial: "",
   >   documentation: "", log: "",
   >   exercise: fs.readFileSync("exercise.sexp", "utf8") }))'
   $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-json submission.json >grades.json 2>notes
   $ node -e 'JSON.parse(require("fs").readFileSync("grades.json", "utf8"))'
   $ grep '^Warning' notes
-  Warning: using backup text! Serialization may be for an older version of Hazel.
+  Warning: damaged editor data, using backup text.

@@ -85,7 +85,7 @@ module Store: {
   let export: (~settings: 'a, ~instructor_mode: bool) => string;
   let import:
     (
-      string,
+      exercise_export,
       ~exercise_specs: list(Model.exercise_spec),
       ~settings: 'a,
       ~instructor_mode: bool

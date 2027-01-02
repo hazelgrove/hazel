@@ -13,6 +13,7 @@ let exercise : Exercise.t =
            { test_validation = 1; mutation_testing = 1; impl_grading = 2 };
          prelude =
            {
+             format = 2;
              zipper =
                "((selection((focus Left)(content())(mode Normal)(anchor_caret \
                 Outer)(smart_rounded false)))(relatives((siblings(((Tile((id \
@@ -76,7 +77,7 @@ let exercise : Exercise.t =
                 e431488c-a699-447d-856c-2e40869d3bbf)(content(Whitespace\"\\n\")))))))))(Secondary((id \
                 ddb3e489-c2df-4e67-a10f-7f13bc2a94a0)(content(Whitespace\" \
                 \")))))((Grout((id eb5dbce3-88e3-494e-aa29-0d512045a946)(shape \
-                Convex)(spaces 0))))))(ancestors())))(caret \
+                Convex)(spaces 0)(written false))))))(ancestors())))(caret \
                 Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
                 -1)(pinned_stack())(indicated_call())(time())(seq \
                 0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
@@ -88,6 +89,7 @@ let exercise : Exercise.t =
            };
          correct_impl =
            {
+             format = 2;
              zipper =
                "((selection((focus Left)(content())(mode Normal)(anchor_caret \
                 Outer)(smart_rounded false)))(relatives((siblings(((Tile((id \
@@ -211,7 +213,7 @@ let exercise : Exercise.t =
                 74f410c5-b8ef-40b9-a28c-471e7103cf46)(content(Whitespace\"\\n\")))))))))(Secondary((id \
                 1d00e963-0561-4bd0-a5a4-7a6fda480c58)(content(Whitespace\" \
                 \")))))((Grout((id 84e0eb4d-d8da-43b7-966f-643bac9fe1be)(shape \
-                Convex)(spaces 0))))))(ancestors())))(caret \
+                Convex)(spaces 0)(written false))))))(ancestors())))(caret \
                 Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
                 -1)(pinned_stack())(indicated_call())(time())(seq \
                 0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
@@ -228,6 +230,7 @@ let exercise : Exercise.t =
            {
              tests =
                {
+                 format = 2;
                  zipper =
                    "((selection((focus Left)(content())(mode \
                     Normal)(anchor_caret Outer)(smart_rounded \
@@ -267,7 +270,7 @@ let exercise : Exercise.t =
                     CellJoin))))(Secondary((id \
                     99e9c2cd-80ca-4a1e-8a2b-6c8d3a529c1a)(content(Whitespace\"\\n\")))))((Grout((id \
                     3b710475-5b43-4e13-b7f3-323880c553ac)(shape Convex)(spaces \
-                    0))))))(ancestors())))(caret \
+                    0)(written false))))))(ancestors())))(caret \
                     Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
                     -1)(pinned_stack())(indicated_call())(time())(seq \
                     0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
@@ -279,6 +282,7 @@ let exercise : Exercise.t =
            };
          your_impl =
            {
+             format = 2;
              zipper =
                "((selection((focus Left)(content())(mode Normal)(anchor_caret \
                 Outer)(smart_rounded false)))(relatives((siblings(((Tile((id \
@@ -314,11 +318,11 @@ let exercise : Exercise.t =
                 da2a7be3-1a40-4bc7-9de5-f3859e03b495)(content(Whitespace\" \
                 \")))))))))(Grout((id \
                 4ab2939e-2d54-4728-bb7b-1fbf3b6192e8)(shape Convex)(spaces \
-                0)))(Secondary((id \
+                0)(written false)))(Secondary((id \
                 d31c9ca7-19b3-498b-a852-f7c8165bbe94)(content(Whitespace\"\\n\")))))))))(Secondary((id \
                 33139dcf-83e0-47f9-97d9-9bf090573326)(content(Whitespace\" \
                 \")))))((Grout((id 2f69627f-253b-4d80-af1b-d2321abf0fbe)(shape \
-                Convex)(spaces 0))))))(ancestors())))(caret \
+                Convex)(spaces 0)(written false))))))(ancestors())))(caret \
                 Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
                 -1)(pinned_stack())(indicated_call())(time())(seq \
                 0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
@@ -330,6 +334,7 @@ let exercise : Exercise.t =
              {
                impl =
                  {
+                   format = 2;
                    zipper =
                      "((selection((focus Left)(content())(mode \
                       Normal)(anchor_caret Outer)(smart_rounded \
@@ -377,7 +382,8 @@ let exercise : Exercise.t =
                       1f47b6a1-b371-4100-a00d-b34da2f1e3ab)(content(Whitespace\" \
                       \")))))((Grout((id \
                       1c84de0f-5625-4704-9b2f-d0b97e6a9bd3)(shape \
-                      Convex)(spaces 0))))))(ancestors())))(caret \
+                      Convex)(spaces 0)(written \
+                      false))))))(ancestors())))(caret \
                       Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
                       -1)(pinned_stack())(indicated_call())(time())(seq \
                       0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
@@ -389,6 +395,7 @@ let exercise : Exercise.t =
              {
                impl =
                  {
+                   format = 2;
                    zipper =
                      "((selection((focus Left)(content())(mode \
                       Normal)(anchor_caret Outer)(smart_rounded \
@@ -436,7 +443,8 @@ let exercise : Exercise.t =
                       66394188-7d90-4927-b2aa-fbc9637ebd90)(content(Whitespace\" \
                       \")))))((Grout((id \
                       0b3175f5-9638-44ba-9d58-1b311dfa7264)(shape \
-                      Convex)(spaces 0))))))(ancestors())))(caret \
+                      Convex)(spaces 0)(written \
+                      false))))))(ancestors())))(caret \
                       Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
                       -1)(pinned_stack())(indicated_call())(time())(seq \
                       0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
@@ -448,6 +456,7 @@ let exercise : Exercise.t =
              {
                impl =
                  {
+                   format = 2;
                    zipper =
                      "((selection((focus Left)(content())(mode \
                       Normal)(anchor_caret Outer)(smart_rounded \
@@ -594,7 +603,8 @@ let exercise : Exercise.t =
                       \")))))))))(Secondary((id \
                       68fc234f-0497-4d94-9d78-be550e4c7490)(content(Whitespace\"\\n\")))))((Grout((id \
                       561709df-4ca9-4cd7-b7cd-915dab6bd3ec)(shape \
-                      Convex)(spaces 0))))))(ancestors())))(caret \
+                      Convex)(spaces 0)(written \
+                      false))))))(ancestors())))(caret \
                       Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
                       -1)(pinned_stack())(indicated_call())(time())(seq \
                       0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
@@ -613,6 +623,7 @@ let exercise : Exercise.t =
            {
              tests =
                {
+                 format = 2;
                  zipper =
                    "((selection((focus Left)(content())(mode \
                     Normal)(anchor_caret Outer)(smart_rounded \

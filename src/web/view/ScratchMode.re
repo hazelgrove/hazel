@@ -474,46 +474,32 @@ module Persist = {
     persistent |> Model.sexp_of_persistent |> Sexplib.Sexp.to_string;
   };
 
-  /* Deserialize monolithic export format and distribute to per-slide keys. */
-  let import_all = (prefix: string, data: string): unit =>
-    try({
-      let persistent: Model.persistent =
-        data |> Sexplib.Sexp.of_string |> Model.persistent_of_sexp;
-      let (current, scratchpads) = persistent;
-      let names =
-        List.map(~f=(sp: Scratchpad.persistent) => sp.name, scratchpads);
-      save_meta(
-        prefix,
-        {
-          current,
-          names,
-        },
-      );
-      List.iter(
-        ~f=
-          (sp: Scratchpad.persistent) =>
-            switch (sp.kind) {
-            | CodePersist({ editor, agent }) =>
-              switch (editor) {
-              | Some(_) =>
-                save_slide_kind(
-                  prefix,
-                  sp.name,
-                  CodePersist({
-                    editor,
-                    agent,
-                  }),
-                )
-              | None => ()
-              };
-              save_agent(prefix, sp.name, agent);
-            | DrvPersist(_) as k => save_slide_kind(prefix, sp.name, k)
-            },
-        scratchpads,
-      );
-    }) {
-    | _ => print_endline("ScratchMode.Persist.import_all: error")
-    };
+  let import_all =
+      (prefix: string, (current, scratchpads): Model.persistent): unit => {
+    let names =
+      List.map(~f=(sp: Scratchpad.persistent) => sp.name, scratchpads);
+    save_meta(
+      prefix,
+      {
+        current,
+        names,
+      },
+    );
+    List.iter(
+      ~f=
+        (sp: Scratchpad.persistent) =>
+          switch (sp.kind) {
+          | CodePersist({ editor, agent }) =>
+            switch (editor) {
+            | Some(_) => save_slide_kind(prefix, sp.name, sp.kind)
+            | None => ()
+            };
+            save_agent(prefix, sp.name, agent);
+          | DrvPersist(_) => save_slide_kind(prefix, sp.name, sp.kind)
+          },
+      scratchpads,
+    );
+  };
 };
 
 /* A link never writes over a scratchpad. Its text goes to the first of
@@ -993,8 +979,9 @@ module Update = {
         | Code({ agent, _ }) =>
           let new_data =
             data
-            |> Sexplib.Sexp.of_string
-            |> CellEditor.Model.persistent_of_sexp
+            |> Updated.decode_sexp_import(
+                 CellEditor.Model.persistent_of_sexp,
+               )
             |> CellEditor.Model.unpersist(~settings=settings.core);
           WorkerClient.cancel();
 

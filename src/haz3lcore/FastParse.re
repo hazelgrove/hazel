@@ -374,19 +374,19 @@ let weave =
     );
   /* At file load the outer segment is remolded already. Inside a child,
      a type sum or tuple extension can straddle an ascription, as in
-     (1 : A + B) and (a:A ... b). Paste settles children later. */
-  let annotation = ref(`Absent);
+     (1 : A + B) and (a:A ... b). A token with no mold at the requested
+     sort also needs remolding. Paste settles children later. */
+  let molding = ref(`Plain);
   let operator = () =>
-    if (annotation^ == `Seen) {
-      annotation := `Ambiguous;
+    if (molding^ == `After_colon) {
+      molding := `Remold;
     };
   let weave_child = (sort, read) => {
-    let outer = annotation^;
-    annotation := `Absent;
+    let outer = molding^;
+    molding := `Plain;
     let (child, rest) = read();
-    let child =
-      annotation^ == `Ambiguous ? Segment.remold(child, sort()) : child;
-    annotation := outer;
+    let child = molding^ == `Remold ? Segment.remold(child, sort()) : child;
+    molding := outer;
     (child, rest);
   };
   let rec weave_seg = (seg: Segment.t): Segment.t => {
@@ -419,7 +419,7 @@ let weave =
              another plus. Let the same remolding as typing settle it. */
           let (gap, _) = expect("+");
           if (loading) {
-            annotation := `Ambiguous;
+            molding := `Remold;
           };
           let plus =
             Piece.mk_tile((Form.Compound(SumSingle), Sort.Typ), []);
@@ -498,15 +498,22 @@ let weave =
     | Secondary(_) => []
     | Grout(g) =>
       /* residual structural grout: either hole spelling is acceptable */
-      let (gap, _) = expect_hole();
-      gap_pieces(gap) @ [Piece.Grout(g)];
+      let (gap, tok) = expect_hole();
+      gap_pieces(gap)
+      @ [
+        Piece.Grout({
+          ...g,
+          written: String.equal(tok, implicit_hole),
+        }),
+      ];
     | Tile(t) when Tile.is_explicit_hole(t) =>
       /* source `?` keeps the explicit tile; `¿` means implicit Grout */
       let (gap, tok) = expect_hole();
       gap_pieces(gap)
       @ [
         String.equal(tok, implicit_hole)
-          ? Piece.Grout(Grout.mk(~id=t.id, Convex)) : Piece.Tile(t),
+          ? Piece.Grout(Grout.mk(~id=t.id, ~written=true, Convex))
+          : Piece.Tile(t),
       ];
     | Projector(_) => raise(Mismatch)
     | Tile(t) =>
@@ -515,8 +522,11 @@ let weave =
       };
       if (loading) {
         switch (t.form, t.sort) {
-        | (Compound(TypeAsc), _) when annotation^ == `Absent =>
-          annotation := `Seen
+        /* A wrong-sort token like the 1 in x:+A(1) needs the editor's
+           stray-token mold even inside a child with no colon of its own. */
+        | (_, Any) => molding := `Remold
+        | (Compound(TypeAsc), _) when molding^ == `Plain =>
+          molding := `After_colon
         | (Compound(Plus | SumSingle), Typ)
         | (Compound(TupleExtension), _) => operator()
         /* Only these operators can disagree with Menhir about the end of the

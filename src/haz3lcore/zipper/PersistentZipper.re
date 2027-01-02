@@ -1,7 +1,29 @@
 open Util;
 
+/* Format 2 records whether each hole was written. Check it before
+   attempting to recover a damaged zipper from its backup text. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type format = int;
+let current_format = 2;
+
+let check_format = n => {
+  if (n != current_format) {
+    failwith(
+      Printf.sprintf(
+        "Unsupported Hazel editor format %d (expected %d)",
+        n,
+        current_format,
+      ),
+    );
+  };
+  n;
+};
+let format_of_sexp = s => check_format(format_of_sexp(s));
+let format_of_yojson = j => check_format(format_of_yojson(j));
+
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
+  format,
   zipper: string,
   backup_text: string,
 };
@@ -17,6 +39,7 @@ let to_string = z => MarkerParse.to_text(z);
    that genuinely end in blank lines lossless across a round-trip. */
 let persist = (zipper: Zipper.t) => {
   {
+    format: current_format,
     zipper: Zipper.sexp_of_t(zipper) |> Sexplib.Sexp.to_string,
     backup_text: to_string(zipper) ++ "\n",
   };
@@ -83,6 +106,7 @@ let persist_changed = (~original: Zipper.t, zipper: Zipper.t): option(t) => {
    intentional, so unpersist takes it without the stale-serialization
    warning. */
 let of_text = (text: string): t => {
+  format: current_format,
   zipper: "",
   backup_text: text,
 };
@@ -179,7 +203,9 @@ let from_backup_text = (backup_text: string, ~root): Zipper.t =>
     Zipper.init();
   };
 
-let unpersist = (persisted: t, ~root) =>
+let unpersist = (persisted: t, ~root) => {
+  /* Bundled exercises construct records directly, bypassing both decoders. */
+  ignore(check_format(persisted.format));
   if (String.equal(persisted.zipper, "")) {
     from_backup_text(persisted.backup_text, ~root);
   } else {
@@ -187,12 +213,11 @@ let unpersist = (persisted: t, ~root) =>
     /* Exceptions are an open type, and whichever one decoding raises, the
        backup text is what there is left to load. */
     | _ =>
-      prerr_endline(
-        "Warning: using backup text! Serialization may be for an older version of Hazel.",
-      );
+      prerr_endline("Warning: damaged editor data, using backup text.");
       from_backup_text(persisted.backup_text, ~root);
     };
   };
+};
 
 /* For a built-in slide, read the original models only once, and only if
    the text matches. Keep no parsed editor or generated ids. */

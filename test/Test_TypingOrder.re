@@ -1593,10 +1593,11 @@ let forms_lost_their_ids = (~start, text, edit, after, z): option(fault) => {
 
 /* After each key, and as the caret leaves the place, which takes what was
    edited apart and puts it together again. `observe` gets the last key's. */
-let fault_after = (~observe=(_, _) => (), text, edit): option(fault) =>
+let fault_after =
+    (~entry=Typed, ~observe=(_, _) => (), text, edit): option(fault) =>
   switch (
     {
-      let start = enter(Typed, Zipper.init(), text);
+      let start = enter(entry, Zipper.init(), text);
       let steps = steps_from(start, text, edit);
       let (last_text, last) = List.last_exn(steps);
       let left =
@@ -2493,11 +2494,11 @@ let wrapped_blank =
     },
   );
 
-let check_no_fault = (text, edit) =>
+let check_no_fault = (~entry=Typed, text, edit) =>
   Alcotest.(check(option(string)))(
     text_after(text, edit),
     None,
-    Option.map(fault_after(text, edit), ~f=show_fault),
+    Option.map(fault_after(~entry, text, edit), ~f=show_fault),
   );
 
 /* A dot typed between the two texts, and taken out again. */
@@ -2513,19 +2514,22 @@ let no_fault_case = (~speed=`Slow, text, edit) =>
   );
 
 /* Without a fault, and the same as the text read whole. */
+let edit_reads_whole = (~entry=Typed, text, edit) => {
+  let (after, z) =
+    List.last_exn(
+      steps_from(enter(entry, Zipper.init(), text), text, edit),
+    );
+  check_no_fault(~entry, text, edit);
+  Alcotest.(check(EditingPrelude.segment))(
+    after,
+    holes_first(read_whole(after)),
+    holes_first(Zipper.unselect_and_zip(~erase_buffer=true, z)),
+  );
+};
+
 let edit_case = (speed, (text, edit)) =>
-  Alcotest.test_case(
-    show_edit((text, edit)),
-    speed,
-    () => {
-      let (after, z) = List.last_exn(steps(text, edit));
-      check_no_fault(text, edit);
-      Alcotest.(check(EditingPrelude.segment))(
-        after,
-        holes_first(read_whole(after)),
-        holes_first(Zipper.unselect_and_zip(~erase_buffer=true, z)),
-      );
-    },
+  Alcotest.test_case(show_edit((text, edit)), speed, () =>
+    edit_reads_whole(text, edit)
   );
 
 /* Reassociate.read makes of the tokens what typing them from left to right
@@ -2663,7 +2667,7 @@ let members_with_in = {
 let word_for_an_operator =
   Alcotest.test_case(
     "a word between two operands leaves a text unfinished", `Quick, () =>
-    List.iter(["1 : + abs t->_", "a t b"], ~f=text =>
+    List.iter(["1 : ? + abs t->_", "a t b"], ~f=text =>
       Alcotest.(check(pair(bool, bool)))(
         text,
         (true, false),
@@ -3829,6 +3833,7 @@ let compact_source = {
     sum
       ? oneof_list([
           ("type t=", " in 1"),
+          ("A:", ""),
           ("let x:", "=? in x"),
           ("let x:Int->", "=? in x"),
           ("let x:(Int,", ")=? in x"),
@@ -3957,19 +3962,44 @@ let unchanged_suffix = () => {
 
 let annotated_child = {
   open QCheck.Gen;
-  let* term = oneof_list(["1", "a", "f()", string_over_lines]);
-  let* (annotation, must_be_fast) =
+  let* term = oneof_list(["1", "A", "a", "f()", string_over_lines]);
+  let* literal =
+    oneof_list(
+      List.filter(leaves(E), ~f=s =>
+        Token.is_int(s)
+        || Token.is_float(s)
+        || Token.is_string(s)
+        || Token.is_bool(s)
+      ),
+    );
+  let payload = "A(" ++ literal ++ ")";
+  let* prefix = oneof_list(["+ ", "+ + ", "+ + + "]);
+  let* (annotation, rest, mode) =
     oneof_list([
-      ("A + B", true),
-      ("A ... b", true),
-      ("+ A", false),
-      ("Int", true),
-      ("(A + B)", true),
-      ("(+ +A)", true),
-      ("(A + +B)", false),
+      ("A", " + B", `Full),
+      ("Int", " + 2", `Full),
+      ("A ... b", "", `Full),
+      ("+ A", "", `Full),
+      ("+ " ++ payload, "", `Full),
+      (payload, "", `Full),
+      ("+A + B", "", `Full),
+      ("+ A(Int) + B + C", "", `Full),
+      ("#sum# + A(Int) + B({let y : Int})", "", `Full),
+      ("+A + B", " :: []", `Full),
+      (
+        prefix ++ "A",
+        " :: []",
+        String.equal(prefix, "+ ") ? `Full : `Missing_leading_variant,
+      ),
+      ("+ A", " - 2", `Full),
+      ("+ A(Int) + B", " == a", `Full),
+      ("+ A + B", " : ?", `Full),
+      ("Int", "", `Full),
+      ("(A + B)", "", `Full),
+      ("(+ +A)", "", `Missing_leading_variant),
+      ("(A + +B)", "", `Editor_only),
     ]);
-  let child = term ++ " : " ++ annotation;
-  let* child = oneof_list([child, "(" ++ child ++ ")"]);
+  let* parens = bool;
   let+ (l, r) =
     oneof_list([
       ("", ""),
@@ -3977,7 +4007,33 @@ let annotated_child = {
       ("f(", ")"),
       ("let x = ", " in x"),
     ]);
-  (must_be_fast, l ++ child ++ r);
+  let wrap = child => l ++ (parens ? "(" ++ child ++ ")" : child) ++ r;
+  let text = wrap(term ++ " : " ++ annotation ++ rest);
+  let control = wrap("(" ++ term ++ " : (" ++ annotation ++ "))" ++ rest);
+  (text, control, mode);
+};
+
+let leading_plus_edits = {
+  open QCheck.Gen;
+  let* (text, _, _) = annotated_child;
+  let+ compact = bool;
+  let i = String.index_exn(text, ':');
+  let text =
+    compact
+      ? String.prefix(text, i - 1) ++ ":" ++ String.drop_prefix(text, i + 2)
+      : text;
+  (text, compact ? i : i + 2);
+};
+
+/* Adding or deleting a leading plus gives the same pieces as typing the new text. */
+let leading_plus_reads_whole = ((text, i)) => {
+  let with_plus =
+    String.prefix(text, i) ++ "+" ++ String.drop_prefix(text, i);
+  /* Typing a lone quote adds its partner. Paste strings intact. */
+  let entry = String.contains(text, '"') ? Pasted : Typed;
+  edit_reads_whole(~entry, text, Type(i, "+"));
+  edit_reads_whole(~entry, with_plus, Key(i, Right));
+  true;
 };
 
 /* FastParse.weave names the operators that Menhir gives to the type where typing
@@ -4012,10 +4068,47 @@ let every_operator_after_a_type =
 let fast_reader_accepts = text =>
   Result.is_ok(FastParse.parsed_of_text(~loading=true, ~root=Exp, text));
 
+/* Parentheses spelling out where the type ends do not change the program.
+   With [~menhir=`Same_as_editor], Menhir also gives the same term as the editor;
+   consecutive leading pluses (`+ + A`) get a missing-variant hole in the editor
+   and after FastParse's remolding, so Menhir is checked against its own control;
+   missing infix variants (`A + +B`) are left to the editor. */
+let annotation_groups_as_written = (~menhir=`Same_as_editor, text, control) => {
+  let expected = Test_MenhirFuzz.make_term_parse(control) |> Option.value_exn;
+  let agrees = (name, expected, read) =>
+    Option.exists(read(text), ~f=Test_MenhirFuzz.equal_terms(expected))
+    || QCheck.Test.fail_reportf(
+         "annotation_groups_as_written: %s did not read %s as %s",
+         name,
+         text,
+         control,
+       );
+  agrees("editor", expected, Test_MenhirFuzz.make_term_parse)
+  && (
+    switch (menhir) {
+    | `Same_as_editor =>
+      agrees("Menhir", expected, Test_MenhirFuzz.menhir_parse)
+    | `Own_control =>
+      let menhir_expected =
+        Test_MenhirFuzz.menhir_parse(control) |> Option.value_exn;
+      agrees("Menhir", menhir_expected, Test_MenhirFuzz.menhir_parse);
+    | `Skip => true
+    }
+  );
+};
+
 /* Every annotation must read as typed. The fast reader can leave missing
-   types (`1 : + A`) and missing variants in infix sums to the editor. */
-let annotated_child_reads_as_typed = ((must_be_fast, text)) => {
-  reads_as_typed(text)
+   variants in infix sums (`(A + +B)`) to the editor. */
+let annotated_child_reads_as_typed = ((text, control, mode)) => {
+  let (menhir, must_be_fast) =
+    switch (mode) {
+    | `Full => (`Same_as_editor, true)
+    | `Missing_leading_variant => (`Own_control, true)
+    | `Editor_only => (`Skip, false)
+    };
+  annotation_groups_as_written(~menhir, text, control)
+  && tokens_read_as_typed(text)
+  && reads_as_typed(text)
   && (
     !must_be_fast
     || fast_reader_accepts(text)
@@ -4107,6 +4200,11 @@ let touching_symbols = [
   ("let f=fun x->-x in f(-1)", "1"),
   ("case 1|a=>-a end", "-1"),
   ("type T=+A+B in (A:T)", "A"),
+  ("A:+A::[]", "[A]"),
+  ("A:+A==A:+A", "true"),
+  ("+1", "? + 1"),
+  ("1:?+2", "3"),
+  ("1:Int+2", "3"),
   ("let x:+A+Other=Other in x", "Other"),
   ("let f:Int->+A+B=fun x->A in f(-1)", "A"),
   ("let (x,y):(Int,+A)=(1,A) in x", "1"),
@@ -4133,6 +4231,53 @@ let value_of = z => {
       MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
     );
   QCheck_Util.show_core_exp(Test_Evaluator_Prelude.evaluate(elaborated));
+};
+
+let saved_addition = {
+  open QCheck.Gen;
+  let* x = int_bound(9);
+  let* y = int_bound(9);
+  let* space = oneof_list(["", " "]);
+  let+ nested = bool;
+  let text =
+    Int.to_string(x) ++ space ++ ":" ++ space ++ "¿+" ++ Int.to_string(y);
+  let text = nested ? "(" ++ text ++ ")" : text;
+  (text, nested ? 1 : 0, Int.to_string(x + y));
+};
+
+/* Retyping the first digit preserves the saved type hole and the addition. */
+let saved_addition_survives_retyping = ((text, i, value)) => {
+  let saved =
+    PersistentZipper.from_backup_text(text, ~root=Exp)
+    |> PersistentZipper.persist;
+  /* A fallback to the text must not count as a successful zipper read. */
+  let z =
+    PersistentZipper.unpersist(
+      {
+        ...saved,
+        backup_text: "",
+      },
+      ~root=Exp,
+    );
+  let check = z => {
+    let fail =
+      QCheck.Test.fail_reportf(
+        "saved_addition_survives_retyping: %s, %s",
+        text,
+      );
+    switch (settlement_fault(~root=Exp, z, Zipper.zip(z))) {
+    | Some(fault) => fail(show_fault(fault))
+    | None =>
+      let saved = MarkerParse.to_text(z);
+      let result = value_of(z);
+      String.equal(saved, text)
+      && String.equal(result, value)
+      || fail("saved " ++ saved ++ ", evaluated to " ++ result);
+    };
+  };
+  check(z)
+  && check(retype(Left, text, i, z))
+  && check(retype(Right, text, i, z));
 };
 
 /* Pasted, loaded, and saved and loaded again, and `typed` too if it can be, the
@@ -5887,7 +6032,14 @@ let tests = [
   ),
   (
     "Typing Order: Edits",
-    [
+    QuickAndSlow.law(
+      ~quick=1,
+      ~count=100,
+      "adding or deleting a leading plus reads like the new text",
+      QCheck.make(~print=fst, leading_plus_edits),
+      leading_plus_reads_whole,
+    )
+    @ [
       Alcotest.test_case(
         "a pattern dot settles its receiver on both insertion and deletion",
         `Quick,
@@ -6331,6 +6483,45 @@ let tests = [
       edit_case(`Quick, ("ax", Type(1, "\n"))),
       edit_case(`Quick, ("casex || 1 => 2 end", Cut(4, 7))),
       edit_case(`Quick, ("x : M.fun T -> 1", Cut(6, 10))),
+      edit_case(`Quick, ("x:++A", Key(2, Right))),
+      Alcotest.test_case(
+        "loose hashes between colon and leading plus reunite before deciding sum",
+        `Quick,
+        () => {
+          let sp = Piece.mk_secondary(Id.mk(), " ");
+          let tok = s => Piece.mk_tile(Form.classify_label(Exp, [s]), []);
+          let seg = [
+            tok("x"),
+            sp,
+            tok(":"),
+            sp,
+            tok("#"),
+            sp,
+            tok("a"),
+            tok("#"),
+            sp,
+            tok("+"),
+            sp,
+            tok("{"),
+            sp,
+            tok("let"),
+            sp,
+            tok("y"),
+            sp,
+            tok(":"),
+            sp,
+            tok("Int"),
+            sp,
+            tok("}"),
+          ];
+          let got = Reassociate.read(~root=Exp, seg);
+          Alcotest.(check(option(EditingPrelude.segment)))(
+            "reads as whole",
+            Some(holes_first(read_whole("x : # a# + { let y : Int }"))),
+            Option.map(got, ~f=holes_first),
+          );
+        },
+      ),
       edit_case(`Quick, ("^x", Wrap(0, 1, "{"))),
       edit_case(`Quick, ("&&", Wrap(0, 1, "{"))),
     ]
@@ -6548,6 +6739,13 @@ let tests = [
       ),
       wrapped_blank,
     ]
+    @ QuickAndSlow.law(
+        ~quick=2,
+        ~count=20,
+        "a saved type hole and addition survive retyping the first digit",
+        QCheck.make(~print=((text, _, _)) => text, saved_addition),
+        saved_addition_survives_retyping,
+      )
     @ digit_edits
     @ [
       Alcotest.test_case(
@@ -6628,6 +6826,32 @@ let tests = [
     "Typing Order: Pieces In Any Order",
     [
       Alcotest.test_case(
+        "consecutive leading pluses before cons",
+        `Quick,
+        () => {
+          let text = "A : + + A :: []";
+          Alcotest.(check(bool))(
+            "annotation_groups_as_written",
+            true,
+            annotation_groups_as_written(
+              ~menhir=`Own_control,
+              text,
+              "(A : + + A) :: []",
+            ),
+          );
+          Alcotest.(check(bool))(
+            "reads_as_typed",
+            true,
+            reads_as_typed(text),
+          );
+          Alcotest.(check(bool))(
+            "fast_reader_accepts",
+            true,
+            fast_reader_accepts(text),
+          );
+        },
+      ),
+      Alcotest.test_case(
         "shared suffix spans spaces and holes",
         `Quick,
         unchanged_suffix,
@@ -6636,8 +6860,8 @@ let tests = [
     @ QuickAndSlow.law(
         ~quick=4,
         ~count=200,
-        "an annotation inside a form loads and pastes as typed",
-        QCheck.make(~print=snd, annotated_child),
+        "an annotation groups as written and loads and pastes as typed",
+        QCheck.make(~print=((text, _, _)) => text, annotated_child),
         annotated_child_reads_as_typed,
       )
     @ QuickAndSlow.law(
@@ -6649,30 +6873,34 @@ let tests = [
       )
     @ List.map(
         [
-          /* An expression's ascription ends before a `+`, in the editor and in
-             the grammar, so `1 : + A` is `(1 : ?) + A`. The grammar has no rule
-             for a type that is not there: the editor reads it. */
-          ("(1 : + ?)", false),
-          ("(1 : A + B)", true),
-          ("(a:A ... b)", true),
-          ("f(1 : A + B)", true),
-          ("let x = (1 : A + B) in x", true),
-          ({|(`a\b` = 1)|}, true),
+          "x:+A(1)",
+          "(1 : + ?)",
+          "let x = A : +A + B in x",
+          "(1 : A + B)",
+          "(a:A ... b)",
+          "f(1 : A + B)",
+          "let x = (1 : A + B) in x",
+          {|(`a\b` = 1)|},
         ],
-        ~f=((text, fast)) =>
+        ~f=text =>
         Alcotest.test_case(
           text,
           `Quick,
           () => {
             Alcotest.(check(bool))(
               "fast reader",
-              fast,
+              true,
               fast_reader_accepts(text),
             );
             Alcotest.(check(bool))(
               "reads_as_typed",
               true,
               reads_as_typed(text),
+            );
+            Alcotest.(check(bool))(
+              "tokens_read_as_typed",
+              true,
+              tokens_read_as_typed(text),
             );
           },
         )

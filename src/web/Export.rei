@@ -1,23 +1,16 @@
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type all = {
+  format: Haz3lcore.PersistentZipper.format,
   settings: string,
   explainThisModel: string,
   scratch: string,
   tutorial: string,
   exercise: string,
   documentation: string,
-  [@default ""]
   configuration: string,
   log: string,
 };
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type all_public = {
-  settings: string,
-  scratch: string,
-  exercise: string,
-  tutorial: string,
-  log: string,
-};
+
 let mk_all:
   (
     ~core_settings: Language.CoreSettings.t,
