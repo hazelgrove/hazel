@@ -1531,8 +1531,15 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           let* (guards, ty_payload) =
             switch (ConstructorMap.get_entry(c, ascribed)) {
             | Some(Some(ty)) => payload_casts(~from=input, ty, t')
-            | Some(None)
-            | None => Some(([], t'))
+            | Some(None) => Some(([], t'))
+            | None =>
+              ConstructorMap.has_bad_entry(ascribed)
+                ? payload_casts(
+                    ~from=input,
+                    Typ.temp(Unknown(Internal)),
+                    t',
+                  )
+                : Some(([], t'))
             };
           /* The result keeps all the evidence from the two sums.
              The input records the cast the stored argument actually
