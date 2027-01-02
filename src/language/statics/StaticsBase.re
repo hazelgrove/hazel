@@ -154,13 +154,13 @@ module Map = {
         let declared = (~as_module) =>
           List.find_map(resolved, ~f=(item: Sig.t) =>
             switch (item.term) {
-            | SigType(tp, _)
-                when
-                  !as_module
-                  && Option.exists(TPat.head_name_of(tp), ~f=x =>
-                       String.equal(TyVar.written(x), name)
-                     ) =>
-              Some(TPat.rep_id(tp))
+            | SigType(tp, _) when !as_module =>
+              switch (TPat.alias_head(tp)) {
+              | Some((x, head, _)) when String.equal(TyVar.written(x), name) =>
+                Some(TPat.rep_id(head))
+              | Some(_)
+              | None => None
+              }
             | SigModule(_)
             | SigLet(_) when as_module && is_module_item(item) =>
               Sig.value_name_id([item], name)

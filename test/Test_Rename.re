@@ -32,6 +32,21 @@ let refuses = (~name, init, new_name) =>
     }
   );
 
+let refuses_mentioning = (~name, ~substring, init, new_name) =>
+  test_case(name, `Quick, () =>
+    switch (rename(init, new_name)) {
+    | Ok(printed) => fail("Expected a refusal, got " ++ printed)
+    | Error(CantRename(msg)) =>
+      check(
+        bool,
+        Printf.sprintf("expected %S in %S", substring, msg),
+        true,
+        Core.String.is_substring(msg, ~substring),
+      )
+    | Error(e) => fail("Expected CantRename, got " ++ Action.Failure.show(e))
+    }
+  );
+
 /* Refused because new_name is not a name of the old one's kind there */
 let invalid_name = (~name, init, new_name) =>
   test_case(name, `Quick, () =>
@@ -368,6 +383,565 @@ let rename_in_theorem = (~allowed, ~theorem, ()) => {
   };
 };
 
+/* ==================== Property law on closed module programs ==================== */
+
+module RenameLaw = {
+  open Language;
+
+  /* Renaming a binder introduces no new static errors. */
+  let no_new_error = (~before: Statics.Map.t, after: Statics.Map.t): bool =>
+    !
+      Id.Map.existsi(after, ~f=(~key, ~data) =>
+        Info.is_error(data)
+        && !(
+             Id.Map.find(before, key)
+             |> Option.value_map(~default=false, ~f=Info.is_error)
+           )
+      );
+
+  /* Align a renamed member, type or constructor spelling in [before] with
+     [after] only where the two values have the same shape and [before] has
+     [old_name] where [after] has [new_name]. */
+  let align_name = (~old_name, ~new_name, a, b) =>
+    String.equal(a, old_name) && String.equal(b, new_name) ? new_name : a;
+
+  let align_label = (~old_name, ~new_name, l1: Label.t, l2: Label.t): Label.t =>
+    switch (l1.term, l2.term) {
+    | (Label(a), Label(b)) => {
+        ...l1,
+        term: Label(align_name(~old_name, ~new_name, a, b)),
+      }
+    | (Label(_) | ExplicitNonlabel | EmptyHole | MultiHole(_) | Invalid(_), _) => l1
+    };
+
+  let align_tyvar = (~old_name, ~new_name, a: TyVar.t, b: TyVar.t): TyVar.t =>
+    String.equal(TyVar.written(a), old_name)
+    && String.equal(TyVar.written(b), new_name)
+      ? TyVar.of_written(new_name) : a;
+
+  let rec align_tpat = (~old_name, ~new_name, t1: TPat.t, t2: TPat.t): TPat.t =>
+    switch (t1.term, t2.term) {
+    | (Var(a), Var(b)) => {
+        ...t1,
+        term: Var(align_tyvar(~old_name, ~new_name, a, b)),
+      }
+    | (Param(h1, ps1), Param(h2, _)) => {
+        ...t1,
+        term: Param(align_tpat(~old_name, ~new_name, h1, h2), ps1),
+      }
+    | (Parens(a), Parens(b)) => {
+        ...t1,
+        term: Parens(align_tpat(~old_name, ~new_name, a, b)),
+      }
+    | (
+        Var(_) | Param(_) | Parens(_) | Tuple(_) | Invalid(_) | EmptyHole |
+        MultiHole(_),
+        _,
+      ) => t1
+    };
+
+  let rec align_pat =
+          (~member=false, ~old_name, ~new_name, p1: Pat.t, p2: Pat.t): Pat.t => {
+    let go = align_pat(~member, ~old_name, ~new_name);
+    let (term1, rewrap) = Pat.unwrap(p1);
+    switch (term1, Pat.term_of(p2)) {
+    | (Var(a), Var(b)) when member =>
+      Var(align_name(~old_name, ~new_name, a, b)) |> rewrap
+    | (Constructor(a, t), Constructor(b, _)) =>
+      Constructor(align_name(~old_name, ~new_name, a, b), t) |> rewrap
+    | (Asc(a, t), Asc(b, _)) => Asc(go(a, b), t) |> rewrap
+    | (Parens(a), Parens(b)) => Parens(go(a, b)) |> rewrap
+    | (Projector(d, a), Projector(_, b)) =>
+      Projector(d, go(a, b)) |> rewrap
+    | (Tuple(as_), Tuple(bs)) when List.length(as_) == List.length(bs) =>
+      Tuple(
+        List.map2_exn(as_, bs, ~f=(a, b) =>
+          TupleEntry.map(x => go(x, TupleEntry.value(b)), a)
+        ),
+      )
+      |> rewrap
+    | (ListLit(as_), ListLit(bs)) when List.length(as_) == List.length(bs) =>
+      ListLit(List.map2_exn(as_, bs, ~f=go)) |> rewrap
+    | (Cons(a1, a2), Cons(b1, b2)) =>
+      Cons(go(a1, b1), go(a2, b2)) |> rewrap
+    | (Ap(a1, a2), Ap(b1, b2)) => Ap(go(a1, b1), go(a2, b2)) |> rewrap
+    | (Qualified(a, l1), Qualified(b, l2)) =>
+      Qualified(
+        align_exp(~old_name, ~new_name, a, b),
+        align_label(~old_name, ~new_name, l1, l2),
+      )
+      |> rewrap
+    | (
+        Var(_) | Constructor(_) | Asc(_) | Parens(_) | Projector(_) | Tuple(_) |
+        ListLit(_) |
+        Cons(_) |
+        Ap(_) |
+        Qualified(_) |
+        Wild |
+        Atom(_) |
+        LabelLit(_) |
+        TypeParams(_) |
+        Invalid(_) |
+        EmptyHole |
+        MultiHole(_),
+        _,
+      ) => p1
+    };
+  }
+  and align_mpat =
+      (~member=false, ~old_name, ~new_name, m1: MPat.t, m2: MPat.t): MPat.t =>
+    switch (m1.term, m2.term) {
+    | (Var(a), Var(b)) when member => {
+        ...m1,
+        term: Var(align_name(~old_name, ~new_name, a, b)),
+      }
+    | (Asc(a, t), Asc(b, _)) => {
+        ...m1,
+        term: Asc(align_mpat(~member, ~old_name, ~new_name, a, b), t),
+      }
+    | (Arguments(a, ps), Arguments(b, _)) => {
+        ...m1,
+        term: Arguments(align_mpat(~member, ~old_name, ~new_name, a, b), ps),
+      }
+    | (TypeParams(a, tps), TypeParams(b, _)) => {
+        ...m1,
+        term:
+          TypeParams(align_mpat(~member, ~old_name, ~new_name, a, b), tps),
+      }
+    | (
+        Var(_) | Asc(_) | Arguments(_) | TypeParams(_) | Invalid(_) | EmptyHole |
+        MultiHole(_),
+        _,
+      ) => m1
+    }
+  and align_mod = (~old_name, ~new_name, m1: Mod.t, m2: Mod.t): Mod.t =>
+    switch (m1.term, m2.term) {
+    | (ModVal(a, e1), ModVal(b, e2)) => {
+        ...m1,
+        term:
+          ModVal(
+            align_name(~old_name, ~new_name, a, b),
+            align_exp(~old_name, ~new_name, e1, e2),
+          ),
+      }
+    | (ModType(tp1, t), ModType(tp2, _)) => {
+        ...m1,
+        term: ModType(align_tpat(~old_name, ~new_name, tp1, tp2), t),
+      }
+    | (ModLet(p1, e1), ModLet(p2, e2)) => {
+        ...m1,
+        term:
+          ModLet(
+            align_pat(~member=true, ~old_name, ~new_name, p1, p2),
+            align_exp(~old_name, ~new_name, e1, e2),
+          ),
+      }
+    | (ModRenamed(ls1, p1, e1), ModRenamed(ls2, p2, e2))
+        when List.length(ls1) == List.length(ls2) => {
+        ...m1,
+        term:
+          ModRenamed(
+            List.map2_exn(ls1, ls2, ~f=((k1, v1), (_, v2)) =>
+              (k1, align_name(~old_name, ~new_name, v1, v2))
+            ),
+            align_pat(~member=true, ~old_name, ~new_name, p1, p2),
+            align_exp(~old_name, ~new_name, e1, e2),
+          ),
+      }
+    | (ModuleMod(mp1, e1), ModuleMod(mp2, e2)) => {
+        ...m1,
+        term:
+          ModuleMod(
+            align_mpat(~member=true, ~old_name, ~new_name, mp1, mp2),
+            align_exp(~old_name, ~new_name, e1, e2),
+          ),
+      }
+    | (ModExp(e1), ModExp(e2)) => {
+        ...m1,
+        term: ModExp(align_exp(~old_name, ~new_name, e1, e2)),
+      }
+    | (
+        ModVal(_) | ModType(_) | ModLet(_) | ModRenamed(_) | ModuleMod(_) |
+        ModExp(_) |
+        Invalid(_) |
+        EmptyHole |
+        MultiHole(_),
+        _,
+      ) => m1
+    }
+  and align_exp = (~old_name, ~new_name, e1: Exp.t, e2: Exp.t): Exp.t => {
+    let go = align_exp(~old_name, ~new_name);
+    let go_pat = align_pat(~old_name, ~new_name);
+    let (term1, rewrap) = Exp.unwrap(e1);
+    switch (term1, Exp.term_of(e2)) {
+    | (Module(is1), Module(is2)) when List.length(is1) == List.length(is2) =>
+      Module(List.map2_exn(is1, is2, ~f=align_mod(~old_name, ~new_name)))
+      |> rewrap
+    | (Tuple(as_), Tuple(bs)) when List.length(as_) == List.length(bs) =>
+      Tuple(
+        List.map2_exn(as_, bs, ~f=(a, b) =>
+          TupleEntry.map(x => go(x, TupleEntry.value(b)), a)
+        ),
+      )
+      |> rewrap
+    | (ListLit((as_, t)), ListLit((bs, _)))
+        when List.length(as_) == List.length(bs) =>
+      ListLit((List.map2_exn(as_, bs, ~f=go), t)) |> rewrap
+    | (Cons(a1, a2, t), Cons(b1, b2, _)) =>
+      Cons(go(a1, b1), go(a2, b2), t) |> rewrap
+    | (ListConcat(a1, a2, t), ListConcat(b1, b2, _)) =>
+      ListConcat(go(a1, b1), go(a2, b2), t) |> rewrap
+    | (Asc(a, t), Asc(b, _)) => Asc(go(a, b), t) |> rewrap
+    | (Parens(a), Parens(b)) => Parens(go(a, b)) |> rewrap
+    | (Projector(d, a), Projector(_, b)) =>
+      Projector(d, go(a, b)) |> rewrap
+    | (Dot(a, l1), Dot(b, l2)) =>
+      Dot(go(a, b), align_label(~old_name, ~new_name, l1, l2)) |> rewrap
+    | (Constructor(a, t), Constructor(b, _)) =>
+      Constructor(align_name(~old_name, ~new_name, a, b), t) |> rewrap
+    | (Fun(p1, a, t, n), Fun(p2, b, _, _)) =>
+      Fun(go_pat(p1, p2), go(a, b), t, n) |> rewrap
+    | (TypFun(tp, a, n), TypFun(_, b, _)) =>
+      TypFun(tp, go(a, b), n) |> rewrap
+    | (FixF(p1, a, env), FixF(p2, b, _)) =>
+      FixF(go_pat(p1, p2), go(a, b), env) |> rewrap
+    | (Ap(d, a1, a2), Ap(_, b1, b2)) =>
+      Ap(d, go(a1, b1), go(a2, b2)) |> rewrap
+    | (TypAp(a, t), TypAp(b, _)) => TypAp(go(a, b), t) |> rewrap
+    | (DeferredAp(a, as_), DeferredAp(b, bs))
+        when List.length(as_) == List.length(bs) =>
+      DeferredAp(
+        go(a, b),
+        List.map2_exn(as_, bs, ~f=(x, y) =>
+          TupleEntry.map(u => go(u, TupleEntry.value(y)), x)
+        ),
+      )
+      |> rewrap
+    | (If(c1, a1, a2), If(c2, b1, b2)) =>
+      If(go(c1, c2), go(a1, b1), go(a2, b2)) |> rewrap
+    | (Let(p1, d1, b1), Let(p2, d2, b2)) =>
+      Let(go_pat(p1, p2), go(d1, d2), go(b1, b2)) |> rewrap
+    | (Match(s1, rs1), Match(s2, rs2))
+        when List.length(rs1) == List.length(rs2) =>
+      Match(
+        go(s1, s2),
+        List.map2_exn(rs1, rs2, ~f=((p1, x1), (p2, x2)) =>
+          (go_pat(p1, p2), go(x1, x2))
+        ),
+      )
+      |> rewrap
+    | (BinOp(op, a1, a2), BinOp(_, b1, b2)) =>
+      BinOp(op, go(a1, b1), go(a2, b2)) |> rewrap
+    | (UnOp(op, a), UnOp(_, b)) => UnOp(op, go(a, b)) |> rewrap
+    | (Seq(a1, a2), Seq(b1, b2)) => Seq(go(a1, b1), go(a2, b2)) |> rewrap
+    | (Test(a), Test(b)) => Test(go(a, b)) |> rewrap
+    | (HintedTest(a, h), HintedTest(b, _)) =>
+      HintedTest(go(a, b), h) |> rewrap
+    | (TyAlias(tp1, t, a), TyAlias(_, _, b)) =>
+      TyAlias(tp1, t, go(a, b)) |> rewrap
+    | (ModuleExp(mp1, d1, b1), ModuleExp(_, d2, b2)) =>
+      ModuleExp(mp1, go(d1, d2), go(b1, b2)) |> rewrap
+    | (TupleExtension(a1, a2), TupleExtension(b1, b2)) =>
+      TupleExtension(go(a1, b1), go(a2, b2)) |> rewrap
+    | (Theorem(h, d1, b1), Theorem(_, d2, b2)) =>
+      Theorem(h, go(d1, d2), go(b1, b2)) |> rewrap
+    | (Forall(p1, a), Forall(p2, b)) =>
+      Forall(go_pat(p1, p2), go(a, b)) |> rewrap
+    | (Use(u, a), Use(_, b)) => Use(u, go(a, b)) |> rewrap
+    | (Filter(f, a), Filter(_, b)) => Filter(f, go(a, b)) |> rewrap
+    | (Closure(env, a), Closure(_, b)) => Closure(env, go(a, b)) |> rewrap
+    | (
+        Module(_) | Tuple(_) | ListLit(_) | Cons(_) | ListConcat(_) | Asc(_) |
+        Parens(_) |
+        Projector(_) |
+        Dot(_) |
+        Constructor(_) |
+        Fun(_) |
+        TypFun(_) |
+        FixF(_) |
+        Ap(_) |
+        TypAp(_) |
+        DeferredAp(_) |
+        If(_) |
+        Let(_) |
+        Match(_) |
+        BinOp(_) |
+        UnOp(_) |
+        Seq(_) |
+        Test(_) |
+        HintedTest(_) |
+        TyAlias(_) |
+        ModuleExp(_) |
+        TupleExtension(_) |
+        Theorem(_) |
+        Forall(_) |
+        Use(_) |
+        Filter(_) |
+        Closure(_) |
+        Invalid(_) |
+        EmptyHole |
+        MultiHole(_) |
+        DynamicErrorHole(_) |
+        Undefined |
+        Deferral(_) |
+        Atom(_) |
+        Var(_) |
+        BuiltinFun(_) |
+        LabelLit(_) |
+        LivelitName(_) |
+        DrvQuote(_),
+        _,
+      ) => e1
+    };
+  };
+
+  let value_eq =
+    Equality.(
+      equality({
+        ...semantic_settings,
+        ignore_ascriptions: true,
+        ignore_constructor_types: true,
+        ignore_function_types: true,
+      })
+    ).
+      exp;
+
+  /* Renaming a binder preserves the evaluated value, with the renamed member
+     taking its new name in the value. */
+  let same_value =
+      (~old_name: string, ~new_name: string, before: Exp.t, after: Exp.t)
+      : bool => {
+    let aligned = align_exp(~old_name, ~new_name, before, after);
+    value_eq(
+      TyVar_Util.exp_as_written(aligned),
+      TyVar_Util.exp_as_written(after),
+    );
+  };
+
+  let binders_of = (info_map: Statics.Map.t): list((Id.t, string, bool)) =>
+    Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
+      if (!Id.equal(id, Info.id_of(info))) {
+        acc;
+      } else {
+        let is_member =
+          List.exists(Info.ancestors_of(info), ~f=anc =>
+            switch (Statics.Map.lookup(anc, info_map)) {
+            | Some(InfoMod(_) | InfoSig(_)) => true
+            | Some(
+                InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) |
+                InfoHyp(_) |
+                InfoMPat(_) |
+                InfoLabel(_) |
+                Secondary(_),
+              )
+            | None => false
+            }
+          );
+        switch (info) {
+        | InfoPat({ user_term: { term: Var(x), _ }, _ })
+        | InfoMPat({ user_term: { term: Var(x), _ }, _ }) => [
+            (id, x, is_member),
+            ...acc,
+          ]
+        | InfoTPat({ user_term: { term: Var(x), _ }, _ }) => [
+            (id, TyVar.written(x), is_member),
+            ...acc,
+          ]
+        | InfoTyp({
+            user_term: { term: Var(x), _ },
+            expects:
+              TypExpectation.ConstructorExpected(_) |
+              TypExpectation.VariantExpected(_),
+            _,
+          }) => [
+            (id, TyVar.written(x), is_member),
+            ...acc,
+          ]
+        | InfoDrv(_)
+        | InfoExp(_)
+        | InfoPat(_)
+        | InfoTyp(_)
+        | InfoTPat(_)
+        | InfoMod(_)
+        | InfoSig(_)
+        | InfoHyp(_)
+        | InfoMPat(_)
+        | InfoLabel(_)
+        | Secondary(_) => acc
+        };
+      }
+    );
+
+  let evaluate_limited = (elab: Exp.t): option(Exp.t) =>
+    switch (
+      Evaluator.evaluate_and_limit(
+        ~env=Builtins.env_init,
+        ~step_limit=20_000,
+        elab,
+      )
+    ) {
+    | LimitedCompleted((v, _)) => Some(v)
+    | StepLimitExceeded => None
+    };
+
+  let statics_and_elab = (z: Zipper.t) =>
+    Statics.mk(
+      CoreSettings.on,
+      Builtins.ctx_init(Some(Operators.default_mode)),
+      MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
+    );
+
+  let zipper_of_exp = (exp: Exp.t): Zipper.t =>
+    ExpToSegment.exp_to_segment(
+      ~ctx=ExpToSegment.in_scope_everywhere,
+      ~settings=ExpToSegment.Settings.editable(~inline=false),
+      exp,
+    )
+    |> Zipper.unzip;
+
+  let member_renamed =
+    QuickAndSlow.aim(~minimum=1, "renamed a module or signature member");
+  let member_refused =
+    QuickAndSlow.aim(~minimum=1, "refused an unsound member rename");
+  let plain_renamed =
+    QuickAndSlow.aim(~minimum=1, "renamed an ordinary binder");
+
+  type draw = {
+    source: string,
+    binder_pick: int,
+    prefer_member: bool,
+    name_pick: int,
+    use_fresh: bool,
+  };
+
+  let gen_draw: QCheck.Gen.t(draw) = {
+    open QCheck.Gen;
+    let* shadows = bool;
+    let options = {
+      ...Programs.running,
+      shadows,
+      quotations: false,
+      size: QuickAndSlow.is_quick_run ? 1 : 3,
+    };
+    let* source = Programs.gen(options);
+    let* binder_pick = int_bound(1000);
+    let* prefer_member = bool;
+    let* name_pick = int_bound(1000);
+    let+ use_fresh = int_bound(3) |> map(n => n == 0);
+    {
+      source,
+      binder_pick,
+      prefer_member,
+      name_pick,
+      use_fresh,
+    };
+  };
+
+  let law =
+    QuickAndSlow.law(
+      ~quick=3,
+      ~count=300,
+      ~aims=[member_renamed, member_refused, plain_renamed],
+      "renaming a binder in a closed program keeps errors and value",
+      QCheck.make(
+        ~print=
+          d =>
+            Printf.sprintf(
+              "binder#%d (prefer_member=%b, fresh=%b, name#%d):\n%s",
+              d.binder_pick,
+              d.prefer_member,
+              d.use_fresh,
+              d.name_pick,
+              d.source,
+            ),
+        gen_draw,
+      ),
+      d => {
+        let z = zipper_of_exp(Programs.parse(d.source));
+        let (before_map, before_elab) = statics_and_elab(z);
+        let all_binders = binders_of(before_map);
+        let members = List.filter(all_binders, ~f=((_, _, m)) => m);
+        let pool =
+          d.prefer_member && !List.is_empty(members) ? members : all_binders;
+        QCheck.assume(!List.is_empty(pool));
+        let (target_id, old_name, is_member) =
+          List.nth_exn(pool, d.binder_pick mod List.length(pool));
+        let is_upper =
+          String.length(old_name) > 0 && Char.is_uppercase(old_name.[0]);
+        let same_case = list =>
+          List.filter_map(list, ~f=((_, n, _)) =>
+            if (!String.equal(n, old_name)
+                && String.length(n) > 0
+                && Bool.equal(Char.is_uppercase(n.[0]), is_upper)) {
+              Some(n);
+            } else {
+              None;
+            }
+          )
+          |> List.dedup_and_sort(~compare=String.compare);
+        let candidate_names =
+          switch (is_member ? same_case(members) : []) {
+          | [_, ..._] as ms => ms
+          | [] => same_case(all_binders)
+          };
+        let fresh = is_upper ? "RenamedT" : "renamed_v";
+        let new_name =
+          if (d.use_fresh || List.is_empty(candidate_names)) {
+            fresh;
+          } else {
+            List.nth_exn(
+              candidate_names,
+              d.name_pick mod List.length(candidate_names),
+            );
+          };
+        switch (Move.jump_to_id_indicated(z, target_id)) {
+        | None => true
+        | Some(z_at) =>
+          switch (Rename.go(~root=Exp, new_name, z_at)) {
+          | Error(_) =>
+            if (is_member) {
+              QuickAndSlow.reach(member_refused);
+            };
+            true;
+          | Ok(z_after) =>
+            let (after_map, after_elab) = statics_and_elab(z_after);
+            if (!no_new_error(~before=before_map, after_map)) {
+              QCheck.Test.fail_reportf(
+                "no_new_error failed renaming %s -> %s\nbefore:\n%s\nafter:\n%s\nerrors:\n%s",
+                old_name,
+                new_name,
+                Printer.of_zipper(z_at),
+                Printer.of_zipper(z_after),
+                String.concat(~sep="\n", ErrorPrint.all(after_map)),
+              );
+            };
+            switch (
+              evaluate_limited(before_elab),
+              evaluate_limited(after_elab),
+            ) {
+            | (Some(v_before), Some(v_after)) =>
+              if (!same_value(~old_name, ~new_name, v_before, v_after)) {
+                QCheck.Test.fail_reportf(
+                  "same_value failed renaming %s -> %s\nbefore:\n%s\nafter:\n%s\nv_before: %s\nv_after:  %s",
+                  old_name,
+                  new_name,
+                  Printer.of_zipper(z_at),
+                  Printer.of_zipper(z_after),
+                  Test_Evaluator_Prelude.printed_with_ascriptions(v_before),
+                  Test_Evaluator_Prelude.printed_with_ascriptions(v_after),
+                );
+              };
+              QuickAndSlow.reach(is_member ? member_renamed : plain_renamed);
+              true;
+            | (None, _)
+            | (_, None) => true
+            };
+          }
+        };
+      },
+    );
+};
+
 let tests = (
   "Rename",
   [
@@ -647,5 +1221,230 @@ let tests = (
         );
       },
     ),
-  ],
+    /* F14: renaming a signature item or module member must keep the
+       program's meaning across all related structures. */
+    refuses(
+      ~name="F14/1: signature item renamed to existing member of body",
+      "module M : { let x : Int } = { let x = 1; let y = 2 } in M.¦x",
+      "y",
+    ),
+    renames(
+      ~name="F14/1: signature item renamed to fresh name renames body too",
+      "module M : { let x : Int } = { let x = 1; let y = 2 } in M.¦x",
+      "z",
+      "module M : { let z : Int } = { let z = 1; let y = 2 } in M.¦z",
+    ),
+    refuses(
+      ~name=
+        "F14/2: parameter signature item renamed to existing member of arg",
+      "let f : { let x : Int } -> Int = fun m -> m.¦x in f({ let x = 1; let y = 2 })",
+      "y",
+    ),
+    renames(
+      ~name=
+        "F14/2: parameter signature item renamed to fresh name renames arg too",
+      "let f : { let x : Int } -> Int = fun m -> m.¦x in f({ let x = 1; let y = 2 })",
+      "z",
+      "let f : { let z : Int } -> Int = fun m -> m.¦z in f({ let z = 1; let y = 2 })",
+    ),
+    refuses(
+      ~name=
+        "F14/3: exported module member renamed to collide with earlier member",
+      "let f : { let x : Int } -> Int = fun m -> m.x in module M = { let x = 1; let ¦y = 2 } in f(M)",
+      "x",
+    ),
+    renames(
+      ~name="F14/3: extra module member renamed to fresh name",
+      "let f : { let x : Int } -> Int = fun m -> m.x in module M = { let x = 1; let ¦y = 2 } in f(M)",
+      "z",
+      "let f : { let x : Int } -> Int = fun m -> m.x in module M = { let x = 1; let ¦z = 2 } in f(M)",
+    ),
+    refuses(
+      ~name=
+        "F14/4: signature type member renamed to existing type member of body",
+      "module M : { type T = Int } = { type T = Int; type U = Int } in let a : M.¦T = 1 in a",
+      "U",
+    ),
+    renames(
+      ~name=
+        "F14/4: signature type member renamed to fresh name renames body too",
+      "module M : { type T = Int } = { type T = Int; type U = Int } in let a : M.¦T = 1 in a",
+      "V",
+      "module M : { type V = Int } = { type V = Int; type U = Int } in let a : M.¦V = 1 in a",
+    ),
+    /* Unsigned module used only through M.x keeps working. */
+    renames(
+      ~name="unsigned module member used through M.x and alias",
+      "module M = { let ¦x = 1; let y = 2 } in module N = M in M.x + N.x",
+      "z",
+      "module M = { let ¦z = 1; let y = 2 } in module N = M in M.z + N.z",
+    ),
+    refuses(
+      ~name="unsigned module member renamed to existing sibling",
+      "module M = { let ¦x = 1; let y = 2 } in M.x",
+      "y",
+    ),
+    /* Transitive relations: multiple callers, aliases, nested modules,
+       higher-order functions, branches, pattern ascriptions, abstract types. */
+    refuses(
+      ~name="signature shared by two arguments collides with second argument",
+      "let f : { let x : Int } -> Int = fun m -> m.¦x in f({ let x = 1; let y = 2 }) + f({ let x = 3; let w = 4 })",
+      "w",
+    ),
+    renames(
+      ~name="signature shared by two arguments renames both",
+      "let f : { let x : Int } -> Int = fun m -> m.¦x in f({ let x = 1; let y = 2 }) + f({ let x = 3; let w = 4 })",
+      "z",
+      "let f : { let z : Int } -> Int = fun m -> m.¦z in f({ let z = 1; let y = 2 }) + f({ let z = 3; let w = 4 })",
+    ),
+    refuses(
+      ~name="signature alias and module alias collide with body member",
+      "type S = { let x : Int } in module M = { let x = 1; let y = 2 } in module N : S = M in N.¦x",
+      "y",
+    ),
+    renames(
+      ~name="signature alias and module alias rename together",
+      "type S = { let x : Int } in module M = { let x = 1; let y = 2 } in module N : S = M in N.¦x",
+      "z",
+      "type S = { let z : Int } in module M = { let z = 1; let y = 2 } in module N : S = M in N.¦z",
+    ),
+    refuses(
+      ~name="nested module with local signature collides with body member",
+      "module O : { module I : { let x : Int } } = { module I : { let x : Int; let y : Int } = { let x = 1; let y = 2 } } in O.I.¦x",
+      "y",
+    ),
+    renames(
+      ~name="nested module with local signature renames all three",
+      "module O : { module I : { let x : Int } } = { module I : { let x : Int; let y : Int } = { let x = 1; let y = 2 } } in O.I.¦x",
+      "z",
+      "module O : { module I : { let z : Int } } = { module I : { let z : Int; let y : Int } = { let z = 1; let y = 2 } } in O.I.¦z",
+    ),
+    refuses(
+      ~name="higher-order signature collides with argument",
+      "let apply : ({ let x : Int } -> Int) -> Int = fun g -> g({ let x = 1; let y = 2 }) in apply(fun (m : { let x : Int }) -> m.¦x)",
+      "y",
+    ),
+    renames(
+      ~name="higher-order signature renames all related structures",
+      "let apply : ({ let x : Int } -> Int) -> Int = fun g -> g({ let x = 1; let y = 2 }) in apply(fun (m : { let x : Int }) -> m.¦x)",
+      "z",
+      "let apply : ({ let z : Int } -> Int) -> Int = fun g -> g({ let z = 1; let y = 2 }) in apply(fun (m : { let z : Int }) -> m.¦z)",
+    ),
+    renames(
+      ~name="conditional branches of modules rename together",
+      "module M1 = { let x = 1 } in module M2 = { let x = 2 } in let m = if true then M1 else M2 in m.¦x",
+      "z",
+      "module M1 = { let z = 1 } in module M2 = { let z = 2 } in let m = if true then M1 else M2 in m.¦z",
+    ),
+    refuses(
+      ~name="case pattern ascription collides with scrutinee member",
+      "module M = { let x = 1; let y = 2 } in case M | m : { let x : Int } => m.¦x end",
+      "y",
+    ),
+    renames(
+      ~name="abstract type member renames signature and body",
+      "module M : { type T; let x : T } = { type T = Int; let x : T = 1 } in let a : M.¦T = M.x in a",
+      "V",
+      "module M : { type V; let x : V } = { type V = Int; let x : V = 1 } in let a : M.¦V = M.x in a",
+    ),
+    renames(
+      ~name="parameterized abstract type member renames signature and body",
+      "module M : { type T(a); let x : T(Int) } = { type T(a) = [a]; let x : T(Int) = [1] } in let a : M.¦T(Int) = M.x in a",
+      "V",
+      "module M : { type V(a); let x : V(Int) } = { type V(a) = [a]; let x : V(Int) = [1] } in let a : M.¦V(Int) = M.x in a",
+    ),
+    renames(
+      ~name="submodule member renames signature and body",
+      "module M : { module N : { let x : Int } } = { module N = { let x = 1 } } in M.¦N.x",
+      "P",
+      "module M : { module P : { let x : Int } } = { module P = { let x = 1 } } in M.¦P.x",
+    ),
+    refuses(
+      ~name="shadowed earlier module item refused",
+      "module M = { let ¦x = 1; let x = 2 } in M",
+      "z",
+    ),
+    refuses(
+      ~name="shadowing later module item refused",
+      "module M = { let x = 1; let ¦x = 2 } in M",
+      "z",
+    ),
+    /* Uncertain sets: refuse and name the signature the member belongs to. */
+    refuses_mentioning(
+      ~name="named signature through ? names the signature",
+      ~substring="signature S",
+      "type S = { let x : Int } in module M = { let x = 1; let y = 2 } in let d : ? = M in let m : S = d in m.¦x",
+      "z",
+    ),
+    refuses_mentioning(
+      ~name="inline signature through ? names the signature",
+      ~substring="signature {",
+      "module M = { let x = 1; let y = 2 } in let d : ? = M in let m : { let x : Int } = d in m.¦x",
+      "z",
+    ),
+    refuses_mentioning(
+      ~name="module escaping into ? names its signature",
+      ~substring="signature {",
+      "module M = { let ¦x = 1; let y = 2 } in let d : ? = M in d",
+      "z",
+    ),
+    refuses_mentioning(
+      ~name="module passed to unannotated parameter names its signature",
+      ~substring="signature {",
+      "let f = fun m -> m.x in f({ let ¦x = 1; let y = 2 })",
+      "z",
+    ),
+    refuses_mentioning(
+      ~name="unannotated function coerced to signature names its signature",
+      ~substring="signature {",
+      "let f = fun m -> m.x in let g : { let x : Int } -> Int = f in g({ let ¦x = 1; let y = 2 })",
+      "z",
+    ),
+    refuses_mentioning(
+      ~name="signature with hole item names the signature",
+      ~substring="signature {",
+      "module M : { let x : Int; ? } = { let x = 1; let y = 2 } in M.¦x",
+      "z",
+    ),
+    refuses_mentioning(
+      ~name="module with hole item names its signature",
+      ~substring="signature {",
+      "module M = { let ¦x = 1; ? } in M.x",
+      "z",
+    ),
+    /* Stitched exercise cell: renaming a signature item used by a hidden test
+       with a wider module must be refused. */
+    test_case(
+      "exercise hidden test passes wider module to renamed signature",
+      `Quick,
+      () => {
+        open Web;
+        let model =
+          exercise(
+            ~prelude="¦0",
+            ~impl="let f : { let x : Int } -> Int = fun m -> m.¦x in 0",
+            ~student="¦0",
+            ~hidden="f({ let x = 1; let y = 2 })¦",
+          );
+        switch (
+          CodeExerciseMode.Update.update(
+            ~settings=Settings.Model.init,
+            ~schedule_action=(),
+            Editor(YourImpl, MainEditor(Perform(Rename("y")))),
+            model,
+          )
+        ) {
+        | _ => fail("Expected refusal across cells")
+        | exception (Action.Failure.Exception(CantRename(reason))) =>
+          check(
+            string,
+            "refusal message",
+            "This change would affect another cell.",
+            reason,
+          )
+        };
+      },
+    ),
+  ]
+  @ RenameLaw.law,
 );

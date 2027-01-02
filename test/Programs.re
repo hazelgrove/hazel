@@ -1527,9 +1527,34 @@ and gen_module_definition = (scope, fuel, st) => {
        nested module. A second name can carry the type member too. */
     /* The type member is in scope in the following definition and
        shadows an outer T there, including inside a local annotation. */
-    let value = gen_exp(add_alias(scope, "T", t), t, 1, st);
+    let inside = add_alias(scope, "T", t);
+    let value = gen_exp(inside, t, 1, st);
+    let extra =
+      if (percent(50, st)) {
+        let other =
+          switch (t) {
+          | Int => "(" ++ value ++ ") + 1"
+          | Bool => "!(" ++ value ++ ")"
+          | String => "(" ++ value ++ ") ++ \"!\""
+          | Float => "(" ++ value ++ ") +. 1.0"
+          | Param
+          | List(_)
+          | Pair(_)
+          | Arrow(_)
+          | Labeled(_)
+          | Sum(_)
+          | Numeral
+          | Family(_)
+          | Quoted
+          | Void => gen_exp(add_alias(inside, "U", t), t, 1, st)
+          };
+        "; type U = " ++ show(t) ++ "; let b = " ++ other;
+      } else {
+        "";
+      };
     let signature = "{ type T = " ++ show(t) ++ "; let a : T }";
-    let body = "{ type T = " ++ show(t) ++ "; let a = " ++ value ++ " }";
+    let body =
+      "{ type T = " ++ show(t) ++ "; let a = " ++ value ++ extra ++ " }";
     let x = name(scope, t, st);
     let def =
       if (!scope.options.module_types || percent(40, st)) {
