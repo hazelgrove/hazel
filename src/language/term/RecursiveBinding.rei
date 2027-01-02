@@ -1,9 +1,19 @@
 /* In a tuple let, functions see themselves and each other. Plain entries
    see the surrounding scope, and their names are outside the recursion. */
-let definition_head: TermBase.Exp.t => TermBase.Exp.t;
-let is_fun: TermBase.Exp.t => bool;
-let has_function: TermBase.Exp.t => bool;
-let possible: (option(int), TermBase.Exp.t) => bool;
+let definition_head:
+  (~read: TermBase.Typ.t => (Ctx.t, TermBase.Typ.t)=?, TermBase.Exp.t) =>
+  TermBase.Exp.t;
+let is_fun:
+  (~read: TermBase.Typ.t => (Ctx.t, TermBase.Typ.t)=?, TermBase.Exp.t) => bool;
+let has_function:
+  (~read: TermBase.Typ.t => (Ctx.t, TermBase.Typ.t)=?, TermBase.Exp.t) => bool;
+let possible:
+  (
+    ~read: TermBase.Typ.t => (Ctx.t, TermBase.Typ.t)=?,
+    option(int),
+    TermBase.Exp.t
+  ) =>
+  bool;
 
 type group = {
   functions: list((string, TermBase.Exp.t)),

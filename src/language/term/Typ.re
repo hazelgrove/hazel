@@ -2300,14 +2300,10 @@ let map_types_in_exp =
       (below, p, go(within, def));
     | None =>
       let (below, p) = pat(ctx, p);
+      let read = RecursiveBinding.source(lookup(ctx));
       let def =
-        if (RecursiveBinding.possible(Pat.get_num_of_vars(p), def)) {
-          let group =
-            RecursiveBinding.group(
-              ~read=RecursiveBinding.source(lookup(ctx)),
-              p,
-              def,
-            );
+        if (RecursiveBinding.possible(~read, Pat.get_num_of_vars(p), def)) {
+          let group = RecursiveBinding.group(~read, p, def);
           let inside =
             keep_values_written(ctx, List.map(group.functions, ~f=fst));
           TermBase.Exp.map_term(
@@ -2334,11 +2330,12 @@ let map_types_in_exp =
       (below, Option.value_exn(MPat.of_pat(p)), def);
     } else {
       let below = keep_values_written(ctx, Option.to_list(MPat.name(mp)));
+      let read = RecursiveBinding.source(lookup(ctx));
       (
         below,
         TermBase.MPat.map_term(~f_typ=(_, ty) => f_typ(ctx, ty), mp),
         go(
-          RecursiveBinding.possible(Pat.get_num_of_vars(p), def)
+          RecursiveBinding.possible(~read, Pat.get_num_of_vars(p), def)
             ? below : ctx,
           def,
         ),

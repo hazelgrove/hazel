@@ -472,6 +472,13 @@ let apart =
     /* An unfinished module name binds nothing. Walk its annotations
        in the current scope. Taking it through a value pattern and back
        would lose the new spelling when there is no name to convert. */
+    let alias = (scope, x) =>
+      switch (
+        lookup(None, x, Map.find_multi(scope.types, TyVar.written(x)))
+      ) {
+      | Some(b) => b.definition
+      | None => Option.bind(ctx, ~f=ctx => Ctx.lookup_alias(ctx, x))
+      };
     let module_binder = mp =>
       Option.is_some(MPat.name(mp))
       && Option.is_none(SugaredLet.detect(MPat.to_pat(mp)));
@@ -708,23 +715,10 @@ let apart =
       (below, p);
     }
     and definition = (~item=?, ~member=?, scope, p, d) => {
-      let alias = x =>
-        switch (
-          lookup(None, x, Map.find_multi(scope.types, TyVar.written(x)))
-        ) {
-        | Some(b) => b.definition
-        | None => Option.bind(ctx, ~f=ctx => Ctx.lookup_alias(ctx, x))
-        };
+      let read = RecursiveBinding.source(alias(scope));
       let group =
-        RecursiveBinding.possible(Pat.get_num_of_vars(p), d)
-          ? Some(
-              RecursiveBinding.group(
-                ~read=RecursiveBinding.source(alias),
-                p,
-                d,
-              ),
-            )
-          : None;
+        RecursiveBinding.possible(~read, Pat.get_num_of_vars(p), d)
+          ? Some(RecursiveBinding.group(~read, p, d)) : None;
       let inside = ref(scope);
       let bound = bs =>
         Option.iter(group, ~f=g =>
@@ -1047,7 +1041,13 @@ let apart =
             TyVar.at(x, Binder(id))
           );
         let below = add_value(scope, bind(~member, ~site?, ~label=x, name));
-        let inside = RecursiveBinding.possible(Some(1), d) ? below : scope;
+        let inside =
+          RecursiveBinding.possible(
+            ~read=RecursiveBinding.source(alias(scope)),
+            Some(1),
+            d,
+          )
+            ? below : scope;
         (below, Mod.with_def(item, expr(~at_let=true, inside, d)));
       | ModLet(p, d)
       | ModRenamed(_, p, d) when Option.is_none(SugaredLet.detect(p)) =>

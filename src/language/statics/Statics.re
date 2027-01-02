@@ -1625,7 +1625,9 @@ and uexp_to_info_map_core =
     let binder_info = binder_info(~ctx, ~ancestors);
     let bound = lazy(Pat.bound_vars(p));
     let names_binders = lazy(Exp.mentions(Lazy.force(bound), def));
-    let fn_shaped = RecursiveBinding.possible(Pat.get_num_of_vars(p), def);
+    let read = ty => (ctx, Typ.resolve_vars(ctx, ty));
+    let fn_shaped =
+      RecursiveBinding.possible(~read, Pat.get_num_of_vars(p), def);
     let is_recursive = RecursiveDefinition.fits(ctx, def);
     /* The pattern pass has already inferred labels from its annotation.
        Match functions against those labels before introducing their names. */
@@ -1637,7 +1639,6 @@ and uexp_to_info_map_core =
         let ty = fst(outside_pattern(~ctx, ~inner=pattern.ctx, pattern.ty));
         let group =
           if (fn_shaped) {
-            let read = ty => (ctx, Typ.resolve_vars(ctx, ty));
             let g = RecursiveBinding.group(~read, pattern.elab_term, def);
             Option.some_if(
               !List.is_empty(g.plain)

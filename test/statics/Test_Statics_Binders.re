@@ -648,6 +648,40 @@ let tests = (
         },
       ),
       Alcotest.test_case(
+        "Projecting from an annotated tuple preserves labels and recursion",
+        `Quick,
+        () => {
+          let check = (~expected="7", src) =>
+            Alcotest.(check(string))(src, expected, group_result(src));
+          check(
+            "let x = 7 in let (f,x) = ((m=(b=9,a=fun n -> x)) : (m=(a=Int -> Int,b=Int))).m in f(0)",
+          );
+          check(
+            "type T = (m=(a=Int -> Int,b=Int)) in let x = 7 in let (f,x) = ((m=(b=9,a=fun n -> x)) : T).m in f(0)",
+          );
+          check(
+            ~expected="1",
+            "let f = fun _ -> 8 in let (f,x) = ((m=(b=9,a=fun n -> if n < 1 then 1 else f(n - 1))) : (m=(a=Int -> Int,b=Int))).m in f(1)",
+          );
+          check(
+            ~expected="1",
+            "let f = fun _ -> 8 in let f = ((fun n -> if n < 1 then 1 else f(n - 1),9) : (a=Int -> Int,b=Int)).a in f(1)",
+          );
+          check(
+            ~expected="1",
+            "type T = (a=Int -> Int,b=Int) in let f = fun _ -> 8 in let f = ((fun n -> if n < 1 then 1 else f(n - 1),9) : T).a in f(1)",
+          );
+          check(
+            ~expected="1",
+            "let f = fun _ -> 8 in let f = ((fun n -> if n < 1 then 1 else f(n - 1)) : (a=Int -> Int)).a in f(1)",
+          );
+          check(
+            ~expected="1",
+            "let f = fun _ -> 8 in let (f,x) = ((fun n -> if n < 1 then 1 else f(n - 1),9) : (m=(Int -> Int,Int))).m in f(1)",
+          );
+        },
+      ),
+      Alcotest.test_case(
         "Source grouping follows nested type labels", `Quick, () =>
         switch (
           AtOnce.exp(

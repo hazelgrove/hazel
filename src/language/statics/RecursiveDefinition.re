@@ -1,10 +1,11 @@
 /* Only functions in a candidate group need arrow types. Match the
    entries in the same label order as the tuple rule. */
 let rec fits = (ctx, e, ty) => {
+  let read = ty => (ctx, Typ.resolve_vars(ctx, ty));
   let ty = MatchedTyp.head(ctx, ty);
-  switch (RecursiveBinding.definition_head(e).term, ty.term) {
+  switch (RecursiveBinding.definition_head(~read, e).term, ty.term) {
   | (_, Unknown(_)) => true
-  | (Tuple(es), _) when RecursiveBinding.has_function(e) =>
+  | (Tuple(es), _) when RecursiveBinding.has_function(~read, e) =>
     let ty =
       LabeledTupleStaticsHelpers.labels_missing_around(ctx, ty, es)
       |> Option.value_map(~default=ty, ~f=snd);
@@ -17,15 +18,15 @@ let rec fits = (ctx, e, ty) => {
     );
   /* Peel exactly the labels which statics can lift, stopping even
      for recursive products made entirely of singleton labels. */
-  | (_, Prod([_])) when Exp.is_fun(e) =>
+  | (_, Prod([_])) when RecursiveBinding.is_fun(~read, e) =>
     Option.exists(
       LabeledTupleStaticsHelpers.sole_labeled_field(ctx, ty),
       ~f=((_, _, inner)) =>
       fits(ctx, e, inner)
     )
-  /* Exp.is_fun classifies every remaining head. Only delayed functions
-     need an arrow, plain values impose no recursive requirement. */
-  | _ => !Exp.is_fun(e) || Typ.is_function(ctx, ty)
+  /* RecursiveBinding.is_fun classifies every remaining head. Only delayed
+     functions need an arrow, plain values impose no recursive requirement. */
+  | _ => !RecursiveBinding.is_fun(~read, e) || Typ.is_function(ctx, ty)
   };
 };
 

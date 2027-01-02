@@ -1,167 +1,4 @@
-/* Which definition a let sees. A projection takes its shape from the
-   selected entry, even though evaluation visits every entry. */
-let rec definition =
-        (e: TermBase.Exp.t): (TermBase.Exp.t, list(TermBase.Typ.t)) =>
-  switch (e.term) {
-  | Parens(inner)
-  | Projector(_, inner) => definition(inner)
-  | Asc(inner, ty) =>
-    let (head, tys) = definition(inner);
-    (head, tys @ [ty]);
-  | Dot(tuple, l) =>
-    switch (fst(definition(tuple)).term) {
-    | Tuple(entries) =>
-      Option.bind(Label.name(l), ~f=name => TupleEntry.find(name, entries))
-      |> Option.value_map(~default=(e, []), ~f=definition)
-    /* Only a literal tuple identifies a selected definition. */
-    | _ => (e, [])
-    }
-  | TypFun(_)
-  | Fun(_)
-  | BuiltinFun(_)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | DynamicErrorHole(_)
-  | Deferral(_)
-  | Undefined
-  | Atom(_)
-  | DrvQuote(_)
-  | LabelLit(_)
-  | ListLit(_)
-  | Tuple(_)
-  | TupleExtension(_)
-  | Var(_)
-  | Let(_)
-  | Theorem(_)
-  | Forall(_)
-  | FixF(_)
-  | TyAlias(_)
-  | Use(_)
-  | Ap(_)
-  | TypAp(_)
-  | DeferredAp(_)
-  | If(_)
-  | Seq(_)
-  | Test(_)
-  | HintedTest(_)
-  | Filter(_)
-  | Cons(_)
-  | ListConcat(_)
-  | Closure(_)
-  | UnOp(_)
-  | BinOp(_)
-  | Match(_)
-  | LivelitName(_)
-  | Constructor(_)
-  | Module(_)
-  | ModuleExp(_) => (e, [])
-  };
-
-let definition_head = e => fst(definition(e));
-
-let is_fun = (e: TermBase.Exp.t) => {
-  switch (definition_head(e).term) {
-  | TypFun(_)
-  | Fun(_)
-  | BuiltinFun(_) => true
-  | Dot(_)
-  | Parens(_)
-  | Projector(_)
-  | Asc(_)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | DynamicErrorHole(_)
-  | Deferral(_)
-  | Undefined
-  | Atom(_)
-  | DrvQuote(_)
-  | LabelLit(_)
-  | ListLit(_)
-  | Tuple(_)
-  | TupleExtension(_)
-  | Var(_)
-  | Let(_)
-  | Theorem(_)
-  | Forall(_)
-  | FixF(_)
-  | TyAlias(_)
-  | Use(_)
-  | Ap(_)
-  | TypAp(_)
-  | DeferredAp(_)
-  | If(_)
-  | Seq(_)
-  | Test(_)
-  | HintedTest(_)
-  | Filter(_)
-  | Cons(_)
-  | ListConcat(_)
-  | Closure(_)
-  | UnOp(_)
-  | BinOp(_)
-  | Match(_)
-  | LivelitName(_)
-  | Constructor(_)
-  | Module(_)
-  | ModuleExp(_) => false
-  };
-};
-
-let rec has_function = e =>
-  switch (definition_head(e).term) {
-  | Tuple(es) => List.exists(es, ~f=e => has_function(TupleEntry.value(e)))
-  /* Only tuples collect definitions. is_fun classifies every other head. */
-  | _ => is_fun(e)
-  };
-
-/* A projection evaluates even the fields it discards. Check the same
-   leaves here that elaboration will bind outside the fixpoint. */
-let map_eager = (~delayed=ignore, ~leaf, ~changed, def) => {
-  let edits = ref(0);
-  let rec go = (e: TermBase.Exp.t): TermBase.Exp.t => {
-    let before = edits^;
-    let wrap = (term: TermBase.Exp.term) =>
-      before == edits^
-        ? e
-        : changed({
-            ...e,
-            term,
-          });
-    switch (e.term) {
-    | Parens(inner) => wrap(Parens(go(inner)))
-    | Projector(data, inner) => wrap(Projector(data, go(inner)))
-    | Asc(inner, ty) => wrap(Asc(go(inner), ty))
-    | Dot(inner, label) => wrap(Dot(go(inner), label))
-    | Tuple(es) => wrap(Tuple(List.map(es, ~f=TupleEntry.map(go))))
-    /* Only functions delay their bodies. */
-    | _ when is_fun(e) =>
-      delayed(e);
-      e;
-    | _ =>
-      let result = leaf(e);
-      if (!phys_equal(e, result)) {
-        incr(edits);
-      };
-      result;
-    };
-  };
-  go(def);
-};
-
-let rec possible = (arity, def) =>
-  switch (arity, definition_head(def).term) {
-  /* A singleton label may be supplied by either side. The exact
-     correspondence of the binders is checked by functions below. */
-  | (Some(1), Tuple(_)) => has_function(def)
-  | (Some(_), Tuple([e])) => possible(arity, TupleEntry.value(e))
-  | (Some(n), Tuple(es)) => n == List.length(es) && has_function(def)
-  | (Some(1), _) => is_fun(def)
-  /* Only a literal tuple shows which of several names is a function.
-     A pattern with no candidate arity cannot bind a recursive group. */
-  | _ => false
-  };
+let default_read = ty => (Ctx.empty, ty);
 
 /* The source walks keep declarations by site. Give head reduction the
    aliases reachable from this annotation, including applied families. */
@@ -255,10 +92,212 @@ let fields = (~definition, expected, entries) => {
   |> List.map(~f=TupleEntry.map(((x, rest)) => (x, List.rev(rest))));
 };
 
+/* Which definition a let sees. A projection takes its shape from the
+   selected entry, even though evaluation visits every entry. */
+let rec definition =
+        (~read=default_read, e: TermBase.Exp.t)
+        : (
+            TermBase.Exp.t,
+            list(Lazy.t((Definition.scope, Definition.value))),
+          ) =>
+  switch (e.term) {
+  | Parens(inner)
+  | Projector(_, inner) => definition(~read, inner)
+  | Asc(inner, ty) =>
+    let (head, tys) = definition(~read, inner);
+    (head, tys @ [annotation(read, ty)]);
+  | Dot(tuple, l) =>
+    let (head, tys) = definition(~read, tuple);
+    let singleton = name => {
+      let matches =
+        List.filter_map(tys, ~f=ty =>
+          switch (product(ty)) {
+          | Some((s, [t]))
+              when
+                Option.equal(
+                  String.equal,
+                  TupleEntry.known_label_name(t.value),
+                  Some(name),
+                ) =>
+            Some(lazy((s, TupleEntry.value(t.value))))
+          | Some(_)
+          | None => None
+          }
+        );
+      List.is_empty(matches) ? None : Some((head, matches));
+    };
+    let found =
+      Option.bind(Label.name(l), ~f=name =>
+        switch (head.term) {
+        | Tuple(entries) when List.is_empty(tys) =>
+          TupleEntry.find(name, entries) |> Option.map(~f=definition(~read))
+        | Tuple(entries) =>
+          switch (
+            TupleEntry.find(name, fields(~definition=true, tys, entries))
+          ) {
+          | Some((selected, field_tys)) =>
+            let (selected_head, inner_tys) = definition(~read, selected);
+            Some((selected_head, inner_tys @ field_tys));
+          | None => singleton(name)
+          }
+        /* Only a literal tuple or a singleton-lifting annotation
+           identifies a selected definition. */
+        | _ => singleton(name)
+        }
+      );
+    Option.value(found, ~default=(e, []));
+  | TypFun(_)
+  | Fun(_)
+  | BuiltinFun(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | LabelLit(_)
+  | ListLit(_)
+  | Tuple(_)
+  | TupleExtension(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Cons(_)
+  | ListConcat(_)
+  | Closure(_)
+  | UnOp(_)
+  | BinOp(_)
+  | Match(_)
+  | LivelitName(_)
+  | Constructor(_)
+  | Module(_)
+  | ModuleExp(_) => (e, [])
+  };
+
+let definition_head = (~read=default_read, e) => fst(definition(~read, e));
+
+let is_fun = (~read=default_read, e: TermBase.Exp.t) => {
+  switch (definition_head(~read, e).term) {
+  | TypFun(_)
+  | Fun(_)
+  | BuiltinFun(_) => true
+  | Dot(_)
+  | Parens(_)
+  | Projector(_)
+  | Asc(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | LabelLit(_)
+  | ListLit(_)
+  | Tuple(_)
+  | TupleExtension(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Cons(_)
+  | ListConcat(_)
+  | Closure(_)
+  | UnOp(_)
+  | BinOp(_)
+  | Match(_)
+  | LivelitName(_)
+  | Constructor(_)
+  | Module(_)
+  | ModuleExp(_) => false
+  };
+};
+
+let rec has_function = (~read=default_read, e) =>
+  switch (definition_head(~read, e).term) {
+  | Tuple(es) =>
+    List.exists(es, ~f=e => has_function(~read, TupleEntry.value(e)))
+  /* Only tuples collect definitions. is_fun classifies every other head. */
+  | _ => is_fun(~read, e)
+  };
+
+/* A projection evaluates even the fields it discards. Check the same
+   leaves here that elaboration will bind outside the fixpoint. */
+let map_eager = (~delayed=ignore, ~leaf, ~changed, def) => {
+  let edits = ref(0);
+  let rec go = (e: TermBase.Exp.t): TermBase.Exp.t => {
+    let before = edits^;
+    let wrap = (term: TermBase.Exp.term) =>
+      before == edits^
+        ? e
+        : changed({
+            ...e,
+            term,
+          });
+    switch (e.term) {
+    | Parens(inner) => wrap(Parens(go(inner)))
+    | Projector(data, inner) => wrap(Projector(data, go(inner)))
+    | Asc(inner, ty) => wrap(Asc(go(inner), ty))
+    | Dot(inner, label) => wrap(Dot(go(inner), label))
+    | Tuple(es) => wrap(Tuple(List.map(es, ~f=TupleEntry.map(go))))
+    /* Only functions delay their bodies. */
+    | _ when is_fun(e) =>
+      delayed(e);
+      e;
+    | _ =>
+      let result = leaf(e);
+      if (!phys_equal(e, result)) {
+        incr(edits);
+      };
+      result;
+    };
+  };
+  go(def);
+};
+
+let rec possible = (~read=default_read, arity, def) =>
+  switch (arity, definition_head(~read, def).term) {
+  /* A singleton label may be supplied by either side. The exact
+     correspondence of the binders is checked by functions below. */
+  | (Some(1), Tuple(_)) => has_function(~read, def)
+  | (Some(_), Tuple([e])) => possible(~read, arity, TupleEntry.value(e))
+  | (Some(n), Tuple(es)) => n == List.length(es) && has_function(~read, def)
+  | (Some(1), _) => is_fun(~read, def)
+  /* Only a literal tuple shows which of several names is a function.
+     A pattern with no candidate arity cannot bind a recursive group. */
+  | _ => false
+  };
+
 let rec functions = (~read, ~expected=[], ~given=[], p, def) => {
   let recur = functions(~read);
-  let (head, tys) = definition(def);
-  let given = List.map(tys, ~f=annotation(read)) @ given;
+  let (head, tys) = definition(~read, def);
+  let given = tys @ given;
   let patterns = fields(~definition=false, expected);
   let definitions = fields(~definition=true, given);
   switch (Pat.strip_wrappers(p).term, head.term) {
@@ -290,7 +329,7 @@ let rec functions = (~read, ~expected=[], ~given=[], p, def) => {
   | (_, Tuple([e])) =>
     let (e, given) = TupleEntry.value(List.hd_exn(definitions([e])));
     recur(~expected, ~given, p, e);
-  | (Var(x), _) when is_fun(head) => [(x, head)]
+  | (Var(x), _) when is_fun(~read, head) => [(x, head)]
   /* Wildcards and unmatched or non-function entries bind no recursive name. */
   | _ => []
   };
@@ -302,7 +341,7 @@ type group = {
   delayed: list(TermBase.Exp.t),
 };
 
-let group = (~read=ty => (Ctx.empty, ty), p, def) => {
+let group = (~read=default_read, p, def) => {
   let plain = ref([]);
   let delayed = ref([]);
   ignore(
