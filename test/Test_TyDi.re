@@ -23,12 +23,14 @@ let loaded_with_ci = (code: string): (Zipper.t, option(Info.t)) => {
   (z, ci_at_caret(z));
 };
 
-let tydi_suggest = (~with_ci=typed_with_ci, code: string): option(string) => {
+let suggestion = ((z, ci)): option(string) => {
   open Util.OptUtil.Syntax;
-  let (z, ci) = with_ci(code);
   let* z = TyDi.set_buffer(~ci, z);
   TyDi.get_unparsed_buffer(z);
 };
+
+let tydi_suggest = (~with_ci=typed_with_ci, code: string) =>
+  suggestion(with_ci(code));
 
 /* The text after accepting TyDi's suggestion */
 let tydi_accept = (code: string): option(string) => {
@@ -1616,7 +1618,69 @@ let renamed_type_name_tests = (
   ],
 );
 
+/* A use under a local binding is private to it. A hole there can
+   still be filled in later. */
+let pattern_scopes = {
+  open QCheck.Gen;
+  let* name =
+    oneof([
+      pure("$hole"),
+      pure("foo"),
+      map(x => "$h" ++ x, MenhirParser.AST.gen_ident(~minimal_idents=false)),
+    ]);
+  let* (before, after, suffix) =
+    oneof_list([("let ", " = 1 in ", ""), ("case 1 | ", " => ", " end")]);
+  let local = body => "(let " ++ name ++ " = 1 in " ++ body ++ ")";
+  let+ uses =
+    list_size(
+      1 -- 4,
+      oneof_list([name, "?", "1", local(name), local("?")]),
+    );
+  let body = String.concat(~sep=" + ", uses);
+  let source =
+    before ++ String.prefix(name, 2) ++ "¦" ++ after ++ body ++ suffix;
+  (
+    source,
+    name,
+    List.mem(uses, name, ~equal=String.equal),
+    String.contains(body, '?'),
+  );
+};
+
+/* The unfinished binder is unused precisely when its body contains no
+   hole that could still be filled with its name. */
+let warns_unless_hole = (name, has_hole, warnings) => {
+  let expected =
+    has_hole ? [] : [Warning.Pat(UnusedVar(String.prefix(name, 2)))];
+  List.equal(Warning.equal_list_item, expected, warnings);
+};
+
+/* #2927. Only a free occurrence can supply the matching suffix, even for $hole. */
+let offers_free_name = ((source, name, free, has_hole)) => {
+  let point = loaded_with_ci(source);
+  let expected = free ? Some(String.drop_prefix(name, 2)) : None;
+  switch (snd(point)) {
+  | Some(InfoPat({ co_ctx, warnings, _ })) =>
+    Bool.equal(co_ctx.has_hole, has_hole)
+    && warns_unless_hole(name, has_hole, warnings)
+    && Option.equal(String.equal, expected, suggestion(point))
+  | _ => QCheck.Test.fail_report("missing pattern context")
+  };
+};
+
+let pattern_tests = (
+  "TyDi.Pattern",
+  QuickAndSlow.law(
+    ~quick=7,
+    ~count=200,
+    "a pattern offers just the free name and tracks holes separately",
+    QCheck.make(~print=((s, _, _, _)) => s, pattern_scopes),
+    offers_free_name,
+  ),
+);
+
 let tests = [
+  pattern_tests,
   ("TyDi.Shadowed", shadowed_alias_tests),
   renamed_type_name_tests,
   dot_label_tests,
