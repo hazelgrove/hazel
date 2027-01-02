@@ -123,8 +123,12 @@ The app follows the component pattern in
 `Update` (with `update` and `calculate`) and a `View`.
 
 - **`Main.re`**: starts Bonsai and runs the app's top-level component.
-- **`Keyboard.re`**: `Keyboard.handle_key_event` maps a key press to the
-  editing `Action.t` it performs. Start here to add or change a shortcut.
+- **`Keyboard.re`** handles fixed editing keys. Here, in projectors and in
+  menus, match `Key.chord` on the key and all held modifiers. Add configurable
+  shortcuts to `ShortcutAction.re` and let their events reach the palette.
+  `NinjaKeys` uses the resolved bindings and `prebundle.js` runs at most one
+  handler per event. `Test_KeyChords` checks which keys each control takes
+  and `Test_Keyboard` checks dispatch through the palette.
 - **`app/`**: the components. `Page.re` is the top level (global keys, menus,
   sidebars); `editors/Editors.re` picks the current mode; `editors/code/` holds
   the code editor components (`CodeEditable` for editing, `CodeSelectable`

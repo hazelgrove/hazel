@@ -709,6 +709,7 @@ let keyboard_tests = [
     () => {
       let inserts = k => check(option(string), k, Some(k), inserted(k));
       inserts("a");
+      inserts("A");
       inserts("+");
       inserts("\xc3\xa9"); /* é, two bytes */
       inserts("\xc2\xa2"); /* ¢ */

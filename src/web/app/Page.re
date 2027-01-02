@@ -843,23 +843,10 @@ module Selection = {
 };
 
 module View = {
-  /* The keys the page handles itself, wherever the focus is. Keys an editor
-   * handles don't bubble here (it calls Stop_propagation), and an action whose
-   * key the user can rebind belongs in Selection.get_cursor_info instead. */
+  /* Editors can stop this key. Rebindable actions go through the palette. */
   let page_action = (key: Key.t): option(Update.t) =>
-    switch (key) {
-    | {
-        key: D("F7"),
-        sys: Mac | PC,
-        shift: Down,
-        meta: Up,
-        ctrl: Up,
-        alt: Up,
-        _,
-      } =>
-      Some(Update.Benchmark(Start))
-    /* The page claims only the chord above. Every other key, whatever is
-       held with it, must go on to the palette's hotkeys and the browser. */
+    switch (Key.chord(key)) {
+    | Some(([Shift], "F7")) => Some(Benchmark(Start))
     | _ => None
     };
 

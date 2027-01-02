@@ -27,7 +27,7 @@ module WithContext: {
       ~dispatch_menu: Model.action => Ui_effect.t(unit),
       ~dispatch_action: command => Ui_effect.t(unit),
       Util.Menu.t,
-      string
+      Util.Key.t
     ) =>
     option(Ui_effect.t(unit));
 };

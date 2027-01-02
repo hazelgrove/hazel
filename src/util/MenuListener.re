@@ -70,7 +70,7 @@ module State = {
     /* A thunk, not a prebuilt effect: `local(action)` runs the update
      * eagerly, so defer it to when the menu actually closes. */
     mutable on_close: option(unit => 'e),
-    mutable on_key: option(string => option('e)),
+    mutable on_key: option(Key.t => option('e)),
     mutable opened_at: float,
     /* Owners whose menu another replaced, until their close effect runs. A
      * render before that still has them open, and must not count as opening
@@ -121,7 +121,7 @@ module State = {
         ~owner: owner,
         ~menu_open: bool,
         ~on_close: unit => 'e,
-        ~handle_key: option(string => option('e)),
+        ~handle_key: option(Key.t => option('e)),
       )
       : (transition, option(unit => 'e)) =>
     if (menu_open && List.mem(s.replaced, owner, ~equal=equal_owner)) {
@@ -179,7 +179,7 @@ module State = {
   /* A key press: the open menu's effect for it, if it handles the key. A
    * menu that has left the DOM (its owner unmounted while open) is dropped
    * and the key passes through. */
-  let key = (s: t('e), ~menu_in_dom: unit => bool, key: string): option('e) =>
+  let key = (s: t('e), ~menu_in_dom: unit => bool, key: Key.t): option('e) =>
     switch (s.on_key) {
     | None => None
     | Some(_) when !menu_in_dom() =>
@@ -195,7 +195,7 @@ module type S = {
       ~owner: owner,
       ~menu_open: bool,
       ~on_close: unit => Effect.t(unit),
-      ~handle_key: string => option(Effect.t(unit))=?,
+      ~handle_key: Key.t => option(Effect.t(unit))=?,
       unit
     ) =>
     unit;
@@ -230,7 +230,7 @@ module type Page = {
       ~owner: owner,
       ~menu_open: bool,
       ~on_close: unit => Effect.t(unit),
-      ~handle_key: option(string => option(Effect.t(unit)))
+      ~handle_key: option(Key.t => option(Effect.t(unit)))
     ) =>
     transition;
 };
@@ -319,7 +319,7 @@ module MkPage = () : Page => {
           switch (evt##.key |> Js.Optdef.to_option) {
           | None => ()
           | Some(k) =>
-            switch (State.key(state, ~menu_in_dom, Js.to_string(k))) {
+            switch (State.key(state, ~menu_in_dom, Key.mk(KeyDown, evt))) {
             | Some(effect) =>
               Dom.preventDefault(evt);
               Dom_html.stopPropagation(evt);
@@ -370,7 +370,7 @@ module MkPage = () : Page => {
         ~owner: owner,
         ~menu_open: bool,
         ~on_close: unit => Effect.t(unit),
-        ~handle_key: option(string => option(Effect.t(unit))),
+        ~handle_key: option(Key.t => option(Effect.t(unit))),
       )
       : transition => {
     setup();
@@ -451,7 +451,7 @@ module Make = (P: Page, C: Config) => {
         ~owner: owner,
         ~menu_open: bool,
         ~on_close: unit => Effect.t(unit),
-        ~handle_key: option(string => option(Effect.t(unit)))=?,
+        ~handle_key: option(Key.t => option(Effect.t(unit)))=?,
         (),
       )
       : unit =>

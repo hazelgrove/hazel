@@ -77,12 +77,7 @@ module Shortcut: {
   let chord_typ: Typ.t;
   let typ: Typ.t;
   [@deriving (show({ with_path: false }), sexp, yojson, eq)]
-  type key_mod =
-    | Meta
-    | Meta2
-    | Ctrl
-    | Shift
-    | Alt;
+  type key_mod = Util.Key.modifier = | Meta | Meta2 | Ctrl | Shift | Alt;
   [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type binding =
     | Unbound

@@ -99,9 +99,8 @@ let key_handler = (id, ~parent, evt) => {
   open Effect;
   let key = Key.mk(KeyDown, evt);
 
-  switch (key.key) {
-  | D(("Backspace" | "Delete") as deletion)
-      when key.meta == Up && key.ctrl == Up && key.alt == Up =>
+  switch (Key.chord(key)) {
+  | Some(([] | [Shift], ("Backspace" | "Delete") as deletion)) =>
     let area = WebUtil.TextArea.get(Id.cls(id));
     let start = area##.selectionStart;
     let finish = area##.selectionEnd;
@@ -117,37 +116,29 @@ let key_handler = (id, ~parent, evt) => {
       ])
     | None => Stop_propagation
     };
-  | D("ArrowRight" | "ArrowDown")
-      when
-        key.shift == Up
-        && key.alt == Up
-        && key.ctrl == Up
-        && key.meta == Up
-        && WebUtil.TextArea.is_last_pos(Id.cls(id)) =>
+  | Some(([], "ArrowRight" | "ArrowDown"))
+      when WebUtil.TextArea.is_last_pos(Id.cls(id)) =>
     focus_parent_editor(id);
     Many([parent(Escape(Right)), Stop_propagation]);
-  | D("ArrowLeft" | "ArrowUp")
-      when
-        key.shift == Up
-        && key.alt == Up
-        && key.ctrl == Up
-        && key.meta == Up
-        && WebUtil.TextArea.is_first_pos(Id.cls(id)) =>
+  | Some(([], "ArrowLeft" | "ArrowUp"))
+      when WebUtil.TextArea.is_first_pos(Id.cls(id)) =>
     focus_parent_editor(id);
     Many([parent(Escape(Left)), Stop_propagation]);
-  | D("\"") =>
-    /* Hide quotes from both the textarea and parent editor */
-    Many([Prevent_default, Stop_propagation])
-  | _ when Key.types_character(key) => Stop_propagation
-  /* Any other key may be the user's for Undo or Redo, which the page runs, as
-     this text is part of the program (NinjaKeys.accepts). They can remove this
-     projector. The browser's own undo would edit the text behind the page's
-     history, so its keys do nothing here if they are not the user's. */
-  | D("z" | "Z" | "y" | "Y") when key.ctrl == Down || key.meta == Down =>
+  /* Keep native undo and redo from editing the text behind Hazel's
+     history. Let the palette decide whether these keys run a command. */
+  | Some(([Meta] | [Meta, Shift], "z")) =>
     FocusEffect.schedule_editor_if_missing(id);
     Prevent_default;
-  | D(_)
-  | U(_) =>
+  | Some(([Meta], "y")) when key.sys == PC =>
+    FocusEffect.schedule_editor_if_missing(id);
+    Prevent_default;
+  /* AltGr has already been decoded by Key.mk. Only typed quotes
+     belong to the text field. */
+  | Some((_, "\"")) when Key.types_character(key) =>
+    Many([Prevent_default, Stop_propagation])
+  | _ when Key.types_character(key) => Stop_propagation
+  /* Configured history keys can remove this projector. */
+  | _ =>
     FocusEffect.schedule_editor_if_missing(id);
     Ignore;
   };

@@ -154,7 +154,13 @@ module View: {
       NothingSelected
     | Ignore;
   let dispatch_key:
-    (~has_shortcut: string => bool=?, Model.t, Util.Key.t) => key_dispatch;
+    (
+      ~has_shortcut: string => bool=?,
+      ~read_only: bool=?,
+      Model.t,
+      Util.Key.t
+    ) =>
+    key_dispatch;
   let view:
     (
       ~globals: Globals.t,
@@ -164,7 +170,7 @@ module View: {
       ~lines: bool,
       ~gutter: bool=?,
       ~cull: bool=?,
-      ~read_only: bool=?,
+      ~accept_action: Update.t => bool=?,
       ~dynamics: Language.Dynamics.Map.t,
       ~incr_eval: Language.EvaluatorState.incr_eval=?,
       ~pending_eval_ids: Language.EvalWorklist.t=?,

@@ -446,66 +446,33 @@ module Selection = {
   };
 
   let handle_key_event =
-      (~has_shortcut=?, ~selection as (), model: Model.t)
-      : (Key.t => option(Update.t)) =>
-    fun
-    | { key: D("Escape"), _ } when is_command_palette_open() =>
+      (~has_shortcut=?, ~selection as (), model: Model.t, key: Key.t)
+      : option(Update.t) =>
+    switch (Key.chord(key)) {
+    | Some((_, "Escape")) when is_command_palette_open() =>
       /* Let Escape bubble so NinjaKeys can close itself. */
       None
-    | { key: D("Tab"), sys: _, shift: Up, meta: Up, ctrl: Up, alt: Up, _ } =>
-      Some(Update.TAB)
-    | { key: D("Enter"), meta: Up, ctrl: Up, alt: Up, _ }
+    | Some(([], "Tab")) => Some(Update.TAB)
+    | Some(([] | [Shift], "Enter"))
         when ProjectorPerform.can_newline_in_string(model.editor.state.zipper) =>
       Some(Update.Perform(Project(NewlineInString)))
-    /* Cmd+Enter (Mac) / Ctrl+Enter (PC) focuses indicated probe */
-    | {
-        key: D("Enter"),
-        sys: Mac,
-        shift: Up,
-        meta: Down,
-        ctrl: Up,
-        alt: Up,
-        _,
-      }
-    | {
-        key: D("Enter"),
-        sys: PC,
-        shift: Up,
-        meta: Up,
-        ctrl: Down,
-        alt: Up,
-        _,
-      } =>
+    /* Focuses the indicated probe */
+    | Some(([Meta], "Enter")) =>
       switch (focus_indicated_probe(model)) {
       | Some(_) as result => result
       | None => focus_probe_on_row(model)
       }
-    /* Cmd+/ (Mac) / Ctrl+/ (PC) toggles line comment */
-    | { key: D("/"), sys: Mac, shift: Up, meta: Down, ctrl: Up, alt: Up, _ }
-    | { key: D("/"), sys: PC, shift: Up, meta: Up, ctrl: Down, alt: Up, _ } =>
+    | Some(([Meta] | [Meta, Shift], "/")) =>
       Some(Update.Perform(ToggleLineComment))
-    /* Cmd+. (Mac) / Ctrl+. (PC) opens context menu - VS Code Quick Fix convention */
-    | { key: D("."), sys: Mac, shift: Up, meta: Down, ctrl: Up, alt: Up, _ }
-    | { key: D("."), sys: PC, shift: Up, meta: Up, ctrl: Down, alt: Up, _ } =>
+    /* VS Code's keys for Quick Fix and for the context menu */
+    | Some(([Meta] | [Meta, Shift], ".") | ([Shift], "F10")) =>
       Some(Update.ContextMenu(ContextMenu.Model.Open))
-    /* Shift+F10 opens context menu (VS Code convention) */
-    | { key: D("F10"), sys: _, shift: Down, meta: Up, ctrl: Up, alt: Up, _ } =>
-      Some(Update.ContextMenu(ContextMenu.Model.Open))
-    | {
-        key: D(key),
-        sys: Mac | PC,
-        shift: Down,
-        meta: Up,
-        ctrl: Up,
-        alt: Up,
-        _,
-      }
-        when Keyboard.is_f_key(key) =>
-      Some(Update.DebugConsole(key))
-    | k =>
-      Keyboard.handle_key_event(~has_shortcut?, k)
+    | Some(([Shift], name)) when DebugConsole.has(name) =>
+      Some(Update.DebugConsole(name))
+    | _ =>
+      Keyboard.handle_key_event(~has_shortcut?, key)
       |> Option.map(~f=(action: Haz3lcore.Action.t) =>
-           switch (k, action) {
+           switch (key, action) {
            | ({ sys: Mac, alt: Down, _ }, Insert(" "))
                when
                  !
@@ -517,7 +484,8 @@ module Selection = {
               Leave all other actions exactly as the keyboard chose them. */
            | _ => Update.Perform(action)
            }
-         );
+         )
+    };
 
   let jump_to_tile = (id: Id.t, model: Model.t): option(Update.t) => {
     TermData.root_piece(id, model.editor.syntax.term_data)
@@ -719,6 +687,9 @@ module View = {
     && Option.is_none(neighbor);
   };
 
+  let at_line_end = (z: Zipper.t): bool =>
+    Zipper.linebreak_on(Right, Zipper.generalized_neighbors(z));
+
   /* Navigation keys that hand focus out of the editor (escaping to a
    * neighboring cell, bouncing from end-of-line into a probe on the row,
    * or entering an adjacent keyboard-focusable projector) apply only from
@@ -729,39 +700,16 @@ module View = {
     if (!Haz3lcore.Selection.is_empty(z.selection)) {
       None;
     } else {
-      switch (key) {
-      | {
-          key: D("ArrowLeft" | "ArrowUp"),
-          shift: Up,
-          meta: Up,
-          ctrl: Up,
-          alt: Up,
-          _,
-        }
-          when at_edge(Left, z) =>
+      switch (Key.chord(key)) {
+      | Some(([], "ArrowLeft" | "ArrowUp")) when at_edge(Left, z) =>
         Some(Escape(Left))
-      | {
-          key: D("ArrowRight" | "ArrowDown"),
-          shift: Up,
-          meta: Up,
-          ctrl: Up,
-          alt: Up,
-          _,
-        }
-          when at_edge(Right, z) =>
+      | Some(([], "ArrowRight" | "ArrowDown")) when at_edge(Right, z) =>
         Some(Escape(Right))
       /* Cmd+Right (Mac) / End (PC) at end of line: bounce into probe */
-      | {
-          key: D("ArrowRight"),
-          sys: Mac,
-          shift: Up,
-          meta: Down,
-          ctrl: Up,
-          alt: Up,
-          _,
-        }
-      | { key: D("End"), sys: PC, shift: Up, meta: Up, ctrl: Up, alt: Up, _ }
-          when Zipper.linebreak_on(Right, Zipper.generalized_neighbors(z)) =>
+      | Some(([Meta], "ArrowRight")) when key.sys == Mac && at_line_end(z) =>
+        Selection.focus_probe_on_row(model)
+        |> Option.map(~f=action => Action(action))
+      | Some(([], "End")) when key.sys == PC && at_line_end(z) =>
         Selection.focus_probe_on_row(model)
         |> Option.map(~f=action => Action(action))
       /* Key.t carries open DOM key name strings, not a closed variant; any
@@ -782,7 +730,8 @@ module View = {
    * Extracted from the Vdom listener so arrow-key behavior is directly
    * testable. */
   let dispatch_key =
-      (~has_shortcut=?, model: Model.t, key: Key.t): key_dispatch => {
+      (~has_shortcut=?, ~read_only=false, model: Model.t, key: Key.t)
+      : key_dispatch => {
     let sel = model.editor.state.zipper.selection;
     let nothing_selected =
       Haz3lcore.Selection.is_empty(sel) || Haz3lcore.Selection.is_buffer(sel);
@@ -793,64 +742,11 @@ module View = {
     | Some(result) => result
     | None =>
       /* 2. Cmd/Ctrl + C/X/V, via the clipboard helpers below. */
-      switch (key) {
-      | {
-          key: D("c" | "C"),
-          sys: Mac,
-          shift: Up,
-          meta: Down,
-          ctrl: Up,
-          alt: Up,
-          _,
-        }
-      | {
-          key: D("c" | "C"),
-          sys: PC,
-          shift: Up,
-          meta: Up,
-          ctrl: Down,
-          alt: Up,
-          _,
-        } =>
-        nothing_selected ? NothingSelected : Copy
-      | {
-          key: D("x" | "X"),
-          sys: Mac,
-          shift: Up,
-          meta: Down,
-          ctrl: Up,
-          alt: Up,
-          _,
-        }
-      | {
-          key: D("x" | "X"),
-          sys: PC,
-          shift: Up,
-          meta: Up,
-          ctrl: Down,
-          alt: Up,
-          _,
-        } =>
-        nothing_selected ? NothingSelected : Cut
-      | {
-          key: D("v" | "V"),
-          sys: Mac,
-          shift: Up,
-          meta: Down,
-          ctrl: Up,
-          alt: Up,
-          _,
-        }
-      | {
-          key: D("v" | "V"),
-          sys: PC,
-          shift: Up,
-          meta: Up,
-          ctrl: Down,
-          alt: Up,
-          _,
-        } =>
-        Paste
+      switch (Key.chord(key)) {
+      | Some(([Meta], "c")) => nothing_selected ? NothingSelected : Copy
+      | Some(([Meta], "x")) =>
+        read_only ? Ignore : nothing_selected ? NothingSelected : Cut
+      | Some(([Meta], "v")) => read_only ? Ignore : Paste
       /* Key.t carries open DOM key name strings, not a closed variant; any
        * key other than bare-caret handoffs and clipboard shortcuts goes to
        * normal editor handling. */
@@ -885,7 +781,7 @@ module View = {
         ~cull: bool=false,
         /* for a caller whose `inject` drops edits. Not the class read-only, which
            turns on the browser's text selection beside Hazel's own */
-        ~read_only: bool=false,
+        ~accept_action: option(Update.t => bool)=?,
         ~dynamics: Language.Dynamics.Map.t,
         ~incr_eval: option(Language.EvaluatorState.incr_eval)=?,
         ~pending_eval_ids: Language.EvalWorklist.t=Id.Map.empty,
@@ -894,6 +790,7 @@ module View = {
         ~shown,
         model: Model.t,
       ) => {
+    let read_only = Option.is_some(accept_action);
     let selected = EditMode.is_active(edit_mode);
     let inject =
       switch (edit_mode) {
@@ -979,7 +876,7 @@ module View = {
         ~menu_open=Model.context_menu_is_open(model),
         ~on_close=() => inject(ContextMenu(ContextMenu.Model.Close)),
         ~handle_key=
-          key_str =>
+          key =>
             ContextMenu.WithContext.handle_listener_key(
               ~info_map=model.statics.info_map,
               ~elaborated=model.statics.elaborated,
@@ -987,7 +884,7 @@ module View = {
               ~dispatch_menu=a => inject(ContextMenu(a)),
               ~dispatch_action=perform_from_menu,
               model.context_menu,
-              key_str,
+              key,
             ),
         (),
       );
@@ -1336,7 +1233,12 @@ module View = {
           ~f=
             key =>
               switch (
-                dispatch_key(~has_shortcut=globals.has_shortcut, model, key)
+                dispatch_key(
+                  ~has_shortcut=globals.has_shortcut,
+                  ~read_only,
+                  model,
+                  key,
+                )
               ) {
               | Escape(dir) =>
                 Effect.Many([Effect.Prevent_default, escape(dir)])
@@ -1361,9 +1263,19 @@ module View = {
                   Effect.Prevent_default,
                   Effect.Stop_propagation,
                 ])
-              /* CodeSelectable drops TAB. Let it reach the next control,
-               * including an abbreviated step label. */
-              | Action(TAB) when read_only => Effect.Ignore
+              /* Check before cancelling the event. In particular Tab must
+                 leave a selection-only editor. */
+              | Action(action)
+                  when
+                    Option.exists(accept_action, ~f=accept => !accept(action)) =>
+                switch (action) {
+                /* Debug keys belong to the editor even on a result. The
+                   page would start a benchmark on Shift+F7. */
+                | DebugConsole(_) => Effect.Stop_propagation
+                | Perform(_)
+                | TAB
+                | ContextMenu(_) => Effect.Ignore
+                }
               | Action(action) =>
                 Effect.Many([
                   Effect.Prevent_default,

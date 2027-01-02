@@ -24,7 +24,7 @@ let sys_name = (sys: Key.sys): string =>
   };
 
 /* A keydown with the fields of a DOM KeyboardEvent that Hazel reads. */
-let press =
+let keydown =
     (
       ~shift=false,
       ~cmd=false,
@@ -34,7 +34,7 @@ let press =
       ~code="",
       key: string,
     )
-    : Key.t => {
+    : Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.keyboardEvent) => {
   open Js_of_ocaml;
   let bool = b => Js.Unsafe.inject(Js.bool(b));
   let string = s => Js.Unsafe.inject(Js.Optdef.return(Js.string(s)));
@@ -53,7 +53,14 @@ let press =
         Js.Unsafe.inject(Js.wrap_callback(modifier_state)),
       ),
     |]);
-  Key.mk(KeyDown, event);
+  event;
+};
+
+let press = (~shift=?, ~cmd=?, ~ctrl=?, ~alt=?, ~alt_gr=?, ~code=?, key) => {
+  Key.mk(
+    KeyDown,
+    keydown(~shift?, ~cmd?, ~ctrl?, ~alt?, ~alt_gr?, ~code?, key),
+  );
 };
 
 /* A hotkey such as "ctrl+shift+left", pressed */

@@ -674,12 +674,7 @@ module Shortcut = {
   open Ppx_yojson_conv_lib.Yojson_conv.Primitives;
 
   [@deriving (show({ with_path: false }), sexp, yojson, eq)]
-  type key_mod =
-    | Meta
-    | Meta2
-    | Ctrl
-    | Shift
-    | Alt;
+  type key_mod = Util.Key.modifier = | Meta | Meta2 | Ctrl | Shift | Alt;
 
   [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type binding =
@@ -764,32 +759,11 @@ module Shortcut = {
 
   /* ---- Resolution: the ONLY place the platform is consulted ---- */
 
-  /* The platform modifiers record as the abstract `Meta` and `Meta2`, never
-     as a literal cmd/ctrl/alt — that is what makes a shortcut recorded here
-     mean the same thing on another machine. In particular, Alt recorded on
-     PC must not become Option on a Mac, which types characters. */
-  let mods_of = (key: Util.Key.t): list(key_mod) => {
-    let platform =
-      switch (key.sys) {
-      | Mac =>
-        (Poly.equal(key.meta, Down) ? [Meta] : [])
-        @ (Poly.equal(key.ctrl, Down) ? [Meta2] : [])
-        @ (Poly.equal(key.alt, Down) ? [Alt] : [])
-      | PC =>
-        (
-          Poly.equal(key.ctrl, Down) || Poly.equal(key.meta, Down)
-            ? [Meta] : []
-        )
-        @ (Poly.equal(key.alt, Down) ? [Meta2] : [])
-      };
-    platform @ (Poly.equal(key.shift, Down) ? [Shift] : []);
-  };
-
   /* Recording, yielding a character in the editor and dispatching it must
      agree. Option can compose a different character or a dead key. Use the
      physical name where known and the reported character elsewhere. */
   let binding_of_key = (key: Util.Key.t): option(binding) => {
-    let bind = name => Some(Bound(mods_of(key), name));
+    let bind = name => Some(Bound(Util.Key.mods(key), name));
     switch (key.key) {
     | U(_)
     | D("Control" | "Shift" | "Alt" | "Meta") => None

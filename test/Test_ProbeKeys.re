@@ -60,6 +60,33 @@ let press =
 let node = (attrs): H.t =>
   Virtual_dom.Vdom.Node.div(~attrs, []) |> H.unsafe_convert_exn;
 
+let probe_node =
+    (~parent, ~local, ~drawer_mode_active, p_info: ProjectorBase.info): H.t => {
+  let ctx: ProbeProj.probe_ctx = {
+    id: p_info.id,
+    ap_id: None,
+    statics: Option.value_exn(p_info.statics),
+    settings: ProbeProj.Settings.init,
+    dynamics: Option.value_exn(p_info.dynamics),
+    utility: p_info.utility,
+    parent,
+    local,
+    sort: Exp,
+    active_renderer_id: None,
+    auto_rich_ready: false,
+    rich_model: None,
+    auto_rich_on: false,
+    auto_unbounded: false,
+    editor_active: true,
+    p_info,
+  };
+  node([
+    Virtual_dom.Vdom.Attr.on_keydown_js_of_ocaml(
+      ProbeProj.key_handler(ctx, ~id=ctx.id, ~drawer_mode_active, local),
+    ),
+  ]);
+};
+
 /* What has the focus when a probe on `1`, with no samples yet, does */
 let probe = (): H.t => {
   let term = Test_MakeTerm.parse_exp("1");
@@ -75,29 +102,12 @@ let probe = (): H.t => {
       ~dynamics=Util.Id.Map.singleton(id, []),
       ~elaborated=None,
     );
-  let ctx: ProbeProj.probe_ctx = {
-    id,
-    ap_id: None,
-    statics: Option.value_exn(p_info.statics),
-    settings: ProbeProj.Settings.init,
-    dynamics: Option.value_exn(p_info.dynamics),
-    utility: p_info.utility,
-    parent: _ => Ui_effect.Ignore,
-    local: _ => Ui_effect.Ignore,
-    sort: Exp,
-    active_renderer_id: None,
-    auto_rich_ready: false,
-    rich_model: None,
-    auto_rich_on: false,
-    auto_unbounded: false,
-    editor_active: true,
+  probe_node(
+    ~parent=_ => Ui_effect.Ignore,
+    ~local=_ => Ui_effect.Ignore,
+    ~drawer_mode_active=false,
     p_info,
-  };
-  node([
-    Virtual_dom.Vdom.Attr.on_keydown_js_of_ocaml(
-      ProbeProj.key_handler(ctx, ~id, ~drawer_mode_active=false, ctx.local),
-    ),
-  ]);
+  );
 };
 
 let probe_leaves_keys = () => {
