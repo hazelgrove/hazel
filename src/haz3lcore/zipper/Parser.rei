@@ -14,7 +14,7 @@ let is_apart: (~loading: bool, ~last: string, Zipper.t, list(string)) => bool;
 /* What the pastes below leave is not settled: see Settle. */
 let try_segment_paste: (string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
 /* Type the text. It is settled, also before if `was` is given: the settled code
-   that `zipper_init` was made of. */
+   that `zipper_init` was made of. When continuing a read, `last` is the previous key. */
 let to_zipper:
   (
     ~root: Sort.t,
@@ -22,6 +22,7 @@ let to_zipper:
     ~loading: bool=?,
     ~was: Zipper.t=?,
     ~zipper_init: Zipper.t=?,
+    ~last: string=?,
     string
   ) =>
   option(Zipper.t);

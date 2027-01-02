@@ -101,8 +101,8 @@ let update =
     : ZipperBase.t =>
   ZipperBase.MapPiece.fast_local_seg(update_piece(f, id), id, z);
 
-/* Contextual text edits are separate from parsing literal source. Inner
- * offsets count graphemes after the quote; native selections count UTF-16. */
+/* Inner offsets count graphemes in the quoted token. Native selections
+ * count UTF-16 units in the text area. */
 let string_range = (z: Zipper.t) => {
   let candidate =
     switch (z.caret, z.selection.content, z.selection.anchor_caret) {
@@ -118,11 +118,12 @@ let string_range = (z: Zipper.t) => {
   switch (candidate) {
   | Some((Tile({ form: Tok(token), _ } as tile), start, finish))
       when Token.is_string(token) =>
-    let body = Token.strip_quotes(token);
-    if (start >= 0 && finish <= Token.length(body)) {
+    let start = Zipper.Caret.inner_grapheme_offset(start);
+    let finish = Zipper.Caret.inner_grapheme_offset(finish);
+    if (start > 0 && finish < Token.length(token)) {
       let* term = MakeTerm.for_projection([Tile(tile)]);
       let* _ = TextAreaProj.string_of(term);
-      Some((tile, body, start, finish));
+      Some((tile, token, start, finish));
     } else {
       None;
     };
@@ -133,11 +134,10 @@ let string_range = (z: Zipper.t) => {
 let can_newline_in_string = (z: Zipper.t) =>
   Option.is_some(string_range(z));
 
-let insert_text_in_string = (z: Zipper.t, text: string, ~elaborated) => {
-  let* (tile, body, start, finish) = string_range(z);
+let insert_text_in_string = (~parts=?, z: Zipper.t, text: string, ~elaborated) => {
+  let* (tile, token, start, finish) = string_range(z);
   /* Snap an endpoint inside an existing \n escape after the escape. */
-  let split = idx => {
-    let (prefix, suffix) = Token.split_nth(body, idx);
+  let snap = ((prefix, suffix)) =>
     if (String.is_suffix(prefix, ~suffix="\\")
         && String.is_prefix(suffix, ~prefix="n")) {
       (
@@ -147,9 +147,26 @@ let insert_text_in_string = (z: Zipper.t, text: string, ~elaborated) => {
     } else {
       (prefix, suffix);
     };
-  };
-  let prefix = fst(split(start));
-  let suffix = snd(split(finish));
+  /* A mark can share the opening quote's grapheme. Split before
+     removing either ASCII quote so the selection stays aligned. */
+  let (left, right) =
+    switch (parts) {
+    | None =>
+      let split = idx => snap(Token.split_nth(token, idx));
+      (fst(split(start)), snd(split(finish)));
+    | Some((left, right)) =>
+      /* A cut through one quote leaves only the opposite endpoint
+         inside the original token. Recover its missing neighbor. */
+      let n = String.length(token);
+      let l = String.length(left);
+      let r = String.length(right);
+      (
+        fst(snap((left, String.drop_prefix(token, l)))),
+        snd(snap((String.prefix(token, n - r), right))),
+      );
+    };
+  let prefix = String.drop_prefix(left, 1);
+  let suffix = String.drop_suffix(right, 1);
   let inserted = StringUtil.escape_linebreaks(text);
   let source = prefix ++ inserted ++ suffix;
   let token = Token.string_quote(source);
