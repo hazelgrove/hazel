@@ -2,7 +2,6 @@ open Haz3lcore;
 open Virtual_dom.Vdom;
 open Util;
 open Language;
-open Node;
 open Poly;
 
 let stitched_results =
@@ -216,6 +215,21 @@ module Model = {
     @ [(Some("Setup"), [model.cells.setup.editor])]
     @ [(Some("Derivation"), tree_editors)];
   };
+
+  let map_editors =
+      (
+        ~editor: Editor.t => Editor.t,
+        ~cell: CellEditor.Model.t => CellEditor.Model.t,
+        model: t,
+      )
+      : t => {
+    spec: model.spec,
+    editors: DerivationExercise.map(model.editors, editor),
+    cells: DerivationExercise.map_stitched((_, c) => cell(c), model.cells),
+    verified_tree: [],
+    pos: model.pos,
+    editing_flags: model.editing_flags,
+  };
 };
 
 module Update = {
@@ -229,10 +243,23 @@ module Update = {
     | UpdateModuleName(string)
     | UpdatePrompt(string);
 
+  /* These actions go into the submission log. Store each operation and its
+     arguments so replay can apply it to the tree at that step. */
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type tree_edit =
+    | AddPremise(DerivationExercise.pos, int)
+    | DeletePremise(DerivationExercise.pos)
+    | PopPremise(DerivationExercise.pos)
+    | PushPremise(DerivationExercise.pos)
+    | AddAbbr(int)
+    | SwitchAbbr(DerivationExercise.pos, int)
+    | SwitchRule(DerivationExercise.pos, option(Language.RuleImage.t))
+    | SetRuleSet(Language.RuleImage.rule_set);
+
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Editor(DerivationExercise.pos, CellEditor.Update.t)
-    | MapEditor(DerivationExercise.eds => DerivationExercise.eds)
+    | MapEditor(tree_edit)
     | Instructor(instructor)
     | Refresh
     | RefreshStatics;
@@ -265,13 +292,14 @@ module Update = {
         },
       })
     | UpdateTitle(title) =>
-      Updated.return_quiet(
+      Updated.return(
+        ~scroll=Never,
         {
           ...model,
           editors: DerivationExercise.update_title(model.editors, title),
         },
-        ~is_edit=true,
       )
+      |> Updated.step_if_changed(String.equal, model.editors.title, title)
     | UpdateModuleName(module_name) =>
       Updated.return(
         {
@@ -281,6 +309,11 @@ module Update = {
         },
         ~is_edit=true,
       )
+      |> Updated.step_if_changed(
+           String.equal,
+           model.editors.module_name,
+           module_name,
+         )
     | UpdatePrompt(prompt) =>
       Updated.return(
         {
@@ -289,6 +322,7 @@ module Update = {
         },
         ~is_edit=true,
       )
+      |> Updated.step_if_changed(String.equal, model.editors.prompt, prompt)
     };
   };
 
@@ -409,9 +443,26 @@ module Update = {
     | RefreshStatics =>
       CodeWithStatics.StaticsDebounce.force_on_next := true;
       model |> Updated.return_quiet(~recalculate=true);
-    | MapEditor(f) =>
+    | MapEditor(edit) =>
       WorkerClient.cancel();
-      let editors = model.editors |> f;
+      let editors = model.editors;
+      let editors =
+        switch (edit) {
+        | AddPremise(pos, index) =>
+          DerivationExercise.add_premise(editors, ~pos, ~index)
+        | DeletePremise(pos) => DerivationExercise.del_premise(editors, ~pos)
+        | PopPremise(pos) => DerivationExercise.pop_premise(editors, ~pos)
+        | PushPremise(pos) => DerivationExercise.push_premise(editors, ~pos)
+        | AddAbbr(index) => DerivationExercise.add_abbr(editors, ~index)
+        | SwitchAbbr(pos, index) =>
+          DerivationExercise.switch_abbr(editors, ~pos, ~index=Some(index))
+        | SwitchRule(pos, rule) =>
+          DerivationExercise.switch_rule(editors, ~pos, ~rule)
+        | SetRuleSet(rule_set) => {
+            ...editors,
+            rule_set,
+          }
+        };
       let pos = DerivationExercise.farthest_pos(model.pos, editors);
       {
         ...model,
@@ -792,14 +843,7 @@ module NinjaKeys = {
            () =>
              Ui_effect.Expert.handle(
                ~on_exn=raise,
-               M.schedule_action(
-                 MapEditor(
-                   DerivationExercise.switch_rule(
-                     ~pos=M.pos,
-                     ~rule=Some(rule),
-                   ),
-                 ),
-               ),
+               M.schedule_action(MapEditor(SwitchRule(M.pos, Some(rule)))),
              );
          val keywords = keywords(rule) |> String.concat(~sep=" ")
        }
@@ -833,6 +877,8 @@ module NinjaKeys = {
     Js.Unsafe.meth_call(Lazy.force(elem), "open", [||]);
   };
 };
+
+open Node;
 
 module FakeCode = {
   let token_wrapper = (cls, s) =>
@@ -875,7 +921,7 @@ module View = {
         ~attrs=[
           Attr.class_("add-premise-btn"),
           Attr.on_click_js_of_ocaml(_ =>
-            inject(MapEditor(DerivationExercise.add_premise(~pos, ~index)))
+            inject(MapEditor(AddPremise(pos, index)))
           ),
         ],
         [],
@@ -884,7 +930,7 @@ module View = {
     let del_premise_btn_view = (~pos: DerivationExercise.pos) =>
       Widgets.button_named(
         Icons.trash,
-        _ => inject(MapEditor(DerivationExercise.del_premise(~pos))),
+        _ => inject(MapEditor(DeletePremise(pos))),
         ~tooltip=
           switch (pos) {
           | Trees(_, Value) => "Delete Abbr"
@@ -895,14 +941,14 @@ module View = {
     let pop_premise_btn_view = (~pos: DerivationExercise.pos) =>
       Widgets.button_named(
         Icons.export,
-        _ => inject(MapEditor(DerivationExercise.pop_premise(~pos))),
+        _ => inject(MapEditor(PopPremise(pos))),
         ~tooltip="Pop out to Abbr",
       );
 
     let push_premise_btn_view = (~pos: DerivationExercise.pos) =>
       Widgets.button_named(
         Icons.import,
-        _ => inject(MapEditor(DerivationExercise.push_premise(~pos))),
+        _ => inject(MapEditor(PushPremise(pos))),
         ~tooltip="Push back Abbr",
       );
 
@@ -925,12 +971,7 @@ module View = {
       | Some(index) =>
         Widgets.button_named(
           abbr_to_label(Some(index)),
-          _ =>
-            inject(
-              MapEditor(
-                DerivationExercise.switch_abbr(~pos, ~index=Some(index)),
-              ),
-            ),
+          _ => inject(MapEditor(SwitchAbbr(pos, index))),
           ~tooltip="Use Abbr d" ++ string_of_int(index),
         )
       | None => Node.none
@@ -953,10 +994,7 @@ module View = {
     let dropdown_switch_just_view = (~pos: DerivationExercise.pos) =>
       Widgets.button_named(
         Icons.forward,
-        _ =>
-          inject(
-            MapEditor(DerivationExercise.switch_rule(~pos, ~rule=None)),
-          ),
+        _ => inject(MapEditor(SwitchRule(pos, None))),
         ~tooltip="Cancel Abbr",
       );
 
@@ -1177,9 +1215,7 @@ module View = {
       div(
         ~attrs=[
           Attr.class_("add-abbr-btn"),
-          Attr.on_click_js_of_ocaml(_ =>
-            inject(MapEditor(DerivationExercise.add_abbr(~index)))
-          ),
+          Attr.on_click_js_of_ocaml(_ => inject(MapEditor(AddAbbr(index)))),
         ],
         [
           (
@@ -1311,15 +1347,7 @@ module View = {
               Attr.title("Toggle Rule Set"),
               Attr.on_change_js_of_ocaml((_, name) => {
                 let rule_set = RuleImage.rule_set_of_string(name);
-                inject(
-                  MapEditor(
-                    m =>
-                      {
-                        ...m,
-                        rule_set,
-                      },
-                  ),
-                );
+                inject(MapEditor(SetRuleSet(rule_set)));
               }),
             ],
             List.map(

@@ -30,10 +30,7 @@ module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = History.Update.t;
 
-  // let sexp = History.Update.sexp_of_t(action);
-
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  let update =
+  let apply =
       (
         ~import_log,
         ~get_log_and,
@@ -54,12 +51,7 @@ module Update = {
         LogSidebar.log_error("Log import failed");
         model |> Updated.return_quiet;
       | FinishImport(Some(data)) =>
-        let of_data = (data: string): list((float, History.Update.t)) =>
-          Export.import_just_log(data)
-          |> Sexplib.Sexp.of_string
-          |> Log.Entry.s_of_sexp_opt
-          |> List.filter_opt;
-        let actions = data |> of_data |> Log.flatten_imports(~of_data);
+        let actions = Export.read_log(data);
         let previous = model.current.current;
         let current = History.Model.reset();
         WorkerClient.cancel();
@@ -216,6 +208,15 @@ module Update = {
           replay_messages: model.replay_messages,
         },
       };
+    };
+
+  /* Refusal unwinds before saving the page, logging the action, clearing
+     undo or resetting for replay. There is no import dialog in the page. */
+  let update = (~import_log, ~get_log_and, ~schedule_action, action, model) =>
+    try(apply(~import_log, ~get_log_and, ~schedule_action, action, model)) {
+    | ExportFormat.Refused =>
+      ExportFormat.alert(ExportFormat.message);
+      Updated.return_quiet(model);
     };
 
   let calculate =

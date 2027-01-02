@@ -74,7 +74,7 @@ let in_store = (part): bool => {
       Export.mk_all(
         ~core_settings=Language.CoreSettings.on,
         ~instructor_mode=true,
-        ~log="",
+        ~log="()",
       );
     let exported =
       switch (part) {
@@ -101,31 +101,31 @@ let kind_of = (e: ExercisesMode.Model.exercise) =>
   | Theorem(_) => `Theorem
   };
 
+let spec_kind =
+  fun
+  | Exercise.Code(_) => `Code
+  | Derivation(_) => `Derivation
+  | Theorem(_) => `Theorem;
+
 let index_of_kind = kind =>
   List.findi_exn(ExerciseSettings.exercises, ~f=(_, spec) =>
-    Poly.equal(
-      kind,
-      kind_of(
-        ExercisesMode.Model.exercise_of_spec(
-          ~settings=Language.CoreSettings.on,
-          ~instructor_mode=true,
-          spec,
-        ),
-      ),
-    )
+    Poly.equal(spec_kind(spec), kind)
   )
   |> fst;
 
-let answer = (kind): Page.Update.t =>
-  MakeActive(
-    Exercises(
-      switch (kind) {
-      | `Code => Code(Cell(YourImpl, MainEditor))
-      | `Derivation => Derivation(InCell(Setup, MainEditor))
-      | `Theorem => TheoremExercise(Lemmas(MainEditor))
-      },
-    ),
+let first_spec = kind =>
+  List.nth_exn(ExerciseSettings.exercises, index_of_kind(kind));
+
+/* The editor of the answer to an exercise. */
+let answer_editor = (kind): Editors.Selection.t =>
+  Exercises(
+    switch (kind) {
+    | `Code => Code(Cell(YourImpl, MainEditor))
+    | `Derivation => Derivation(InCell(Setup, MainEditor))
+    | `Theorem => TheoremExercise(Lemmas(MainEditor))
+    },
   );
+let answer = (kind): Page.Update.t => MakeActive(answer_editor(kind));
 
 let config_cell: Page.Update.t =
   MakeActive(Configuration(Cell(MainEditor)));
@@ -221,45 +221,83 @@ let editing_does_not_save =
    ago has to be there too. */
 let export_saves_the_page =
   with_clean_store(() => {
-    let m = open_in(Exercises);
+    let i = index_of_kind(`Code);
+    let m = run_all(open_in(Exercises), [exercise(i), answer(`Code)]);
     let before = m.current.globals.settings.core.statics;
-    let _: History.Model.t =
-      run_all(
-        m,
-        [Globals(Set(Statics)), Editors(Exercises(ExportSubmission))],
+    let at_click = run(m, Globals(Set(Statics)));
+    Test_ExportAll.leave_out_lessons();
+    /* Return a checked empty log and let the real export click a fake link. */
+    module Js = Js_of_ocaml.Js;
+    let exported = ref(false);
+    let link =
+      Js.Unsafe.fun_call(
+        Js.Unsafe.eval_string(
+          {|(done => () => ({
+        setAttribute() {},
+        click() { URL.revokeObjectURL(this.href); done(); }
+      }))|},
+        ),
+        [|Js.Unsafe.inject(Js.wrap_callback(() => exported := true))|],
       );
+    FakePage.with_props(FakePage.document(), [("createElement", link)], () =>
+      ignore(
+        History.Update.update(
+          ~import_log=_ => (),
+          ~get_log_and=
+            reply => {
+              check(
+                bool,
+                "before checking the log",
+                before,
+                Settings.Store.load().core.statics,
+              );
+              /* The user edits this answer and leaves before the read finishes. */
+              let latest = run_all(at_click, [paste, exercise_after(i)]);
+              check(bool, "saved on departure", true, in_store(Exercises));
+              reply("()", latest.current);
+            },
+          ~schedule_action=_ => (),
+          Editors(Exercises(ExportSubmission)),
+          at_click,
+        ),
+      )
+    );
+    check(bool, "export completed", true, exported^);
+    check(bool, "export kept the newer answer", true, in_store(Exercises));
     check(bool, "statics", !before, Settings.Store.load().core.statics);
   });
 
 let scratchpads = (m: History.Model.t): ScratchMode.Model.t =>
   switch (m.current.editors) {
-  | Scratch(m) => m
-  | Documentation(_)
+  | Scratch(m)
+  | Documentation(m) => m
   | Tutorial(_)
   | Exercises(_)
-  | Config(_) => fail("not in Scratch")
+  | Config(_) => fail("not on a slide")
   };
 
-let conversation = (m: History.Model.t): Agent.Model.t => {
+let slide_on_page = (m: History.Model.t): ScratchMode.Scratchpad.t => {
   let { scratchpads, current }: ScratchMode.Model.t = scratchpads(m);
-  switch (List.nth_exn(scratchpads, current).kind) {
+  List.nth_exn(scratchpads, current);
+};
+
+let conversation = (m: History.Model.t): Agent.Model.t =>
+  switch (slide_on_page(m).kind) {
   | Code({ agent, _ }) => agent
   | Drv(_) => fail("a derivation slide has no conversation")
   };
-};
 
-/* The mark, added to the conversation on screen */
-let say = (m: History.Model.t): History.Model.t => {
+let conversation_text = (chat: Agent.Persistent.t): string =>
+  Sexplib.Sexp.to_string(Agent.Persistent.sexp_of_t(chat));
+
+/* Adds the text to the conversation on screen. */
+let saying = (m: History.Model.t, text): Page.Update.t => {
   let chat_id = conversation(m).chat_system.current;
-  run(
-    m,
-    Editors(
-      Scratch(
-        AgentAction(AppendSlashCommandOutput(chat_id, Notice(mark))),
-      ),
-    ),
+  Editors(
+    Scratch(AgentAction(AppendSlashCommandOutput(chat_id, Notice(text)))),
   );
 };
+let say = (m: History.Model.t): History.Model.t => run(m, saying(m, mark));
 
 /* Test_ExportAll has the lessons and the configuration. */
 let export_takes_what_is_stored =
@@ -336,7 +374,7 @@ let undo_of_instructor_toggle =
   });
 
 let stored_exercise = kind =>
-  List.nth_exn(ExerciseSettings.exercises, index_of_kind(kind))
+  first_spec(kind)
   |> ExercisesMode.Model.id_of_spec
   |> (id => Store.key_to_string(Exercise(id)))
   |> HazelDB.kv_get
@@ -353,9 +391,7 @@ let instructor_edits = () => {
     paste,
   ];
   let goal =
-    switch (
-      List.nth_exn(ExerciseSettings.exercises, index_of_kind(`Derivation))
-    ) {
+    switch (first_spec(`Derivation)) {
     | Derivation(spec) =>
       DerivationExercise.Trees(List.length(spec.trees) - 1, Value)
     | Code(_)
@@ -415,8 +451,7 @@ let instructor_edits_survive_student_mode =
 /* Cells left as the exercise has them are left to the exercise. */
 let untouched_instructor_cells_are_not_stored =
   with_clean_store(() => {
-    let spec =
-      List.nth_exn(ExerciseSettings.exercises, index_of_kind(`Code));
+    let spec = first_spec(`Code);
     switch (
       ExercisesMode.Model.exercise_of_spec(
         ~settings=Language.CoreSettings.on,
@@ -439,6 +474,38 @@ let untouched_instructor_cells_are_not_stored =
     };
   });
 
+/* Restoring live instructor editing flags on an off-screen exercise keeps
+   its slide version, so further undos do not rewrite it to the store. */
+let undo_keeps_unchanged_exercise_out_of_store =
+  with_clean_store(() => {
+    let i = index_of_kind(`Code);
+    let j = index_of_kind(`Derivation);
+    let m =
+      run_all(
+        open_in(Exercises) |> instructor_mode(true),
+        [
+          exercise(i),
+          exercise(j),
+          answer(`Derivation),
+          paste,
+          paste,
+          paste,
+          exercise(i),
+          Editors(Exercises(Exercise(Instructor(EditingTitle)))),
+          exercise(j),
+          undo,
+        ],
+      );
+    let stored = HazelDB.cache^;
+    let _: History.Model.t = run(m, undo);
+    check(
+      bool,
+      "unchanged off-screen exercise not rewritten",
+      true,
+      phys_equal(stored, HazelDB.cache^),
+    );
+  });
+
 /* A file of a small saved state, but no documentation. */
 let file_without_documentation = () => {
   let file =
@@ -446,7 +513,7 @@ let file_without_documentation = () => {
       ...Test_LivePage.small_export(Off),
       documentation: "",
     }
-    |> Export.yojson_of_all
+    |> Export.to_json
     |> Yojson.Safe.to_string;
   /* Not a color scheme, so the import applies no theme: that needs a
      document, which Node has not. */
@@ -494,6 +561,317 @@ let import_all_keeps_what_the_file_lacks =
     check(bool, "the edit is stored", true, in_store(Documentation));
   });
 
+/* Replay preserves the request each retry belongs to, or refuses the file. */
+let retry_log =
+  with_clean_store(() => {
+    let id = Haz3lcore.Id.mk();
+    let entries: Log.Entry.s = [
+      (1.0, Editors(Scratch(AgentAction(RetryApiError(id, 0, 7))))),
+      (2.0, Editors(Scratch(AgentAction(DoRetryApiSend(id, 0, 7))))),
+      (3.0, Editors(Scratch(AgentAction(RetryEmptyResponse(id, 1, 8))))),
+    ];
+    let file = log =>
+      Export.to_json({
+        ...Test_LivePage.small_export(Off),
+        log,
+      })
+      |> Yojson.Safe.to_string;
+    let log = Log.Entry.sexp_of_s(entries) |> Sexplib.Sexp.to_string;
+    check(
+      bool,
+      "same requests in order",
+      true,
+      Poly.equal(entries, Export.read_log(file(log))),
+    );
+    check_raises("unreadable action", ExportFormat.Refused, () =>
+      ignore(Export.read_log(file("((1 UnknownAction))")))
+    );
+  });
+/* An incompatible file is refused before even the pre-import save. */
+let incompatible_import =
+  with_clean_store(() => {
+    let all = Test_LivePage.small_export(Off);
+    let m = run(open_in(Scratch), paste);
+    check(int, "one edit", 1, List.length(m.undo_stack));
+    let stored = HazelDB.cache^;
+    let refuse = json => {
+      let file = Yojson.Safe.to_string(json);
+      check_raises("import refused", ExportFormat.Refused, () =>
+        ignore(run(m, Globals(FinishImportAll(Some(file)))))
+      );
+      check(
+        bool,
+        "store unchanged",
+        true,
+        phys_equal(stored, HazelDB.cache^),
+      );
+    };
+    /* A current envelope cannot vouch for the saved actions inside it. */
+    List.iter(
+      [
+        "((1 Start))",
+        "((3 (1 Start)))",
+        Printf.sprintf("((%d (1 Unknown)))", ExportFormat.version),
+      ],
+      ~f=log =>
+      refuse(
+        Export.to_json({
+          ...all,
+          log,
+        }),
+      )
+    );
+    switch (Export.to_json(all)) {
+    | `Assoc(fields) =>
+      let payload = List.Assoc.find_exn(fields, "data", ~equal=String.equal);
+      refuse(payload);
+      refuse(`Assoc([("format", `Int(2)), ("data", payload)]));
+    /* Only a JSON object can have the format and data fields we need. */
+    | _ => fail("expected a versioned export")
+    };
+    refuse(
+      Export.to_json({
+        ...all,
+        settings: "(999 ())",
+      }),
+    );
+    let incomplete_settings =
+      switch (Sexplib.Sexp.of_string(all.settings)) {
+      | List(fields) =>
+        Sexplib.Sexp.List(
+          List.filter(
+            fields,
+            ~f=
+              fun
+              | Sexplib.Sexp.List([Atom("quiver_flagpole"), _]) => false
+              | Atom(_)
+              | List(_) => true,
+          ),
+        )
+        |> Sexplib.Sexp.to_string
+      | Atom(_) => fail("expected settings field list")
+      };
+    refuse(
+      Export.to_json({
+        ...all,
+        settings: incomplete_settings,
+      }),
+    );
+  });
+
+let saved_log_version =
+  with_clean_store(() => {
+    module Js = Js_of_ocaml.Js;
+    let all = Test_LivePage.small_export(Off);
+    let entries: Log.Entry.s = [(1., Start)];
+    let log = Log.Entry.sexp_of_s(entries) |> Sexplib.Sexp.to_string;
+    let file = log =>
+      Export.to_json({
+        ...all,
+        log,
+      })
+      |> Yojson.Safe.to_string;
+    check(
+      bool,
+      "replay",
+      true,
+      Poly.equal(entries, Export.read_log(file(log))),
+    );
+    let nested = earlier => {
+      let outer: Log.Entry.s = [
+        (0., Save),
+        (2., Globals(FinishImportAll(Some(file(earlier))))),
+        (3., Refresh),
+      ];
+      file(Log.Entry.sexp_of_s(outer) |> Sexplib.Sexp.to_string);
+    };
+    check(
+      bool,
+      "the import replaces earlier actions and keeps later ones",
+      true,
+      Poly.equal(
+        entries @ [(3., Page.Update.Refresh)],
+        Export.read_log(nested(log)),
+      ),
+    );
+    let incompatible = nested("((3 (1 Start)))");
+    check_raises("nested log refused for replay", ExportFormat.Refused, () =>
+      ignore(Export.read_log(incompatible))
+    );
+    let edited = run(open_in(Scratch), paste);
+    let before = HazelDB.cache^;
+    check_raises("nested log refused for import", ExportFormat.Refused, () =>
+      ignore(run(edited, Globals(FinishImportAll(Some(incompatible)))))
+    );
+    check(bool, "no save", true, phys_equal(before, HazelDB.cache^));
+    let page = run(open_in(Scratch), paste).current;
+    let stored = HazelDB.cache^;
+    let alert = ref("");
+    let record = Js.wrap_callback(msg => alert := Js.to_string(msg));
+    FakePage.with_props(
+      FakePage.window, [("alert", Js.Unsafe.inject(record))], () =>
+      Page.Store.export_submission(
+        ~get_log_and=
+          f =>
+            f(
+              Printf.sprintf(
+                "((%d (1 Start)) (3 (2 Save)))",
+                ExportFormat.version,
+              ),
+              page,
+            ),
+        ~filename="refused.json",
+      )
+    );
+    check(string, "refused mixed log", ExportFormat.export_message, alert^);
+    check(bool, "before saving", true, phys_equal(stored, HazelDB.cache^));
+  });
+
+/* Upgrading an older database, whose log Hazel can't read any more, starts a
+   fresh local action log while keeping saved work intact, so a later edit and
+   export succeed. */
+let upgraded_log_allows_export = (~version: int, ~log_table, ~entry) =>
+  with_clean_store(() => {
+    module Js = Js_of_ocaml.Js;
+    /* Seed an old database with saved work and one legacy log row. */
+    let seed_key = "upgrade-marker";
+    let seed_val = "saved-work";
+    let fake_idb =
+      Js.Unsafe.fun_call(
+        Js.Unsafe.eval_string(
+          {|((version, logTable, entry) => {
+          const dbs = new Map();
+          const queue = [];
+          const enqueue = fn => queue.push(fn);
+          const dbFor = name => {
+            if (!dbs.has(name)) {
+              const stores = new Map([["kv", new Map([["upgrade-marker", "saved-work"]])], [logTable, new Map([["1234", entry]])]]);
+              const names = () => { const a = [...stores.keys()]; return { get length() { return a.length; }, item: i => a[i], contains: k => stores.has(k) }; };
+              dbs.set(name, {
+                version,
+                stores,
+                get objectStoreNames() { return names(); },
+                createObjectStore(n) { stores.set(n, new Map()); return {}; },
+                deleteObjectStore(n) { stores.delete(n); },
+                close() {},
+                transaction([n]) {
+                  const tx = {};
+                  const st = stores.get(n);
+                  const finish = (req, res) => { enqueue(() => { req.result = res; req.onsuccess?.({}); tx.oncomplete?.({}); }); return req; };
+                  return { objectStore: () => ({
+                    transaction: tx,
+                    add: (v, k) => { st.set(k, v); return finish({}, k); },
+                    put: (v, k) => { st.set(k, v); return finish({}, v); },
+                    clear: () => { st.clear(); return finish({}, undefined); },
+                    getAll: () => finish({}, [...st.values()]),
+                    openCursor: () => {
+                      const req = {}; const entries = [...st.entries()]; let i = 0;
+                      const step = () => enqueue(() => {
+                        if (i < entries.length) { const [key, value] = entries[i++]; req.result = { key, value, continue: step }; }
+                        else req.result = null;
+                        req.onsuccess?.({});
+                      });
+                      step(); return req;
+                    },
+                  })};
+                },
+              });
+            }
+            return dbs.get(name);
+          };
+          return {
+            open(name, ver) {
+              const db = dbFor(name);
+              const req = { result: db };
+              enqueue(() => {
+                if (ver && ver > db.version) {
+                  const oldVersion = db.version; db.version = ver;
+                  req.onupgradeneeded?.({ oldVersion, newVersion: ver });
+                }
+                req.onsuccess?.({});
+              });
+              return req;
+            },
+            flush() { while (queue.length) queue.shift()(); },
+          };
+        })|},
+        ),
+        [|
+          Js.Unsafe.inject(version),
+          Js.Unsafe.inject(Js.string(log_table)),
+          Js.Unsafe.inject(Js.string(entry)),
+        |],
+      );
+    let flush = () => ignore(Js.Unsafe.meth_call(fake_idb, "flush", [||]));
+    let downloaded = ref(None);
+    let link =
+      Js.Unsafe.fun_call(
+        Js.Unsafe.eval_string(
+          {|(done => () => ({
+        setAttribute() {},
+        click() { URL.revokeObjectURL(this.href); done(); }
+      }))|},
+        ),
+        [|
+          Js.Unsafe.inject(Js.wrap_callback(() => downloaded := Some(true))),
+        |],
+      );
+    let alert = ref("");
+    let record_alert = Js.wrap_callback(msg => alert := Js.to_string(msg));
+    Test_ExportAll.leave_out_lessons();
+    FakePage.with_props(
+      FakePage.window,
+      [("indexedDB", fake_idb), ("alert", Js.Unsafe.inject(record_alert))],
+      () =>
+      FakePage.with_props(
+        FakePage.document(),
+        [("createElement", link)],
+        () => {
+          let loaded = ref(false);
+          HazelDB.kv_load_all(_ => loaded := true);
+          flush();
+          check(bool, "kv loaded", true, loaded^);
+          check(
+            option(string),
+            "saved work preserved",
+            Some(seed_val),
+            HazelDB.kv_get(seed_key),
+          );
+          let edited = run(open_in(Scratch), paste);
+          Log.update(paste, Updated.return(edited));
+          flush();
+          let exported_log = ref("");
+          Page.Store.export_submission(
+            ~get_log_and=
+              f =>
+                Log.get_and(log => {
+                  exported_log := log;
+                  f(log, edited.current);
+                }),
+            ~filename="after-upgrade.json",
+          );
+          flush();
+          let actions =
+            exported_log^
+            |> Sexplib.Sexp.of_string
+            |> Log.Entry.s_of_sexp
+            |> List.map(~f=snd);
+          check(
+            bool,
+            "fresh log has only the new edit",
+            true,
+            Poly.equal([paste], actions),
+          );
+        },
+      )
+    );
+    check(string, "no export refusal alert", "", alert^);
+    check(option(bool), "submission downloaded", Some(true), downloaded^);
+  });
+
+/* Version 4 logged a send of the assistant without the request's number. */
+let version_4_send = "(4 (1234 (Editors (Scratch (AgentAction (DispatchSend 00000000-0000-0000-0000-000000000000))))))";
+
 let with_undo_and_redo = () => {
   let m = run_all(open_in(Documentation), [paste, slide(1), paste, undo]);
   check(bool, "something to undo", false, List.is_empty(m.undo_stack));
@@ -520,16 +898,29 @@ let rejected_import_keeps_history =
         ...Test_LivePage.small_export(Off),
         settings: "(",
       }
-      |> Export.yojson_of_all
+      |> Export.to_json
       |> Yojson.Safe.to_string;
     let before = with_undo_and_redo();
     let alerted = ref(false);
     let alert = Js.wrap_callback(_ => alerted := true);
     let after =
       FakePage.with_props(
-        FakePage.window, [("alert", Js.Unsafe.inject(alert))], () =>
-        run(before, Globals(FinishImportAll(Some(file))))
-      );
+        FakePage.window, [("alert", Js.Unsafe.inject(alert))], ()
+        /* The log and ordinary imports share the refusal handler. */
+        =>
+          Logged.Update.update(
+            ~import_log=_ => (),
+            ~get_log_and=_ => (),
+            ~schedule_action=_ => (),
+            Globals(FinishImportAll(Some(file))),
+            {
+              ...Logged.Model.load(),
+              current: before,
+            },
+          ).
+            model.
+            current
+        );
     check(bool, "rejection alert", true, alerted^);
     check(
       bool,
@@ -688,6 +1079,26 @@ let named = (m: History.Model.t, i: int, name: string): History.Model.t => {
   };
 };
 
+/* An undo entry holds no conversation. While another mode is on screen, a
+   slide's is stored under the name it had last. */
+let undo_of_a_rename_after_a_mode_switch =
+  with_clean_store(() => {
+    let m = run_all(open_in(Scratch), [paste, Save]);
+    let m =
+      answering(["Renamed"], () => run(m, Editors(Scratch(RenameSlide))))
+      |> say;
+    let check = (what, name, m) => {
+      check(string, what, name, slide_on_page(m).name);
+      Agent.Persistent.persist(conversation(m))
+      |> conversation_text
+      |> marked
+      |> check(bool, what ++ ": the conversation", true);
+    };
+    let back = run_all(m, [switch_mode(Documentation), undo]);
+    check("undo of the switch", "Renamed", back);
+    check("and of the rename", "Scratchpad 1", run(back, undo));
+  });
+
 /* A new name must not only differ from the others: the slide list, and each
    conversation, is stored under a key that a slide could be called. */
 let slide_names_keep_the_keys_apart =
@@ -772,7 +1183,7 @@ let renamed_and_undone = (~renames: list(string), ()) => {
 };
 
 /* As while the model speaks. */
-let busy = (m: History.Model.t): History.Model.t => {
+let busy = (~seq=1, ~naming=false, m: History.Model.t): History.Model.t => {
   let agent = conversation(m);
   let { scratchpads, current }: ScratchMode.Model.t = scratchpads(m);
   let on_screen = List.nth_exn(scratchpads, current);
@@ -786,6 +1197,10 @@ let busy = (m: History.Model.t): History.Model.t => {
             agent: {
               ...agent,
               awaiting_response: Some(agent.chat_system.current),
+              main_llm_seq: seq,
+              pending_names:
+                naming
+                  ? [(agent.chat_system.current, seq)] : agent.pending_names,
             },
           }),
       }
@@ -856,9 +1271,12 @@ let mode_menu_follows_undo =
     );
   });
 
-/* The law: whatever one does, a slide, lesson or exercise that is off screen is
-   stored with the text last seen in it, as of the point in the undo history
-   that one is at. */
+/* The law: whatever one does, the page and the store hold what was last seen, as
+   of the point in the undo history that one is at. A slide, lesson or exercise
+   that is off screen is stored with its last text; undo and redo go back to the
+   place and the slides there were; and as they take back only what is in the
+   program, no reply in a slide's conversation is ever lost, and the panels stay
+   as they are. */
 module Law = {
   type place =
     | Slide(string, string) // by key prefix and name
@@ -869,24 +1287,50 @@ module Law = {
      nothing to undo, or going to where one is. */
   [@deriving show({ with_path: false })]
   type step =
-    | Edit
+    | Edit(int)
     | GoTo(int)
     | Undo
     | Redo
     | Save
     | Add(ScratchMode.Update.new_slide_kind)
+    | Rename(string)
+    | Delete
+    | Reply
+    | Panel(Settings.Update.t)
     | GoToMode(EditorMode.t);
 
   /* The slides are few, so that steps often come back to one. */
-  let steps = {
+  let steps = (~quick) => {
     open QCheck.Gen;
+    let edit = map(n => Edit(n), int_bound(99));
     let step =
       oneof_weighted([
-        (6, return(Edit)),
+        (6, edit),
         (6, map(i => GoTo(i), int_bound(2))),
         (6, return(Undo)),
         (4, return(Redo)),
         (1, return(Save)),
+        (3, return(Reply)),
+        (2, return(Delete)),
+        /* few names, so that one takes a name that another had */
+        (
+          2,
+          map(name => Rename(name), oneof_list(["A", "B", "Scratchpad 1"])),
+        ),
+        (
+          2,
+          map(
+            action => Panel(action),
+            oneof_list(
+              Settings.Update.[
+                Sidebar(ToggleShow),
+                ContextInspector,
+                ShowDebugPanel,
+                AutoprobeMode,
+              ],
+            ),
+          ),
+        ),
         (
           2,
           map(
@@ -908,12 +1352,13 @@ module Law = {
        elsewhere than the undo, of an edit to a third place. */
     let redo_elsewhere = {
       let* i = int_bound(2);
+      let* change = edit;
       let* before = list_size(int_bound(3), step);
       let+ after = list_size(int_bound(3), step);
       before
       @ [
         GoTo(i),
-        Edit,
+        change,
         GoTo((i + 1) mod 3),
         Undo,
         GoTo((i + 2) mod 3),
@@ -921,13 +1366,39 @@ module Law = {
       ]
       @ after;
     };
+    /* Cross a reply and a panel change in both directions. */
+    let across_reply = {
+      let* change = edit;
+      let+ i = int_bound(2);
+      [
+        GoTo(i),
+        change,
+        Reply,
+        GoTo((i + 1) mod 3),
+        Undo,
+        Panel(Sidebar(ToggleShow)),
+        Redo,
+        Reply,
+        Delete,
+        Undo,
+      ];
+    };
+    /* Deleting the only Scratch slide reuses its name immediately. */
+    let replace_only = {
+      let+ change = edit;
+      [GoToMode(Scratch), change, Reply, Delete, Reply, Undo, Redo, Undo];
+    };
     QCheck.make(
       ~print=QCheck.Print.list(show_step),
       ~shrink=QCheck.Shrink.list,
-      oneof_weighted([
-        (2, redo_elsewhere),
-        (1, list_size(int_range(1, 25), step)),
-      ]),
+      quick
+        ? oneof([across_reply, replace_only])
+        : oneof_weighted([
+            (1, replace_only),
+            (1, across_reply),
+            (2, redo_elsewhere),
+            (1, list_size(int_range(1, 25), step)),
+          ]),
     );
   };
 
@@ -1044,107 +1515,243 @@ module Law = {
     };
   };
 
-  /* The page, with the text last seen in each place: now, and at each entry of
-     the page's undo and redo stacks. */
-  type seen = list((place, string));
+  /* What was last seen in a place. A slide that is renamed is still the same,
+     and one that takes the name of another is not, so each has a number. */
+  type seen = {
+    number: int,
+    place,
+    text: string,
+  };
+  /* Everything seen, and the place on screen. */
+  type view = {
+    seen: list(seen),
+    here: place,
+  };
+  /* The page, with what was last seen: now, and at each entry of the page's undo
+     and redo stacks. A reply, with the number of its slide, is in no history. */
   type t = {
     page: History.Model.t,
-    seen,
-    undo: list(seen),
-    redo: list(seen),
+    now: view,
+    undo: list(view),
+    redo: list(view),
+    replies: list((int, string)),
+    next: int,
   };
 
-  let start = () => {
+  let is_at = (place, seen) => Poly.equal(seen.place, place);
+
+  let start = steps => {
     HazelDB.kv_clear();
-    let docs = List.take(snd(Editors.Store.doc_defaults()), 3);
-    /* Each save can make stored read the slide afresh. Keep the three
-       texts distinct, and use the full documentation in the long run. */
-    if (QuickAndSlow.is_quick_run) {
-      List.iteri(docs, ~f=(i, name) =>
-        TestStore.save_code_slide("doc", name, Int.to_string(i))
-      );
-    };
+    let visits = mode => List.mem(steps, GoToMode(mode), ~equal=Poly.equal);
+    let documentation = ["One", "Two", "Three"];
+    List.iteri(documentation, ~f=(i, name) =>
+      TestStore.save_code_slide("doc", name, Int.to_string(i))
+    );
+    ScratchMode.Persist.save_meta(
+      "doc",
+      {
+        current: 0,
+        names: documentation,
+      },
+    );
     let places =
       [Slide("scratch", "Scratchpad 1")]
-      @ List.map(docs, ~f=name => Slide("doc", name))
-      @ List.init(3, ~f=i => Lesson(i))
-      @ List.map(Lazy.force(exercises), ~f=i => Exercise(i));
-    let seen = List.map(places, ~f=place => (place, stored(place)));
+      @ List.map(documentation, ~f=name => Slide("doc", name))
+      @ (visits(Tutorial) ? List.init(3, ~f=i => Lesson(i)) : [])
+      @ (
+        visits(Exercises)
+          ? List.map(Lazy.force(exercises), ~f=i => Exercise(i)) : []
+      );
+    let page = open_in(Documentation);
     {
-      page: open_in(Documentation),
-      seen,
+      page,
+      now: {
+        seen:
+          List.mapi(places, ~f=(number, place) =>
+            {
+              number,
+              place,
+              text: stored(place),
+            }
+          ),
+        here: fst(on_screen(page)),
+      },
       undo: [],
       redo: [],
+      replies: [],
+      next: List.length(places),
     };
   };
 
-  let act = (t: t, action): t => {
+  /* `known` tells what becomes of what was seen before by the action itself. */
+  let act = (~known=Fn.id, ~step=?, t: t, action): t => {
     let page = run(t.page, action);
-    let (place, text) = on_screen(page);
-    let seen = List.Assoc.add(t.seen, place, text, ~equal=Poly.equal);
+    let (here, text) = on_screen(page);
+    let before = known(t.now.seen);
+    let seen =
+      List.exists(before, ~f=is_at(here))
+        ? List.map(before, ~f=s =>
+            is_at(here, s)
+              ? {
+                ...s,
+                text,
+              }
+              : s
+          )
+        : before
+          @ [
+            {
+              number: t.next,
+              place: here,
+              text,
+            },
+          ];
     let historic = !phys_equal(page.undo_stack, t.page.undo_stack);
-    {
-      page,
-      seen,
-      undo: historic ? [t.seen, ...t.undo] : t.undo,
-      redo: historic ? [] : t.redo,
+    if (Option.exists(step, ~f=expected => !Bool.equal(expected, historic))) {
+      QCheck.Test.fail_reportf(
+        "wrong history step for %s",
+        Page.Update.show(action),
+      );
     };
+    {
+      ...t,
+      page,
+      now: {
+        seen,
+        here,
+      },
+      undo: historic ? [t.now, ...t.undo] : t.undo,
+      redo: historic ? [] : t.redo,
+      next: t.next + 1,
+    };
+  };
+
+  let settings_of = (m: History.Model.t) =>
+    Settings.Store.serialize(m.current.globals.settings);
+
+  /* To `now`, which was seen before */
+  let travel = (t: t, action, ~now, ~undo, ~redo): t => {
+    let page = run(t.page, action);
+    if (!String.equal(settings_of(page), settings_of(t.page))) {
+      QCheck.Test.fail_report("a panel changed");
+    };
+    {
+      ...t,
+      page,
+      now,
+      undo,
+      redo,
+    };
+  };
+
+  /* Panels and replies leave both histories untouched. */
+  let outside_history = (t, action) => {
+    let after = act(~step=false, t, action);
+    if (!phys_equal(t.page.redo_stack, after.page.redo_stack)) {
+      QCheck.Test.fail_reportf(
+        "changed history: %s",
+        Page.Update.show(action),
+      );
+    };
+    after;
   };
 
   let take = (t: t, step): t =>
     switch (step) {
-    | Edit => act(act(t, cell(t.page)), paste)
+    | Edit(n) =>
+      act(
+        act(t, cell(t.page)),
+        Globals(ActiveEditor(Paste(Int.to_string(n)))),
+      )
     | Undo =>
       switch (t.undo) {
       | [] => t
-      | [seen, ...rest] => {
-          page: run(t.page, undo),
-          seen,
-          undo: rest,
-          redo: [t.seen, ...t.redo],
-        }
+      | [now, ...rest] =>
+        travel(t, undo, ~now, ~undo=rest, ~redo=[t.now, ...t.redo])
       }
     | Redo =>
       switch (t.redo) {
       | [] => t
-      | [seen, ...rest] => {
-          page: run(t.page, redo),
-          seen,
-          undo: [t.seen, ...t.undo],
-          redo: rest,
-        }
+      | [now, ...rest] =>
+        travel(t, redo, ~now, ~undo=[t.now, ...t.undo], ~redo=rest)
       }
     | Save => act(t, Save)
+    | Panel(action) => outside_history(t, Globals(Set(action)))
     | GoTo(i) =>
       switch (t.page.current.editors) {
-      | Scratch({ scratchpads, _ }) =>
+      | Scratch({ scratchpads, _ })
+      | Documentation({ scratchpads, _ }) =>
         act(t, slide(i % List.length(scratchpads)))
-      | Documentation(_) => act(t, slide(i))
       | Tutorial(_) => act(t, lesson(i))
       | Exercises(_) =>
         act(t, exercise(List.nth_exn(Lazy.force(exercises), i)))
       | Config(_) => t
       }
     | Add(kind) =>
-      switch (t.page.current.editors) {
-      | Scratch(_) =>
-        act(
-          t,
-          Editors(
-            Scratch(
-              switch (kind) {
-              | NewCode => AddSlide
-              | NewDrv => AddDrvSlide
-              },
-            ),
-          ),
-        )
-      /* there a prompt asks for the name */
-      | Documentation(_)
-      | Tutorial(_)
-      | Exercises(_)
-      | Config(_) => t
+      switch (t.now.here) {
+      | Slide(_) =>
+        let add: ScratchMode.Update.t =
+          switch (kind) {
+          | NewCode => AddSlide
+          | NewDrv => AddDrvSlide
+          };
+        answering(["New " ++ Int.to_string(t.next)], () =>
+          act(~step=true, t, Editors(Scratch(add)))
+        );
+      | Lesson(_)
+      | Exercise(_) => t
       }
+    | Rename(first) =>
+      switch (t.now.here) {
+      | Slide(prefix, current) =>
+        /* A name belonging to another slide prompts again. */
+        let taken =
+          !String.equal(first, current)
+          && List.exists(t.now.seen, ~f=is_at(Slide(prefix, first)));
+        let name = taken ? "Retry " ++ Int.to_string(t.next) : first;
+        let known =
+          List.map(~f=s =>
+            is_at(t.now.here, s)
+              ? {
+                ...s,
+                place: Slide(prefix, name),
+              }
+              : s
+          );
+        answering([first, name], () =>
+          act(~known, ~step=true, t, Editors(Scratch(RenameSlide)))
+        );
+      | Lesson(_)
+      | Exercise(_) => t
+      }
+    | Delete =>
+      switch (t.now.here) {
+      | Slide(_) =>
+        let known = List.filter(~f=s => !is_at(t.now.here, s));
+        /* asked for if the only documentation slide goes */
+        answering(["A"], () =>
+          act(~known, ~step=true, t, Editors(Scratch(DeleteSlide)))
+        );
+      | Lesson(_)
+      | Exercise(_) => t
+      }
+    | Reply =>
+      let reply = Printf.sprintf("reply %d.", t.next);
+      let slide = List.find_exn(t.now.seen, ~f=is_at(t.now.here));
+      switch (slide.place) {
+      | Slide(_)
+          when
+            switch (slide_on_page(t.page).kind) {
+            | Code(_) => true
+            | Drv(_) => false
+            } => {
+          ...outside_history(t, saying(t.page, reply)),
+          replies: [(slide.number, reply), ...t.replies],
+        }
+      | Slide(_)
+      | Lesson(_)
+      | Exercise(_) => t
+      };
     | GoToMode(mode) =>
       String.equal(
         Editors.Model.mode_string(t.page.current.editors),
@@ -1153,12 +1760,54 @@ module Law = {
         ? t : act(t, switch_mode(mode))
     };
 
-  let check = ({ page, seen, _ }: t) => {
-    let (here, text) = on_screen(page);
+  /* The conversation one would find on returning to a slide, or has there */
+  let chat = (page, ~is_here, prefix, name): string =>
+    (
+      is_here
+        ? switch (slide_on_page(page).kind) {
+          | Code(c) => Some(Agent.Persistent.persist(c.agent))
+          | Drv(_) => None
+          }
+        : ScratchMode.Persist.load_agent(prefix, name)
+    )
+    |> Option.value_map(~default="", ~f=conversation_text);
+
+  let slides_seen = (prefix, seen) =>
+    List.filter_map(seen, ~f=({ place, _ }) =>
+      switch (place) {
+      | Slide(p, name) when String.equal(p, prefix) => Some(name)
+      | Slide(_)
+      | Lesson(_)
+      | Exercise(_) => None
+      }
+    );
+
+  /* History returns to the same place and the same set of slides. */
+  let same_place = ({ page, now: { seen, here }, _ }: t, on_page) => {
+    if (!Poly.equal(on_page, here)) {
+      QCheck.Test.fail_reportf("at %s and not %s", key(on_page), key(here));
+    };
+    switch (here) {
+    | Slide(prefix, _) =>
+      let names = ScratchMode.Model.scratchpad_names(scratchpads(page));
+      if (!List.equal(String.equal, names, slides_seen(prefix, seen))) {
+        QCheck.Test.fail_reportf(
+          "the slides are %s",
+          String.concat(~sep=", ", names),
+        );
+      };
+    | Lesson(_)
+    | Exercise(_) => ()
+    };
+  };
+
+  /* Every program is as last seen at this point in its history. */
+  let same_text = ({ now: { seen, here }, _ }: t, text) => {
     List.iter(
       seen,
-      ~f=((place, last_seen)) => {
-        let found = Poly.equal(place, here) ? text : stored(place);
+      ~f=({ place, text: last_seen, _ }) => {
+        let is_here = Poly.equal(place, here);
+        let found = is_here ? text : stored(place);
         if (!String.equal(found, last_seen)) {
           QCheck.Test.fail_reportf(
             "%s\nlast seen: %S\nfound: %S",
@@ -1171,17 +1820,57 @@ module Law = {
     );
   };
 
+  /* Every reply belongs to exactly its own slide, even after name reuse. */
+  let same_replies = ({ page, now: { seen, here }, replies, _ }: t) =>
+    List.iter(seen, ~f=({ number, place, _ }) =>
+      switch (place) {
+      | Slide(prefix, name) =>
+        let is_here = Poly.equal(here, place);
+        let contents = chat(page, ~is_here, prefix, name);
+        List.iter(replies, ~f=((slide, substring)) =>
+          if (!
+                Bool.equal(
+                  String.is_substring(contents, ~substring),
+                  slide == number,
+                )) {
+            QCheck.Test.fail_reportf(
+              "wrong replies at %s for %s",
+              key(place),
+              substring,
+            );
+          }
+        );
+      | Lesson(_)
+      | Exercise(_) => ()
+      }
+    );
+
+  let check = (t: t) => {
+    let (place, text) = on_screen(t.page);
+    same_place(t, place);
+    same_text(t, text);
+    same_replies(t);
+  };
+
   let holds = steps => {
-    let _: t =
-      List.fold(
-        steps,
-        ~init=start(),
-        ~f=(t, step) => {
-          let t = take(t, step);
-          check(t);
-          t;
-        },
-      );
+    let yes = Js_of_ocaml.Js.(wrap_callback(_ => _true));
+    FakePage.with_props(
+      FakePage.window,
+      [("confirm", Js_of_ocaml.Js.Unsafe.inject(yes))],
+      () => {
+        let _: t =
+          List.fold(
+            steps,
+            ~init=start(steps),
+            ~f=(t, step) => {
+              let t = take(t, step);
+              check(t);
+              t;
+            },
+          );
+        ();
+      },
+    );
     HazelDB.kv_clear();
     true;
   };
@@ -1191,8 +1880,9 @@ module Law = {
       ~quick=4,
       ~count=200,
       ~parts=16,
-      "what is off screen is stored as last seen",
-      steps,
+      ~slow_cases=steps(~quick=false),
+      "undo restores programs and places while replies and panels stay current",
+      steps(~quick=true),
       holds,
     );
 };
@@ -1277,7 +1967,7 @@ module ConversationLaw = {
   let check = (m: History.Model.t) =>
     List.iter(scratchpads(m).scratchpads, ~f=sp =>
       switch (sp.kind) {
-      | Code({ agent, _ }) when !sp.dormant =>
+      | Code({ agent, _ }) =>
         let held = said(Agent.Persistent.persist(agent));
         let stored =
           ScratchMode.Persist.load_agent("scratch", sp.name)
@@ -1290,7 +1980,6 @@ module ConversationLaw = {
             stored,
           );
         };
-      | Code(_)
       | Drv(_) => ()
       }
     );
@@ -1332,6 +2021,51 @@ let quick = (name, f) => test_case(name, `Quick, f);
 let tests = (
   "SaveLeft",
   [
+    quick("derivation tree edits survive submission and replay", () => {
+      let edit =
+        DerivationExerciseMode.Update.MapEditor(
+          AddPremise(Trees(0, Value), 0),
+        );
+      let entries: Log.Entry.s = [
+        (1., Editors(Scratch(DrvAction(edit)))),
+        (2., Editors(Exercises(Derivation(edit)))),
+      ];
+      let log = Log.Entry.sexp_of_s(entries) |> Sexplib.Sexp.to_string;
+      let file =
+        Export.to_json({
+          ...Test_LivePage.small_export(Off),
+          log,
+        })
+        |> Yojson.Safe.to_string;
+      check(
+        bool,
+        "same edits",
+        true,
+        Poly.equal(entries, Export.read_log(file)),
+      );
+    }),
+    quick("log replay preserves retry requests", retry_log),
+    quick(
+      "incompatible imports leave history and storage alone",
+      incompatible_import,
+    ),
+    quick("check stored actions before exporting", saved_log_version),
+    quick(
+      "upgrading drops old local log entries while preserving saved work",
+      upgraded_log_allows_export(
+        ~version=1,
+        ~log_table="log",
+        ~entry="(1234 Start)",
+      ),
+    ),
+    quick(
+      "upgrading drops a log with the assistant's former actions",
+      upgraded_log_allows_export(
+        ~version=4,
+        ~log_table="log_v4",
+        ~entry=version_4_send,
+      ),
+    ),
     quick("leaving a code exercise", leaving_an_exercise(`Code)),
     quick("leaving a derivation exercise", leaving_an_exercise(`Derivation)),
     quick("leaving a theorem exercise", leaving_an_exercise(`Theorem)),
@@ -1400,6 +2134,10 @@ let tests = (
     quick("redo elsewhere saves what it redoes", redo_elsewhere),
     quick("undo past a slide's first opening", undo_past_opening),
     quick("undo of a mode switch", undo_of_a_mode_switch),
+    quick(
+      "undo of a rename after a mode switch",
+      undo_of_a_rename_after_a_mode_switch,
+    ),
     quick("an edit alone does not save", editing_does_not_save),
     quick("an export saves the page first", export_saves_the_page),
     quick("an export takes what is stored", export_takes_what_is_stored),
@@ -1429,6 +2167,10 @@ let tests = (
     quick(
       "untouched instructor cells are not stored",
       untouched_instructor_cells_are_not_stored,
+    ),
+    quick(
+      "undo does not rewrite an unchanged exercise with open instructor controls",
+      undo_keeps_unchanged_exercise_out_of_store,
     ),
     quick(
       "Import All ends the undo history",

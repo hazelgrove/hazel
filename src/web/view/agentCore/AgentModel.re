@@ -7,6 +7,16 @@ type llm_error_origin =
   | MainRequest(int)
   | CompactionRequest(int);
 
+/* The same chat can be reloaded while a reply is still queued. Its first
+   request after reload must not reuse the old request number. */
+let next_flight = {
+  let last = ref(0);
+  () => {
+    incr(last);
+    last^;
+  };
+};
+
 module Model = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type prompting = {
@@ -44,6 +54,10 @@ module Model = {
        as busy; cleared by DispatchSend and StopAgenticLoop. */
     [@yojson.default None]
     pending_dispatch_send: option(Id.t),
+    /* A title can arrive after the main reply, even while a different
+       chat is active. Empty on disk, where this field is omitted. */
+    [@sexp.list]
+    pending_names: list((Id.t, int)),
     /* Accumulated SSE deltas for the in-flight main reply. Cleared on
        HandleLLMResponse, ApiErrorResponse, and StopAgenticLoop. The XHR
        handle itself is not serializable and lives in a module-level ref
@@ -69,6 +83,7 @@ module Model = {
     pending_ignore_main_reply_seq: None,
     pending_ignore_compaction_reply_seq: None,
     pending_dispatch_send: None,
+    pending_names: [],
     pending_assistant_content: "",
     pending_assistant_reasoning: "",
   };

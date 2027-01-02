@@ -184,7 +184,7 @@ let maybe_start_compaction =
         AgentGlobals.get_active_llm_id(settings.agent_globals),
       ) {
       | (Some(api_key), Some(llm_id)) =>
-        let compaction_flight_seq = model.compaction_llm_seq + 1;
+        let compaction_flight_seq = next_flight();
         send_compaction_request(
           ~api_key,
           ~llm_id,

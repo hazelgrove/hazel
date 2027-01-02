@@ -9,7 +9,7 @@ module CompletionDisplay = {
 };
 
 module Model = {
-  [@deriving (show({ with_path: false }), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t = {
     captions: bool,
     secondary_icons: bool,
@@ -22,14 +22,13 @@ module Model = {
     show_debug_panel: bool,
     explainThis: ExplainThisModel.Settings.t,
     sidebar: SidebarModel.Settings.t,
-    [@sexp.default false]
     quiver_flagpole: bool,
     quiver: bool, /* Show completion visualization (quiver arrows) */
     autoprobe_mode: Haz3lcore.AutoProbe.t,
+    [@equal phys_equal]
     agent_globals: AgentGlobals.Model.t,
     line_numbers: bool,
     relative_line_numbers: bool,
-    cap_undo_stack: bool,
     show_row_lines: bool,
     show_incremental_deco: bool,
     /* Shortcut overrides derived from the Shortcuts config slide: a
@@ -108,7 +107,6 @@ module Model = {
     agent_globals: AgentGlobals.init(),
     line_numbers: false,
     relative_line_numbers: false,
-    cap_undo_stack: false,
     show_row_lines: false,
     show_incremental_deco: false,
     shortcut_overrides: [],
@@ -153,14 +151,63 @@ module Model = {
     state.show
     && panel_available(~tutorial_reference_available, settings, state.panel);
 
+  /* A hovered span belongs to the current rendering. Its id can disappear
+     on a history restore, and has no meaning across sessions. */
+  let without_hover = (settings: t): t =>
+    switch (settings.explainThis.highlight) {
+    | One(_) => {
+        ...settings,
+        explainThis: {
+          ...settings.explainThis,
+          highlight: NoHighlight,
+        },
+      }
+    | NoHighlight
+    | All => settings
+    };
+
+  /* `settings`, from the undo history, with the live value of each field that
+     undo leaves alone: panel, navigation and view state, and all agent
+     settings. This is also what makes an action an undo step or not
+     (Update.return_for), so listing a field here is all it takes.
+     shortcut_overrides is not here: it is derived from the Shortcuts config
+     slide, so undo and redo must restore it with the slide. Returns `settings`
+     itself when nothing differs. */
+  let keep_non_undoable = (~from: t, settings: t): t => {
+    let from = without_hover(from);
+    let kept = {
+      ...settings,
+      core: {
+        ...settings.core,
+        evaluation: {
+          ...settings.core.evaluation,
+          show_settings: from.core.evaluation.show_settings,
+        },
+      },
+      sidebar: from.sidebar,
+      context_inspector: from.context_inspector,
+      explainThis: from.explainThis,
+      show_log_panel: from.show_log_panel,
+      show_debug_panel: from.show_debug_panel,
+      benchmark: from.benchmark,
+      autoprobe_mode: from.autoprobe_mode,
+      agent_globals: from.agent_globals,
+    };
+    equal(kept, settings) ? settings : kept;
+  };
+
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = t;
+
+  /* An autosave can run while the mouse is over a span. */
+  let sexp_of_persistent = settings => sexp_of_t(without_hover(settings));
 };
 
 module Store = {
   exception Unsupported_format(string);
 
-  let version = "2";
+  /* The optional history cap was removed from the settings record. */
+  let version = "3";
   let reject = () =>
     raise(
       Unsupported_format(
@@ -246,11 +293,38 @@ module Update = {
     | SampleStickyInPlace
     | ToggleLineNumbers
     | ToggleRelativeLineNumbers
-    | CapUndoStack
     | ShowRowLines
     | ShowIncrementalDeco
     | SetShortcutOverrides(list((string, option(string))))
     | SimpleIndication;
+
+  /* The same projection that restores a page decides whether an action
+     would leave anything for undo to take back. */
+  let change = (~before, after) =>
+    Updated.return(~scroll=Never, after)
+    |> Updated.step_if_changed(
+         Model.equal,
+         Model.keep_non_undoable(~from=after, before),
+         Model.without_hover(after),
+       );
+
+  let return_for =
+      (~before: Model.t, action: t, after: Model.t): Updated.t(Model.t) =>
+    switch (action) {
+    /* The mouse passes over an ExplainThis span: nothing to save or log. */
+    | ExplainThis(SetHighlight(Hover(_) | UnsetHover)) =>
+      Updated.return_quiet(after)
+    /* Sent after every evaluation of the Shortcuts config slide, so the edit
+       to the slide is the undo step, and there may be nothing new. */
+    | SetShortcutOverrides(_) when Model.equal(before, after) =>
+      Updated.return_quiet(before)
+    | SetShortcutOverrides(_)
+    /* Sent along with a proof step (MissingStep.re), not chosen by the user. */
+    | Evaluation(ForceShowRecord) =>
+      Updated.return(~scroll=Never, ~historic=false, after)
+    /* All other settings, including future ones, follow the same rule. */
+    | _ => change(~before, after)
+    };
 
   /* `mode` is the current editor mode, whose sidebar ToggleShow and
      SwitchPanel act on. */
@@ -648,10 +722,6 @@ module Update = {
           ...settings,
           relative_line_numbers: !settings.relative_line_numbers,
         }
-      | CapUndoStack => {
-          ...settings,
-          cap_undo_stack: !settings.cap_undo_stack,
-        }
       | ShowRowLines => {
           ...settings,
           show_row_lines: !settings.show_row_lines,
@@ -670,15 +740,7 @@ module Update = {
         }
       }
     )
-    |> Updated.return(
-         ~scroll=Never,
-         ~historic=
-           switch (action) {
-           /* Only opening or closing the stepper settings is outside history. */
-           | Evaluation(ShowSettings) => false
-           | _ => true
-           },
-       );
+    |> return_for(~before=settings, action);
   };
 };
 

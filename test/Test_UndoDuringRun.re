@@ -16,7 +16,7 @@ let cells_that_go = {
     Editors(Scratch(DrvAction(MapEditor(f))));
   let derivation: list(Page.Update.t) = [
     Editors(Scratch(AddDrvSlide)),
-    map_drv(DerivationExercise.add_abbr(~index=0)),
+    map_drv(AddAbbr(0)),
   ];
   let import =
     lazy(
@@ -46,7 +46,7 @@ let cells_that_go = {
       "a tree is deleted",
       `Quick,
       derivation,
-      () => map_drv(DerivationExercise.del_premise(~pos=Trees(0, Value))),
+      () => map_drv(DeletePremise(Trees(0, Value))),
     ),
     (
       "a derivation is reset",
@@ -117,7 +117,31 @@ let tests = (
           | () => fail("expected the import error screen")
           | exception (Crashed(_)) => ()
           };
-        on_error_screen(Globals(FinishImportAll(Some("("))));
+        /* A refused envelope leaves the page running. A broken exercise
+           inside an accepted file still takes us to the error screen. */
+        module Js = Js_of_ocaml.Js;
+        let message = ref("");
+        let alert = Js.wrap_callback(msg => message := Js.to_string(msg));
+        let before = WorkerClient.latest_request^;
+        FakePage.with_props(
+          FakePage.window, [("alert", Js.Unsafe.inject(alert))], () =>
+          apply_one(page, Globals(FinishImportAll(Some("("))))
+        );
+        check(string, "refused", ExportFormat.message, message^);
+        check(
+          bool,
+          "same run",
+          true,
+          phys_equal(before, WorkerClient.latest_request^),
+        );
+        let damaged =
+          {
+            ...Test_LivePage.small_export(Off),
+            exercise: "(",
+          }
+          |> Export.to_json
+          |> Yojson.Safe.to_string;
+        on_error_screen(Globals(FinishImportAll(Some(damaged))));
         check(bool, "in flight after", true, in_flight());
         complete(page);
         on_error_screen(Queue.dequeue_exn(page.scheduled));
@@ -126,6 +150,32 @@ let tests = (
         act(page, Globals(ClearException));
         finish();
         check_shown("after revert", ("1 + 1", "2"), page);
+      })
+    ),
+    test_case(
+      "Preview and Restore Original retire the preceding run", `Quick, () =>
+      with_page((page, ~run, ~finish) => {
+        type_(page, "1");
+        refresh(page);
+        let replace = action => {
+          run();
+          let id = Option.value_exn(page.request^).request_id;
+          complete(page);
+          apply_one(page, action);
+          check(
+            bool,
+            "old answer retired",
+            true,
+            WorkerClient.is_abandoned(id),
+          );
+          settle(page);
+          refresh(page);
+        };
+        replace(preview(2, "2"));
+        check_shown("preview", ("2", "pending"), page);
+        replace(assistant(RestoreOriginal));
+        finish();
+        check_shown("original", ("1", "1"), page);
       })
     ),
     test_case(

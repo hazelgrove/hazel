@@ -1,4 +1,3 @@
-let legacy_get: string => option(string);
 type key =
   | Settings
   | ExplainThis
@@ -11,10 +10,19 @@ type key =
   | CurrentDerivation
   | Derivation(Haz3lcore.Id.t);
 let key_to_string: key => string;
-/* The items of the second page (current index, all items) that are off screen
-   and may not be stored, given that all those off screen in `~from` are. */
-let off_screen_unsaved:
-  (~from: (int, list('a)), (int, list('a))) => list('a);
+module Slides:
+  (Slide: {
+     type t;
+   }) =>
+   {
+    /* Both only for a copy that leaves the persisted state unchanged: it
+       need not be saved again. `same_version(~from, copy)` gives `copy` the
+       version of `from` and returns `copy`. */
+    let same_version: (~from: Slide.t, Slide.t) => Slide.t;
+    let map_caches: (list(Slide.t), ~f: Slide.t => Slide.t) => list(Slide.t);
+    let off_screen_unsaved:
+      (~from: (int, list(Slide.t)), (int, list(Slide.t))) => list(Slide.t);
+  };
 module F:
   (
     STORE_KIND: {

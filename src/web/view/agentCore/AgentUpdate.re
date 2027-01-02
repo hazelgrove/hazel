@@ -16,7 +16,130 @@ let tool_allowed_in_mode = AgentSend.tool_allowed_in_mode;
 let backoff_ms = AgentSend.backoff_ms;
 let format_api_error_content = AgentSend.format_api_error_content;
 
-let update =
+/* A restored chat has its transcript, but no outstanding requests. Only
+   deliver to the request that owns the reply. Stop also consumes its own
+   final callback to clear the ignore marker. */
+let accepts = (model: Model.t, action: Action.t) => {
+  let present = Id.Map.mem(model.chat_system.chat_map);
+  let owns = (id, pending) => Option.equal(Id.equal, pending, Some(id));
+  let accepts_reply = (id, seq, current, owner, ignored) =>
+    present(id)
+    && seq == current
+    && (owns(id, owner) || Option.equal(Int.equal, ignored, Some(seq)));
+  switch (action) {
+  | HandleLLMResponse(_, id, seq, _)
+  | ApiErrorResponse(id, _, MainRequest(seq))
+  | StreamDelta(id, seq, _, _) =>
+    accepts_reply(
+      id,
+      seq,
+      model.main_llm_seq,
+      model.awaiting_response,
+      model.pending_ignore_main_reply_seq,
+    )
+  | HandleCompactionLLMReply(_, id, seq)
+  | ApiErrorResponse(id, _, CompactionRequest(seq)) =>
+    accepts_reply(
+      id,
+      seq,
+      model.compaction_llm_seq,
+      model.compaction_in_progress,
+      model.pending_ignore_compaction_reply_seq,
+    )
+  | RetryApiError(id, _, seq)
+  | DoRetryApiSend(id, _, seq)
+  | RetryEmptyResponse(id, _, seq) =>
+    accepts_reply(id, seq, model.main_llm_seq, model.awaiting_response, None)
+  | DispatchSend(id, seq) =>
+    accepts_reply(
+      id,
+      seq,
+      model.main_llm_seq,
+      model.pending_dispatch_send,
+      None,
+    )
+  | HandleChatNamingResponse(_, id, seq) =>
+    present(id)
+    && Option.equal(
+         Int.equal,
+         List.Assoc.find(model.pending_names, id, ~equal=Id.equal),
+         Some(seq),
+       )
+  | ChatSystemAction(ChatAction(_, id) | SwitchChat(id) | DeleteChat(id))
+  | SendMessage(_, id)
+  | RequestForcedCompaction(id)
+  | FlushPendingSend(id)
+  | RunSlashCommandCost(id)
+  | RunSlashCommandHelp(id)
+  | RunSlashCommandShowKey(id)
+  | RunSlashCommandFetchCredits(id)
+  | RunSlashCommandFetchUsage(id)
+  | AppendSlashCommandOutput(id, _) => present(id)
+  | StopAgenticLoop => present(model.chat_system.current)
+  | ChatSystemAction(
+      NewChat(_) | SwitchScreen(_) | SaveTextBoxContent(_) |
+      SlashMenuAdjustSelection(_),
+    )
+  | LoadTimelineSegment(_)
+  | RestoreOriginal
+  | LoadSegmentIntoEditor(_)
+  | SetActiveTimelineNode(_)
+  | SetToolEnabled(_)
+  | SetToolsInCategoryEnabled(_)
+  | ToggleToolsViewExpanded(_) => true
+  };
+};
+
+/* When the owner goes away there is no chat to receive a cancellation
+   message or flush queued messages into. */
+let release_if_missing = (~present, model: Model.t): Model.t => {
+  let model =
+    if (List.for_all(model.pending_names, ~f=((id, _)) => present(id))) {
+      model;
+    } else {
+      {
+        ...model,
+        pending_names:
+          List.filter(model.pending_names, ~f=((id, _)) => present(id)),
+      };
+    };
+  switch (AgentSend.busy_chat(model)) {
+  | Some(id) when !present(id) =>
+    if (Option.is_some(model.awaiting_response)) {
+      AgentSend.abort_main_stream_handle();
+    };
+    if (Option.is_some(model.compaction_in_progress)) {
+      AgentCompaction.abort_compaction_stream_handle();
+    };
+    Utils.clear_pending_assistant_stream({
+      ...model,
+      awaiting_response: None,
+      pending_dispatch_send: None,
+      compaction_in_progress: None,
+      compaction_method_override: None,
+      last_empty_retry_attempt: None,
+      last_active_task_nudge_attempt: None,
+    });
+  | Some(_)
+  | None => model
+  };
+};
+
+/* A timeline preview and its original replace the program in the same
+   cell. Retire the old request before any queued answer can reach it. */
+let replace_segment = (editor: CellEditor.Model.t, segment) => {
+  let zipper = Zipper.unzip(~direction=Right, segment);
+  let code = CodeWithStatics.Model.mk(Editor.Model.mk(zipper, ~root=Exp));
+  WorkerClient.cancel();
+  {
+    ...editor,
+    editor: code,
+  }
+  |> Updated.return;
+};
+
+/* `update`, for an action whose chat, if any, is one of `model`'s. */
+let update_present =
     (
       action: Action.t,
       model: Model.t,
@@ -30,13 +153,16 @@ let update =
     let chat_system =
       ChatSystem.Update.update(chat_archive_action, model.chat_system);
     switch (chat_system) {
-    | Ok(chat_system) => (
+    | Ok(chat_system) =>
+      let model =
+        release_if_missing(~present=Id.Map.mem(chat_system.chat_map), model);
+      (
         {
           ...model,
           chat_system,
         },
         editor |> Updated.return,
-      )
+      );
     | Error(error) =>
       failwith(
         switch (error) {
@@ -46,7 +172,7 @@ let update =
     };
   | SendMessage(message, chat_id) =>
     AgentSend.send_message(message, chat_id, model, editor, schedule_action)
-  | DispatchSend(chat_id) =>
+  | DispatchSend(chat_id, _) =>
     AgentSend.handle_dispatch_send(
       chat_id,
       model,
@@ -177,7 +303,7 @@ let update =
       );
       (model, editor |> Updated.return);
     }
-  | HandleChatNamingResponse(title, chat_id) =>
+  | HandleChatNamingResponse(title, chat_id, _) =>
     let chat_system =
       ChatSystem.Update.update(
         ChatSystem.Update.Action.ChatAction(
@@ -191,6 +317,8 @@ let update =
       {
         ...model,
         chat_system,
+        pending_names:
+          List.Assoc.remove(model.pending_names, chat_id, ~equal=Id.equal),
       },
       editor |> Updated.return,
     );
@@ -203,7 +331,7 @@ let update =
       editor,
       schedule_action,
     )
-  | RetryApiError(chat_id, attempt) =>
+  | RetryApiError(chat_id, attempt, _) =>
     AgentSend.retry_api_error(
       chat_id,
       attempt,
@@ -211,7 +339,7 @@ let update =
       editor,
       schedule_action,
     )
-  | DoRetryApiSend(chat_id, attempt) =>
+  | DoRetryApiSend(chat_id, attempt, _) =>
     AgentSend.do_retry_api_send(
       chat_id,
       attempt,
@@ -220,7 +348,7 @@ let update =
       settings,
       schedule_action,
     )
-  | RetryEmptyResponse(chat_id, attempt) =>
+  | RetryEmptyResponse(chat_id, attempt, _) =>
     AgentSend.retry_empty_response(
       chat_id,
       attempt,
@@ -237,54 +365,30 @@ let update =
         Some(Select.all(editor.editor.editor.state.zipper).selection.content)
       | Some(_) => model.restore_editor_state
       };
-    let new_zipper = Zipper.unzip(~direction=Right, segment);
-    let new_editor_model = Editor.Model.mk(new_zipper, ~root=Exp);
-    let new_code_with_statics = CodeWithStatics.Model.mk(new_editor_model);
     (
       {
         ...model,
         restore_editor_state,
         active_timeline_node: Some(node_index),
       },
-      {
-        ...editor,
-        editor: new_code_with_statics,
-      }
-      |> Updated.return,
+      replace_segment(editor, segment),
     );
   | RestoreOriginal =>
     switch (model.restore_editor_state) {
-    | Some(saved_segment) =>
-      let new_zipper = Zipper.unzip(~direction=Right, saved_segment);
-      let new_editor_model = Editor.Model.mk(new_zipper, ~root=Exp);
-      let new_code_with_statics = CodeWithStatics.Model.mk(new_editor_model);
-      (
+    | Some(saved_segment) => (
         {
           ...model,
           restore_editor_state: None,
           active_timeline_node: None,
         },
-        {
-          ...editor,
-          editor: new_code_with_statics,
-        }
-        |> Updated.return,
-      );
+        replace_segment(editor, saved_segment),
+      )
     | None => (model, editor |> Updated.return)
     }
-  | LoadSegmentIntoEditor(segment) =>
-    // Replace editor with segment by converting to zipper
-    let new_zipper = Zipper.unzip(~direction=Right, segment);
-    let new_editor_model = Editor.Model.mk(new_zipper, ~root=Exp);
-    let new_code_with_statics = CodeWithStatics.Model.mk(new_editor_model);
-    (
+  | LoadSegmentIntoEditor(segment) => (
       model,
-      {
-        ...editor,
-        editor: new_code_with_statics,
-      }
-      |> Updated.return,
-    );
+      replace_segment(editor, segment),
+    )
   | SetActiveTimelineNode(node_index) => (
       {
         ...model,
@@ -389,4 +493,31 @@ let update =
       )
     }
   };
+};
+
+let update =
+    (
+      action: Action.t,
+      model: Model.t,
+      editor: CellEditor.Model.t,
+      settings: Settings.t,
+      schedule_action: Action.t => unit,
+    )
+    : (Model.t, Updated.t(CellEditor.Model.t)) => {
+  let (model, updated) =
+    accepts(model, action)
+      ? update_present(action, model, editor, settings, schedule_action)
+      : (model, editor |> Updated.return_quiet);
+  /* The conversation is not undone, so the only undo step is for an edit of
+     the program. */
+  let zipper = (e: CellEditor.Model.t) => e.editor.editor.state.zipper;
+  (
+    model,
+    updated
+    |> Updated.step_if_changed(
+         phys_equal,
+         zipper(editor),
+         zipper(updated.model),
+       ),
+  );
 };

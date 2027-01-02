@@ -102,6 +102,100 @@ module Model = {
 
   let scratchpad_names = (model: t): list(string) =>
     List.map(~f=(s: Scratchpad.t) => s.name, model.scratchpads);
+
+  module Slides = Store.Slides(Scratchpad);
+
+  /* The selected timeline node and Restore Original target describe the
+     program being previewed, even though the chat stays live. */
+  let with_preview = (~from: Agent.Model.t, agent: Agent.Model.t) =>
+    phys_equal(from.restore_editor_state, agent.restore_editor_state)
+    && phys_equal(from.active_timeline_node, agent.active_timeline_node)
+      ? agent
+      : {
+        ...agent,
+        restore_editor_state: from.restore_editor_state,
+        active_timeline_node: from.active_timeline_node,
+      };
+
+  /* No conversation in a program snapshot. A shared placeholder keeps the
+     editor shape that calculate and the history cache pass both use. */
+  let no_chats = lazy(Agent.Utils.init());
+  let without_chats = (m: t): t => {
+    ...m,
+    scratchpads:
+      Slides.map_caches(m.scratchpads, ~f=(s: Scratchpad.t) =>
+        switch (s.kind) {
+        | Code(c) => {
+            ...s,
+            kind:
+              Code({
+                ...c,
+                agent: with_preview(~from=c.agent, Lazy.force(no_chats)),
+              }),
+          }
+        | Drv(_) => s
+        }
+      ),
+  };
+
+  /* A single step can remove one slide (delete or undo an addition).
+     Deleting the only slide creates a fresh one, possibly of the same
+     name. Its initial chat distinguishes it from an edit or rename. */
+  let removed_chat = (~next: t, m: t) => {
+    let removed =
+      switch (m.scratchpads, next.scratchpads) {
+      | ([{ kind: Code(a), _ } as s], [{ kind: Code(b), _ }]) =>
+        Option.some_if(
+          !Id.equal(a.agent.chat_system.current, b.agent.chat_system.current),
+          s,
+        )
+      | ([{ kind: Code(_), _ } as s], [{ kind: Drv(_), _ }]) => Some(s)
+      /* Otherwise a slide can only be missing from a shorter list. */
+      | (before, after) =>
+        if (List.length(before) > List.length(after)) {
+          let names = String.Set.of_list(scratchpad_names(next));
+          List.find(before, ~f=s => !Set.mem(names, s.name));
+        } else {
+          None;
+        }
+      };
+    Option.bind(removed, ~f=(s: Scratchpad.t) =>
+      switch (s.kind) {
+      | Code(c) => Some((s.name, Agent.Persistent.persist(c.agent)))
+      | Drv(_) => None
+      }
+    );
+  };
+
+  let map_editors =
+      (
+        ~editor: Editor.t => Editor.t,
+        ~cell: CellEditor.Model.t => CellEditor.Model.t,
+        model: t,
+      )
+      : t => {
+    current: model.current,
+    scratchpads:
+      Slides.map_caches(
+        model.scratchpads, ~f=(sp: Scratchpad.t): Scratchpad.t =>
+        {
+          name: sp.name,
+          dormant: sp.dormant,
+          kind:
+            switch (sp.kind) {
+            | Code(code) =>
+              Code({
+                agent: code.agent,
+                editor: cell(code.editor),
+              })
+            | Drv(dm) =>
+              Drv(
+                DerivationExerciseMode.Model.map_editors(~editor, ~cell, dm),
+              )
+            },
+        }
+      ),
+  };
 };
 
 /* Per-slide IndexedDB persistence. Each scratchpad's editor and agent
@@ -110,7 +204,7 @@ module Model = {
 
    Key layout:
      <prefix>:_meta         → slide_meta (current_index, names)
-     <prefix>:<name>        → CellEditor.Model.persistent
+     <prefix>:<name>        → Scratchpad.kind_persistent
      <prefix>:<name>:agent  → Agent.Persistent.t */
 module Persist = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -161,28 +255,20 @@ module Persist = {
     HazelDB.kv_save(key, serialized);
   };
 
-  /* Load a slide blob. Tries the new schema first; on parse failure,
-     falls back to legacy CellEditor-only blobs and wraps them as a Code kind. */
   let load_slide_kind =
       (prefix: string, name: string): option(Scratchpad.kind_persistent) =>
     switch (HazelDB.kv_get(slide_key(prefix, name))) {
     | None => None
     | Some(data) =>
-      let sexp = Sexplib.Sexp.of_string(data);
-      switch (Scratchpad.kind_persistent_of_sexp(sexp)) {
-      | k => Some(k)
-      | exception _ =>
-        switch (CellEditor.Model.persistent_of_sexp(sexp)) {
-        | e =>
-          Some(
-            Scratchpad.CodePersist({
-              editor: Some(e),
-              agent: Agent.Persistent.persist(Agent.Utils.init()),
-            }),
-          )
-        | exception _ => None
-        }
-      };
+      try(
+        Some(
+          data |> Sexplib.Sexp.of_string |> Scratchpad.kind_persistent_of_sexp,
+        )
+      ) {
+      /* `exn` is open; Sexplib/deserializers can raise arbitrary exceptions,
+         and unreadable stored slide data is dropped (as in Store.F.deserialize). */
+      | _ => None
+      }
     };
 
   let save_agent =
@@ -300,7 +386,7 @@ module Persist = {
   };
 
   let save_left = (prefix: string, ~from: Model.t, to_: Model.t): unit => {
-    Store.off_screen_unsaved(
+    Model.Slides.off_screen_unsaved(
       ~from=(from.current, from.scratchpads),
       (to_.current, to_.scratchpads),
     )
@@ -420,6 +506,69 @@ module Persist = {
       };
     } else {
       model;
+    };
+  };
+
+  /* A rename keeps positions. Adding or deleting a slide keeps names.
+     Switching modes stores the chats under the names the slides had then. */
+  let restore_chats =
+      (prefix, ~live: option(Model.t), ~removed, m: Model.t): Model.t => {
+    let present =
+      Option.value_map(live, ~default=[], ~f=(l: Model.t) => l.scratchpads);
+    let restore = (s: Scratchpad.t, current: option(Scratchpad.t)) =>
+      switch (s.dormant, s.kind) {
+      | (true, Code(_))
+      | (_, Drv(_)) => s
+      | (false, Code({ editor, agent: preview })) =>
+        let with_preview = Model.with_preview(~from=preview);
+        let put = agent =>
+          Scratchpad.{
+            ...s,
+            kind:
+              Code({
+                editor,
+                agent,
+              }),
+          };
+        switch (removed, current) {
+        | (Some((name, p)), _) when String.equal(name, s.name) =>
+          put(with_preview(Agent.Persistent.unpersist(p)))
+        | (_, Some({ kind: Code(c), dormant: false, _ } as slide)) =>
+          /* Reuse the live slide so save_left skips untouched editors. */
+          let agent = with_preview(c.agent);
+          phys_equal(c.editor, editor)
+          && phys_equal(agent, c.agent)
+          && String.equal(s.name, slide.name)
+            ? slide : put(agent);
+        | (_, Some({ kind: Drv(_), _ } | { dormant: true, _ }) | None) =>
+          put(
+            with_preview(
+              switch (load_agent(prefix, s.name)) {
+              | Some(p) => Agent.Persistent.unpersist(p)
+              | None => Agent.Utils.init()
+              },
+            ),
+          )
+        };
+      };
+    let scratchpads =
+      if (List.length(m.scratchpads) == List.length(present)) {
+        List.map2_exn(m.scratchpads, present, ~f=(s, now) =>
+          Model.Slides.same_version(~from=s, restore(s, Some(now)))
+        );
+      } else {
+        let by_name =
+          Map.of_alist_exn(
+            (module String),
+            List.map(present, ~f=s => (s.name, s)),
+          );
+        Model.Slides.map_caches(m.scratchpads, ~f=s =>
+          restore(s, Map.find(by_name, s.name))
+        );
+      };
+    {
+      ...m,
+      scratchpads,
     };
   };
 

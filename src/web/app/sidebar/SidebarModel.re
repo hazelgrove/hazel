@@ -13,7 +13,7 @@ module Settings = {
     | DebugInfo
     | Settings;
 
-  [@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
+  [@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
   type problem_category =
     Haz3lcore.ProblemCollection.problem_category =
       | Syntax | Hole | Static | Warning | Projector;
@@ -83,7 +83,7 @@ module Settings = {
   let category_row_cls = category_cls;
   let category_section_cls = category_cls;
 
-  [@deriving (show({ with_path: false }), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type problems_settings = {
     /* Collapsed category sections keyed by `(editor_label, category)` so
        each editor group has its own per-category collapse state.
@@ -197,20 +197,13 @@ module Settings = {
 
   /* Each mode remembers its own sidebar, so switching modes shows the target
      mode's sidebar and leaves the one being left as it was. On first visit
-     only Tutorial opens a sidebar (its task reference). Per-field defaults
-     let a blob written before a mode existed still load. */
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  [@sexp.allow_extra_fields]
+     only Tutorial opens a sidebar (its task reference). */
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type by_mode = {
-    [@sexp.default tutorial_default] [@yojson.default tutorial_default]
     tutorial: panel_state,
-    [@sexp.default closed] [@yojson.default closed]
     scratch: panel_state,
-    [@sexp.default closed] [@yojson.default closed]
     documentation: panel_state,
-    [@sexp.default closed] [@yojson.default closed]
     exercises: panel_state,
-    [@sexp.default closed] [@yojson.default closed]
     config: panel_state,
   };
 
@@ -269,16 +262,8 @@ module Settings = {
     );
   };
 
-  /* Extra fields are tolerated so a settings blob written by an older build
-     (which stored the inverse, `debug_collapsed`) still loads instead of
-     failing t_of_sexp and resetting every other setting. Persistence goes
-     through sexp only — see Store.F. */
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  [@sexp.allow_extra_fields]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t = {
-    /* Replaced the single global `show` and `panel`; a blob that still has
-       them loads with every mode at its default sidebar. */
-    [@sexp.default init_by_mode] [@yojson.default init_by_mode]
     by_mode,
     problems: problems_settings,
     debug_show_raw: bool,
@@ -287,21 +272,12 @@ module Settings = {
        the instrumented sections only collect while expanded. Persists across
        cursor moves, so expanding e.g. "ctx" keeps it open regardless of the term
        under the cursor. */
-    [@sexp.default []] [@yojson.default []]
     debug_expanded: list(string),
     /* Encodings (WorkerServer.encoding) enabled in the Worker Messaging panel;
-       only these are benchmarked. Defaults to just the active encoding
-       (Marshal) — Direct and Sexp start off — and is defaulted on load so
-       existing persisted settings (which lack this field) still load. */
-    [@sexp.default [WorkerServer.Marshal]] [@yojson.default
-                                              [WorkerServer.Marshal]
-                                            ]
+       only these are benchmarked. Starts with just the active encoding
+       (Marshal) in Settings.Model.init. */
     worker_encodings: list(WorkerServer.encoding),
-    /* Settings panel sections folded shut, by name; defaulted on load so
-       settings saved before the panel existed still load */
-    [@sexp.default ["Stepper", "Developer"]] [@yojson.default
-                                                ["Stepper", "Developer"]
-                                              ]
+    /* Settings panel sections folded shut, by name. */
     settings_folded: list(string),
   };
 

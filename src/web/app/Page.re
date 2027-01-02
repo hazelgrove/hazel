@@ -99,6 +99,8 @@ module Model = {
   };
 };
 
+type log_reader = ((string, Model.t) => unit) => unit;
+
 module Store = {
   let load = (): Model.t => {
     let globals = Globals.Model.load();
@@ -122,22 +124,23 @@ module Store = {
     ExplainThisModel.Store.save(m.explain_this);
   };
 
-  /* An export reads the store, so the page is saved first. */
-  let export_submission =
-      (~get_log_and: (string => unit) => unit, m: Model.t, ~filename: string)
-      : unit => {
-    save(m);
-    let settings = m.globals.settings;
-    get_log_and(log =>
-      JsUtil.download_json(
-        filename,
+  /* Save the current page only after the asynchronous log read succeeds. */
+  let export_submission = (~get_log_and: log_reader, ~filename: string): unit => {
+    get_log_and((log, m) => {
+      let settings = m.globals.settings;
+      switch (
         Export.export_all(
+          ~save=() => save(m),
           ~settings=settings.core,
           ~instructor_mode=settings.instructor_mode,
           ~log,
-        ),
-      )
-    );
+        )
+      ) {
+      | exception ExportFormat.Refused =>
+        ExportFormat.alert(ExportFormat.export_message)
+      | file => JsUtil.download_json(filename, file)
+      };
+    });
   };
 };
 
@@ -201,21 +204,7 @@ module Update = {
     };
   };
 
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  type benchmark_action =
-    | Start
-    | Finish;
-
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  type t =
-    | Globals(Globals.Update.t)
-    | Editors(Editors.Update.t)
-    | ExplainThis(ExplainThisUpdate.update)
-    | MakeActive(selection)
-    | Benchmark(benchmark_action)
-    | Refresh
-    | Start
-    | Save;
+  include ActionLog.Action;
 
   let equal = phys_equal;
 
@@ -319,17 +308,22 @@ module Update = {
           agent_globals_action, model.globals.settings.agent_globals, action =>
           schedule_action(Globals(SetAgentGlobals(action)))
         );
+      let before = model.globals.settings;
+      let* settings =
+        Settings.Update.change(
+          ~before,
+          {
+            ...before,
+            agent_globals,
+          },
+        );
       {
         ...model,
         globals: {
           ...model.globals,
-          settings: {
-            ...model.globals.settings,
-            agent_globals,
-          },
+          settings,
         },
-      }
-      |> Updated.return(~scroll=Never);
+      };
     | JumpToTile(id) => jump_to_tile(id)
     | JumpToTileInActiveEditor(id) =>
       let cursor_info =
@@ -391,33 +385,29 @@ module Update = {
       |> return_quiet
     | FinishImportAll(None) => model |> return_quiet
     | FinishImportAll(Some(data)) =>
+      let all = Export.parse_all(data);
       /* A file need not replace everything that is open. */
       Store.save(model);
-      switch (
-        Export.import_all(
-          ~import_log,
-          data,
-          ~exercise_specs=ExerciseSettings.exercises,
-          ~tutorial_lessons=TutorialSettings.lessons,
-        )
-      ) {
-      | exception (Settings.Store.Unsupported_format(message)) =>
-        Dom_html.window##alert(Js.string(message));
-        return_quiet(model);
-      | () =>
-        /* the imported color scheme: the theme is applied at startup, not
-           by whichever mode is open */
-        ConfigurationMode.apply_theme_at_startup();
-        /* Not the live culling range: the imported program may be shorter,
-           and the range would hide its probes until the scroll position
-           caught up. */
-        let imported = Store.load();
-        /* Only a successful import replaces the page. */
-        WorkerClient.cancel();
-        imported
-        |> Model.keep_environment(~live_rows=false, ~from=model)
-        |> return;
-      };
+      Export.import_all(
+        ~import_log,
+        all,
+        ~exercise_specs=ExerciseSettings.exercises,
+        ~tutorial_lessons=TutorialSettings.lessons,
+      );
+      /* the imported color scheme: the theme is applied at startup, not
+         by whichever mode is open */
+      ConfigurationMode.apply_theme_at_startup();
+      /* Not the live culling range: the imported program may be shorter,
+         and the range would hide its probes until the scroll position
+         caught up. */
+      let imported = Store.load();
+      WorkerClient.cancel();
+      TutorialSlideInit.set_user_autoprobe(
+        imported.globals.settings.autoprobe_mode,
+      );
+      imported
+      |> Model.keep_environment(~live_rows=false, ~from=model)
+      |> return;
     | ExportForInit =>
       let (filename, contents) =
         switch (model.editors) {
@@ -518,7 +508,7 @@ module Update = {
       ) => {
     let globals = {
       ...model.globals,
-      export_submission: Store.export_submission(~get_log_and, model),
+      export_submission: Store.export_submission(~get_log_and),
     };
     switch (action) {
     | Globals(action) =>
@@ -569,6 +559,55 @@ module Update = {
     };
   };
 
+  /* History restores whole pages without going through update_model. Both
+     paths must observe lesson changes, including leaving the Probes folder. */
+  let sync_tutorial_settings = (~schedule_action: t => unit, model: Model.t) => {
+    let lesson =
+      switch (model.editors) {
+      | Tutorial(t) => Some(TutorialsMode.Model.get_current(t).editors)
+      | Scratch(_)
+      | Documentation(_)
+      | Exercises(_)
+      | Config(_) => None
+      };
+    TutorialSlideInit.maybe_apply_on_change(
+      ~autoprobe=model.globals.settings.autoprobe_mode,
+      ~set_autoprobe=m => schedule_action(Globals(Set(SetAutoprobe(m)))),
+      lesson,
+    );
+  };
+
+  /* Undo restores the program. Keep the current panels and assistant, even
+     when an entry has been slimmed or recalculated. Imports and recovery
+     replace preferences too, so only share Model.keep_environment with them. */
+  let restore = (~schedule_action, ~from: Model.t, ~removed, state: Model.t) => {
+    let editors =
+      Editors.Model.restore(~from=from.editors, ~removed, state.editors)
+      |> Editors.Store.leave(~from=from.editors);
+    let settings =
+      Settings.Model.keep_non_undoable(
+        ~from=from.globals.settings,
+        state.globals.settings,
+      );
+    let state =
+      phys_equal(editors, state.editors)
+      && phys_equal(settings, state.globals.settings)
+      && phys_equal(from.explain_this, state.explain_this)
+        ? state
+        : {
+          ...state,
+          editors,
+          explain_this: from.explain_this,
+          globals: {
+            ...state.globals,
+            settings,
+          },
+        };
+    let page = Model.keep_environment(~from, state);
+    sync_tutorial_settings(~schedule_action, page);
+    page;
+  };
+
   let update = (~import_log, ~get_log_and, ~schedule_action, action, model) => {
     let* model =
       update_model(
@@ -585,18 +624,7 @@ module Update = {
       selection:
         Editors.Selection.clamp(~selection=model.selection, model.editors),
     };
-    /* Synchronize after every update, including startup and mode changes.
-       Only Probes lessons apply overrides; leaving restores user settings. */
-    let lesson =
-      switch (model.editors) {
-      | Tutorial(t) => Some(TutorialsMode.Model.get_current(t).editors)
-      | _ => None
-      };
-    TutorialSlideInit.maybe_apply_on_change(
-      ~autoprobe=model.globals.settings.autoprobe_mode,
-      ~set_autoprobe=m => schedule_action(Globals(Set(SetAutoprobe(m)))),
-      lesson,
-    );
+    sync_tutorial_settings(~schedule_action, model);
     model;
   };
 
@@ -1100,7 +1128,7 @@ module View = {
 
   let main_view =
       (
-        ~get_log_and: (string => unit) => unit,
+        ~get_log_and: log_reader,
         ~log_model,
         ~inject: Update.t => Ui_effect.t(unit),
         ~cursor: Cursor.cursor(Editors.Update.t),
@@ -1110,7 +1138,7 @@ module View = {
     let globals = {
       ...globals,
       inject_global: x => inject(Globals(x)),
-      export_submission: Store.export_submission(~get_log_and, model),
+      export_submission: Store.export_submission(~get_log_and),
       get_log_count: _ =>
         failwith("get_log_count is deprecated, use Log.get_count_sync"),
     };

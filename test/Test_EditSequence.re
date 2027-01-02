@@ -88,55 +88,10 @@ let check_probe_targets = (seen, r: Refractors.t) => {
   );
 };
 
-/* No id stands twice in a program: ids are what statics, results, decorations
-   and reassembly go by. The pieces are those of the whole program, with what is
-   in projectors, blanks and comments. One id may stand on several pieces only
-   if they are shards of one tile that is not whole, and each shard once:
-   `let x = 1` and an `in` further on are two pieces of the one form that
-   they will be. In a result, the fold of a function has the function's id, so
-   that a mark on the function is drawn on the fold. */
-let pieces_by_id = (~on_duplicate, segment) => {
-  let seen: Hashtbl.t(Util.Id.t, list(Piece.t)) =
-    Hashtbl.create((module Util.Id.Key));
-  let are_apart = (p: Piece.t, q: Piece.t) =>
-    switch (p, q) {
-    | (Tile(t), Tile(u)) =>
-      Form.equal(t.form, u.form)
-      && !
-           List.exists(t.shards, ~f=i =>
-             List.mem(u.shards, i, ~equal=Int.equal)
-           )
-    | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) => false
-    };
-  let rec visit = (~folds, p: Piece.t) => {
-    let id = Piece.id(p);
-    let others =
-      Hashtbl.find_multi(seen, id)
-      |> List.filter(~f=q => !List.mem(folds, q, ~equal=phys_equal));
-    if (!List.for_all(others, ~f=are_apart(p))) {
-      on_duplicate(id, [p, ...others]);
-    };
-    Hashtbl.add_multi(seen, ~key=id, ~data=p);
-    switch (p) {
-    | Tile(t) => List.iter(t.children, ~f=List.iter(~f=visit(~folds)))
-    | Projector({ kind: Fold, syntax, _ }) =>
-      visit(~folds=[p, ...folds], syntax)
-    | Projector({ syntax, _ }) => visit(~folds, syntax)
-    | Grout(_)
-    | Secondary(_) => ()
-    };
-  };
-  List.iter(segment, ~f=visit(~folds=[]));
-  seen;
-};
-
-let iter_duplicate_ids = (segment, ~f) =>
-  ignore(pieces_by_id(~on_duplicate=f, segment));
-
 let check_segment_ids = segment =>
-  pieces_by_id(
+  PieceIds.by_id(
     segment,
-    ~on_duplicate=(id, pieces) => {
+    ~on_duplicate=(id, p, others) => {
       let show = p =>
         Printf.sprintf("%S", Printer.of_segment(~holes="?", [p]));
       wrong(
@@ -145,7 +100,7 @@ let check_segment_ids = segment =>
         Printf.sprintf(
           "%s on %s in %s",
           Util.Id.to_string(id),
-          String.concat(~sep=" and ", List.map(pieces, ~f=show)),
+          String.concat(~sep=" and ", List.map([p, ...others], ~f=show)),
           Printer.of_segment(~holes="?", segment),
         ),
       );
@@ -340,8 +295,7 @@ let action = (clipboard, m: History.Model.t, key): Page.Update.t => {
   };
 };
 
-let step = (~evaluate=?, clipboard, m: History.Model.t, key) => {
-  let action = action(clipboard, m, key);
+let perform = (~evaluate=?, m: History.Model.t, action: Page.Update.t) => {
   let after =
     switch (
       History.Update.update(
@@ -369,6 +323,10 @@ let step = (~evaluate=?, clipboard, m: History.Model.t, key) => {
   check_ids(zipper(after));
   Option.iter(shown_result(after), ~f=check_ids);
   after;
+};
+
+let step = (~evaluate=?, clipboard, m: History.Model.t, key) => {
+  perform(~evaluate?, m, action(clipboard, m, key));
 };
 
 let run = (~evaluate=?, ~observe, ~attempt, keys) => {
@@ -822,6 +780,7 @@ let gestures = {
     backspace,
   ];
   QCheck.Gen.oneof_list([
+    type_keys("th") @ [Edit(Move(Local(Right, ByChar))), Tab],
     type_keys("[a")
     @ [left, backspace, Undo, Edit(Move(Start))]
     @ type_keys("f("),

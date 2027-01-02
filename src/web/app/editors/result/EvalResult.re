@@ -31,6 +31,7 @@ module Model = {
     /* The request still able to change this result, until its first final answer. */
     asked: option(int),
     display,
+    pending_selection: option((Point.t, Point.t)),
     theorems: Theorems.Model.t,
   };
 
@@ -52,6 +53,7 @@ module Model = {
     pending_eval_ids: Id.Map.empty,
     asked: None,
     display: Evaluation(Calc.Pending),
+    pending_selection: None,
     theorems: Theorems.Model.init,
   };
 
@@ -160,6 +162,105 @@ module Model = {
 
   let get_elaboration = (model: t): option(Exp.t) =>
     model.elab |> Calc.get_saved_opt;
+
+  /* A fresh evaluation can assign new piece ids. Keep the two displayed
+     positions, including direction and offsets inside a token. */
+  let selection = (model: t) =>
+    switch (model.display, Calc.get_value(model.result)) {
+    | (Evaluation(Calculated(Some((_, e)))), ResultOk(_)) =>
+      let z = e.editor.state.zipper;
+      let measured = e.editor.syntax.measured;
+      Haz3lcore.Zipper.selection_anchor_point(measured, z)
+      |> Option.map(~f=anchor =>
+           (anchor, Haz3lcore.Zipper.Caret.point(measured, z))
+         );
+    | (Evaluation(Pending | Calculated(None)), ResultOk(_))
+    | (Evaluation(_), ResultPending(_) | ResultFail(_))
+    | (Stepper(_), ResultOk(_) | ResultPending(_) | ResultFail(_)) =>
+      model.pending_selection
+    };
+
+  /* Drop derived evaluation caches (result, probe samples, elaboration,
+     incremental state, evaluation display, theorem eval contexts, and what the
+     steps of a stepper derive) while keeping user-authored state (an open
+     stepper, theorem proofs or result selection) and the test results: a page shows those of
+     slides it does not recalculate (the check marks on finished tutorial
+     lessons). Proofs keep the settings they were calculated with, or their
+     steps would all count as changed. Cells with none of these return [init]
+     directly. */
+  let drop_results = (model: t): t => {
+    let init =
+      switch (test_results(model)) {
+      | Some({ test_map: [_, ..._], _ } as test_results) => {
+          ...init,
+          dynamics:
+            Calc.Calculated(
+              Some(
+                Dynamics.{
+                  probe_map: Sample.Map.empty,
+                  test_results,
+                  theorems: [],
+                },
+              ),
+            ),
+        }
+      | Some({ test_map: [], _ })
+      | None => init
+      };
+    let init =
+      switch (model.pending_selection) {
+      | None => init
+      | Some(_) as pending_selection => {
+          ...init,
+          pending_selection,
+        }
+      };
+    let theorems =
+      Id.Map.is_empty(model.theorems.thm_map)
+        ? Theorems.Model.init
+        : {
+          thm_map:
+            Id.Map.map(
+              model.theorems.thm_map, ~f=(thm: Theorems.Model.theorem) =>
+              {
+                ...thm,
+                ctx: Calc.Pending,
+                env: Calc.Pending,
+                sem_ctx: Calc.Pending,
+                goal_exp: Calc.Pending,
+                stepper_view: StepperView.Model.drop_caches(thm.stepper_view),
+              }
+            ),
+          thms: Calc.Pending,
+        };
+    switch (model.display) {
+    | Evaluation(_) when phys_equal(theorems, Theorems.Model.init) => init
+    | Evaluation(_) => {
+        ...init,
+        cached_settings: model.cached_settings,
+        theorems,
+      }
+    | Stepper(stepper) => {
+        ...init,
+        cached_settings: model.cached_settings,
+        display: Stepper(StepperView.Model.drop_caches(stepper)),
+        theorems,
+      }
+    };
+  };
+
+  /* Capture before History drops statics. During the typing delay the
+     visible value still belongs to the previous program. */
+  let for_history = (~statics: Haz3lcore.CachedStatics.t, model: t) => {
+    let pending_selection =
+      Option.is_some(statics.catch_up) ? None : selection(model);
+    phys_equal(pending_selection, model.pending_selection)
+      ? model
+      : {
+        ...model,
+        pending_selection,
+      };
+  };
 
   /* The evaluated value, however the model came to hold it. `UpdateResult`
      announces a FRESH evaluation, which is the right signal for work that
@@ -298,6 +399,27 @@ module Update = {
     };
   };
 
+  let restore_selection = (selection, e: CodeSelectable.Model.t) =>
+    switch (selection) {
+    | None => e
+    | Some((anchor, focus)) =>
+      Haz3lcore.(
+        switch (
+          Select.point_to_point(
+            ~measured=e.editor.syntax.measured,
+            ~anchor,
+            ~focus,
+            e.editor.state.zipper,
+          )
+        ) {
+        | None => e
+        | Some(z) => {
+            ...e,
+            editor: Editor.Model.mk(~root=e.editor.root, z),
+          }
+        }
+      )
+    };
   let same_program = Equality.for_evaluation(~remember=false, ()).exp;
 
   let calculate =
@@ -318,6 +440,7 @@ module Update = {
           pending_eval_ids,
           asked,
           display,
+          pending_selection,
           theorems,
         } as model: Model.t,
       ) => {
@@ -325,6 +448,7 @@ module Update = {
     let settings =
       cached_settings
       |> Calc.set(settings, ~eq=CoreSettings.eq_ignoring_stepper_modals);
+    let rebuilding = Option.is_none(Calc.get_saved_opt(elab));
     /* During the typing debounce, the old elaboration is still here. No
        reply for it belongs to the editor now, even before the next request. */
     let checked = Option.is_none(statics.catch_up);
@@ -332,9 +456,12 @@ module Update = {
       checked
       && Calc.get_value(settings).dynamics
       && Model.must_ask_again(model);
-    let elab =
-      Calc.set(~eq=same_program, statics.elaborated, elab)
-      |> (reask ? Calc.make_new : Fn.id);
+    let elab = Calc.set(~eq=same_program, statics.elaborated, elab);
+    /* Reissuing an abandoned request for the same program still belongs
+       to the restore. Only a different program supersedes its selection. */
+    let pending_selection =
+      !rebuilding && Calc.is_new(elab) ? None : pending_selection;
+    let elab = reask ? Calc.make_new(elab) : elab;
     let targets =
       Calc.set(~eq=Sample.equal_targets, statics.targets, cached_targets);
 
@@ -513,7 +640,8 @@ module Update = {
                      ~ctx,
                      ~settings,
                      ~root=Exp,
-                   ),
+                   )
+                |> restore_selection(pending_selection),
               ));
             | ResultFail(_)
             | ResultPending(_) =>
@@ -583,6 +711,13 @@ module Update = {
         pending_eval_ids,
         asked: asked^,
         display,
+        pending_selection:
+          switch (display, Calc.get_value(result)) {
+          | (Evaluation(_), ResultPending(_)) => pending_selection
+          | (Evaluation(_), ResultOk(_) | ResultFail(_))
+          | (Stepper(_), ResultOk(_) | ResultPending(_) | ResultFail(_)) =>
+            None
+          },
         theorems,
       }: Model.t
     );

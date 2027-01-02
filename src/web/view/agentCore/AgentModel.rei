@@ -2,6 +2,7 @@
 type llm_error_origin =
   | MainRequest(int)
   | CompactionRequest(int);
+let next_flight: unit => int;
 module Model: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type prompting = {
@@ -27,6 +28,7 @@ module Model: {
     pending_ignore_main_reply_seq: option(int),
     pending_ignore_compaction_reply_seq: option(int),
     pending_dispatch_send: option(Haz3lcore.Id.t),
+    pending_names: list((Haz3lcore.Id.t, int)),
     pending_assistant_content: string,
     pending_assistant_reasoning: string,
   };

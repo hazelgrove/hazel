@@ -1,47 +1,6 @@
 open Alcotest;
 open Web;
 
-/* settings saved before the settings panel existed lack its fold state:
-   they still load, with Stepper and Developer folded */
-let old_blob = () => {
-  let rec drop = (s: Sexplib.Sexp.t): Sexplib.Sexp.t =>
-    switch (s) {
-    | List(items) =>
-      List(
-        List.filter_map(
-          ~f=
-            (item: Sexplib.Sexp.t) =>
-              switch (item) {
-              | List([Atom("settings_folded"), ..._]) => None
-              | other => Some(drop(other))
-              },
-          items,
-        ),
-      )
-    | atom => atom
-    };
-  let old = drop(Settings.Model.sexp_of_persistent(Settings.Model.init));
-  let text = Sexplib.Sexp.to_string(old);
-  let rec has = (i, needle) =>
-    i
-    + String.length(needle) <= String.length(text)
-    && (
-      String.equal(
-        String.sub(text, ~pos=i, ~len=String.length(needle)),
-        needle,
-      )
-      || has(i + 1, needle)
-    );
-  check(bool, "no fold state saved", false, has(0, "settings_folded"));
-  let loaded = Settings.Model.persistent_of_sexp(old);
-  check(
-    list(string),
-    "Stepper and Developer start folded",
-    ["Stepper", "Developer"],
-    loaded.sidebar.settings_folded,
-  );
-};
-
 let switch_action = settings => {
   module H = Virtual_dom_test_helpers.Node_helpers;
   let globals = Globals.Model.init(~settings, ());
@@ -121,6 +80,12 @@ let settings_format =
     };
     Settings.Store.import(Settings.Store.serialize(off));
     check(
+      list(string),
+      "initial folds",
+      ["Stepper", "Developer"],
+      Settings.Store.load().sidebar.settings_folded,
+    );
+    check(
       bool,
       "switch round trip",
       false,
@@ -130,22 +95,22 @@ let settings_format =
     let with_header = (settings, header) =>
       String.substr_replace_first(
         Settings.Store.serialize(settings),
-        ~pattern="(format 2)",
+        ~pattern="(format 3)",
         ~with_=header,
       );
     List.iter(
       [
         with_header(initial, ""),
-        with_header(initial, "(format 1)"),
-        with_header(initial, "(format 3)"),
+        with_header(initial, "(format 2)"),
+        with_header(initial, "(format 4)"),
         "(",
-        "((format 2))",
+        "((format 3))",
       ],
       ~f=data => {
         check_raises(
           "reject unsupported format",
           Settings.Store.Unsupported_format(
-            "Unsupported settings format. Expected format 2.",
+            "Unsupported settings format. Expected format 3.",
           ),
           () =>
           Settings.Store.import(data)
@@ -160,7 +125,7 @@ let settings_format =
     );
     HazelDB.kv_save(
       Settings.Store.key_string,
-      with_header(off, "(format 1)"),
+      with_header(off, "(format 2)"),
     );
     check(
       bool,
@@ -181,6 +146,5 @@ let tests = (
   [
     test_case("Settings format", `Quick, settings_format),
     test_case("Incremental evaluation switch", `Quick, incremental_switch),
-    test_case("settings saved before the panel load", `Quick, old_blob),
   ],
 );

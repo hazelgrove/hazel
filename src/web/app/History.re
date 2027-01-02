@@ -2,6 +2,50 @@ open Util;
 
 let capped_undo_stack_size = 250;
 
+/* An undo entry is a whole page model (its state) plus the focus to
+   restore. Restoring one rebuilds the state's syntax (marked stale) and
+   statics (missing), so entries drop them. The newest few keep their
+   evaluation results, so undoing recent edits doesn't re-evaluate; older
+   entries drop those too. */
+let entries_with_results = 8;
+
+let slim_editor = (e: Haz3lcore.Editor.t): Haz3lcore.Editor.t => {
+  ...e,
+  syntax: Lazy.force(CodeWithStatics.Model.stale_syntax),
+};
+
+/* Dropping results keeps what is shown without being calculated again: test
+   results, result selections (EvalResult.Model.for_history) and proof selections
+   (StepperBase.Stepper.drop_caches). */
+let slim_cell =
+    (~drop_results: bool, c: CellEditor.Model.t): CellEditor.Model.t => {
+  editor: {
+    ...c.editor,
+    statics: Haz3lcore.CachedStatics.empty,
+    dynamics: drop_results ? Language.Dynamics.Map.empty : c.editor.dynamics,
+  },
+  result:
+    drop_results
+      ? EvalResult.Model.drop_results(c.result)
+      : EvalResult.Model.for_history(~statics=c.editor.statics, c.result),
+};
+
+/* Slim every editor and cell in the page through one mode-agnostic pass.
+   Restoring an entry runs calculate on the active slide/exercise, which
+   rebuilds stale syntax and empty statics from the zippers; non-current
+   slides/exercises keep the placeholder until switched to, when their
+   switch action triggers calculate (and, for dormant scratchpads,
+   Persist.hydrate_current). */
+let slim = (~drop_results=false, m: Page.Model.t): Page.Model.t => {
+  ...m,
+  editors:
+    Editors.Model.map_editors(
+      ~editor=slim_editor,
+      ~cell=slim_cell(~drop_results),
+      m.editors,
+    ),
+};
+
 module Model = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type state = Page.Model.t;
@@ -10,6 +54,8 @@ module Model = {
   type entry = {
     state,
     focus: option(Haz3lcore.FocusEffect.snapshot),
+    /* Only a removed slide has no live conversation to come back to. */
+    removed: option((string, Agent.Persistent.t)),
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -34,20 +80,47 @@ module Model = {
   };
 };
 
+/* Push an entry onto an undo or redo stack. Pushing shifts every older entry
+   down one place, so the one that lands at index entries_with_results drops
+   its results; entries further down already have. The stack is then capped. */
+let push_entry =
+    (entry: Updated.t(Model.entry), stack: list(Updated.t(Model.entry)))
+    : list(Updated.t(Model.entry)) =>
+  [entry, ...stack]
+  |> List.filteri(~f=(i, _) => i < capped_undo_stack_size)
+  |> List.mapi(~f=(i, e: Updated.t(Model.entry)) =>
+       i == entries_with_results
+         ? {
+           ...e,
+           model: {
+             ...e.model,
+             state: slim(~drop_results=true, e.model.state),
+           },
+         }
+         : e
+     );
+
 module Update = {
   open Updated;
-
-  /* Undo and redo replace the page without Editors.Update.update. */
-  let restore = (~from: Model.state, state: Model.state): Model.state => {
-    SampleAnchor.restore_focus();
-    Editors.Store.save_left(~from=from.editors, state.editors);
-    Page.Model.keep_environment(~from, state);
-  };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Page.Update.t;
 
-  let navigate = (~focus, ~undo, model: Model.t) => {
+  let snapshot = (~focus, ~next: Model.state, state: Model.state): Model.entry => {
+    let (editors, removed) =
+      Editors.Model.snapshot(~next=next.editors, state.editors);
+    {
+      state:
+        slim({
+          ...state,
+          editors,
+        }),
+      focus,
+      removed,
+    };
+  };
+
+  let navigate = (~schedule_action, ~focus, ~undo, model: Model.t) => {
     let (source, destination) =
       undo
         ? (model.undo_stack, model.redo_stack)
@@ -59,19 +132,23 @@ module Update = {
     | [{ model: entry, _ } as x, ...rest] =>
       WorkerClient.cancel();
       Haz3lcore.FocusEffect.restore(entry.focus);
-      let current = restore(~from=model.current, entry.state);
-      let left =
-        Model.{
-          state: model.current,
-          focus,
-        };
-      let destination = [
-        {
-          ...x,
-          model: left,
-        },
-        ...destination,
-      ];
+      SampleAnchor.restore_focus();
+      let current =
+        Page.Update.restore(
+          ~schedule_action,
+          ~from=model.current,
+          ~removed=entry.removed,
+          entry.state,
+        );
+      let left = snapshot(~focus, ~next=current, model.current);
+      let destination =
+        push_entry(
+          {
+            ...x,
+            model: left,
+          },
+          destination,
+        );
       {
         ...x,
         model:
@@ -96,8 +173,8 @@ module Update = {
       : Updated.t(Model.t) => {
     let focus = Haz3lcore.FocusEffect.capture();
     switch (action) {
-    | Globals(Undo) => navigate(~focus, ~undo=true, model)
-    | Globals(Redo) => navigate(~focus, ~undo=false, model)
+    | Globals(Undo) => navigate(~schedule_action, ~focus, ~undo=true, model)
+    | Globals(Redo) => navigate(~schedule_action, ~focus, ~undo=false, model)
     /* Undo and redo restore snapshots. All other actions go through Page,
        which tells us whether to record the previous state. */
     | action =>
@@ -124,26 +201,14 @@ module Update = {
          a rejected import, which returns a quiet update. */
       | _ =>
         if (updated.historic) {
-          let new_stack = [
-            {
-              ...updated,
-              model:
-                Model.{
-                  state: model.current,
-                  focus,
-                },
-            },
-            ...model.undo_stack,
-          ];
           let undo_stack =
-            if (model.current.globals.settings.cap_undo_stack) {
-              List.filteri(
-                ~f=(i, _) => i < capped_undo_stack_size,
-                new_stack,
-              );
-            } else {
-              new_stack;
-            };
+            push_entry(
+              {
+                ...updated,
+                model: snapshot(~focus, ~next=current, model.current),
+              },
+              model.undo_stack,
+            );
           Model.{
             current,
             undo_stack,

@@ -21,6 +21,58 @@ module Model = {
     | Config(_) => Config
     | Tutorial(_) => Tutorial;
 
+  let slides_of = (~mode, model: t) =>
+    switch (model) {
+    | Scratch(m)
+    | Documentation(m) =>
+      Option.some_if(EditorMode.equal(mode_of(model), mode), m)
+    | Exercises(_)
+    | Tutorial(_)
+    | Config(_) => None
+    };
+
+  let snapshot = (~next, model: t) => {
+    let slides = (wrap, m) => {
+      let removed =
+        Option.bind(slides_of(~mode=mode_of(model), next), ~f=next =>
+          ScratchMode.Model.removed_chat(~next, m)
+        );
+      (wrap(ScratchMode.Model.without_chats(m)), removed);
+    };
+    switch (model) {
+    | Scratch(m) => slides(s => Scratch(s), m)
+    | Documentation(m) => slides(s => Documentation(s), m)
+    | Exercises(_)
+    | Tutorial(_)
+    | Config(_) => (model, None)
+    };
+  };
+
+  let restore = (~from, ~removed, model: t): t => {
+    let slides =
+      ScratchMode.Persist.restore_chats(
+        ~live=slides_of(~mode=mode_of(model), from),
+        ~removed,
+      );
+    switch (model) {
+    | Scratch(m) => Scratch(slides("scratch", m))
+    | Documentation(m) => Documentation(slides("doc", m))
+    | Exercises(m) =>
+      let live =
+        switch (from) {
+        | Exercises(live) => Some(live)
+        | Scratch(_)
+        | Documentation(_)
+        | Tutorial(_)
+        | Config(_) => None
+        };
+      let restored = ExercisesMode.Model.with_present_editing(~live, m);
+      phys_equal(restored, m) ? model : Exercises(restored);
+    | Tutorial(_)
+    | Config(_) => model
+    };
+  };
+
   let mode_string: t => string =
     fun
     | Scratch(_) => "Scratch"
@@ -90,51 +142,44 @@ module Model = {
     | Config(_) => []
     };
   };
+
+  /* Map over every editor a mode holds: [cell] runs on every
+     [CellEditor.Model.t], and [editor] runs on every [Haz3lcore.Editor.t]
+     (both inside cells and in stitched modes' part-editor records).
+     What a mode computed from its editors is out of date afterwards, so its
+     map_editors empties that for [calculate] to fill, and names every field of
+     its record so that a new one has to be considered.
+     Exhaustive over all modes, slide kinds, and exercise kinds so
+     mode-agnostic passes (such as undo history slimming) cover new modes
+     automatically. */
+  let map_editors =
+      (
+        ~editor: Haz3lcore.Editor.t => Haz3lcore.Editor.t=Fn.id,
+        ~cell: CellEditor.Model.t => CellEditor.Model.t=Fn.id,
+        model: t,
+      )
+      : t => {
+    let cell = c => c |> cell |> CellEditor.Model.map_editor(editor);
+    switch (model) {
+    | Scratch(m) => Scratch(ScratchMode.Model.map_editors(~editor, ~cell, m))
+    | Documentation(m) =>
+      Documentation(ScratchMode.Model.map_editors(~editor, ~cell, m))
+    | Config(m) => Config(ConfigurationMode.Model.map_editors(~cell, m))
+    | Tutorial(m) =>
+      Tutorial(TutorialsMode.Model.map_editors(~editor, ~cell, m))
+    | Exercises(m) =>
+      Exercises(ExercisesMode.Model.map_editors(~editor, ~cell, m))
+    };
+  };
 };
 
-/* Legacy-friendly wrapper for the Store.Mode key. Old persisted values
-   may read as "Derivations"; we accept that during deserialization and
-   coerce to Scratch. */
-module StoreMode = {
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  type t = Model.mode;
-  let key_string = Store.key_to_string(Store.Mode);
-  let default = (): Model.mode => Tutorial;
-
-  let serialize = (data: t) => data |> sexp_of_t |> Sexplib.Sexp.to_string;
-
-  let deserialize = (data: string, default: t) =>
-    switch (Sexplib.Sexp.of_string(data)) {
-    | sexp =>
-      switch (t_of_sexp(sexp)) {
-      | m => m
-      | exception _ =>
-        /* Legacy: was "Derivations" or otherwise unparseable; fall back. */
-        switch (sexp) {
-        | Sexplib.Sexp.Atom("Derivations") => Model.Scratch
-        | _ =>
-          print_endline("Could not deserialize " ++ key_string ++ ".");
-          default;
-        }
-      }
-    | exception _ =>
-      print_endline("Could not deserialize " ++ key_string ++ ".");
-      default;
-    };
-
-  let save = (data: t): unit =>
-    HazelDB.kv_save(key_string, serialize(data));
-
-  let load = (): t =>
-    switch (HazelDB.kv_get(key_string)) {
-    | Some(data) => deserialize(data, default())
-    | None =>
-      switch (Store.legacy_get(key_string)) {
-      | None => default()
-      | Some(data) => deserialize(data, default())
-      }
-    };
-};
+module StoreMode =
+  Store.F({
+    [@deriving (show({ with_path: false }), sexp, yojson)]
+    type t = Model.mode;
+    let key = Store.Mode;
+    let default = (): t => Tutorial;
+  });
 
 module Store = {
   let scratch_defaults = () => {
@@ -263,6 +308,67 @@ module Store = {
         save(from)
       };
     };
+
+  let active_agent = (model: Model.t) =>
+    switch (model) {
+    | Scratch(m)
+    | Documentation(m) =>
+      switch (List.nth_exn(m.scratchpads, m.current).kind) {
+      | Code(c) => Some(c.agent)
+      | Drv(_) => None
+      }
+    | Exercises(_)
+    | Tutorial(_)
+    | Config(_) => None
+    };
+
+  /* Restoring a timeline preview can copy the agent. Its conversation
+     stays shared, even across a rename. Keep the restored preview. */
+  let replace_agent = (~old: Agent.Model.t, agent, next: Model.t) => {
+    let replace = (m: ScratchMode.Model.t) => {
+      ...m,
+      scratchpads:
+        List.map(m.scratchpads, ~f=s =>
+          switch (s.kind) {
+          | Code(c) when phys_equal(c.agent.chat_system, old.chat_system) => {
+              ...s,
+              kind:
+                Code({
+                  ...c,
+                  agent: ScratchMode.Model.with_preview(~from=c.agent, agent),
+                }),
+            }
+          | Code(_)
+          | Drv(_) => s
+          }
+        ),
+    };
+    switch (next) {
+    | Scratch(m) => Model.Scratch(replace(m))
+    | Documentation(m) => Documentation(replace(m))
+    | Exercises(_)
+    | Tutorial(_)
+    | Config(_) => next
+    };
+  };
+
+  /* The assistant can only edit the visible slide. Retire its work before
+     saving a departure, whether by a page action or by history navigation. */
+  let leave = (~from, next) => {
+    let next =
+      switch (active_agent(from)) {
+      | None => next
+      | Some(old) =>
+        let present = id =>
+          Option.exists(active_agent(next), ~f=a =>
+            Id.Map.mem(a.chat_system.chat_map, id)
+          );
+        let idle = Agent.Update.release_if_missing(~present, old);
+        phys_equal(idle, old) ? next : replace_agent(~old, idle, next);
+      };
+    save_left(~from, next);
+    next;
+  };
 
   let reset = (~settings, ~instructor_mode) => {
     StoreMode.save(Tutorial);
@@ -411,6 +517,8 @@ module Update = {
           m,
         );
       Model.Exercises(m');
+    | (Scratch(AgentAction(_)), Exercises(_) | Tutorial(_) | Config(_)) =>
+      model |> return_quiet
     | (Tutorial(_), Exercises(_))
     | (Tutorial(_), Scratch(_))
     | (Tutorial(_), Documentation(_))
@@ -488,8 +596,10 @@ module Update = {
         action,
         model,
       );
-    Store.save_left(~from=model, updated.model);
-    updated;
+    {
+      ...updated,
+      model: Store.leave(~from=model, updated.model),
+    };
   };
 
   let calculate =
