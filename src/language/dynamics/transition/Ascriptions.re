@@ -1438,16 +1438,37 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (ListLit(_), List(_)) when recursive && has_type(e, t_head) => Some(e)
     | (ListLit((ds, from)), List(ty)) =>
       /* A guard restricts projection from each value. Even an empty
-         list needs the full refinement for later casts and equality. */
+         list needs the full refinement for later casts and equality.
+         Keep [stored] when every element drops the guard unchanged;
+         otherwise store [payload] so the list and its elements agree. */
       let* stored = list_element_type(ds, from, ty);
       let+ (guards, payload) = payload_casts(~from, ty, stored);
+      let apply = (~cast, guards, target, d) =>
+        cast(List.fold(guards, ~init=d, ~f=cast), target);
+      let (guards, elem_ty, ready) =
+        if (same_cast(payload, stored) || List.is_empty(ds)) {
+          (guards, stored, None);
+        } else {
+          let cast = (d, t) =>
+            has_type(d, t)
+              ? d : transition_multiple(Asc(d, t) |> DHExp.fresh);
+          let guarded = List.map(ds, ~f=apply(~cast, guards, payload));
+          if (List.for_all2_exn(ds, guarded, ~f=(d, d') =>
+                phys_equal(d', d) || Exp.fast_equal(d', d)
+              )) {
+            ([], stored, None);
+          } else {
+            (guards, payload, recursive ? Some(guarded) : None);
+          };
+        };
       let ds' =
-        List.map(ds, ~f=d =>
-          cast_part(List.fold(guards, ~init=d, ~f=cast_part), payload)
-        );
+        switch (ready) {
+        | Some(ds') => ds'
+        | None => List.map(ds, ~f=apply(~cast=cast_part, guards, elem_ty))
+        };
       IdTagged.fast_copy(
         DHExp.rep_id(e),
-        ListLit((ds', stored)) |> DHExp.fresh,
+        ListLit((ds', elem_ty)) |> DHExp.fresh,
       );
     | (Cons(d1, d2, ty0), List(ty)) =>
       let d1' = cast_part(d1, ty);
@@ -1705,9 +1726,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
   /* This is the step of an ascription; no other form is one. */
   | _ => None
   };
-};
-
-let rec transition_multiple = (d: DHExp.t): DHExp.t => {
+}
+and transition_multiple = (d: DHExp.t): DHExp.t => {
   switch (transition(~recursive=true, d)) {
   | Some(d'') => transition_multiple(d'')
   | None => d

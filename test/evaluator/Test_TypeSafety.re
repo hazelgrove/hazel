@@ -2311,7 +2311,26 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
       ~speed=`Quick,
       "type Box = + B({let x:Int}) in (B({let x=2; ?}) : ?)",
     ),
-    holds_of("type Box = + B([{let x:Int; ?}]) in (B([{let x=2; ?}]) : ?)"),
+    holds_of(
+      ~speed=`Quick,
+      "type Box = + B([{let x:Int; ?}]) in (B([{let x=2; ?}]) : ?)",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      "let forget = typfun a -> fun (xs : [a]) -> (xs : [?]) in forget@<{ let x : Int; ? }>([{ let x = 1; ? }])",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      "let forget = typfun a -> fun (xs : [a]) -> (xs : [?]) in forget@<{ let x : Int }>([{ let x = 1 }])",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      "let forget = typfun a -> fun (xs : [a]) -> (xs : [?]) in forget@<{ let f : Int -> { let x : Int } }>([{ let f = fun (_ : Int) -> { let x = 1 } }])",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      "(([{ let x = 2; ? }] : [{ let x : Int; ? }]) : [{ let x : Int; let y : Bool }])",
+    ),
     holds_of(
       "type Box = + B({let x:Int; ?}) in let b : {let x:Int; ?} -> ? = B in case (b({let x=2; ?}) : Box) | B(p) => (p : {let x:Int}).x end",
     ),

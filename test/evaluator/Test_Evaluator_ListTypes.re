@@ -254,31 +254,11 @@ let without_unfilled_items =
     }
   );
 
-/* Stored evidence can demand a member whose projection was guarded.
-   The same cast would succeed if the module had not crossed an unknown. */
-let waits_for_guard = (before: Exp.t, after: Exp.t, ty) =>
-  switch (before.term, after.term) {
-  | (
-      Asc({ term: Module(items), _ }, guard),
-      Asc(v, { term: Sig(s), _ } as t),
-    ) =>
-    Typ.is_any_module(guard)
-    && Exp.fast_equal(before, v)
-    && Typ.fast_equal(ty, t)
-    && Final.fits_signature(items, s)
-    && !Final.fits_signature(~known=[], items, s)
-  /* Only a guard can restrict access to a member this way. */
-  | _ => false
-  };
-
 let passes = (~inside, e: Exp.t, ty: Typ.t): bool => {
   let before = plain(e);
   let after = plain(Ascriptions.cast(e, ty));
   Exp.fast_equal_ignoring_list_types(before, after)
-  || (
-    Exp.fast_equal(without_unfilled_items(before), after)
-    || waits_for_guard(before, after, ty)
-  )
+  || Exp.fast_equal(without_unfilled_items(before), after)
   && Option.exists(inside(), ~f=v => Exp.fast_equal(after, plain(v)));
 };
 

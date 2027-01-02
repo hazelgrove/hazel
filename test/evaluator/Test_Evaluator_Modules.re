@@ -1922,7 +1922,18 @@ let list_evidence =
         )
       ),
     ]
-  );
+  )
+  @ [
+    test_case(
+      "A list of open modules cast through a signature hole accepts later extensions",
+      `Quick,
+      () =>
+      check_results(
+        ~expected="1",
+        {|case (([{ let x = 2; ? }] : [{ let x : Int; ? }]) : [{ let x : Int; let y : Bool }]) | [_] => 1 | [] => 0 end|},
+      )
+    ),
+  ];
 
 let test_type_member_equality =
   test_case(
