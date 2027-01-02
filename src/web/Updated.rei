@@ -2,6 +2,7 @@
 type scroll =
   | Never
   | Always
+  | Jump
   | IfCaretVisible
   | NewStep(Haz3lcore.CachedSyntax.owner);
 let merge_scroll: (scroll, scroll) => scroll;

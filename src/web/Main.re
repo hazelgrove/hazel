@@ -4,8 +4,10 @@ open Web;
 module Bonsai = Bonsai_web_proc.Bonsai;
 open Bonsai.Let_syntax;
 
-let caret = Some(JsUtil.scroll_cursor_into_view_if_needed);
-let reveal = ref(caret);
+type reveal_request =
+  | Caret(JsUtil.reveal)
+  | Step(Haz3lcore.CachedSyntax.owner);
+let reveal = ref(Some(Caret(JsUtil.Minimal)));
 
 /* Per-slide scroll memory for tutorial mode. Each slide remembers where the
    user last left it; revisiting a slide restores that scroll position, while
@@ -127,9 +129,11 @@ let apply =
   /* Runs before the re-render, so caret_in_view sees the layout the user is
      looking at, not the one this action is about to make. */
   switch (updated.scroll) {
-  | Updated.NewStep(owner) => reveal := Some(Drawer.follow_last_step(owner))
-  | Updated.Always => reveal := caret
-  | IfCaretVisible when JsUtil.caret_in_view() => reveal := caret
+  | Updated.Jump => reveal := Some(Caret(JsUtil.WithMargin))
+  | Always => reveal := Some(Caret(JsUtil.Minimal))
+  | NewStep(owner) => reveal := Some(Step(owner))
+  | IfCaretVisible when Option.is_none(reveal^) && JsUtil.caret_in_view() =>
+    reveal := Some(Caret(JsUtil.Minimal))
   | IfCaretVisible
   | Never => ()
   };
@@ -315,7 +319,18 @@ let start = default_model => {
           ~editor_key=shift_key,
           ~cells,
           ~editor=shift_editor,
-          ~reveal=reveal^,
+          ~reveal=
+            Option.map(
+              reveal^,
+              ~f=
+                fun
+                | Caret(mode) =>
+                  JsUtil.scroll_cursor_into_view_if_needed(
+                    ~row_height=globals.live.font_metrics.row_height,
+                    mode,
+                  )
+                | Step(owner) => Drawer.follow_last_step(owner),
+            ),
           ~restore=pending_scroll_restore^,
           ~animate=globals.settings.core.statics,
           ~follow_rows=() => {
