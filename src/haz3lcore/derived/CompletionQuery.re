@@ -56,18 +56,6 @@ let chips_at_caret =
     : list(CanonicalCompletion.insertion) =>
   switch (z.caret) {
   | Inner(_) => []
-  | Outer
-      when
-        !Selection.is_empty(z.selection)
-        && (
-          switch (z.selection.focus, Zipper.char_selection_offsets(z)) {
-          | (Left, (Some(_), _))
-          | (Right, (_, Some(_))) => true
-          | (Left, (None, _))
-          | (Right, (_, None)) => false
-          }
-        ) =>
-    []
   | Outer =>
     /* ~seg: the caller's already-zipped engine segment (the view
        zips once per frame); the memoized completion is shared */
