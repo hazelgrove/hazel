@@ -17,12 +17,14 @@ module.exports = async function shrink(original, failure, replay) {
   const repeats = async example => (await replay(example))?.property === failure.property;
   if (!await repeats(original)) return {example: original, failure, unstable: true};
   const steps = await shorten(original.steps, steps => repeats({...original, steps}));
-  const example = {...original, steps};
-  for (const step of steps) {
+  const example = {...original, steps: steps.slice()};
+  for (let i = 0; i < example.steps.length; ++i) {
+    const step = example.steps[i];
     if (step.history) {
-      const trial = history => steps.map(s => s === step ? {history} : s);
-      step.history = await shorten(step.history, history =>
-        history.length && repeats({...example, steps: trial(history)}));
+      const trial = history => example.steps.map((s, j) => j === i ? {...step, history} : s);
+      const history = await shorten(step.history, h =>
+        h.length && repeats({...example, steps: trial(h)}));
+      example.steps = trial(history);
     }
   }
   if (steps.some(s => s.display === "induction")) {
