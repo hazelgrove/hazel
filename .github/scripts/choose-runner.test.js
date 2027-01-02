@@ -104,6 +104,17 @@ test('the hash of the packages is the one that the runners are labelled with', (
   assert.equal(packagesHash(), expected);
 });
 
+test('PACKAGE_FILES matches the files hashed by setup-hazel-toolchain', () => {
+  const action = fs.readFileSync(
+    path.join(__dirname, '../actions/setup-hazel-toolchain/action.yml'),
+    'utf8'
+  );
+  const match = action.match(/hashFiles\(([^)]+)\)/);
+  assert.ok(match, 'setup-hazel-toolchain has no hashFiles(...)');
+  const files = [...match[1].matchAll(/'([^']+)'/g)].map((m) => m[1].replace(/\/\*\*$/, ''));
+  assert.deepEqual(PACKAGE_FILES, files);
+});
+
 test('a landing uses our runners only when it is marked as ours and they are free', () => {
   // Give the planner a different pool so we notice if it runs on a landing.
   const runsOn = (branch, { free = true, planned = JSON.stringify(BATCAT) } = {}) => {
