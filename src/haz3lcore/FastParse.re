@@ -679,6 +679,19 @@ let weave =
         let (gap, _) = expect_hole();
         gap_pieces(gap) @ [Piece.Grout(g)];
       }
+    | Tile({ children: [[Grout(g)]], _ } as ap_tile)
+        when
+          literal_triggers
+          && Tile.is_paren_shaped(ap_tile)
+          && peek(0) == Some("()") =>
+      /* Printer.invocations expands an empty projector such as `^^fold()`
+         into `Tile("(", [Grout(Convex)], ")")` while lex_with_gaps lexes
+         `()` as a single token. Keep the grout ID at zero width. */
+      let (gap, _) = expect("()");
+      let sort = Tile.mold(ap_tile).out;
+      let ap = Piece.mk_tile((Form.Compound(ApEmpty), sort), []);
+      invisible_grout := Id.Set.add(invisible_grout^, g.id);
+      gap_pieces(gap) @ [Piece.Grout(g), ap];
     | Tile({ children: [[Tile(unit_tile)]], _ } as ap_tile)
         when
           Tile.is_paren_shaped(ap_tile)
