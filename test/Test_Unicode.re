@@ -57,11 +57,11 @@ let corpus = [
 /* Columns computed the slow way: segment with the reference, then add up the
  * per-cluster widths. */
 let reference_columns = (s: string): int =>
-  reference_graphemes(s)
-  |> List.fold_left(
-       ~f=(acc, c) => acc + Unicode.Width.columns_of_cluster(c),
-       ~init=0,
-     );
+  List.sum(
+    (module Int),
+    reference_graphemes(s),
+    ~f=Unicode.Width.columns_of_cluster,
+  );
 
 let agrees_with_segmenter = ((name, s)) =>
   test_case(
@@ -88,12 +88,11 @@ let agrees_with_segmenter = ((name, s)) =>
       let n = List.length(reference);
       for (k in 0 to n + 2) {
         let expected =
-          reference
-          |> List.filteri(~f=(i, _) => i < k)
-          |> List.fold_left(
-               ~f=(acc, c) => acc + Unicode.Width.columns_of_cluster(c),
-               ~init=0,
-             );
+          List.sum(
+            (module Int),
+            List.take(reference, k),
+            ~f=Unicode.Width.columns_of_cluster,
+          );
         check(
           int,
           Printf.sprintf("columns_through_prefix %d", k),
@@ -327,7 +326,7 @@ let operator_tests = [
     },
   ),
   test_case(
-    "every other non-ASCII character is a name character",
+    "every other non-ASCII character can begin a name",
     `Quick,
     () => {
       /* THE CHANGE: membership is no longer a Unicode-category question, so
@@ -344,19 +343,42 @@ let operator_tests = [
       name("\xce\xbb"); /* λ */
       name("\xc5\xbf"); /* ſ -- trailing byte 0xBF, same as ¿ */
       name("\xc3\xa0"); /* à -- trailing byte 0xA0, which \s matches */
-      name("\xcc\x81"); /* combining acute */
-      name("\xe2\x80\x8d"); /* ZWJ, the emoji-sequence glue */
     },
+  ),
+  test_case(
+    "what joins the character before it is in a name, and begins none",
+    `Quick,
+    () =>
+    List.iter(
+      ~f=
+        mark => {
+          let is_name = (expected, s) => {
+            check(bool, s, expected, Token.is_potential_operand(s));
+            check(bool, s, expected, Token.is_var(s));
+          };
+          check(int, mark, 1, Token.length(" " ++ mark));
+          is_name(true, "x" ++ mark);
+          is_name(true, "x" ++ mark ++ "y");
+          is_name(false, mark);
+          is_name(false, mark ++ "x");
+          check(bool, mark, false, Token.is_var("$" ++ mark));
+          check(bool, mark, false, Token.is_livelit("^" ++ mark));
+        },
+      [
+        "\xcc\x81", /* combining acute */
+        "\xe2\x80\x8d", /* ZWJ, the emoji-sequence glue */
+        "\xe0\xa4\xbe", /* a Devanagari vowel sign */
+        "\xf0\x9f\x8f\xbb" /* a skin tone */,
+        "\xe0\xb8\xb3" /* Thai sara am */,
+      ],
+    )
   ),
   test_case(
     "the ellipsis is a name character, not an operator",
     `Quick,
     () => {
-      /* Hazel prints … all over the place (Language.Abbreviate truncation
-       * markers, probe-projector abbreviations), but being printed is not
-       * the test: it never occupies an operator position, and it is a
-       * placeholder OPERAND on another branch. Pinned so nobody adds it to
-       * the whitelist on the grounds that ExpToSegment emits it. */
+      /* Haz3lcore.Abbreviate prints … as a placeholder operand. It
+         never occupies an operator position. */
       let ellipsis = "\xe2\x80\xa6";
       check(
         bool,
@@ -473,7 +495,8 @@ let operator_tests = [
     "potential tokens agree for a representative set",
     `Quick,
     () => {
-      let potential = s => check(bool, s, true, Token.is_potential_token(s));
+      let potential = s =>
+        check(bool, s, true, Haz3lcore.Form.is_potential_token(s));
       potential("\xc2\xa2"); /* ¢ */
       potential("\xc5\xbf"); /* ſ */
       potential("\xe2\x86\x92"); /* → */

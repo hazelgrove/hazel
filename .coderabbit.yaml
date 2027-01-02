@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+
+# What this file leaves out comes from CodeRabbit's web settings and defaults.
+inheritance: true
+reviews:
+  auto_review:
+    # Also read pull requests whose base is another pull request's branch,
+    # not only those on dev. The entries are regular expressions.
+    base_branches:
+      - ".*"

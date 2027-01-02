@@ -2,39 +2,64 @@
  * ~ everything below the main panel, but above the code
  * display in the hierarchy */
 
+/* Each editor sets its own gutter. A rewrite box sits inside a proof
+ * line and shouldn't inherit that line's space. */
+.code-editor {
+  --editor-gutter: 0px;
+}
+
+.code-editor.with-gutter {
+  --editor-gutter: 1em;
+}
+
 #main .code-editor {
   /* Only code in primary editor is selectable atm */
   cursor: text;
   flex-direction: row;
-  padding-left: 1em;
+  /* Override the padding on children of .cell and .code-scroll below. */
+  padding-left: var(--editor-gutter);
   /* Suppress browser focus outline — editors use tabindex for keyboard
    * focus but have their own visual selection indicators */
   outline: none;
 }
 
-#main .code-editor.has-line-numbers{
-  padding-left: 0;
-}
 
+/* CELL COLOR
+ *
+ * --cell-bkg is the color behind a cell's code. It is bound here, by whichever
+ * rule decides that color, and whatever has to match the cell (the line
+ * number column) reads it. */
 
 #main.Scratch,
 #main.Documentation,
 #main.Configuration {
-  background-color: var(--ui-bkg);
+  --cell-bkg: var(--ui-bkg);
+  background-color: var(--cell-bkg);
 }
 
 :is(#main.Scratch,
 #main.Documentation,
-#main.Configuration):not(.Derivations) > * > .code-editor {
-  background-color: var(--cell-active);
+#main.Configuration):not(.Derivations) > * > .code-scroll {
+  background-color: var(--cell-bkg);
 }
 
 :is(#main.Scratch,
 #main.Documentation,
 #main.Configuration):not(.Derivations) .cell {
+  --cell-bkg: var(--cell-active);
   flex-grow: 1;
-  /* stretch background under probe overlays; --main-scroll-width set by ScrollWidth */
-  width: var(--main-scroll-width, max-content);
+  /* The pane's width, whatever the cell holds: its code scrolls in
+   * .code-scroll, and a result too wide for the pane overflows the cell. */
+  width: 100%;
+}
+
+/* The result row, the stepper, or a theorem's proof grows with a value or a
+ * step that can't wrap to the pane, keeping its background under it and its
+ * toggle beyond. */
+:is(#main.Scratch,
+#main.Documentation,
+#main.Configuration):not(.Derivations) .cell > :is(.cell-result, .theorems) {
+  min-width: max-content;
 }
 
 #main.Tutorial,
@@ -51,11 +76,13 @@
 #main.Exercises,
 #main.Derivations {
   padding-top: 3.5em;
-  background-color: var(--ui-bkg);
+  --cell-bkg: var(--ui-bkg);
+  background-color: var(--cell-bkg);
 }
 
 #main.Tutorial {
-  background-color: var(--surface-code);
+  --cell-bkg: var(--surface-code);
+  background-color: var(--cell-bkg);
 }
 
 /* Derivation slides inside the unified Scratch/Documentation modes
@@ -80,6 +107,7 @@
 }
 
 .cell {
+  --cell-padding: 1em;
   border: none;
   width: fit-content;
   min-width: 100%;
@@ -87,9 +115,62 @@
   flex-direction: column;
 }
 
-.cell > * {
-  padding: 1em;
+.cell > *,
+.code-scroll > * {
+  padding: var(--cell-padding);
   padding-left: 1.2em;
+}
+
+/* Reserve enough space below the last line to scroll it to the top of the
+ * pane, counting the last row and bottom padding toward it. The negative
+ * margin lets results use the same space instead of adding to it. */
+#main > :nth-last-child(1 of .cell.unlocked:has(> .code-scroll)) {
+  &::after {
+    --space: max(0px, var(--pane-height, 0px) - var(--cell-padding) - var(--row-height-px, 0px));
+    content: "";
+    flex: 0 0 var(--space);
+    margin-bottom: calc(-1 * var(--space));
+    pointer-events: none;
+  }
+
+  & > .code-scroll ~ * {
+    order: 1;
+  }
+}
+
+/* A long line scrolls here instead of widening the cell. The box clips
+ * vertically too, so what shows past the code is position: fixed. */
+.cell > .code-scroll {
+  /* the editor inside takes the padding, to scroll with the code */
+  padding: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  /* keeps the code's width out of the cell's own max-content width */
+  contain: inline-size;
+  scrollbar-width: thin;
+}
+
+/* At least as wide as the box, so the whole visible row takes clicks. */
+.cell > .code-scroll > .code-editor {
+  width: max-content;
+  /* Out to the end of the probe displays, and down to it (ScrollWidth). The
+   * padding is the gap that the code's own end has from the edge. */
+  min-width: max(100%, var(--code-box-displays-width, 0px) + 1em);
+  min-height: var(--code-box-displays-height, 0px);
+  /* Clipped here, vertical overflow adds no scrollable height to the box,
+   * which overflow-y: hidden would otherwise let scrollIntoView scroll. */
+  overflow-y: clip;
+}
+
+/* A drawer spans both editor paddings. Line numbers replace the
+ * left padding. Follow the width after this layout's display
+ * reservations, even when the code is shorter than the scroll box. */
+.cell > .code-scroll > .code-editor > .code-container {
+  flex-grow: 1;
+}
+.cell > .code-scroll > .code-editor > .code-container > .refractors {
+  container-type: inline-size;
+  --code-box-stripe-width: calc(100cqw + var(--editor-gutter) + 1em);
 }
 
 .cell-item {
@@ -330,13 +411,13 @@
    focus — focus may legitimately rest in the sidebar or elsewhere. */
 #main.Exercises .cell:has(.code-editor.selected),
 #main.Derivations .cell:has(.code-editor.selected) {
-  background-color: var(--cell-active);
+  --cell-bkg: var(--cell-active);
+  background-color: var(--cell-bkg);
 }
 
 #main.Exercises .cell.unlocked:has(.code-editor.selected),
 #main.Derivations .cell.unlocked:has(.code-editor.selected) {
   border-left: 1px solid var(--cell-selected-accent);
-  background-color: var(--cell-active);
 }
 
 /* Tutorial: a single cell is always the model selection, so the accent
@@ -349,12 +430,12 @@
 }
 
 #main.Tutorial .cell:has(.code-editor:focus-within) {
-  background-color: var(--cell-active);
+  --cell-bkg: var(--cell-active);
+  background-color: var(--cell-bkg);
 }
 
 #main.Tutorial .cell.unlocked:has(.code-editor:focus-within) {
   border-left-color: var(--cell-selected-accent);
-  background-color: var(--cell-active);
 }
 
 .cell-caption {
@@ -364,6 +445,11 @@
 
 .cell-caption strong {
   text-transform: uppercase;
+}
+
+.cell-error {
+  color: var(--ci-status-error-text);
+  font-size: 0.8em;
 }
 
 .cell.unlocked {
@@ -376,12 +462,14 @@
   border-left: 1px solid transparent;
 }
 
-.cell .cell-item:first-child {
+.cell .cell-item:first-child,
+.cell > .code-scroll:first-child {
   border-top-left-radius: 0.4em;
   border-top-right-radius: 0.4em;
 }
 
-.cell .cell-item:last-child {
+.cell .cell-item:last-child,
+.cell > .code-scroll:last-child {
   border-bottom-left-radius: 0.4em;
   border-bottom-right-radius: 0.4em;
 }

@@ -1,6 +1,12 @@
 # BigInt WebWorker Serialization Fix
 
-This document explains the vendored zarith runtime and why it's needed.
+> **Status: no longer needed.** Since the move to Jane Street's v0.18 preview
+> packages and js_of_ocaml 6 (#1131, #2838), opam installs a `zarith_stubs_js`
+> whose `runtime.js` already uses native BigInt (and ships a `runtime.wat` for
+> wasm_of_ocaml). The vendored file and the `setup-zarith` Makefile target and CI
+> step have been removed. The rest of this document is kept as background.
+
+This document explains the vendored zarith runtime and why it was needed.
 
 **Vendored file:** `vendor/zarith_native_bigint_runtime.js`
 **Source:** `zarith_stubs_js` v0.17.0

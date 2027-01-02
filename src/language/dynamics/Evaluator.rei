@@ -6,7 +6,7 @@ type yielding_result =
   | EvaluationCompleted((Exp.t, EvaluatorState.t))
   | EvaluationYielded(yielding_evaluation);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type limited_result =
   | LimitedCompleted((Exp.t, EvaluatorState.t))
   | StepLimitExceeded;
@@ -64,7 +64,6 @@ let start_yielding_evaluation:
     ~eval_info: EvalInfo.t=?,
     ~env: Environment.t(Exp.t),
     ~reuse_map: IncrEval.reuse_map=?,
-    ~reuse_stream: IncrEval.t(EvaluatorState.t)=?,
     Exp.t
   ) =>
   yielding_evaluation;

@@ -2,7 +2,7 @@ open Util;
 open Language;
 open Language.Statics;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type node = {
   // The term associated with this node
   info: Info.t,
@@ -23,5 +23,5 @@ type node = {
   // ...
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = Id.Map.t(node);

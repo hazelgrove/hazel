@@ -41,25 +41,13 @@ module ClientMessage = {
 };
 
 module ServerMessage = {
-  /* Reuse-pass predictions for immediate UI tinting (frozen vs re-eval). */
-  [@deriving (show, sexp, yojson)]
-  type reuse_predictions =
-    list((key, Language.IncrEval.t(Language.EvaluatorState.t)));
-
   /* Cache entries completed so far for one batch item. */
   [@deriving (show, sexp, yojson)]
   type stream_update = Language.IncrEval.outbox(Language.EvaluatorState.t);
 
-  /* Instant liveness ping — must not do ReusePass or other batch work. */
+  /* Instant liveness ping — must not do batch work. */
   [@deriving (show, sexp, yojson)]
   type ack = {request_id: int};
-
-  /* Predicted reusable cache entries for UI tinting (frozen vs re-eval). */
-  [@deriving (show, sexp, yojson)]
-  type reuse_plan = {
-    request_id: int,
-    initial: reuse_predictions,
-  };
 
   [@deriving (show, sexp, yojson)]
   type stream = {
@@ -83,7 +71,6 @@ module ServerMessage = {
   [@deriving (show, sexp, yojson)]
   type t =
     | Ack(ack)
-    | ReusePlan(reuse_plan)
     | Stream(stream)
     | Result(result)
     /* The worker's coverage counters so far, after each Result; see
@@ -94,7 +81,7 @@ module ServerMessage = {
 /* Candidate encodings for the worker payloads; `Marshal` is active (see
  * `Active`), the rest are benchmarked against it (WorkerMetrics). Strings and
  * `all_of_encoding` are ppx-derived — no hand-maintained name lists. */
-[@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type encoding =
   | Direct
   | Marshal
@@ -160,11 +147,10 @@ module DirectEncoding: ENCODING = {
            return total;
          })|},
     );
-  let size: 'a. 'a => Core.Byte_units.t =
-    x =>
-      Core.Byte_units.of_bytes_int(
-        Js.Unsafe.fun_call(size_fn, [|Js.Unsafe.inject(x)|]),
-      );
+  let size: 'a. 'a => Core.Byte_units.t = x =>
+    Core.Byte_units.of_bytes_int(
+      Js.Unsafe.fun_call(size_fn, [|Js.Unsafe.inject(x)|]),
+    );
   let size_request = (r: request) => size(r);
   let size_response = (r: response) => size(r);
 };
@@ -231,7 +217,7 @@ let error_response = exn =>
   };
 
 let evaluate_sync = (req_value: Request.value): Response.value => {
-  let Request.{expr, eval_info_map, prev} = req_value;
+  let Request.{ expr, eval_info_map, prev } = req_value;
   switch (
     Language.Evaluator.evaluate(
       ~prev,
@@ -262,7 +248,6 @@ type running = {
 
 type runtime =
   | Idle
-  | Planning
   | Starting
   | Running(running);
 
@@ -279,7 +264,10 @@ let slice_step_budget = 5000;
  *
  * Units are trampoline TRANSITIONS (one per Bind/Next/Done), not evaluator
  * steps — hundreds of transitions per reduction, roughly 1M transitions ≈ 2s
- * of sliced evaluation in-browser. The backstop must sit well beyond the 20s
+ * of sliced evaluation in-browser when this was sized. #2793 roughly halved
+ * the transitions the same work takes (206,834 to 96,438 on PerfBudgets),
+ * so both this limit and slice_step_budget now allow about twice the
+ * work they did. The backstop must sit well beyond the 20s
  * client timer or ordinary heavy programs (e.g. range(1,5000)) get killed at
  * ~2s and surface as spurious "Evaluation timed out". */
 let total_step_limit = 100_000_000;
@@ -289,18 +277,18 @@ let initial_model = {
   slice_already_scheduled: false,
 };
 
-/* Worker execution model (three phases per request):
- * 1. Instant `Ack` — liveness only; no ReusePass.
- * 2. `ReusePlan` — predicted reusable entries for frozen/re-eval tinting.
- * 3. Eval slices — `Stream` updates, then `Result`.
+/* Worker execution model (two phases per request):
+ * 1. Instant `Ack` — liveness only.
+ * 2. Eval slices — `Stream` updates, then `Result`.
  * A newer request replaces `latest_request`; the next slice abandons stale work. */
 
 /* Incremental reuse pays for itself only past a certain program size:
-   the reuse pre-pass is a full evaluation-shaped walk and every
-   evaluated node runs a reuse check, which for a demo-sized program
-   (a few hundred statics entries) cost 2-3x the evaluation itself.
-   Below the threshold, evaluate from scratch. (Measured 2026-09-08 on
-   the graph livelit slide: 2.0s -> see the commit message.) */
+   every node evaluated in its place runs a reuse check, which for a
+   demo-sized program (a few hundred statics entries) cost 2-3x the
+   evaluation itself. Below the threshold, evaluate from scratch.
+   (Measured 2026-09-08 on the graph livelit slide: 2.0s -> see the
+   commit message. A walk of the program that found what to reuse
+   beforehand was part of that cost, and has gone since.) */
 let incremental_min_statics = 2500;
 
 let incremental_min_prev_steps = 100_000;
@@ -310,71 +298,25 @@ let wants_incremental = (req_value: Request.value): bool =>
   >= incremental_min_statics
   || req_value.prev.steps >= incremental_min_prev_steps;
 
-/* the reuse plan computed for a batch item, handed to its evaluation so
-   the pre-pass runs once per request (keyed by the item's expr identity:
-   the plan and the evaluation see the same decoded request) */
-let planned_reuse:
-  ref(
-    list((Language.Exp.t, Language.IncrEval.t(Language.EvaluatorState.t))),
-  ) =
-  ref([]);
-
-let predict_reuse_for_request = ((key, req_value): (key, Request.value)) => {
-  let Request.{expr, eval_info_map, prev} = req_value;
-  let stream =
-    if (!wants_incremental(req_value)) {
-      Language.IncrEval.empty;
-    } else {
-      switch (
-        Language.ReusePass.reuse_pass(
-          ~prev,
-          ~eval_info=eval_info_map,
-          ~env=Language.Builtins.env_init,
-          expr,
-        )
-      ) {
-      | exception _ => Language.IncrEval.empty
-      | stream => stream
-      };
-    };
-  /* a superseded request's plan is never taken: keep only the newest
-     few so abandoned plans (whole reuse streams) don't accumulate */
-  planned_reuse :=
-    [(expr, stream), ...Util.ListUtil.take(3, planned_reuse^)];
-  (key, stream);
-};
-
-let take_planned_reuse =
-    (expr: Language.Exp.t)
-    : option(Language.IncrEval.t(Language.EvaluatorState.t)) => {
-  let found = List.find(planned_reuse^, ~f=((e, _)) => phys_equal(e, expr));
-  planned_reuse :=
-    List.filter(planned_reuse^, ~f=((e, _)) => !phys_equal(e, expr));
-  Option.map(found, ~f=snd);
-};
-
 /* Evaluator time accumulated for the request in flight, reported back in the
  * result. Timed unconditionally — the worker cannot see whether the Evaluation
  * panel is open, and two clock reads per slice (5000 trampoline steps) is noise
  * against the slice itself. */
 let eval_total = ref(Core.Time_ns.Span.zero);
 
-let timed_eval: 'a. (unit => 'a) => 'a =
-  f => {
-    let (span, x) = TimeUtil.timed(f);
-    eval_total := Core.Time_ns.Span.(eval_total^ + span);
-    x;
-  };
+let timed_eval: 'a. (unit => 'a) => 'a = f => {
+  let (span, x) = TimeUtil.timed(f);
+  eval_total := Core.Time_ns.Span.(eval_total^ + span);
+  x;
+};
 
 let start_evaluation = (req_value: Request.value): evaluation_start => {
-  let Request.{expr, eval_info_map, prev} = req_value;
-  let planned = take_planned_reuse(expr);
+  let Request.{ expr, eval_info_map, prev } = req_value;
   switch (
     Language.Evaluator.start_yielding_evaluation(
       ~prev=wants_incremental(req_value) ? prev : Language.IncrEval.empty,
       ~eval_info=eval_info_map,
       ~env=Language.Builtins.env_init,
-      ~reuse_stream=?planned,
       expr,
     )
   ) {
@@ -385,7 +327,7 @@ let start_evaluation = (req_value: Request.value): evaluation_start => {
 
 let is_latest = (model, request_id) =>
   switch (model.latest_request) {
-  | Some({request_id: latest_request_id, _}) =>
+  | Some({ request_id: latest_request_id, _ }) =>
     request_id == latest_request_id
   | None => false
   };
@@ -436,24 +378,16 @@ let flush_stream_update = (model, request_id, key, evaluation) => {
 };
 
 /* ACK must be cheap: the client treats missing ACK as a dead worker and will
- * terminate/respawn. ReusePass belongs in `ReusePlan`, not here. */
+ * terminate/respawn. */
 let post_ack = (request: Request.t) =>
-  post_message(ServerMessage.Ack({request_id: request.request_id}));
-
-let post_reuse_plan = (model, request: Request.t) =>
-  if (is_latest(model, request.request_id)) {
-    post_message(
-      ServerMessage.ReusePlan({
-        request_id: request.request_id,
-        initial: List.map(~f=predict_reuse_for_request, request.batch),
-      }),
-    );
-  };
+  post_message(ServerMessage.Ack({ request_id: request.request_id }));
 
 /* Dom_html.window is unavailable in a worker, so go through the global
  * object for setTimeout. */
 let schedule_async = callback =>
-  ignore(Js.Unsafe.global##setTimeout(Js.wrap_callback(callback), 0.));
+  ignore(
+    Js.Unsafe.global##setTimeout(Js.wrap_callback(callback), Js.float(0.)),
+  );
 
 let rec evaluate_next_batch_item = (model, request_id, completed, remaining) =>
   switch (remaining) {
@@ -494,7 +428,7 @@ and begin_latest_batch = model =>
       ...model,
       runtime: Idle,
     }
-  | Some({request_id, batch}) =>
+  | Some({ request_id, batch }) =>
     evaluate_next_batch_item(model, request_id, [], batch)
   }
 and finish_current_item = (model, running, response) =>
@@ -504,19 +438,6 @@ and finish_current_item = (model, running, response) =>
     [(running.key, response), ...running.completed],
     running.remaining,
   )
-and plan_latest_batch = model =>
-  switch (model.latest_request) {
-  | None => {
-      ...model,
-      runtime: Idle,
-    }
-  | Some(request) =>
-    post_reuse_plan(model, request);
-    {
-      ...model,
-      runtime: Starting,
-    };
-  }
 and run_scheduled_slice = model => {
   let model = {
     ...model,
@@ -524,10 +445,9 @@ and run_scheduled_slice = model => {
   };
   switch (model.runtime) {
   | Idle => model
-  | Planning => plan_latest_batch(model)
   | Starting => begin_latest_batch(model)
   | Running(running) when !is_latest(model, running.request_id) =>
-    plan_latest_batch(model)
+    begin_latest_batch(model)
   | Running(running) =>
     switch (
       timed_eval(() =>
@@ -578,7 +498,6 @@ let install_message_handler = () => {
     let should_schedule_slice =
       switch (next_model.runtime) {
       | Idle => false
-      | Planning
       | Starting
       | Running(_) => !next_model.slice_already_scheduled
       };
@@ -601,7 +520,7 @@ let install_message_handler = () => {
     commit({
       ...model^,
       latest_request: Some(request),
-      runtime: Planning,
+      runtime: Starting,
     });
   };
 

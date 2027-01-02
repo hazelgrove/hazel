@@ -4,7 +4,7 @@ open Util.WebUtil;
 open Util;
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     messages: list(string),
     is_playing: bool,
@@ -17,7 +17,7 @@ module Model = {
 let button = (~attrs=[], ~tooltip="", ~onclick, ~disabled=false, children) => {
   let base_attrs = [
     Attr.class_("log-button"),
-    Attr.on_pointerdown(onclick),
+    Attr.on_pointerdown_js_of_ocaml(onclick),
     disabled ? Attr.disabled : Attr.empty,
   ];
   let all_attrs =
@@ -66,7 +66,8 @@ let progress_bar = (~current, ~total) => {
 };
 
 let message_item = (message: string) => {
-  let timestamp = sprintf("%.0f", Js_of_ocaml.Js.date##now);
+  let timestamp =
+    sprintf("%.0f", Js_of_ocaml.Js.to_float(Js_of_ocaml.Js.date##now));
   div(
     ~attrs=[Attr.class_("log-message")],
     [
@@ -104,15 +105,9 @@ let controls_section = (~globals: Globals.t, ~model: Model.t) => {
             ~tooltip="Export current submission",
             ~onclick=
               _ => {
-                globals.get_log_and(log => {
-                  let data =
-                    globals.export_all(
-                      ~settings=globals.settings.core,
-                      ~instructor_mode=globals.settings.instructor_mode,
-                      ~log,
-                    );
-                  JsUtil.download_json(ExerciseSettings.filename, data);
-                });
+                globals.export_submission(
+                  ~filename=ExerciseSettings.filename,
+                );
                 Ui_effect.Ignore;
               },
             [text("Export Submission")],
@@ -206,7 +201,9 @@ let debug_section = (~globals: Globals.t, ~log_entries_count: int) => {
             ~attrs=[
               Attr.class_("log-button"),
               Attr.title("Clear all log entries"),
-              Attr.on_pointerdown(_ => globals.inject_global(Log(ClearLog))),
+              Attr.on_pointerdown_js_of_ocaml(_ =>
+                globals.inject_global(Log(ClearLog))
+              ),
             ],
             [text("Clear Log")],
           ),

@@ -2,10 +2,7 @@ open Alcotest;
 open Haz3lcore;
 open Web;
 
-let lesson = title =>
-  List.find_exn(TutorialSettings.lessons, ~f=(s: Tutorial.spec) =>
-    String.equal(s.title, title)
-  );
+let lesson = title => OneLessonPage.lesson(title);
 
 let with_settings = f => {
   let saved = ProbeProj.Settings.s^;
@@ -55,7 +52,7 @@ let tests = (
   [
     test_case("other folders leave settings unchanged", `Quick, () =>
       with_settings((autoprobe, enter) => {
-        TutorialSettings.lessons
+        TutorialText.all()
         |> List.filter(~f=s => !Tutorial.is_probes_lesson(s))
         |> List.iter(~f=(s: Tutorial.spec) => {
              enter(Some(s));
@@ -109,10 +106,12 @@ let tests = (
           Tutorial({
             current: 0,
             exercises: [
-              TutorialMode.Model.of_spec(
-                ~settings=globals.settings.core,
-                ~instructor_mode=false,
-                lesson("Probes / Arithmetic and Holes"),
+              TutorialsMode.Exercise.of_model(
+                TutorialMode.Model.of_spec(
+                  ~settings=globals.settings.core,
+                  ~instructor_mode=false,
+                  lesson("Probes / Arithmetic and Holes"),
+                ),
               ),
             ],
           });

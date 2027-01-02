@@ -2,13 +2,13 @@ open Util;
 open Haz3lcore;
 open Ppx_yojson_conv_lib.Yojson_conv;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type llm_error_origin =
   | MainRequest(int)
   | CompactionRequest(int);
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type prompting = {
     // Note: We allow the user/developer to edit these in-app
     // but the new changes will only appear when a new chat is created
@@ -19,7 +19,7 @@ module Model = {
     disabled_tool_names: list(string),
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     chat_system: ChatSystem.Model.t,
     prompting,
@@ -75,7 +75,7 @@ module Model = {
 };
 
 module Persistent = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Model.t;
 
   /* The composed system prompt is ~47KB and a fresh agent carries THREE

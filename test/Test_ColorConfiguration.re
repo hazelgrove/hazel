@@ -38,6 +38,18 @@ let analysis_is_engaged = () =>
     > 0,
   );
 
+let expected_type_rejects_non_theme = () =>
+  check(
+    bool,
+    "analyzing a non-theme against expected_type reports an error",
+    true,
+    ConfigSlideCheck.error_count(
+      ~ana=CC.expected_type,
+      Haz3lcore.PersistentZipper.of_slide_text("1"),
+    )
+    > 0,
+  );
+
 /* Evaluated once: statics is memoized but evaluation is not, and the slide is
    a 400-line program. */
 let evaluated = lazy(CC.vars_of_source(CC.source));
@@ -164,8 +176,7 @@ let words = text =>
 
 let flags_are_read_once = () => {
   let ws = words(strip_comments(CC.source.backup_text));
-  let occurrences = w =>
-    List.length(List.filter(~f=x => String.equal(x, w), ws));
+  let occurrences = w => List.count(ws, ~f=String.equal(w));
   /* one binding plus one use */
   check(
     int,
@@ -320,6 +331,46 @@ let schemes_are_pairwise_distinct = () => {
   check(list(string), "no two schemes render identically", [], collisions);
 };
 
+/* Faint text can be read on every background it stands on, and is still
+   fainter there than muted text. Measured in OKLCh lightness points, the
+   perceptual axis the schemes are built on. */
+let faint_text_backgrounds = [
+  "cell-active",
+  "ui-bkg",
+  "surface-code",
+  "surface-raised",
+];
+
+let faint_text_is_legible_and_faint = () =>
+  List.iter(
+    ~f=
+      (((label, _, _), vars)) => {
+        let lightness = name =>
+          Stdlib.Scanf.sscanf(
+            List.Assoc.find_exn(vars, name, ~equal=String.equal),
+            "oklch(%f%%",
+            Fn.id,
+          );
+        let contrast = (text, bg) =>
+          Float.abs(lightness(text) -. lightness(bg));
+        check(
+          list(string),
+          label ++ ": backgrounds where faint text is lost, or not faint",
+          [],
+          List.filter(
+            ~f=
+              bg =>
+                Float.(
+                  contrast("text-faint", bg) < 8.
+                  || contrast("text-faint", bg) >= contrast("text-muted", bg)
+                ),
+            faint_text_backgrounds,
+          ),
+        );
+      },
+    Lazy.force(evaluated_schemes),
+  );
+
 /* The startup path rests on this: a slide that does not satisfy the contract
    must yield NO colors -- not a partial theme, and not an exception.
    `apply_theme_at_startup` reads `[]` as "change nothing", which keeps the
@@ -345,6 +396,16 @@ let a_non_theme_yields_no_colors = () =>
       ("the old flat list", "[(\"T1\", \"oklch(97% 0.025 90)\")]"),
     ],
   );
+
+/* Where the UPDATE_* modes write. dune runs the tests inside _build, where the
+   first match for a path is dune's copy; the file to rewrite is the source. */
+let to_rewrite = (~rel, found) => {
+  let cwd = Stdlib.Sys.getcwd();
+  switch (String.substr_index(cwd, ~pattern="/_build/")) {
+  | Some(i) => Filename.concat(String.prefix(cwd, i), rel)
+  | None => found
+  };
+};
 
 /* ── Golden: every variable, every scheme ──────────────────────────────
 
@@ -374,7 +435,7 @@ let golden_path = () =>
     /* First run, or the file was deleted: write where the tree root is. */
     switch (
       List.find(
-        ~f=d => Stdlib.Sys.file_exists(d),
+        ~f=Stdlib.Sys.file_exists,
         [
           "test/goldens",
           "../test/goldens",
@@ -412,25 +473,12 @@ let render_golden = (): string => {
   Buffer.contents(buf);
 };
 
-let read_file = (path: string): string => {
-  let ic = Stdlib.open_in_bin(path);
-  let n = Stdlib.in_channel_length(ic);
-  let s = Stdlib.really_input_string(ic, n);
-  Stdlib.close_in(ic);
-  s;
-};
-
-let write_file = (path: string, s: string): unit => {
-  let oc = Stdlib.open_out_bin(path);
-  Stdlib.output_string(oc, s);
-  Stdlib.close_out(oc);
-};
-
 let colors_match_golden = () => {
   let path = golden_path();
   let actual = render_golden();
   if (Option.is_some(Stdlib.Sys.getenv_opt("UPDATE_COLOR_GOLDEN"))) {
-    write_file(path, actual);
+    let path = to_rewrite(~rel="test/goldens/colors.tsv", path);
+    Out_channel.write_all(path, ~data=actual);
     check(bool, "golden rewritten (" ++ path ++ ")", true, true);
   } else if (!Stdlib.Sys.file_exists(path)) {
     failwith(
@@ -439,7 +487,7 @@ let colors_match_golden = () => {
       ++ " -- run UPDATE_COLOR_GOLDEN=1 ./run_tests test 'ColorConfiguration'",
     );
   } else {
-    let expected = read_file(path);
+    let expected = In_channel.read_all(path);
     /* Report the differing LINES, not a 40KB blob: alcotest would print both
        whole files and the actual change would be unfindable. */
     let split = t =>
@@ -504,6 +552,57 @@ let table_is_well_formed = () => {
   );
 };
 
+/* A complete value need not come from the large example slide. Whatever
+   the fan-out, painting every field one color must paint every target
+   that color. Dropping a single field must leave the old theme intact. */
+let uniform_value = (~palette=CC.CS.palette, color) => {
+  open IdTagged.FreshGrammar;
+  let colors = fields =>
+    Exp.tuple_entries(
+      List.map(fields, ~f=name => Exp.labeled(name, CC.C.exp_of(color))),
+    );
+  Exp.tuple_entries([
+    Exp.labeled(CC.CS.polarity_field, Exp.bool(true)),
+    Exp.labeled(CC.CS.contrast_field, Exp.bool(true)),
+    Exp.labeled("palette", colors(palette)),
+    Exp.labeled(
+      "roles",
+      Exp.tuple_entries(
+        List.map(CC.CS.role_groups, ~f=((name, fields)) =>
+          Exp.labeled(name, colors(fields))
+        ),
+      ),
+    ),
+  ]);
+};
+
+let uniform_theme = () => {
+  let theme = palette =>
+    CC.css_vars_of_value(uniform_value(~palette, Transparent));
+  let expected =
+    List.map(declared_names, ~f=name =>
+      (
+        name,
+        String.equal(name, CC.polarity_target)
+          ? "dark"
+          : String.equal(name, CC.contrast_target)
+              ? "high" : CC.C.to_css(Transparent),
+      )
+    );
+  let sorted =
+    List.sort(
+      ~compare=Tuple2.compare(~cmp1=String.compare, ~cmp2=String.compare),
+    );
+  let vars = list(pair(string, string));
+  check(
+    vars,
+    "all properties",
+    sorted(expected),
+    sorted(theme(CC.CS.palette)),
+  );
+  check(vars, "one color missing", [], theme(List.drop(CC.CS.palette, 1)));
+};
+
 /* The gate: a slide missing even one property yields nothing rather than a
    half-applied theme. */
 let a_partial_theme_yields_nothing = () => {
@@ -557,46 +656,83 @@ let theme_css_path = () =>
   | None => failwith("cannot find " ++ theme_css_rel)
   };
 
-let render_theme_css = (): string => {
-  let light = scheme_vars(List.hd_exn(schemes));
+/* The full run and regeneration evaluate the slide. Quick tests read the
+   light scheme from the same golden that the full run checks against all
+   four evaluations. Stamp the source too, so a slide edit cannot leave a
+   stale sheet green in the quick tests. */
+let golden_light = () =>
+  In_channel.read_lines(golden_path())
+  |> List.filter_map(~f=line =>
+       switch (String.split(line, ~on='\t')) {
+       | ["light", name, value] => Some((name, value))
+       | _ => None
+       }
+     );
+
+let render_theme_css = light => {
   let decls =
     List.sort(
       ~compare=Tuple2.compare(~cmp1=String.compare, ~cmp2=String.compare),
       light,
     )
     |> List.map(~f=((n, v)) => Printf.sprintf("  --%s: %s;\n", n, v))
-    |> String.concat(~sep="");
+    |> String.concat;
+  let stamp = Stdlib.Digest.to_hex(Stdlib.Digest.string(decls));
   {|/* GENERATED FILE -- DO NOT EDIT.
 
    Emitted from the Colors configuration slide (hazel-programs/config/colors.hz)
    by `make update-css-defaults`, which is checked by Test_ColorConfiguration.
    Any edit here is overwritten by the next run.
+   Source digest |}
+  ++ Stdlib.Digest.to_hex(Stdlib.Digest.string(CC.source.backup_text))
+  ++ {|
 
-   These are DEFAULTS. At startup the app evaluates the slide and writes every
-   one of these properties onto the document, so what a running editor shows
-   comes from the slide, not from this file. This is what the first frame uses,
-   before that happens, and what remains if the slide does not evaluate --
-   which is why it is the light scheme, byte-for-byte, rather than anything
-   hand-chosen.
+   These are the colors of the slide as committed, and the app embeds this file
+   to read them from it. At startup it writes every one of these properties
+   onto the document: with the values here, or, if the user has changed the
+   slide, with those their slide evaluates to. As a stylesheet this file is
+   what the first frame uses, before that happens, and what remains if a
+   changed slide does not evaluate -- which is why it is the light scheme,
+   byte-for-byte, rather than anything hand-chosen.
 
    What each name means is documented where it is decided: the role groups in
    colors.hz, and the fan-out table in src/web/util/ColorConfiguration.re.
-   See src/web/www/style/README.md for the whole dataflow. */
+   See src/web/www/style/README.md for the whole dataflow.
+
+   The first property is no color but a digest of the ones below. A cached
+   theme from beside another digest is out of date. */
 :root {
 |}
+  ++ Printf.sprintf("  --%s: %s;\n", CC.table_stamp_property, stamp)
   ++ decls
   ++ "}\n";
 };
 
 let theme_css_is_current = () => {
   let path = theme_css_path();
-  let wanted = render_theme_css();
-  if (Option.is_some(Stdlib.Sys.getenv_opt("UPDATE_CSS_DEFAULTS"))) {
-    write_file(path, wanted);
+  let update = Option.is_some(Stdlib.Sys.getenv_opt("UPDATE_CSS_DEFAULTS"));
+  let light =
+    QuickAndSlow.is_quick_run && !update
+      ? golden_light() : scheme_vars(List.hd_exn(schemes));
+  let wanted = render_theme_css(light);
+  if (update) {
+    let path = to_rewrite(~rel=theme_css_rel, path);
+    Out_channel.write_all(path, ~data=wanted);
     check(bool, "theme stylesheet rewritten (" ++ path ++ ")", true, true);
   } else {
+    /* The app does not evaluate the committed slide, but reads this table. */
+    check(
+      list(pair(string, string)),
+      "the app's table matches the light scheme "
+      ++ "(run `make update-css-defaults`)",
+      List.sort(
+        ~compare=Tuple2.compare(~cmp1=String.compare, ~cmp2=String.compare),
+        light,
+      ),
+      Lazy.force(CC.committed_vars),
+    );
     let split = t => String.split(t, ~on='\n');
-    let (e, a) = (split(wanted), split(read_file(path)));
+    let (e, a) = (split(wanted), split(In_channel.read_all(path)));
     check(
       list(string),
       theme_css_rel ++ " is stale (missing; run `make update-css-defaults`)",
@@ -620,9 +756,10 @@ let tests = [
          path is lost they all take the quadratic one and the suite runs for
          minutes before anything says why.
 
-         Analyzing the slide is slow, so every case that analyzes it is
-         Slow; the quick set keeps the ones that only parse it or read the
-         table. */
+         Analyzing the slide is slow, so the cases that analyze it are Slow;
+         the quick set keeps the ones that only parse it or read the table.
+         The exception is the generated stylesheet: the app takes the
+         committed slide's colors from it, so it must not go stale. */
       test_case(
         "takes the fast parse path",
         `Quick,
@@ -634,9 +771,19 @@ let tests = [
         source_satisfies_expected_type,
       ),
       test_case("analysis is engaged", `Slow, analysis_is_engaged),
+      test_case(
+        "expected type rejects a non-theme",
+        `Quick,
+        expected_type_rejects_non_theme,
+      ),
       test_case("slide matches its contract", `Slow, slide_matches_contract),
       test_case("every value is valid CSS", `Slow, every_value_is_css),
       test_case("scheme flags read once", `Quick, flags_are_read_once),
+      test_case(
+        "one color for every field reaches every target or none",
+        `Quick,
+        uniform_theme,
+      ),
       test_case("fan-out table is well formed", `Quick, table_is_well_formed),
       test_case(
         "a partial theme yields nothing",
@@ -646,7 +793,7 @@ let tests = [
       test_case("colors match golden", `Slow, colors_match_golden),
       test_case(
         "generated stylesheet is current",
-        `Slow,
+        `Quick,
         theme_css_is_current,
       ),
       test_case(
@@ -658,6 +805,11 @@ let tests = [
         "every scheme is complete and valid CSS",
         `Slow,
         every_scheme_is_complete_and_css,
+      ),
+      test_case(
+        "faint text is legible, and faint",
+        `Slow,
+        faint_text_is_legible_and_faint,
       ),
       test_case(
         "schemes are pairwise distinct",
