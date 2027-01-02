@@ -63,7 +63,36 @@ let rec decode_log = data =>
         fun
         | (_, Globals(FinishImportAll(Some(file)))) =>
           read_file(file, all => ignore(decode_log(all.log)))
-        | _ => (),
+        | (
+            _,
+            Globals(
+              FinishImportAll(None) | SetFontMetrics(_) | Set(_) |
+              SetAgentGlobals(_) |
+              JumpToTile(_) |
+              JumpToTileInActiveEditor(_) |
+              InitImportAll(_) |
+              ExportForInit |
+              ActiveEditor(_) |
+              Undo |
+              Redo |
+              Log(_) |
+              SetMetaDown(_) |
+              SetSettingsFilter(_) |
+              UpdateVisibleRows(_) |
+              Redraw |
+              RethrowException |
+              ClearException |
+              RestoreLastKnownGood,
+            ),
+          )
+        | (
+            _,
+            Editors(_) | ExplainThis(_) | MakeActive(_) | Benchmark(_) |
+            Refresh |
+            Start |
+            Save,
+          ) =>
+          (),
     );
     entries;
   }) {
