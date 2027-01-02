@@ -135,6 +135,16 @@ class Reports(unittest.TestCase):
                             '</testsuite></testsuites>')
             self.assertEqual(laws.report(path, 1), {("A", "f"): "aim"})
 
+    def test_a_one_part_law_with_a_sharded_aim_failure_is_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "report.xml"
+            path.write_text('<testsuites><testsuite tests="2" errors="0" failures="1">'
+                            '<testcase classname="A" name="f"/>'
+                            '<testcase classname="A" name="f">'
+                            '<failure type="missed aim">aim</failure></testcase>'
+                            '</testsuite></testsuites>')
+            self.assertEqual(laws.report(path, 1), {("A", "f"): "aim"})
+
     def test_incomplete_parts_cannot_count_as_a_pass(self):
         with self.assertRaisesRegex(laws.Incomplete, "missing parts"):
             laws.by_law({("A", "f (2/2)"): None})

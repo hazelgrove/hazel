@@ -51,12 +51,19 @@ def report(path, status):
         if not group or not name or case.find("skipped") is not None:
             raise Incomplete("the runner skipped a case or omitted its name")
         key = (group, name)
-        if key in cases:
-            raise Incomplete(f"two cases have the same name {key}")
         failure = case.find("error")
         if failure is None:
             failure = case.find("failure")
-        cases[key] = None if failure is None else (failure.text or "No detail was reported.")
+        detail = None if failure is None else (failure.text or "No detail was reported.")
+        if key in cases:
+            # merge_junit.js adds a separate missed-aim failure at the unnumbered
+            # name; for a one-part law that matches the passing case's own name.
+            if (cases[key] is None and failure is not None
+                    and failure.get("type") == "missed aim"):
+                cases[key] = detail
+                continue
+            raise Incomplete(f"two cases have the same name {key}")
+        cases[key] = detail
     failed = sum(detail is not None for detail in cases.values())
     errors = sum(case.find("error") is not None for case in suite.findall("testcase"))
     if (suite.get("failures"), suite.get("errors")) != (str(failed - errors), str(errors)):
