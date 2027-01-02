@@ -88,6 +88,8 @@ module Shortcut: {
     | Unbound
     | Bound(list(key_mod), string);
   let canonical_mods: list(key_mod) => list(key_mod);
+  let canonical_key: string => string;
+  let canonical_chord: string => string;
   let name_of_key_mod: key_mod => string;
   let ctr: string => Exp.t;
   let exp_of_key_mod: key_mod => Exp.t;

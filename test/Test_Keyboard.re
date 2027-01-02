@@ -66,6 +66,11 @@ let press_hotkey = (hotkey: string): Key.t => {
     | "left" => "ArrowLeft"
     | "right" => "ArrowRight"
     | "tab" => "Tab"
+    | "enter" => "Enter"
+    | "escape" => "Escape"
+    | "delete" => "Delete"
+    | "f7" => "F7"
+    | "f12" => "F12"
     | "-" when shift => "_"
     | key when shift => String.uppercase(key)
     | key => key
@@ -281,15 +286,14 @@ let option_shortcuts_beat_typing = () => {
   );
 };
 
-/* Recording an Option shortcut in KeybindingProj on macOS must store the base
-   key name (e.g. "f", "space", "e") rather than the Option-composed character
-   ("ƒ", "\xc2\xa0", "Dead"), so hotkeys-js matches it by keyCode. */
-let record_option =
+/* Record a single keystroke in KeybindingProj and decode the written binding. */
+let record_key =
     (
       ~decode=A.S.string_of_binding,
       ~shift=false,
       ~cmd=false,
       ~ctrl=false,
+      ~alt=false,
       ~code,
       key,
     ) => {
@@ -387,7 +391,7 @@ let record_option =
       ("code", string(code)),
       ("ctrlKey", bool(ctrl)),
       ("shiftKey", bool(shift)),
-      ("altKey", bool(true)),
+      ("altKey", bool(alt)),
       ("metaKey", bool(cmd)),
       ("getModifierState", no_alt_gr),
       ("stopPropagation", noop),
@@ -401,6 +405,9 @@ let record_option =
   );
   Option.bind(written^, ~f=decode);
 };
+
+let record_option = (~decode=?, ~shift=?, ~cmd=?, ~ctrl=?, ~code, key) =>
+  record_key(~decode?, ~shift?, ~cmd?, ~ctrl?, ~alt=true, ~code, key);
 
 let keybinding_caps = (binding: A.S.binding): list(string) => {
   module H = Virtual_dom_test_helpers.Node_helpers;
@@ -1163,23 +1170,134 @@ let print_without_command = () =>
     check(int, "no Probe", 0, List.length(ran^));
   });
 
+let keybinding_proj_records_shift_punctuation = () => {
+  on(
+    Mac,
+    () => {
+      let recorded =
+        record_key(~ctrl=true, ~shift=true, ~code="Minus", "_");
+      check(
+        option(string),
+        "Mac Control+Shift+- records ctrl+shift+-",
+        Some("ctrl+shift+-"),
+        recorded,
+      );
+      let overrides = [(A.label(GoForward), recorded)];
+      reaches_action(
+        ~overrides,
+        ~event=press(~ctrl=true, ~shift=true, ~code="Minus", "_"),
+        browser(),
+        Mac,
+        page_actions(),
+        GoForward,
+        "ctrl+shift+-",
+      );
+    },
+  );
+  on(
+    PC,
+    () => {
+      check(
+        option(string),
+        "PC Ctrl+Shift+- records ctrl+shift+-",
+        Some("ctrl+shift+-"),
+        record_key(~ctrl=true, ~shift=true, ~code="Minus", "_"),
+      );
+      check(
+        option(string),
+        "PC Ctrl+Shift+1 records ctrl+shift+1",
+        Some("ctrl+shift+1"),
+        record_key(~ctrl=true, ~shift=true, ~code="Digit1", "!"),
+      );
+      check(
+        option(string),
+        "Shift+letter keeps KeyboardEvent.key for non-QWERTY layouts",
+        Some("ctrl+shift+s"),
+        record_key(~ctrl=true, ~shift=true, ~code="Semicolon", "S"),
+      );
+    },
+  );
+};
+
 let alias_collision = () =>
   on(
     PC,
     () => {
-      let overrides = [
-        (A.label(Fold), Some("ctrl+enter")),
-        (A.label(Statics), Some("ctrl+return")),
-      ];
-      let (actions, ran) = page_actions();
-      dispatch(
-        ~event=press(~ctrl=true, "Enter"),
-        ~overrides,
-        browser(),
-        Web.NinjaKeys.data(~overrides, actions),
-        "ctrl+enter",
+      let send = browser();
+      let page = page_actions();
+      /* First register Statics on alt+return, then give alt+enter to Fold
+         and alt+return to Statics: Fold is first and must win consistently. */
+      reaches_action(
+        ~overrides=[(A.label(Statics), Some("alt+return"))],
+        ~event=press(~alt=true, "Enter"),
+        send,
+        PC,
+        page,
+        Statics,
+        "alt+enter",
       );
-      check(int, "one update for Enter", 1, List.length(ran^));
+      let overrides = [
+        (A.label(Fold), Some("alt+enter")),
+        (A.label(Statics), Some("alt+return")),
+      ];
+      check(
+        option(string),
+        "Fold owns canonical alt+enter",
+        Some("alt+enter"),
+        A.hotkey(~overrides, Fold),
+      );
+      check(
+        option(string),
+        "Statics loses alias collision",
+        None,
+        A.hotkey(~overrides, Statics),
+      );
+      check(
+        list(string),
+        "alias collision reports conflict alert",
+        ["Alt+" ++ {js|↩|js} ++ " runs Fold. Choose another key for Statics."],
+        A.conflicts(~overrides),
+      );
+      reaches_action(
+        ~overrides,
+        ~event=press(~alt=true, "Enter"),
+        send,
+        PC,
+        page,
+        Fold,
+        "alt+enter",
+      );
+      List.iter(
+        [
+          ("ctrl+esc", "ctrl+escape"),
+          ("ctrl+del", "ctrl+delete"),
+          ("ctrl+ins", "ctrl+insert"),
+        ],
+        ~f=((alias, canonical)) => {
+          let overrides = [
+            (A.label(Fold), Some(alias)),
+            (A.label(Statics), Some(canonical)),
+          ];
+          check(
+            option(string),
+            alias ++ " normalizes to " ++ canonical,
+            Some(canonical),
+            A.hotkey(~overrides, Fold),
+          );
+          check(
+            option(string),
+            canonical ++ " conflicts with " ++ alias,
+            None,
+            A.hotkey(~overrides, Statics),
+          );
+          check(
+            int,
+            alias ++ " vs " ++ canonical ++ " reports one conflict",
+            1,
+            List.length(A.conflicts(~overrides)),
+          );
+        },
+      );
     },
   );
 
@@ -1349,6 +1467,65 @@ let key_helpers = () => {
     },
   );
 };
+
+/* Canonical modifier order and key-name normalization agree across
+   string_of_chord, canonical_chord, label_of_chord, and KeybindingProj keycaps. */
+let canonical_chord_and_keycaps_agree =
+    ((mods: list(A.S.key_mod), key: string)): bool => {
+  let check_platform = () => {
+    let chord = A.S.string_of_chord(mods, key);
+    let idempotent = String.equal(A.S.canonical_chord(chord), chord);
+    let caps = keybinding_caps(Bound(mods, key));
+    let label = A.S.label_of_chord(chord);
+    let expected_label = String.concat(~sep=Util.Os.is_mac^ ? "" : "+", caps);
+    idempotent && String.equal(label, expected_label);
+  };
+  on(Mac, check_platform) && on(PC, check_platform);
+};
+
+let shortcut_gen = {
+  open QCheck.Gen;
+  let mod_gen = oneof_list([A.S.Meta, Meta2, Ctrl, Alt, Shift]);
+  let key_gen =
+    oneof_list([
+      "a",
+      "X",
+      "-",
+      "+",
+      "F12",
+      "f12",
+      "enter",
+      "return",
+      "Return",
+      "esc",
+      "escape",
+      "del",
+      "delete",
+      "ins",
+      "insert",
+      "tab",
+      "space",
+      "left",
+    ]);
+  QCheck.make(
+    ~print=((mods, key)) =>
+      Printf.sprintf(
+        "[%s] + %S",
+        String.concat(~sep="; ", List.map(~f=A.S.name_of_key_mod, mods)),
+        key,
+      ),
+    pair(list_size(int_range(0, 5), mod_gen), key_gen),
+  );
+};
+
+let canonical_shortcut_law =
+  QuickAndSlow.law(
+    ~quick=40,
+    ~count=200,
+    "canonical_chord_and_keycaps_agree",
+    shortcut_gen,
+    canonical_chord_and_keycaps_agree,
+  );
 
 let tests = [
   (
@@ -1528,12 +1705,18 @@ let tests = [
         `Quick,
         keybinding_proj_records_mac_option_base_key,
       ),
+      test_case(
+        "recording Shift+punctuation stores base key names",
+        `Quick,
+        keybinding_proj_records_shift_punctuation,
+      ),
       test_case("the old keys do nothing", `Quick, old_keys),
       test_case("labels", `Quick, labels),
       test_case("browser history", `Quick, browser_history),
       test_case("the page's own keys", `Quick, page_keys),
       test_case("the page offers the actions", `Quick, page_offers_actions),
-    ],
+    ]
+    @ canonical_shortcut_law,
   ),
   (
     "Keyboard.Characters",

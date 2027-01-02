@@ -201,39 +201,54 @@ module M: Projector = {
       SetSyntax(info.utility.exp_to_seg(~inline=true, S.exp_of_binding(b))),
     );
 
+  let is_ascii_letter = (s: string): bool =>
+    String.length(s) == 1 && Char.is_alpha(s.[0]);
+
   /* The physical key, normalised to what hotkeys-js expects. Modifier-only
      presses yield None so holding ⌘ alone does not commit a binding. On macOS,
      Option replaces KeyboardEvent.key with a composed character (or "Dead" for
-     accent keys), which hotkeys-js cannot match by keyCode; recover the base
-     key name from KeyboardEvent.code instead. */
+     accent keys); with Shift held, non-letter punctuation and digits report
+     their shifted character (e.g. "_" for Shift+-) which hotkeys-js cannot
+     match by keyCode. Recover the base key name from KeyboardEvent.code in
+     both cases while keeping KeyboardEvent.key for letters on non-QWERTY
+     layouts. */
   let key_name_of = (key: Key.t): option(string) => {
     let raw =
       switch (key.key) {
       | D(k) => k
       | U(k) => k
       };
-    switch (raw) {
-    | "Control"
-    | "Shift"
-    | "Alt"
-    | "Meta" => None
-    | "ArrowUp" => Some("up")
-    | "ArrowDown" => Some("down")
-    | "ArrowLeft" => Some("left")
-    | "ArrowRight" => Some("right")
-    | " " => Some("space")
-    | k =>
-      switch (key.sys, key.alt) {
-      | (Mac, Down) =>
-        switch (Key.name_of_code(key.code)) {
-        | Some(name) => Some(name)
-        | None => String.equal(k, "Dead") ? None : Some(String.lowercase(k))
-        }
-      | (Mac, Up)
-      | (PC, Up | Down) =>
-        String.equal(k, "Dead") ? None : Some(String.lowercase(k))
-      }
-    };
+    let base =
+      switch (raw) {
+      | "Control"
+      | "Shift"
+      | "Alt"
+      | "Meta" => None
+      | "ArrowUp" => Some("up")
+      | "ArrowDown" => Some("down")
+      | "ArrowLeft" => Some("left")
+      | "ArrowRight" => Some("right")
+      | " " => Some("space")
+      | k =>
+        let prefer_code =
+          switch (key.sys, key.alt, key.shift) {
+          | (Mac, Down, Up | Down) => true
+          | (Mac, Up, Down)
+          | (PC, Up | Down, Down) =>
+            Unicode.length(k) == 1 && !is_ascii_letter(k)
+          | (Mac, Up, Up)
+          | (PC, Up | Down, Up) => false
+          };
+        if (prefer_code) {
+          switch (Key.name_of_code(key.code)) {
+          | Some(name) => Some(name)
+          | None => String.equal(k, "Dead") ? None : Some(k)
+          };
+        } else {
+          String.equal(k, "Dead") ? None : Some(k);
+        };
+      };
+    Option.map(base, ~f=S.canonical_key);
   };
 
   /* The platform modifiers record as the abstract `Meta` and `Meta2`, never
@@ -249,7 +264,8 @@ module M: Projector = {
         | Ctrl => S.Meta2
         | Alt => Poly.equal(key.sys, PC) ? S.Meta2 : S.Alt
         | Shift => S.Shift,
-    );
+    )
+    |> S.canonical_mods;
   };
 
   /* What the widget currently shows: a capture in progress wins over what

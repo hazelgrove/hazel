@@ -776,8 +776,37 @@ module Shortcut = {
     };
 
   /* Canonical physical modifier order: ownership checks, hotkey registration,
-     and display compare resolved chords directly. */
+     keycaps, recording, and display all share this ordering. */
   let physical_mods = ["cmd", "ctrl", "alt", "shift"];
+
+  /* Normalize hotkeys-js modifier aliases to canonical physical names. */
+  let canonical_physical_mod = (part: string): option(string) =>
+    switch (String.lowercase(part)) {
+    | "cmd"
+    | "command"
+    | {js|⌘|js} => Some("cmd")
+    | "ctrl"
+    | "control"
+    | {js|⌃|js} => Some("ctrl")
+    | "alt"
+    | "option"
+    | {js|⌥|js} => Some("alt")
+    | "shift"
+    | {js|⇧|js} => Some("shift")
+    | _ => None
+    };
+
+  /* Normalize hotkeys-js key-name aliases and casing so ownership checks,
+     conflict alerts, keycaps, recording, and registration agree. */
+  let canonical_key = (key: string): string =>
+    switch (String.lowercase(key)) {
+    | "return" => "enter"
+    | "esc" => "escape"
+    | "del" => "delete"
+    | "ins" => "insert"
+    | {js|⇪|js} => "capslock"
+    | other => other
+    };
 
   let canonical_mods = (mods: list(key_mod)): list(key_mod) =>
     List.filter_map(physical_mods, ~f=phys =>
@@ -787,9 +816,38 @@ module Shortcut = {
       )
     );
 
+  /* Split a chord into (modifiers, key). A literal "+" key leaves two
+     trailing empty strings after splitting on '+'; restore it as the key. */
+  let split_chord = (chord: string): (list(string), string) =>
+    switch (List.rev(String.split(chord, ~on='+'))) {
+    | ["", "", ...mods] => (List.rev(mods), "+")
+    | [key, ...mods] => (List.rev(mods), key)
+    | [] => ([], "")
+    };
+
+  let canonical_chord = (chord: string): string => {
+    let (mods, key) = split_chord(chord);
+    let resolved =
+      List.map(mods, ~f=m =>
+        switch (canonical_physical_mod(m)) {
+        | Some(p) => p
+        | None => String.lowercase(m)
+        }
+      );
+    let known =
+      List.filter(physical_mods, ~f=m =>
+        List.mem(resolved, m, ~equal=String.equal)
+      );
+    let unknown =
+      List.filter(resolved, ~f=m =>
+        !List.mem(physical_mods, m, ~equal=String.equal)
+      );
+    String.concat(~sep="+", known @ unknown @ [canonical_key(key)]);
+  };
+
   let string_of_chord = (mods: list(key_mod), key: string): string => {
     let ordered = List.map(~f=string_of_key_mod, canonical_mods(mods));
-    String.concat(~sep="+", ordered @ [key]);
+    String.concat(~sep="+", ordered @ [canonical_key(key)]);
   };
 
   let string_of_binding = (b: binding): option(string) =>
@@ -802,7 +860,7 @@ module Shortcut = {
 
   /* One part of a chord, a modifier or the key, as the platform writes it. */
   let symbol = (part: string): string =>
-    switch (part, Util.Os.is_mac^) {
+    switch (canonical_key(part), Util.Os.is_mac^) {
     | ("cmd", _) => {js|⌘|js}
     | ("ctrl", true) => {js|⌃|js}
     | ("ctrl", false) => "Ctrl"
@@ -823,15 +881,11 @@ module Shortcut = {
     };
 
   /* A whole chord, from string_of_binding's form: "ctrl+p" is ⌃P on a Mac
-     and Ctrl+P elsewhere. A literal "+" key leaves two trailing empty strings
-     after splitting on '+'; restore it as the key part. */
+     and Ctrl+P elsewhere. */
   let label_of_chord = (chord: string): string => {
-    let parts =
-      switch (List.rev(String.split(chord, ~on='+'))) {
-      | ["", "", ...mods] => List.rev(["+", ...mods])
-      | _ => String.split(chord, ~on='+')
-      };
-    parts
+    let (mods, key) = split_chord(canonical_chord(chord));
+    mods
+    @ [key]
     |> List.map(~f=symbol)
     |> String.concat(~sep=Util.Os.is_mac^ ? "" : "+");
   };

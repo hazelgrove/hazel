@@ -521,25 +521,28 @@ let default_hotkey = (a: t): option(string) =>
 /* A slide can be incomplete. Give its first explicit assignment priority
    over later rows and over defaults for missing rows. Ignore unknown names. */
 let known = List.map(all, ~f=label) |> Set.of_list((module String));
-let explicit_owner = (~overrides, key) =>
+let explicit_owner = (~overrides, key) => {
+  let key = S.canonical_chord(key);
   List.find_map(overrides, ~f=((name, binding)) =>
-    Option.exists(binding, ~f=String.Caseless.equal(key))
+    Option.exists(binding, ~f=b => String.equal(S.canonical_chord(b), key))
     && Set.mem(known, name)
       ? Some(name) : None
   );
+};
 
 let resolve = (~overrides, a) => {
   let name = label(a);
   let requested =
     List.Assoc.find(overrides, name, ~equal=String.equal)
-    |> Option.value(~default=default_hotkey(a));
+    |> Option.value(~default=default_hotkey(a))
+    |> Option.map(~f=S.canonical_chord);
   switch (requested) {
   | None => Ok(None)
   | Some(key) =>
     switch (explicit_owner(~overrides, key)) {
     | Some(owner) when !String.equal(owner, name) => Error((key, owner))
     | Some(_)
-    | None => Ok(requested)
+    | None => Ok(Some(key))
     }
   };
 };
