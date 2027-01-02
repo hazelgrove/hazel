@@ -173,7 +173,7 @@ let find_lets = (name: string, uexp: Exp.t): list((Pat.t, Exp.t)) => {
 let var_mention = (name: string, uexp: Exp.t): bool => {
   let (info_map, _) = Statics.mk(CoreSettings.on, Ctx.empty, uexp);
   Statics.Map.lookup_exp(Exp.rep_id(uexp), info_map)
-  |> Option.bind(~f=(info: Info.exp) => VarMap.lookup(info.co_ctx, name))
+  |> Option.bind(~f=(info: Info.exp) => VarMap.lookup(info.co_ctx.uses, name))
   |> Option.exists(~f=uses => {
        /* Statics checks a module call in a type path as an expression.
           The type ids distinguish those uses from ones in term syntax. */

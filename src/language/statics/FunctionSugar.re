@@ -2,6 +2,16 @@
    the info map is here. */
 include SugaredLet;
 
+let sample_id = (id: Id.t, m: StaticsBase.Map.t): Id.t =>
+  switch (StaticsBase.Map.lookup_pat(id, m)) {
+  | Some({ user_term, _ }) =>
+    switch (SugaredLet.detect(user_term)) {
+    | Some((name, _, _)) => Pat.rep_id(name)
+    | None => id
+    }
+  | None => id
+  };
+
 /* After statics has processed the binding, the info map is missing
    entries for ids that only exist in the shorthand's binder pattern --
    each `Ap` or `TypeParams` on the spine (`f(x)(y)` has an inner `f(x)` node the caret
@@ -21,10 +31,12 @@ let add_binder_infos =
   switch (
     Option.bind(SugaredLet.detect(user_pat), ~f=((f_name, _, _)) =>
       StaticsBase.Map.lookup_pat(Pat.rep_id(f_name), m)
+      |> Option.map(~f=f_info => (f_name, f_info))
     )
   ) {
   | None => (targets, m)
-  | Some(f_info) =>
+  | Some((f_name, f_info)) =>
+    let f_id = Pat.rep_id(f_name);
     let binder_info: Info.pat = {
       ...f_info,
       cls: Cls.Pat(ApFunc),
@@ -32,15 +44,15 @@ let add_binder_infos =
       syn_ty: f_info.ana,
     };
     /* A probe can be placed on a whole written header or any prefix.
-       Record it in the same walk as the missing pattern info, from the
-       name outwards, including when the original syntax is retained. */
+       Record the function's name (which evaluation binds and samples) in
+       probe_targets, in the same walk as the missing pattern info. */
     let add_for = (pat, (targets, m)) => {
       let id = Pat.rep_id(pat);
       let probe_targets =
         SubexpProbeTargets.add_self(
           ~is_probed=Id.Map.mem(probe_ids, id),
-          ~captures=() => [],
-          id,
+          ~captures=() => Pat.bindings(f_name),
+          f_id,
           targets,
         );
       let m =
