@@ -88,19 +88,20 @@ new file mode 100644
 index 0000000000..296663f291
 --- /dev/null
 +++ b/.github/workflows/pr-laws.yml
-@@ -0,0 +1,120 @@
+@@ -0,0 +1,121 @@
 +# Keep the manual Full tests gate separate. The queue reuses its result.
 +name: PR property tests
 +
 +on:
 +  pull_request:
-+    types: [opened, synchronize, reopened, edited]
++    # Not when only the base changes: a landing moves everything that stood on it
++    # to dev at once, and the next push checks each.
++    types: [opened, synchronize, reopened]
 +
 +permissions: {}
 +
 +jobs:
 +  seed:
-+    if: github.event.action != 'edited' || github.event.changes.base
 +    uses: ./.github/workflows/qcheck-seeds.yml
 +
 +  laws:
