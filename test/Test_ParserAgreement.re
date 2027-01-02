@@ -342,6 +342,56 @@ let gen_changed_term = (~fuel=?, ()): QCheck.Gen.t(list(string)) => {
   |> List.map(~f=(t: FastParse.tok) => t.text);
 };
 
+let integer_spelling = {
+  open QCheck.Gen;
+  let digits = string_size(~gen=char_range('0', '9'), int_range(1, 5));
+  let+ groups = list_size(int_range(2, 5), digits);
+  String.concat(~sep="_", groups);
+};
+
+/* The AST has already discarded the spelling. Draw the source directly,
+   with indications and triggers in either order. */
+let wrapped_projection = {
+  open QCheck.Gen;
+  let* number =
+    oneof([integer_spelling, oneof_list(["007", "0_", "1.00", "1e3"])]);
+  let* base = oneof_list(["x.", "x@<Int>."]);
+  let+ wrappers =
+    list_size(
+      int_range(1, 3),
+      oneof_list([
+        ("{{{", "}}}"),
+        ("^^probe(", ")"),
+        ("^^probe_table(", ")"),
+      ]),
+    );
+  base
+  ++ List.fold(wrappers, ~init=number, ~f=(text, (l, r)) => l ++ text ++ r);
+};
+
+/* A projection parsed through wrappers must agree with the editor even
+   when the weave gives up or repeated probes print as one. */
+let parses_wrapped_projection = text => {
+  let editor = editor_zipper(text) |> Option.value_exn;
+  Option.for_all(menhir_term(text), ~f=term =>
+    parses_the_program(~term, ~editor)
+  );
+};
+
+/* Every decimal integer must load fast with the spelling and value typed. */
+let loads_integer = text =>
+  switch (outcome(text)) {
+  | { speed: Loads, broken: [], excused: [] } => true
+  | { speed: GivesUp | NotLanded, _ } =>
+    QCheck.Test.fail_reportf("fast load rejected %s", text)
+  | { broken, excused, _ } =>
+    QCheck.Test.fail_reportf(
+      "%s: %s",
+      String.concat(~sep=", ", broken @ excused),
+      text,
+    )
+  };
+
 /* A chain of operands and operators of one sort, with no parentheses around
    any two, in one of the places that sort can stand. What binds tighter, and
    where a form ends, is all there is to such a text, and full terms, being
@@ -367,11 +417,14 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
   /* What parentheses hold: entries, labeled or not. */
   let typ_entries =
     chain(~operands=typ_operands, ~operators="= | = | , | , | -> | . | +");
+  let* number = integer_spelling;
   let pat = {
     let* t = typ;
     chain(
       ~operands=
-        "x | y | A | 1 | 007 | - 1 | - 1.5 | ( - 1 ) ( x ) | ? | _ | ^o^ | ^o^ | A ( x ) | ^o^ ( x ) | x ( ) | [ x ] | ( x ) | `a-b` | ( a = x ) | ( _ = x , ? = y ) | A ( ? = x ) | x : "
+        "x | y | A | 1 | 007 | "
+        ++ number
+        ++ " | 1e5 | 1.0e3 | - 1 | - 1.5 | ( - 1 ) ( x ) | ? | _ | ^o^ | ^o^ | A ( x ) | ^o^ ( x ) | x ( ) | [ x ] | ( x ) | `a-b` | ( a = x ) | ( _ = x , ? = y ) | A ( ? = x ) | x : "
         ++ t,
       ~operators=":: | :: | ⧖ | = | = | ,",
     );
@@ -381,7 +434,9 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
     /* Include a nonbreaking space inside a would-be dollar name. */
     chain(
       ~operands=
-        "x | y | $x | $A | $x y | A | 1 | 007 | 1.50 | ? | _ | ^o^ | ^o^ | - x | ! x | f ( x ) | ^o^ ( x ) | x @< A > | let x = 1 in x | type t = A in x | module M = 1 in x | theorem x = 1 in x | use A in x | eval x in x | fun x -> x | if x then y else x | ( x ) | [ x ] | `a-b` | ( a = x ) | ( _ = x , ? = y ) | f ( ? = x ) | f ( a = _ ) | t . a | x : A | x : "
+        "x | y | $x | $A | $x y | A | 1 | 007 | "
+        ++ number
+        ++ " | 1e5 | 1.0e3 | 1.50 | ? | _ | ^o^ | ^o^ | - x | ! x | f ( x ) | ^o^ ( x ) | x @< A > | let x = 1 in x | type t = A in x | module M = 1 in x | theorem x = 1 in x | use A in x | eval x in x | fun x -> x | if x then y else x | ( x ) | [ x ] | `a-b` | ( a = x ) | ( _ = x , ? = y ) | f ( ? = x ) | f ( a = _ ) | t . a | x : A | x : "
         ++ t,
       ~operators="+ | - | :: | @ | ... | . | ; | && | == | ⧖ | , | , | = | =",
     );
@@ -556,6 +611,14 @@ let random_texts = {
    Lexer.mll. Giving up is as good as agreeing, so either passes. */
 let found = [
   ("Folded grout in a tuple type", ["type T = ^^fold(¿), Int in 1"]),
+  (
+    "negative zero in a pattern",
+    ["fun -0_->1", "case 0 | -0_0 => 1 | _ => 2 end"],
+  ),
+  (
+    "a suffix or a gap can rule out a negative exponent",
+    ["1e-5a", "1e-5.0", "1e-x", "1e- 5", "x.1e-5"],
+  ),
   (
     "literals outside a call cannot form a tuple type",
     ["x:(1,2)", "x:(a=1,B)", "x:[Int,2]", "x@<A,2>"],
@@ -817,6 +880,12 @@ let found = [
   (
     "a number as a label, by its spelling",
     [
+      "(1_000 = 1)",
+      "x . 1_000",
+      "x.^^probe_table(0_)",
+      "x.{{{0_}}}",
+      "x.^^probe_table({{{0_}}})",
+      "x@<Int>.^^probe_table(007)",
       "(007 = 1)",
       "(1, 007 = 1)",
       "x . 007",
@@ -849,6 +918,19 @@ let found = [
 
 /* These the editor reads as it reads any program, so Menhir must too. */
 let agree = [
+  (
+    "integers and floats keep their source spelling",
+    [
+      "1_000",
+      "007",
+      "0__01_",
+      "-0_",
+      "123_456_789_012_345_678_901_234_567_890",
+      "case -1_000 | -1_000 => 1e5 | _ => 1.0e3 end",
+      "fun -1e5 -> 1_000",
+    ],
+  ),
+  ("scientific notation", ["1e-5 + 2", "2.5E-10", "1.e-5", "1e5 + 2"]),
   (
     "a type definition owns its commas up to the next member",
     [
@@ -1097,7 +1179,29 @@ let tests = (
   "MenhirParser: reads as the editor or gives up",
   table(found, ~must_load=false)
   @ table(agree, ~must_load=true)
+  @ QuickAndSlow.law(
+      ~quick=8,
+      ~count=200,
+      "integers load with their spelling and value",
+      QCheck.make(~print=Fn.id, integer_spelling),
+      loads_integer,
+    )
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=80,
+      "parses_wrapped_projection",
+      QCheck.make(~print=Fn.id, wrapped_projection),
+      parses_wrapped_projection,
+    )
   @ [
+    /* Two probes on one label print as one. Compare the grammar's
+       term directly, even where folded_entry_or_label would excuse it. */
+    Alcotest.test_case(
+      "probes keep the spelling of projection labels", `Quick, () =>
+      List.iter(["x.^^probe(0_)", "x.^^probe(^^probe_table(0_))"], ~f=text => {
+        Alcotest.(check(bool))(text, true, parses_wrapped_projection(text))
+      })
+    ),
     Alcotest.test_case(
       "A module keeps its type before a stray unit", `Quick, () =>
       List.iter(["x:{module M : Int ()}", "x:{module _ : Int ()}"], ~f=text =>

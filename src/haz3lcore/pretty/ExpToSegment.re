@@ -366,11 +366,7 @@ let atom_lexeme =
   | Some(l) =>
     let valid =
       switch (c) {
-      | Int(i) =>
-        Token.is_int(l)
-        && Option.exists(Bigint.of_string_opt(l), ~f=v =>
-             Bigint.to_string(v) == Bigint.to_string(i)
-           )
+      | Int(i) => Option.exists(Token.int_value(l), ~f=Bigint.equal(i))
       | Float(f) =>
         Token.is_float(l)
         && Option.exists(float_of_string_opt(l), ~f=v =>

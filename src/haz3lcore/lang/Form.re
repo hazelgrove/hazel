@@ -417,8 +417,8 @@ let prefix_operators: list(Token.t) =
  *   an unknown run like `===` or `@@@` stays one token rather than splitting
  *   into operators with holes between them (except around type application
  *   brackets).
- * The accepted set is closed under prefixes but not under suffixes, so what
- * a run is cut into goes from left to right: see tokens_of_run. */
+ * Read from left to right, except that a negative exponent needs
+ * the complete word on each side of the minus. See tokens_of_run. */
 let is_potential_token = (t: Token.t): bool =>
   if (Token.is_potential_operator(t)) {
     let operand_may_start_after_first = () => {
@@ -451,6 +451,22 @@ let is_potential_token = (t: Token.t): bool =>
     || Token.is_quoted_label(t);
   };
 
+/* Wait for the whole word after the minus. In 1e-5a the 5 belongs
+   to 5a, so the minus remains subtraction. */
+let join_exponents = reversed => {
+  let rec go = (words, rest) =>
+    switch (rest) {
+    | [digits, "-", mantissa, ...before] =>
+      let number = mantissa ++ "-" ++ digits;
+      Token.has_negative_exponent(number)
+        ? go([number, ...words], before)
+        : go(["-", digits, ...words], [mantissa, ...before]);
+    | [word, ...before] => go([word, ...words], before)
+    | [] => words
+    };
+  go([], reversed);
+};
+
 /* What symbols and words that touch come apart into, typed from left to right:
  * `=>>` is one token, `+++` is `++` `+`, and `||-1` is `||` `-` `1`. Typed in
  * another order, Settle cuts them like this too. */
@@ -476,7 +492,7 @@ let tokens_of_run = (run: string): list(Token.t) =>
        | _ => [char, ...tokens]
        }
      )
-  |> List.rev;
+  |> join_exponents;
 
 /* These are tokens that have proven annoying as TyDi suggestions.
  * This category is doubly nominative in that it has proven hard

@@ -258,6 +258,30 @@ let tests = (
       "type S = { let x : Int; " ++ hole ++ " } in 1"
     ),
     test_case(
+      "an integer must match its own print",
+      `Quick,
+      () => {
+        check(
+          bool,
+          "same value",
+          true,
+          FastParse.int_matches_print("0_07", "7"),
+        );
+        check(
+          bool,
+          "other value",
+          false,
+          FastParse.int_matches_print("0_07", "8"),
+        );
+        check(
+          bool,
+          "other sort",
+          false,
+          FastParse.int_matches_print("0_07", "7.0"),
+        );
+      },
+    ),
+    test_case(
       "float spellings match by the float they spell",
       `Quick,
       () => {
