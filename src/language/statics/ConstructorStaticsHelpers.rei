@@ -3,11 +3,6 @@ let syn_marks_match:
   (~joining: Typ.joining=?, Ctx.t, list(Typ.t), list(Id.t)) =>
   (Typ.t, list(Mark.t));
 let ctr_ana_typ: (Ctx.t, Typ.t, Constructor.t) => option(Typ.t);
-/* Parameters and constructors of a sum declaration. [disputed] (default true):
-   also those of a type member that is `?` for being declared in two ways. */
-let constructors:
-  (~disputed: bool=?, Ctx.t, Typ.t) =>
-  option((list(list(TPat.t)), Typ.sum_map));
 /* An exported constructor names its declaring type. The checked path
    supplies the family at the use, including any hidden siblings. */
 type qualified = {

@@ -223,7 +223,7 @@ let goal_reads_the_prelude = {
     let extra = typ =>
       oneof([
         map(Printf.sprintf("type V = %s"), typ),
-        map(Printf.sprintf("type V = %s"), typ),
+        pure("type V(a) = + None + Some(a)"),
         map(Printf.sprintf("type %s = Bool"), typ),
         map(Printf.sprintf("module %s = { type X = Int }"), typ),
         map(Printf.sprintf("type U = + %s(Bool)"), oneof_list(["A", "M"])),
@@ -794,12 +794,12 @@ k(false); h(true)|},
             (
               "type T = + A(Int) in ",
               "type V = + A(Bool) in type W = T in ?",
-              None,
+              ours("`A`."),
             ),
             (
               "type T = + A(Int) in ",
               "module A = {} in type W = T in ?",
-              None,
+              ours("`A`."),
             ),
             (
               "module A = { type X = Int } in type T = + A(Int) in ",
@@ -822,7 +822,7 @@ k(false); h(true)|},
             (
               "type T = + A(Int) in type U = + A(Bool) in ",
               "type V = T in ?",
-              ours("`A`."),
+              None,
             ),
             (
               "type T = + A in ",
@@ -832,7 +832,7 @@ k(false); h(true)|},
             (
               "type T = + A in module A = { let n = 0 } in ",
               "type V = T in ?",
-              ours("`A`."),
+              None,
             ),
             ("", "use Nat in ?", use),
             ("use Nat in ", "use Int in use Nat in ?", None),

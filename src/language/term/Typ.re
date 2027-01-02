@@ -2052,8 +2052,7 @@ let rec may_be_recursive = (def: TermBase.Exp.t): bool =>
   };
 
 /* ctx where the names [tp] binds stay as they are written. */
-let keep_written =
-    (~arity=0, ~kind=Ctx.Abstract, ctx: Ctx.t, tp: TPat.t): Ctx.t =>
+let keep_written = (~arity=0, ctx: Ctx.t, tp: TPat.t): Ctx.t =>
   List.fold(TPat.binders_of(tp), ~init=ctx, ~f=(ctx, b) =>
     switch (TPat.tyvar_of_utpat(b)) {
     | Some(name) =>
@@ -2064,7 +2063,7 @@ let keep_written =
           in_term: name,
           id: TPat.rep_id(TPat.unwrap_parens(b)),
           written_at: TPat.place_of_name(b),
-          kind,
+          kind: Ctx.Abstract,
           typ_kind: TypKind.of_param_count(arity),
         },
       )
@@ -2359,18 +2358,6 @@ let type_function = (params: list(TPat.t), body: t): t =>
   | [] => body
   | [param] => TypAbs(param, body) |> temp
   | [_, ..._] => TypAbs(TPat.fresh(Tuple(params)), body) |> temp
-  };
-
-/* A declaration in a malformed type can itself introduce constructors,
-   hiding earlier module names. Only their names are needed here.
-   Keep the sum in scope in case a later alias reintroduces them. */
-let rec declared_sum = (ctx, ty) =>
-  switch (term_of(strip_wrappers(ty))) {
-  | Sum(ctrs) => Some(ctrs)
-  | TypAbs(tp, body)
-  | Rec(tp, body) => declared_sum(keep_written(ctx, tp), body)
-  | Var(x) => Option.bind(Ctx.lookup_alias(ctx, x), ~f=declared_sum(ctx))
-  | _ => None
   };
 
 /* The variable a selection (`m.T`, `m.P.T`, `S(Int)..T`) is rooted at. */
@@ -5326,15 +5313,10 @@ and resolve_vars_in_decl =
     (~on_line=(_, p) => p, ctx: Ctx.t, tp: TPat.t, def: t)
     : (Ctx.t, TPat.t, t) => {
   let (head, params) = head_and_params(tp);
-  let bound_as = kind =>
-    keep_written(
-      ~arity=List.length(params),
-      ~kind,
-      ctx,
-      TPat.unwrap_parens(head),
-    );
+  let bound =
+    keep_written(~arity=List.length(params), ctx, TPat.unwrap_parens(head));
   let (def_ctx, params) =
-    List.fold_map(params, ~init=bound_as(Abstract), ~f=(ctx, p) =>
+    List.fold_map(params, ~init=bound, ~f=(ctx, p) =>
       bind_tpat_abstract(~site=false, ctx, p)
     );
   let def = resolve_vars(~in_hole=true, ~on_line, def_ctx, def);
@@ -5354,15 +5336,9 @@ and resolve_vars_in_decl =
     | EmptyHole
     | MultiHole(_) => tp
     };
-  let below =
-    switch (TPat.tyvar_of_utpat(head), declared_sum(def_ctx, def)) {
-    | (Some(name), Some(ctrs)) =>
-      let ctx =
-        bound_as(Singleton(type_function(params, Sum(ctrs) |> temp)));
-      Ctx.add_ctrs_with_params(ctx, name, [params], ctrs);
-    | _ => bound_as(Abstract)
-    };
-  (below, with_params(tp), def);
+  /* Resolving annotations only needs type names and module roots.
+     Constructors bind neither. Statics checks the expression itself. */
+  (bound, with_params(tp), def);
 }
 /* Written items scope sequentially. A type member is in scope in its own
    definition; a value member roots the paths after it. Each is bound by its
