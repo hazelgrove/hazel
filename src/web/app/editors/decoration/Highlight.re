@@ -86,6 +86,7 @@ type row =
  * its last drawn row keep their tips. */
 let segment_rows =
     (
+      ~on_block=_ => (),
       ~measured: Measured.t,
       ~shape_map: ProjectorCore.Shape.Map.t,
       ~shape_init: ShardDec.tip,
@@ -244,32 +245,18 @@ let segment_rows =
   and of_projector = (~start_shape, p: Base.projector): list(option(_)) =>
     switch (Measured.find_pr_opt(p, measured)) {
     | None => failwith("Highlight.of_projector: missing measurement")
-    | Some(_m) =>
-      let shape = ProjectorCore.Shape.Map.lookup(p.id, shape_map);
-      /* Handling this internal to ProjectorsView at the moment because the
-       * commented-out strategy doesn't work well, since the inserted str8-
-       * edged lines vertical edge placement doesn't account for whether
-       * the initial/final rows begin/end as concave/convex, and hence are
-       * of slightly different lengths than is desirable */
-      let num_lb =
-        switch (shape.vertical) {
-        | Inline => 0
-        | Tab(num_lbs) => num_lbs
-        | Block(num_lbs) => num_lbs
-        };
-      if (num_lb == 0) {
-        [
-          Some((
-            shard_svg(
-              ~start_shape,
-              Measured.find_pr(p, measured),
-              Projector(p),
-            ),
-            Content,
-          )),
-        ];
-      } else {
-        List.init(num_lb + 1, ~f=_ => None);
+    | Some(m) =>
+      let shard = shard_svg(~start_shape, m, Projector(p));
+      switch (ProjectorCore.Shape.Map.lookup(p.id, shape_map).vertical) {
+      | Inline
+      | Tab(_)
+      | Block(0) => [Some((shard, Content))]
+      | Block(_) =>
+        /* The projector occupies one measured box. Leave row breaks
+           between the text on either side. Tab rows are deferred to the
+           next newline by Measured and do not interrupt this row. */
+        on_block(shard);
+        List.init(m.last.row - m.origin.row + 1, ~f=_ => None);
       };
     }
   and of_segment =
@@ -398,8 +385,12 @@ let bridge =
 };
 
 /* A segment's rows, blank rows bridged */
-let rows_of_segment = (~measured, ~shape_map, ~shape_init, segment) =>
-  segment_rows(~measured, ~shape_map, ~shape_init, segment) |> bridge;
+let rows_with_blocks =
+    (~on_block, ~measured, ~shape_map, ~shape_init, segment) =>
+  segment_rows(~on_block, ~measured, ~shape_map, ~shape_init, segment)
+  |> bridge;
+
+let rows_of_segment = rows_with_blocks(~on_block=_ => ());
 
 /* --- Unified outline path construction ---
  *
@@ -836,23 +827,23 @@ let selection_rows =
 
 /* --- Public API --- */
 
-let of_segment =
+let draw_segment =
     (
-      ~measured: Measured.t,
-      ~shape_map: ProjectorCore.Shape.Map.t,
-      ~font_metrics: FontMetrics.t,
-      ~shape_init: ShardDec.tip,
-      ~clss: list(string),
-      ~sweep: bool=false,
-      segment: Segment.t,
-    )
-    : list(Node.t) => {
-  let rows =
-    rows_of_segment(~measured, ~shape_map, ~shape_init, segment)
-    |> List.map(~f=((m, tips)) => row_data_of(m, tips));
-  let groups = group_consecutive(rows);
-  List.filter_map(~f=svg_of_group(~font_metrics, ~clss, ~sweep), groups);
-};
+      ~on_block,
+      ~measured,
+      ~shape_map,
+      ~font_metrics,
+      ~shape_init,
+      ~clss,
+      ~sweep=false,
+      segment,
+    ) =>
+  rows_with_blocks(~on_block, ~measured, ~shape_map, ~shape_init, segment)
+  |> List.map(~f=((m, tips)) => row_data_of(m, tips))
+  |> group_consecutive
+  |> List.filter_map(~f=svg_of_group(~font_metrics, ~clss, ~sweep));
+
+let of_segment = draw_segment(~on_block=_ => ());
 
 let selection =
     (
@@ -936,8 +927,9 @@ let indicated_refractor =
   );
 };
 
-let color =
+let color_term =
     (
+      ~overlay_blocks,
       ~syntax: CachedSyntax.t,
       ~font_metrics: FontMetrics.t,
       ~sweep: bool=false,
@@ -951,18 +943,40 @@ let color =
      piece answers for it. */
   | Some([first, ..._] as segment)
       when Measured.is_laid_out(first, syntax.measured) =>
-    of_segment(
-      ~measured=syntax.measured,
-      ~shape_map=syntax.shape_map,
-      ~font_metrics,
-      ~shape_init=Some(Convex),
-      ~clss,
-      ~sweep,
-      segment,
-    )
+    /* Use the path from ProjectorView.backing_deco above the opaque card. */
+    let blocks = ref([]);
+    let on_block = ((measurement, tips)) =>
+      if (overlay_blocks) {
+        blocks :=
+          [
+            ShardDec.simple(
+              {
+                font_metrics,
+                measurement,
+                tips,
+              },
+              ["projector-highlight", ...clss],
+            ),
+            ...blocks^,
+          ];
+      };
+    let text =
+      draw_segment(
+        ~on_block,
+        ~measured=syntax.measured,
+        ~shape_map=syntax.shape_map,
+        ~font_metrics,
+        ~shape_init=Some(Convex),
+        ~clss,
+        ~sweep,
+        segment,
+      );
+    List.is_empty(blocks^) ? text : text @ List.rev(blocks^);
   | Some(_)
   | None => []
   };
+
+let color = color_term(~overlay_blocks=true);
 
 let colors =
     (
@@ -1040,6 +1054,7 @@ let incr_eval =
       ~show_frozen: bool=true,
       incr_eval: Language.EvaluatorState.incr_eval,
     ) => {
+  let color = color_term(~overlay_blocks=false);
   let range_contains = ((o1, l1), (o2, l2)) =>
     Point.compare(o1, o2) <= 0 && Point.compare(l2, l1) <= 0;
   let outermost = ranged_ids =>
