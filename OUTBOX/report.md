@@ -168,3 +168,44 @@ Run via `cli.bc.js analyze -W -` on `516db69087` (#4050 head) and `origin/dev` (
 - `Module holes` (`-q`): PASS (118 tests)
 - `Statics.Let` (`-q`): PASS (143 tests)
 - `Evaluator.List` (`-q`): PASS (217 tests)
+
+---
+
+4064 b9e90a90e5ddd8280059ef5ad6899c1a59a5ce76 clean
+
+### 1. Claim and code argument
+Commit `b9e90a90e5ddd8280059ef5ad6899c1a59a5ce76` ("Restore Unicode.Width.is_wide_cluster for dev's Token and Settle callers (#3961)") restores `Unicode.Width.is_wide_cluster` in `src/util/Unicode.re` and `src/util/Unicode.rei`.
+
+An earlier commit on PR #4064 (`6dbb3d9f80`) had removed `is_wide_cluster` after `GraphemeView.re` switched to `classify_cluster`. Meanwhile, `origin/dev` (#3961) added three callers of `Unicode.Width.is_wide_cluster` in `Token.re` (lines 204, 331) and `Settle.re` (line 442). Merge `fe3fbc312d` merged `origin/dev` without textual conflict, leaving those callers referencing an unbound value.
+
+By code inspection, the restoration is exact and sound:
+- `is_wide_cluster` is identical to `origin/dev`: it delegates directly to `classify_cluster` (`Two => true | One => false`).
+- PR #4064's only change to `classify_cluster` relative to `origin/dev` replaces `has_vs16(cluster, next_offset(cluster, 0))` with `has_codepoint(emoji_presentation_selector, cluster, next_offset(cluster, 0))`, which is equivalent on all strings.
+- All three callers (`Token.delimiter_of_cluster`, `Token.dedent` / whitespace stripping, and `Settle.insert_segment`) rely on `is_wide_cluster` to keep wide emoji clusters such as `#️⃣` (`U+0023 U+FE0F U+20E3`) intact while splitting ASCII delimiters/spaces followed by combining marks such as `#\u0301` or ` \u0301`.
+
+### 2. Inputs tried on `b9e90a90e5`
+Tested `Util.Unicode.Width.is_wide_cluster` and `Language.Token.delimiter_of_cluster` directly in a temporary test in `$TMPDIR/wt-4064`:
+1. `""` -> `is_wide_cluster = false`, `delimiter_of_cluster = None`
+2. `"a"` -> `false`, `None`
+3. `"#"` -> `false`, `Some('#')`
+4. `"#\u0301"` (`#` + combining acute) -> `false`, `Some('#')`
+5. `"#\uFE0F\u20E3"` (`#️⃣` keycap) -> `true`, `None`
+6. `" \u0301"` (space + combining acute) -> `false`, `None`
+7. `" \uFE0F"` (space + VS16) -> `true`, `None`
+8. `"❤"` (`U+2764`) -> `false`, `None`
+9. `"❤\uFE0F"` (`U+2764 U+FE0F`) -> `true`, `None`
+10. `"❤\u200D🔥"` (narrow base + ZWJ + fire) -> `false`, `None` (same as `origin/dev`)
+11. `"😀"` -> `true`, `None`
+12. `"👨‍👩‍👧"` (ZWJ family emoji) -> `true`, `None`
+13. `"中"` (CJK) -> `true`, `None`
+14. `"🇺🇸"` (regional indicator flag) -> `true`, `None`
+
+### 3. Duplicated rules and test changes
+- No rule is duplicated: `is_wide_cluster` delegates directly to `classify_cluster`, the single source of cluster-width classification.
+- No tests were modified or weakened.
+
+### 4. Test groups run on `b9e90a90e5`
+- `dune build @check`: PASS
+- `Unicode` (`-q`): PASS (53 tests)
+- `Editing.CharSelection` (`-q`): PASS (78 tests)
+- `Editing.Basic` (`-q`): PASS (32 tests)
