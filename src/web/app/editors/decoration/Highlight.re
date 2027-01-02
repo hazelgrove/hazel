@@ -29,32 +29,6 @@ let shard_svg =
   },
 );
 
-let multiline_shard =
-    (
-      num_lb: int,
-      { origin, last }: Measured.measurement,
-      tips: (option(Nib.Shape.t), option(Nib.Shape.t)),
-    ) =>
-  List.init(num_lb + 1, ~f=i =>
-    [
-      Some((
-        Measured.{
-          origin: {
-            row: origin.row + i,
-            col: origin.col,
-          },
-          last: {
-            row: origin.row + i,
-            col: last.col,
-          },
-        },
-        (i == 0 ? fst(tips) : None, i == num_lb ? snd(tips) : None),
-      )),
-      None,
-    ]
-  )
-  |> List.concat;
-
 /* What a row item is: content (tiles, grout, projectors, comments),
  * whitespace, or the linebreak ending the row (a zero-width mark, so
  * empty rows have a position) */
@@ -62,6 +36,60 @@ type item =
   | Content
   | Space
   | Linebreak;
+
+/* Only comments treat indentation as space. Spaces in a literal are
+   content. The last line shares its row with the next piece. */
+let multiline = (~comment, token, (m: Measured.measurement, (left, right))) => {
+  let lines = String.split(token, ~on='\n');
+  let last = List.length(lines) - 1;
+  /* The first newline can also release deferred projector rows. */
+  let next =
+    Measured.point_in_token(m, token, Token.length(List.hd_exn(lines)) + 1);
+  let shards =
+    List.mapi(
+      lines,
+      ~f=(i, line) => {
+        let origin =
+          i == 0
+            ? m.origin
+            : Point.{
+                ...next,
+                row: next.row + i - 1,
+              };
+        let span = (start, stop, item) =>
+          Some((
+            (
+              Measured.{
+                origin: {
+                  ...origin,
+                  col: origin.col + start,
+                },
+                last: {
+                  ...origin,
+                  col: origin.col + stop,
+                },
+              },
+              (i == 0 ? left : None, i == last ? right : None),
+            ),
+            item,
+          ));
+        let cols = Token.columns(line);
+        let indent =
+          comment && i > 0
+            ? String.length(line)
+              - String.length(String.lstrip(~drop=Char.equal(' '), line))
+            : 0;
+        if (comment && i > 0 && indent == String.length(line)) {
+          [span(0, cols, Space)];
+        } else if (indent == 0) {
+          [span(0, cols, Content)];
+        } else {
+          [span(0, indent, Space), span(indent, cols, Content)];
+        };
+      },
+    );
+  List.intersperse(shards, ~sep=[None]) |> List.concat;
+};
 
 /* A row to draw, or a blank row (whitespace only, or empty) inside the
  * segment, whose extent comes from the rows around it */
@@ -86,6 +114,7 @@ type row =
  * its last drawn row keep their tips. */
 let segment_rows =
     (
+      ~on_projector=ignore,
       ~measured: Measured.t,
       ~shape_map: ProjectorCore.Shape.Map.t,
       ~shape_init: ShardDec.tip,
@@ -134,56 +163,11 @@ let segment_rows =
         }
       | Secondary(w)
           when String.contains(Secondary.get_string(w.content), '\n') =>
-        let token = Secondary.get_string(w.content);
-        let m = find_w(w);
-        let lines = String.split(token, ~on='\n');
-        let span = (origin, cols, item) =>
-          Some((
-            Measured.{
-              origin,
-              last: Point.add(origin, Point.mk(~row=0, ~col=cols)),
-            },
-            (None, None),
-          ))
-          |> tag(item);
-        let (_, shards) =
-          List.fold_mapi(
-            lines,
-            ~init=0,
-            ~f=(i, count, line) => {
-              let origin = Measured.point_in_token(m, token, count);
-              let cols = Token.columns(line);
-              let indent =
-                i == 0
-                  ? 0
-                  : String.length(line)
-                    - String.length(
-                        String.lstrip(~drop=Char.equal(' '), line),
-                      );
-              (
-                count + Token.length(line) + 1,
-                if (indent == String.length(line) && i > 0) {
-                  [span(origin, cols, Space)];
-                } else if (indent == 0) {
-                  [span(origin, cols, Content)];
-                } else {
-                  [
-                    span(origin, indent, Space),
-                    span(
-                      Point.add(origin, Point.mk(~row=0, ~col=indent)),
-                      cols - indent,
-                      Content,
-                    ),
-                  ];
-                },
-              );
-            },
-          );
-        ListUtil.interleave(
-          shards,
-          List.init(List.length(lines) - 1, ~f=_ => [None]),
+        multiline(
+          ~comment=true,
+          Secondary.get_string(w.content),
+          (find_w(w), (None, None)),
         )
-        |> List.concat;
       | Secondary(w) => [
           Some((
             find_w(w),
@@ -213,16 +197,11 @@ let segment_rows =
          )
       |> List.map(~f=((index, m)) => {
            let token = Tile.token(t, index);
-           let shard = Tile.shard_of(t, index);
-           switch (StringUtil.num_linebreaks(token)) {
-           | 0 => [
-               Some(shard_svg(~start_shape, m, Tile(shard)))
-               |> Option.map(~f=x => (x, Content)),
-             ]
-           | num_lb =>
-             multiline_shard(num_lb, m, (Some(Convex), Some(Convex)))
-             |> List.map(~f=Option.map(~f=x => (x, Content)))
-           };
+           let shard =
+             shard_svg(~start_shape, m, Tile(Tile.shard_of(t, index)));
+           String.contains(token, '\n')
+             ? multiline(~comment=false, token, shard)
+             : [Some((shard, Content))];
          });
     let shape_at = index =>
       Some(snd(Mold.nibs(~index, Tile.mold(t))).shape);
@@ -244,32 +223,30 @@ let segment_rows =
   and of_projector = (~start_shape, p: Base.projector): list(option(_)) =>
     switch (Measured.find_pr_opt(p, measured)) {
     | None => failwith("Highlight.of_projector: missing measurement")
-    | Some(_m) =>
+    | Some(m) =>
       let shape = ProjectorCore.Shape.Map.lookup(p.id, shape_map);
-      /* Handling this internal to ProjectorsView at the moment because the
-       * commented-out strategy doesn't work well, since the inserted str8-
-       * edged lines vertical edge placement doesn't account for whether
-       * the initial/final rows begin/end as concave/convex, and hence are
-       * of slightly different lengths than is desirable */
-      let num_lb =
+      /* Tab rows are deferred until the next newline in the text, but
+         the tint covers them here. Block rows are already measured. */
+      let (extent, breaks) =
         switch (shape.vertical) {
-        | Inline => 0
-        | Tab(num_lbs) => num_lbs
-        | Block(num_lbs) => num_lbs
+        | Inline => (m, 0)
+        | Block(n) => (m, n)
+        | Tab(n) =>
+          let last = Point.add(m.last, Point.mk(~row=n, ~col=0));
+          (
+            {
+              ...m,
+              last,
+            },
+            n,
+          );
         };
-      if (num_lb == 0) {
-        [
-          Some((
-            shard_svg(
-              ~start_shape,
-              Measured.find_pr(p, measured),
-              Projector(p),
-            ),
-            Content,
-          )),
-        ];
+      let shard = shard_svg(~start_shape, extent, Projector(p));
+      on_projector(shard);
+      if (breaks == 0) {
+        [Some((shard, Content))];
       } else {
-        List.init(num_lb + 1, ~f=_ => None);
+        List.init(breaks + 1, ~f=_ => None);
       };
     }
   and of_segment =
@@ -398,8 +375,12 @@ let bridge =
 };
 
 /* A segment's rows, blank rows bridged */
-let rows_of_segment = (~measured, ~shape_map, ~shape_init, segment) =>
-  segment_rows(~measured, ~shape_map, ~shape_init, segment) |> bridge;
+let bridged_rows =
+    (~on_projector, ~measured, ~shape_map, ~shape_init, segment) =>
+  segment_rows(~on_projector, ~measured, ~shape_map, ~shape_init, segment)
+  |> bridge;
+
+let rows_of_segment = bridged_rows(~on_projector=ignore);
 
 /* --- Unified outline path construction ---
  *
@@ -470,7 +451,6 @@ let outline_path =
   | [] => []
   | [first, ..._] =>
     let last = List.last_exn(rows);
-    let n = List.length(rows);
 
     let lx = (row: row_data) => left_x(row) -. origin_col;
     let rx = (row: row_data) => right_x(row) -. origin_col;
@@ -485,50 +465,27 @@ let outline_path =
         H({ x: rx(first) }),
       ];
 
-    let right_side =
-      rows
-      |> List.mapi(~f=(i, row) => {
-           let chevron = ShardDec.chevron(row.right_tip, Right);
-           let step =
-             if (i < n - 1) {
-               let next = List.nth_exn(rows, i + 1);
-               let rx_cur = rx(row);
-               let rx_next = rx(next);
-               if (Float.equal(rx_cur, rx_next)) {
-                 [];
-               } else {
-                 [SvgUtil.Path.H({ x: rx_next })];
-               };
-             } else {
-               [];
-             };
-           chevron @ step;
-         })
+    /* Each edge starts where the previous row left off. */
+    let side = (direction, x, tip, start, rows) =>
+      List.folding_map(
+        rows,
+        ~init=x(start),
+        ~f=(previous, row) => {
+          let current = x(row);
+          let edge = ShardDec.chevron(tip(row), direction);
+          (
+            current,
+            Float.equal(previous, current)
+              ? edge : [SvgUtil.Path.H({ x: current }), ...edge],
+          );
+        },
+      )
       |> List.concat;
 
+    let right_side = side(Right, rx, row => row.right_tip, first, rows);
     let bottom = [SvgUtil.Path.H({ x: lx(last) })];
-
-    let rows_rev = List.rev(rows);
     let left_side =
-      rows_rev
-      |> List.mapi(~f=(i, row) => {
-           let chevron = ShardDec.chevron(row.left_tip, Left);
-           let step =
-             if (i < n - 1) {
-               let next_up = List.nth_exn(rows_rev, i + 1);
-               let lx_cur = lx(row);
-               let lx_next = lx(next_up);
-               if (Float.equal(lx_cur, lx_next)) {
-                 [];
-               } else {
-                 [SvgUtil.Path.H({ x: lx_next })];
-               };
-             } else {
-               [];
-             };
-           chevron @ step;
-         })
-      |> List.concat;
+      side(Left, lx, row => row.left_tip, last, List.rev(rows));
 
     top @ right_side @ bottom @ left_side @ [SvgUtil.Path.Z];
   };
@@ -581,6 +538,7 @@ let sweep_width_ratio = 0.45;
 
 let svg_of_group =
     (
+      ~attr=[],
       ~font_metrics: FontMetrics.t,
       ~clss: list(string),
       ~sweep: bool=false,
@@ -645,24 +603,26 @@ let svg_of_group =
     Some(
       Node.create_svg(
         "svg",
-        ~attrs=[
-          Attr.classes(["shard"] @ clss),
-          Attr.create(
-            "style",
-            sprintf(
-              "position: absolute; left: %fpx; top: %fpx; width: %fpx; height: %fpx;",
-              bb.min_col *. font_metrics.col_width,
-              float_of_int(bb.min_row) *. font_metrics.row_height,
-              width_f *. font_metrics.col_width,
-              height_f *. font_metrics.row_height,
+        ~attrs=
+          [
+            Attr.classes(["shard"] @ clss),
+            Attr.create(
+              "style",
+              sprintf(
+                "position: absolute; left: %fpx; top: %fpx; width: %fpx; height: %fpx;",
+                bb.min_col *. font_metrics.col_width,
+                float_of_int(bb.min_row) *. font_metrics.row_height,
+                width_f *. font_metrics.col_width,
+                height_f *. font_metrics.row_height,
+              ),
             ),
-          ),
-          Attr.create(
-            "viewBox",
-            sprintf("%f 0 %f %d", 0.0, width_f, height),
-          ),
-          Attr.create("preserveAspectRatio", "none"),
-        ],
+            Attr.create(
+              "viewBox",
+              sprintf("%f 0 %f %d", 0.0, width_f, height),
+            ),
+            Attr.create("preserveAspectRatio", "none"),
+          ]
+          @ attr,
         [SvgUtil.Path.view(~attrs=[], path_cmds)] @ active_sweep,
       ),
     );
@@ -836,8 +796,10 @@ let selection_rows =
 
 /* --- Public API --- */
 
-let of_segment =
+let draw_segment =
     (
+      ~attr=[],
+      ~on_projector,
       ~measured: Measured.t,
       ~shape_map: ProjectorCore.Shape.Map.t,
       ~font_metrics: FontMetrics.t,
@@ -848,11 +810,16 @@ let of_segment =
     )
     : list(Node.t) => {
   let rows =
-    rows_of_segment(~measured, ~shape_map, ~shape_init, segment)
+    bridged_rows(~on_projector, ~measured, ~shape_map, ~shape_init, segment)
     |> List.map(~f=((m, tips)) => row_data_of(m, tips));
   let groups = group_consecutive(rows);
-  List.filter_map(~f=svg_of_group(~font_metrics, ~clss, ~sweep), groups);
+  List.filter_map(
+    ~f=svg_of_group(~attr, ~font_metrics, ~clss, ~sweep),
+    groups,
+  );
 };
+
+let of_segment = draw_segment(~on_projector=ignore);
 
 let selection =
     (
@@ -936,8 +903,9 @@ let indicated_refractor =
   );
 };
 
-let color =
+let color_term =
     (
+      ~mark_projectors,
       ~syntax: CachedSyntax.t,
       ~font_metrics: FontMetrics.t,
       ~sweep: bool=false,
@@ -951,18 +919,41 @@ let color =
      piece answers for it. */
   | Some([first, ..._] as segment)
       when Measured.is_laid_out(first, syntax.measured) =>
-    of_segment(
-      ~measured=syntax.measured,
-      ~shape_map=syntax.shape_map,
-      ~font_metrics,
-      ~shape_init=Some(Convex),
-      ~clss,
-      ~sweep,
-      segment,
-    )
+    /* A projector paints over ordinary backings. Use the same shape as
+       its own backing, including the full height of a block. */
+    let overlays = ref([]);
+    let on_projector = ((measurement, tips)) =>
+      if (mark_projectors) {
+        overlays :=
+          [
+            ShardDec.simple(
+              {
+                font_metrics,
+                measurement,
+                tips,
+              },
+              ["projector-highlight", ...clss],
+            ),
+            ...overlays^,
+          ];
+      };
+    let rows =
+      draw_segment(
+        ~on_projector,
+        ~measured=syntax.measured,
+        ~shape_map=syntax.shape_map,
+        ~font_metrics,
+        ~shape_init=Some(Convex),
+        ~clss,
+        ~sweep,
+        segment,
+      );
+    List.rev_append(overlays^, rows);
   | Some(_)
   | None => []
   };
+
+let color = color_term(~mark_projectors=true);
 
 let colors =
     (
@@ -1071,6 +1062,7 @@ let incr_eval =
       ~show_active=show_active_eval,
       pending_eval_ids,
     );
+  let color = color_term(~mark_projectors=false);
   div_c(
     "incremental-highlights",
     List.concat_map(

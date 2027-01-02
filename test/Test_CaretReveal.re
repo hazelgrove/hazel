@@ -657,6 +657,68 @@ let law =
     )
   );
 
+/* The intersection report precedes the resize. The editor may change
+   between that resize and the layout pass that performs the scroll. */
+let resize = () =>
+  on_page((main, _, caret) => {
+    let events = Js.Unsafe.obj([||]);
+    FakePage.with_props(
+      FakePage.window,
+      [
+        (
+          "addEventListener",
+          Js.Unsafe.inject(
+            Js.wrap_callback((name, callback, _) =>
+              Js.Unsafe.set(events, name, callback)
+            ),
+          ),
+        ),
+      ],
+      () => {
+        let restoring = ref(false);
+        let track =
+          Web.EditorLayout.follow_caret_on_resize(~restoring=() => restoring^);
+        track(~row_height=20., "one");
+        let report = (visible): unit =>
+          Js.Unsafe.meth_call(
+            caret,
+            "reportIntersection",
+            [|Js.Unsafe.inject(Js.bool(visible))|],
+          );
+        let change = (~switch_cell=false, height, expected) => {
+          Js.Unsafe.set(FakePage.window, "innerHeight", height);
+          Js.Unsafe.set(main, "clientHeight", height);
+          let _: unit =
+            Js.Unsafe.meth_call(
+              events,
+              "resize",
+              [|Js.Unsafe.inject(Js.Unsafe.obj([||]))|],
+            );
+          if (switch_cell) {
+            track(~row_height=20., "two");
+          };
+          FakePage.layout();
+          close(
+            "scroll after resize",
+            expected,
+            Js.Unsafe.get(main, "scrollTop"),
+          );
+        };
+        report(false);
+        change(350, 0.);
+        report(true);
+        change(350, 0.);
+        restoring := true;
+        change(320, 0.);
+        restoring := false;
+        change(~switch_cell=true, 310, 0.);
+        report(true);
+        /* The caret's row ends at 420. Only a jump adds a margin. */
+        change(300, 120.);
+      },
+    );
+  });
+
 module Breadcrumbs = {
   let show = (page: Web.Page.Model.t, ~index=(-1), call_stack) => {
     let r = Haz3lcore.Refractors.init;
@@ -828,6 +890,11 @@ let action_scroll = () => {
 let tests = (
   "CaretReveal",
   [
+    test_case(
+      "shrink follows a visible caret in the same cell",
+      `Quick,
+      resize,
+    ),
     test_case(
       "refit the call path when the bar narrows",
       `Quick,

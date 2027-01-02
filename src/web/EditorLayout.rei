@@ -12,3 +12,8 @@ let after_display:
     ~follow_rows: Util.AfterLayout.read
   ) =>
   unit;
+
+/* Register once, then pass the row height and the displayed editor key after
+   each render. */
+let follow_caret_on_resize:
+  (~restoring: unit => bool, ~row_height: float, string) => unit;

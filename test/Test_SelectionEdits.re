@@ -5,6 +5,7 @@ let programs = [|
   "if x then 1 else 2",
   "let abx = 1 in 22 + abx",
   "1 + 23 + 4",
+  "let b = \"red\nblue\" in b",
   "^^fold(tu) + 25",
   "^^fold(t)&&uv",
   "f(abc, \"st\")",
@@ -175,7 +176,7 @@ let selection_edits = (((start, _, _) as case, last)) => {
 
 let law =
   QuickAndSlow.law(
-    ~quick=18,
+    ~quick=6,
     ~count=1000,
     ~aims=[completed_case],
     "inner carets stay in tokens and deletions remove the selection, keeping literal delimiters",

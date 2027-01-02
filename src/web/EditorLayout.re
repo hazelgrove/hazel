@@ -77,3 +77,74 @@ let after_display =
   /* Only the displayed model may publish the visible rows. */
   rows(editor_key, Some(follow_rows));
 };
+
+/* The resize event sees the new layout. The last intersection report
+   still describes the caret before that resize, including any manual
+   scroll away from it. Track just the displayed editor's caret. */
+let follow_caret_on_resize = (~restoring) => {
+  open Js_of_ocaml;
+  let owner = ref(None);
+  let visible = ref(false);
+  let observe = (entries, _) =>
+    Js.to_array(entries)
+    |> Array.iter(
+         ~f=(entry: Js.t(IntersectionObserver.intersectionObserverEntry)) =>
+         Option.iter(owner^, ~f=((_, caret)) =>
+           if (phys_equal(entry##.target, Js.Unsafe.coerce(caret))) {
+             visible := Js.to_bool(entry##.isIntersecting);
+           }
+         )
+       );
+  let observer =
+    [%js new IntersectionObserver.intersectionObserver](
+      Js.wrap_callback(observe),
+      IntersectionObserver.empty_intersection_observer_options(),
+    );
+  let height = ref(Dom_html.window##.innerHeight);
+  let line = ref(0.);
+  let resize = _ => {
+    let now = Dom_html.window##.innerHeight;
+    if (now < height^ && visible^ && !restoring()) {
+      let before = owner^;
+      AfterLayout.scroll(
+        () =>
+          if (phys_equal(before, owner^)) {
+            JsUtil.scroll_cursor_into_view_if_needed(
+              ~row_height=line^,
+              Minimal,
+              (),
+            );
+          },
+        (),
+      );
+    };
+    height := now;
+    Js._true;
+  };
+  ignore(
+    Dom_html.addEventListener(
+      Dom_html.window,
+      Dom_html.Event.make("resize"),
+      Dom_html.handler(resize),
+      Js._false,
+    ),
+  );
+  (~row_height, editor_key) => {
+    line := row_height;
+    let current =
+      Option.map(JsUtil.get_elem_by_id_opt("caret"), ~f=caret =>
+        (editor_key, caret)
+      );
+    if (!
+          Option.equal(
+            Tuple2.equal(~eq1=String.equal, ~eq2=phys_equal),
+            current,
+            owner^,
+          )) {
+      observer##disconnect;
+      visible := false;
+      owner := current;
+      Option.iter(current, ~f=((_, caret)) => observer##observe(caret));
+    };
+  };
+};

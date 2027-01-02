@@ -146,6 +146,24 @@ let kinds_of_tag = List.map(~f=text_without_tag_ids);
 let tests = (
   "ContextInspector",
   [
+    test_case("built-in recursive aliases display as declarations", `Quick, () =>
+      List.iter(
+        [
+          ("JSON", "JSON"),
+          ("ColorValue", "ColorValue"),
+          ("Html", "Html(m)"),
+        ],
+        ~f=((name, head)) => {
+          let shown = render(TVarEntry(alias_entry("1", name)));
+          check(
+            bool,
+            shown,
+            true,
+            String.is_prefix(shown, ~prefix="type " ++ head ++ " = + "),
+          );
+        },
+      )
+    ),
     test_case(
       "a multi-binder recursive alias shows its head and its self-reference",
       `Quick,
@@ -314,12 +332,12 @@ let tests = (
         let inner = "let g : poly c -> c -> c = typfun b -> fun z -> z in x in 1";
         check(
           list(string),
-          "one that an implicit poly binds",
-          ["x:a", "y:b~", "z:b"],
+          "implicit and free variables",
+          ["x:a", "y:b~", "z:b", "f:a' -> b' -> a'"],
           types_at(
             "let f : a -> b -> a = fun x -> fun y -> " ++ inner,
             ~at="z",
-            ["x:", "y:", "z:"],
+            ["x:", "y:", "z:", "f:"],
           )
           |> kinds_of_tag,
         );
@@ -339,16 +357,35 @@ let tests = (
           |> kinds_of_tag,
         );
         check(
-          list(string),
-          "and one that nothing binds",
-          ["f:a' -> b' -> a'", "y:b~"],
+          bool,
+          "one that a written typfun binds",
+          true,
           types_at(
-            "let f : a -> b -> a = fun x -> fun y -> " ++ inner,
+            "let f : poly a, b -> a -> b -> a = typfun a, b -> fun x -> fun y -> "
+            ++ inner,
             ~at="z",
-            ["f:", "y:"],
+            ["y:"],
+          )
+          |> List.for_all(~f=String.is_prefix(~prefix="y:b~")),
+        );
+        check(
+          list(string),
+          "but not an alias's parameter",
+          ["type R(b)=+ C(b)", "y:b~"],
+          types_at(
+            "type R(b) = + C(b) in let f : a -> b -> a = fun x -> fun y -> "
+            ++ inner,
+            ~at="z",
+            ["type R", "y:"],
           )
           |> kinds_of_tag,
         );
+      },
+    ),
+    test_case(
+      "two shadowed variables with the same name get distinct tags",
+      `Slow,
+      () => {
         let two =
           types_at(
             "let f : a -> Int = fun x -> let g : poly a -> (a, a -> Int) -> Int = fun (y, h) -> type a = Bool in let z = 1 in z in 1 in f",
@@ -393,30 +430,6 @@ let tests = (
               List.find_all_dups(types, ~compare=String.compare),
             );
           },
-        );
-        check(
-          bool,
-          "one that a written typfun binds",
-          true,
-          types_at(
-            "let f : poly a, b -> a -> b -> a = typfun a, b -> fun x -> fun y -> "
-            ++ inner,
-            ~at="z",
-            ["y:"],
-          )
-          |> List.for_all(~f=String.is_prefix(~prefix="y:b~")),
-        );
-        check(
-          list(string),
-          "but not an alias's parameter",
-          ["type R(b)=+ C(b)", "y:b~"],
-          types_at(
-            "type R(b) = + C(b) in let f : a -> b -> a = fun x -> fun y -> "
-            ++ inner,
-            ~at="z",
-            ["type R", "y:"],
-          )
-          |> kinds_of_tag,
         );
       },
     ),
