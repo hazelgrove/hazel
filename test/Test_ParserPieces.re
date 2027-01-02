@@ -959,10 +959,29 @@ let same = (~min_segment_size=?, ~root=Sort.Exp, name, text) =>
 
 let long = c => String.make(100, c);
 
+/* to_pieces reads each character under this: an exception that is a fault of
+   the program must not come back as a text that does not parse. */
+let raised_again = (name, exn) =>
+  Alcotest.test_case(name ++ " is raised again", `Quick, () =>
+    Alcotest.check_raises(name, exn, () =>
+      ignore(Haz3lcore.Parser.none_on_parser_exn(() => raise(exn)))
+    )
+  );
+
 let tests = (
   "Parser: pieces read as the whole",
   after_a_cut
   @ [
+    raised_again("a failed assertion", Assert_failure(("Parser.re", 1, 0))),
+    raised_again("a stack overflow", Stdlib.Stack_overflow),
+    raised_again("running out of memory", Stdlib.Out_of_memory),
+    Alcotest.test_case("another exception reads as no parse", `Quick, () =>
+      Alcotest.(check(option(unit)))(
+        "no parse",
+        None,
+        Haz3lcore.Parser.none_on_parser_exn(() => failwith("no parse")),
+      )
+    ),
     same(
       "a module whose print binds a free name before the braces",
       ~root=Mod,

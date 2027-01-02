@@ -193,6 +193,18 @@ let starts_trigger = cs =>
 let is_apart = (~loading, ~last, z: Zipper.t, cs) =>
   ended(~last, z) || loading && z.caret == Outer && starts_trigger(cs);
 
+/* A parser exception reads as "the text did not parse", but not one that
+   says nothing about the text: a failed assertion, or running out of stack or
+   memory, is a fault of the program, and is raised again. */
+let none_on_parser_exn =
+    (~name="to_segment", parse: unit => option('a)): option('a) =>
+  try(parse()) {
+  | (Assert_failure(_) | Stack_overflow | Out_of_memory) as exn => raise(exn)
+  | exn =>
+    print_endline("WARN: Parser." ++ name ++ ": " ++ Exn.to_string(exn));
+    None;
+  };
+
 /* Type the first of `cs`, after `last`, without auto_indent, so that the input
    is reproduced faithfully, with no spaces added. Also what was typed and what is
    left. */
@@ -207,7 +219,7 @@ let type_keys =
     ) => {
   let (keys, rest) = next_keys(z, cs);
   let z =
-    try(
+    none_on_parser_exn(~name, () =>
       Settle.type_text(
         ~loading,
         ~auto_indent=false,
@@ -216,11 +228,7 @@ let type_keys =
         z,
         ~root,
       )
-    ) {
-    | exn =>
-      print_endline("WARN: Parser." ++ name ++ ": " ++ Exn.to_string(exn));
-      None;
-    };
+    );
   Option.map(z, ~f=z => (z, keys, rest));
 };
 
