@@ -145,8 +145,9 @@ second pair has distinct operands, so neither invocation is missing.
     --> -:1:52
 
 A dropped inner trigger before a surviving subterm trigger of the same
-kind, before written parentheses or a tuple, or around an empty slot
-still occupies its exact columns in the file.
+kind or before written parentheses or a tuple still occupies its exact
+columns in the file, and a slow-parsed file with a dropped inner trigger
+keeps its positions too.
 
   $ printf '^^probe(^^probe(^^probe(x) + 1))' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
   [124]
@@ -163,10 +164,13 @@ still occupies its exact columns in the file.
     --> -:1:20
     --> -:1:23
     --> -:1:29
-  $ printf '^^statics(^^probe()); x' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  $ printf '^^statics(^^probe(x)); y : (1, 2)' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
   [124]
-  $ grep -E 'SLOW PARSE| --> ' errors
-    --> -:1:23
+  $ grep ' --> ' errors
+    --> -:1:29
+    --> -:1:32
+    --> -:1:19
+    --> -:1:24
 
 A pin discards an unused option. Its spelling still counts in the file,
 and must not undo the grouping correction on the earlier probe.

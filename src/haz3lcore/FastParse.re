@@ -303,7 +303,7 @@ let group_targets = (~sort, targets, seg) =>
 let weave =
     (
       ~literal_triggers=false,
-      ~dropped: Int.Set.t=Int.Set.empty,
+      ~dropped: option(Int.Set.t)=None,
       ~materialize: materialize,
       ~loading,
       ~collect_refractors: bool,
@@ -424,15 +424,14 @@ let weave =
   };
   let peek = (k: int): option(string) =>
     idx^ + k < Array.length(toks) ? Some(toks[idx^ + k].text) : None;
-  /* Projector trigger in the source (^^kind( ... ) or ^^kind()): the menhir
-     parse dropped it, so the segment holds the bare wrapped term (or a hole
-     for an empty trigger). Consume the trigger tokens around the corresponding
-     pieces and materialize the projector piece. The first unmatched `)` closes
-     the trigger: inner parens are consumed symmetrically by the wrapped
-     pieces. */
+  /* Projector trigger in the source (^^kind( ... )): the menhir parse
+     dropped it, so the segment holds the bare wrapped term. Consume the
+     trigger tokens around the corresponding pieces and materialize the
+     projector piece. The first unmatched `)` closes the trigger: inner
+     parens are consumed symmetrically by the wrapped pieces. */
   let is_trigger_next = (): bool =>
     switch (peek(0), peek(1)) {
-    | (Some(t), Some("(" | "()")) =>
+    | (Some(t), Some("(")) =>
       Option.is_some(Token.of_projector_invoke(t))
       && String.equal(toks[idx^ + 1].gap, "")
     | (Some(_), Some(_) | None)
@@ -452,35 +451,24 @@ let weave =
     Option.exists(trigger_kind(trigger), ~f=kind =>
       !Language.ProjectorKind.is_refractor(kind)
     );
-  /* An empty trigger (`^^probe()` or `^^probe( )`) expands to a Grout hole
-     in the editor, whose measured width would be 1 column. When measuring file
-     positions, represent its parens directly with the hole's id so the hole
-     stays locatable and the trigger has its exact width in the file. */
-  let empty_paren_tile = (~id: Id.t, close_gap: option(string)): Piece.t =>
-    switch (close_gap) {
+  /* When the collecting weave ran (fast parse), `dropped` holds the exact
+     token indices of replaced triggers. Only when a file fell back to the
+     slow parse (`dropped = None`) fall back to checking whether the expanded
+     segment lacks a matching head refractor tile (slow-parsed files never
+     have editor-added grouping parens). */
+  let is_dropped = (seg: Segment.t): bool =>
+    switch (dropped) {
+    | Some(set) => Set.mem(set, idx^)
     | None =>
-      Piece.Tile({
-        id,
-        form: Form.Compound(ApEmpty),
-        sort: Sort.Exp,
-        shards: [0],
-        children: [],
-      })
-    | Some(gap) =>
-      Piece.Tile({
-        id,
-        form: Form.Compound(Ap),
-        sort: Sort.Exp,
-        shards: [0, 1],
-        children: [gap_pieces(gap)],
-      })
-    };
-  let single_grout = (seg: Segment.t): option(Grout.t) =>
-    switch (List.filter(seg, ~f=p => !Piece.is_secondary(p))) {
-    | [Piece.Grout(g)] => Some(g)
-    | []
-    | [Piece.Tile(_) | Piece.Secondary(_) | Piece.Projector(_), ..._]
-    | [Piece.Grout(_), _, ..._] => None
+      trigger_is_refractor(toks[idx^].text)
+      && (
+        switch (seg) {
+        | [Tile(t), ..._] =>
+          !same_refractor(toks[idx^].text, Tile.token(t, 0))
+        | [Grout(_) | Secondary(_) | Projector(_), ..._]
+        | [] => true
+        }
+      )
     };
   /* At file load the outer segment is remolded already. Inside a child,
      a type sum or tuple extension can straddle an ascription, as in
@@ -576,7 +564,7 @@ let weave =
     switch (seg) {
     | [] => None
     | [_, ..._] when !is_trigger_next() => None
-    | [_, ..._] when literal_triggers && Set.mem(dropped, idx^) =>
+    | [_, ..._] when literal_triggers && is_dropped(seg) =>
       /* The collecting weave dropped this trigger because a later one
          pinned the same root. Measure it from the file, keeping the
          operand IDs. */
@@ -650,28 +638,6 @@ let weave =
       let sort = Tile.mold(ap_tile).out;
       let ap = Piece.mk_tile((Form.Compound(ApEmpty), sort), []);
       gap_pieces(gap) @ [ap];
-    | Tile({ form: Form.Compound(Ap), children: [child], _ })
-        when
-          literal_triggers
-          && (
-            peek(0) == Some("()")
-            || peek(0) == Some("(")
-            && peek(1) == Some(")")
-          )
-          && Option.is_some(single_grout(child)) =>
-      /* Empty trigger (`^^probe()` or `^^probe( )`) whose hole was expanded
-         into `^^probe(¿)`. Measure the source parens directly under the hole's
-         id instead of adding a 1-column Grout. */
-      let g = Option.value_exn(single_grout(child));
-      if (peek(0) == Some("()")) {
-        let (gap, _) = expect("()");
-        gap_pieces(gap) @ [empty_paren_tile(~id=g.id, None)];
-      } else {
-        let (open_gap, _) = expect("(");
-        let (close_gap, _) = expect(")");
-        gap_pieces(open_gap)
-        @ [empty_paren_tile(~id=g.id, Some(close_gap))];
-      };
     | Tile(t) when Tile.is_explicit_hole(t) =>
       /* source `?` keeps the explicit tile; `¿` means implicit Grout */
       let (gap, tok) = expect_hole();
@@ -751,81 +717,33 @@ let weave =
         }),
       ];
     }
-  /* Trigger syntax ^^kind( ... ) or ^^kind(): consume the trigger token and
-     its parens around the woven wrapped pieces. Shared by collecting,
-     projectors and dropped triggers in literal_triggers mode; returns
-     (trigger, gap before it, the woven pieces inside — or the full
-     invocation when measuring a dropped trigger — and remaining segment).
-     The first unmatched `)` closes the trigger: inner parens are consumed
-     symmetrically by the wrapped pieces. */
+  /* Trigger syntax ^^kind( ... ): consume the trigger token and its parens
+     around the woven wrapped pieces. Shared by collecting, projectors and
+     dropped triggers in literal_triggers mode; returns (trigger, gap before
+     it, the woven pieces inside — or the full invocation when measuring a
+     dropped trigger — and remaining segment). The first unmatched `)` closes
+     the trigger: inner parens are consumed symmetrically by the wrapped
+     pieces. */
   and consume_trigger =
       (seg: Segment.t): (string, string, Segment.t, Segment.t) => {
     let trigger = toks[idx^].text;
     let (trig_gap, _) = expect(trigger);
-    let empty_body = (close_gap: option(string)) => {
-      let gap = Option.value(close_gap, ~default="");
-      if (literal_triggers) {
-        switch (seg) {
-        | [Grout(g), ...rest] => (
-            trigger,
-            trig_gap,
-            [
-              Piece.mk_tile(Form.classify_label(Exp, [trigger]), []),
-              empty_paren_tile(~id=g.id, close_gap),
-            ],
-            rest,
-          )
-        | []
-        | [Tile(_) | Secondary(_) | Projector(_), ..._] => raise(Mismatch)
-        };
-      } else {
-        switch (seg) {
-        | [Tile(t), ...rest] when Tile.is_explicit_hole(t) => (
-            trigger,
-            trig_gap,
-            gap_pieces(gap) @ [Piece.Grout(Grout.mk(~id=t.id, Convex))],
-            rest,
-          )
-        | []
-        | [Tile(_) | Grout(_) | Secondary(_) | Projector(_), ..._] =>
-          raise(Mismatch)
-        };
-      };
+    let (paren_gap, _) = expect("(");
+    if (!String.equal(paren_gap, "")) {
+      raise(
+        Mismatch /* triggers are written ^^kind( adjacent */
+      );
     };
-    if (peek(0) == Some("()")) {
-      let (paren_gap, _) = expect("()");
-      if (!String.equal(paren_gap, "")) {
-        raise(Mismatch);
-      };
-      empty_body(None);
-    } else {
-      let (paren_gap, _) = expect("(");
-      if (!String.equal(paren_gap, "")) {
-        raise(
-          Mismatch /* triggers are written ^^kind( adjacent */
-        );
-      };
-      if (peek(0) == Some(")")) {
-        let (close_gap, _) = expect(")");
-        empty_body(Some(close_gap));
-      } else {
-        let (wrapped, rest) =
-          weave_seg(
-            ~sort=() => Sort.Exp,
-            ~inside_trigger=true,
-            ref([]),
-            seg,
-          );
-        let (close_gap, _) = expect(")");
-        let body = wrapped @ gap_pieces(close_gap);
-        (
-          trigger,
-          trig_gap,
-          literal_triggers ? Segment.invocation(trigger, body) : body,
-          rest,
-        );
-      };
-    };
+    let (wrapped, rest) =
+      weave_seg(~sort=() => Sort.Exp, ~inside_trigger=true, ref([]), seg);
+    let (close_gap, _) = expect(")");
+    let body = wrapped @ gap_pieces(close_gap);
+    (
+      trigger,
+      trig_gap,
+      literal_triggers ? Segment.invocation(trigger, body) : body,
+      rest,
+    );
   };
   let targets = ref([]);
   let (woven, _) = weave_seg(~sort=() => Sort.Exp, targets, seg);
@@ -862,7 +780,7 @@ let weave =
    indices recorded during collection, and take the gaps from the file.
    Recovering parses need not match the lexer, in which case keep their best
    available positions. */
-let with_source_gaps = (~dropped=Int.Set.empty, text, segment) =>
+let with_source_gaps = (~dropped=?, text, segment) =>
   switch (lex_with_gaps(StringUtil.unix_linebreaks(text))) {
   | None => segment
   | Some({ toks, trailing_gap, _ }) =>

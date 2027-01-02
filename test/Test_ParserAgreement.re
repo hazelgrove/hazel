@@ -75,11 +75,7 @@ let point_at = (text: string, offset: int): Util.Point.t => {
 };
 
 let is_known_trigger = (token: string): bool =>
-  Option.bind(
-    Token.of_projector_invoke_base(token),
-    ~f=ProjectorKind.of_name_opt,
-  )
-  |> Option.is_some;
+  Token.is_projector_invoke(token) || Triggers.is_refractor_trigger(token);
 
 /* Non-trigger, non-implicit-hole tokens of `text` with their direct
    character positions. All trigger wrappers (both kept and dropped) are
@@ -92,10 +88,6 @@ let source_tokens = (text: string): list((Util.Point.t, string)) => {
         when
           is_known_trigger(token) && paren_off == off + String.length(token) =>
       go([true, ...stack], rest)
-    | [(off, token), (paren_off, "()"), ...rest]
-        when
-          is_known_trigger(token) && paren_off == off + String.length(token) =>
-      go(stack, rest)
     | [(off, "("), ...rest] => [
         (point_at(text, off), "("),
         ...go([false, ...stack], rest),
@@ -427,13 +419,6 @@ let probe_coverage = (~dropped=Int.Set.empty, text) => {
       } else {
         [token, ...go(i + 2, [true, ...stack], rest)];
       }
-    | [token, "()", ...rest]
-        when Option.is_some(Triggers.refractor_of_invoke_token(token)) =>
-      if (Set.mem(dropped, i)) {
-        go(i + 2, stack, rest);
-      } else {
-        [token, ")", ...go(i + 2, stack, rest)];
-      }
     | ["(", ...rest] => go(i + 1, [false, ...stack], rest)
     | [")", ...rest] =>
       switch (stack) {
@@ -490,9 +475,7 @@ let outcome = (text: string): outcome => {
     | Ok({ dropped_refractors, _ }) => !Set.is_empty(dropped_refractors)
     | Error(_) => false
     };
-  let moved =
-    !kept
-    && (has_dropped || probe_can_change(text) || probe_has_edge_gap(text));
+  let moved = !kept && probe_can_change(text);
   let editor =
     switch (fast) {
     | Ok({ zipper: loaded, _ }) when moved =>
@@ -1185,7 +1168,7 @@ let agree = [
     ],
   ),
   (
-    "dropped nested triggers before subterm triggers, written parens, tuples and empty triggers",
+    "dropped nested triggers before subterm triggers, written parens and tuples",
     [
       "^^probe(^^probe(^^probe(x) + 1))",
       "^^probe(^^probe_table(^^probe(x) + 1))",
@@ -1193,10 +1176,6 @@ let agree = [
       "^^statics(^^probe((x, y)))",
       "let a : ^^probe(^^statics((Int, Int))) = x in a",
       "let ^^probe(^^statics((a, b))) = x in a + b",
-      "^^statics(^^probe()); x",
-      "^^statics(^^probe( )); x",
-      "^^probe(); x",
-      "^^probe( ); x",
     ],
   ),
   (

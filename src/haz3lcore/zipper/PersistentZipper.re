@@ -150,22 +150,14 @@ let fast_load = (~root, text) =>
    around projectors and probes. Measure that text for CLI excerpts and
    position checks. */
 let source_positions =
-    (~dropped=Int.Set.empty, source: string, zipper: Zipper.t): Measured.t => {
+    (~dropped=?, source: string, zipper: Zipper.t): Measured.t => {
   let refractors = zipper.refractors.manuals;
-  let zipped = Zipper.unselect_and_zip(~erase_buffer=true, zipper);
-  let expanded = Printer.invocations(~refractors, zipped);
-  let is_projector =
-    fun
-    | Piece.Projector(_) => true
-    | Piece.Tile(_)
-    | Piece.Grout(_)
-    | Piece.Secondary(_) => false;
-  let has_invocations =
-    !List.is_empty(refractors)
-    || Segment.exists_deep(zipped, ~f=is_projector);
+  let expanded =
+    Zipper.unselect_and_zip(~erase_buffer=true, zipper)
+    |> Printer.invocations(~refractors);
   let segment =
-    has_invocations
-      ? FastParse.with_source_gaps(~dropped, source, expanded) : expanded;
+    List.is_empty(refractors)
+      ? expanded : FastParse.with_source_gaps(~dropped?, source, expanded);
   Measured.of_segment(segment, ProjectorCore.Shape.Map.empty, Id.Map.empty);
 };
 
@@ -178,11 +170,12 @@ let source_positions =
    Only the writer's final newline is stripped (see persist); all other
    edge whitespace is content — leading/trailing blank lines round-trip. */
 let parse_text_with_dropped =
-    (~source: string, ~root, text: string): option((Zipper.t, Int.Set.t)) => {
+    (~source: string, ~root, text: string)
+    : option((Zipper.t, option(Int.Set.t))) => {
   let text = StringUtil.strip_final_newline(text);
   switch (fast_load(~root, text)) {
   | Ok({ zipper, dropped_refractors, _ }) =>
-    Some((zipper, dropped_refractors))
+    Some((zipper, Some(dropped_refractors)))
   | Error(why) =>
     /* MarkerParse subsumes the plain typing parse and also turns
        `¿`/`⧖` markers back into Grout (fast-path bails land here). Console-visible: every slow parse names itself. */
@@ -198,7 +191,7 @@ let parse_text_with_dropped =
       Some((
         Zipper.unzip(~direction=Left, Zipper.unselect_and_zip(z))
         |> ZipperBase.update_refractors(_, _ => refractors),
-        Int.Set.empty,
+        None,
       ));
     };
   };
@@ -211,7 +204,7 @@ let parse_with_positions =
     (~source: string, ~root, text: string): option((Zipper.t, Measured.t)) =>
   parse_text_with_dropped(~source, ~root, text)
   |> Option.map(~f=((zipper, dropped)) =>
-       (zipper, source_positions(~dropped, text, zipper))
+       (zipper, source_positions(~dropped?, text, zipper))
      );
 
 /* Persistence never hard-fails: boot has no error channel, and one
