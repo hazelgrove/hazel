@@ -1276,19 +1276,21 @@ let test_active_row = () =>
     },
   );
 
+let single_source = (~display_warnings=true, source) =>
+  ProblemCollection.make(
+    ~display_warnings,
+    [
+      {
+        label: None,
+        sources: [source],
+      },
+    ],
+  );
+
 /* The status shown on each row of the sidebar for [code], or on each of the
    [rows] selected. */
 let check_row_statuses = (~rows=".problem-row", code, expected) => {
-  let collection =
-    ProblemCollection.make(
-      ~display_warnings=true,
-      [
-        {
-          label: None,
-          sources: [source_from_string(code)],
-        },
-      ],
-    );
+  let collection = single_source(source_from_string(code));
   open Virtual_dom_test_helpers.Node_helpers;
   let sidebar =
     Web.ProblemSidebar.view(
@@ -1316,10 +1318,156 @@ let test_warning_message = () => {
   check_row_statuses("let x = 1 in 2", ["Warning: Variable x is unused."]);
 };
 
+let jumps = (collection, flat) => {
+  let settings = Web.Settings.Model.init;
+  let sidebar = settings.sidebar;
+  let settings = {
+    ...settings,
+    sidebar: {
+      ...sidebar,
+      problems: {
+        ...sidebar.problems,
+        flat,
+      },
+    },
+  };
+  let targets = ref([]);
+  let globals =
+    Web.Globals.Model.{
+      ...init(~settings, ()),
+      inject_global: action => {
+        switch (action) {
+        | JumpToTile(id) => targets := [id, ...targets^]
+        /* Any other action violates the row-jump invariant. */
+        | _ => fail("a problem row jumps to its term")
+        };
+        Ui_effect.Ignore;
+      },
+    };
+  open Virtual_dom_test_helpers.Node_helpers;
+  Web.ProblemSidebar.view(~globals, ~cursor=Web.Cursor.empty, ~collection)
+  |> unsafe_convert_exn
+  |> select(~selector=".problem-row")
+  |> List.iter(~f=row => User_actions.click_on(row));
+  List.rev(targets^);
+};
+
+/* Grouped rows follow source order within a category. Flat rows follow
+   source order across categories too. Each click goes to that row's term. */
+let row_order = () => {
+  let source = source_from_string("let x = missing in absent");
+  let collection = single_source(source);
+  let id = token =>
+    Test_HighlightProjector.tile(token, source.syntax.segment)
+    |> Option.value_exn;
+  let jumps = jumps(collection);
+  let sites =
+    list(
+      testable(
+        Fmt.using(Haz3lcore.Id.to_string, Fmt.string),
+        Haz3lcore.Id.equal,
+      ),
+    );
+  check(
+    sites,
+    "grouped",
+    [id("missing"), id("absent"), id("x")],
+    jumps(false),
+  );
+  check(
+    sites,
+    "flat",
+    [id("x"), id("missing"), id("absent")],
+    jumps(true),
+  );
+};
+
+let with_elaboration =
+    (statics: Haz3lcore.CachedStatics.t, editor: Haz3lcore.Editor.Model.t) => {
+  Haz3lcore.(
+    CachedSyntax.mk(
+      ~info_map=statics.info_map,
+      ~dyn_map=Language.Dynamics.Map.empty,
+      ~show_implicit_quantifiers=false,
+      ~elaborated=Some(statics.elaborated),
+      editor.state.zipper,
+    )
+  );
+};
+
+/* A table that fails after elaboration has a row as well as an inline error. */
+let table_error = () => {
+  open Haz3lcore;
+  let editor = editor_of_src("^^table([(a=1)]) : [(b=Int)]");
+  let statics = statics_of_editor(editor);
+  let syntax = with_elaboration(statics, editor);
+  let collection =
+    single_source(
+      ~display_warnings=false,
+      {
+        statics,
+        syntax,
+      },
+    );
+  let messages =
+    List.map(
+      Id.Map.data(syntax.projector_errors), ~f=(e: ProjectorBase.error) =>
+      e.message
+    );
+  check(int, "one table error", 1, List.length(messages));
+  open Virtual_dom_test_helpers.Node_helpers;
+  let rows_for = (~flat) => {
+    let settings = Web.Settings.Model.init;
+    let sidebar = settings.sidebar;
+    let settings = {
+      ...settings,
+      sidebar: {
+        ...sidebar,
+        problems: {
+          ...sidebar.problems,
+          flat,
+        },
+      },
+    };
+    let panel =
+      Web.ProblemSidebar.view(
+        ~globals=Web.Globals.Model.init(~settings, ()),
+        ~cursor=Web.Cursor.empty,
+        ~collection,
+      )
+      |> unsafe_convert_exn;
+    select(
+      panel,
+      ~selector=".problem-row.projector-error > .problem-description",
+    )
+    |> List.map(~f=inner_text);
+  };
+  check(
+    list(string),
+    "the table's error survives grouping",
+    messages,
+    rows_for(~flat=false),
+  );
+  check(
+    list(string),
+    "the table's error appears in flat layout",
+    messages,
+    rows_for(~flat=true),
+  );
+  check(
+    option(int),
+    "the badge counts it",
+    Some(1),
+    List.Assoc.find(collection.counts, Projector, ~equal=Poly.equal),
+  );
+};
+
 let tests = [
   (
     "ProblemCollection.ActiveRow",
     [
+      test_case("the order of row targets", `Quick, row_order),
+      test_case("the table error after elaboration", `Quick, table_error),
       test_case("the warning message", `Quick, test_warning_message),
       test_case("the inspected problem", `Quick, test_active_row),
     ],

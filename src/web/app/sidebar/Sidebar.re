@@ -479,7 +479,7 @@ let view =
               ~explainThisModel,
               {
                 cursor: cursor.info,
-                indicated: Cursor.indicated_id(cursor),
+                indicated: cursor.indicated_piece,
                 deduction: derivation_info,
               },
             )
