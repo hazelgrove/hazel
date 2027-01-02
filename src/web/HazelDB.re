@@ -933,23 +933,42 @@ let restore_patch = (replay_list, view: KV.t((stamp, string)), text) => {
     let stamp = (writer, seq);
     let writes =
       List.fold(entries, ~init=KV.empty, ~f=(acc, { key, value, _ }) =>
-        KV.set(acc, ~key, ~data=value)
+        KV.set(acc, ~key, ~data=Option.map(value, ~f=v => (stamp, v)))
       );
     let get = key => Option.map(KV.find(view, key), ~f=snd);
     let merge = (out, (key, before, value)) => {
       let merged =
         replay_list(~get, ~writing=KV.mem(writes), key, before, value);
-      same(get(key), Some(merged))
-        ? out : KV.set(out, ~key, ~data=Some(merged));
+      if (same(get(key), Some(merged))) {
+        out;
+      } else {
+        let found = Option.map(KV.find(view, key), ~f=fst);
+        let at =
+          switch (
+            classify_store(
+              ~writer,
+              ~seq,
+              ~base=None,
+              ~allow_absent=true,
+              found,
+            )
+          ) {
+          | Own_newer => Option.value(found, ~default=stamp)
+          | Matches_base
+          | Own_earlier
+          | Other_newer => stamp
+          };
+        KV.set(out, ~key, ~data=Some((at, merged)));
+      };
     };
     let changes = List.fold(lists, ~init=writes, ~f=merge);
-    Some((stamp, changes));
+    Some(changes);
   };
 };
 
-let apply_stamped = (view, stamp, changes) =>
+let apply_stamped = (view, changes) =>
   KV.fold(changes, ~init=view, ~f=(~key, ~data, view) =>
-    KV.change(view, key, ~f=_ => Option.map(data, ~f=v => (stamp, v)))
+    KV.change(view, key, ~f=_ => data)
   );
 
 /* Replay each independent patch in the transaction which checked
@@ -1001,7 +1020,7 @@ let kv_load_all = (~unreferenced, ~replay_list, callback) => {
               | None =>
                 ls##removeItem(key);
                 next(rest);
-              | Some((stamp, changes)) =>
+              | Some(changes) =>
                 /* Claim the entry synchronously before queueing IDB writes so
                    the writing tab sees it as taken even while replay is in
                    flight (same length, so quota cannot fail). */
@@ -1016,7 +1035,7 @@ let kv_load_all = (~unreferenced, ~replay_list, callback) => {
                   | _ => ()
                   };
                 };
-                let updated = apply_stamped(view, stamp, changes);
+                let updated = apply_stamped(view, changes);
                 let last = List.is_empty(rest);
                 let updated =
                   last ? sweep(updated, KV.keys(updated)) : updated;
@@ -1035,8 +1054,8 @@ let kv_load_all = (~unreferenced, ~replay_list, callback) => {
                 try(
                   KV.iteri(changes, ~f=(~key, ~data) =>
                     switch (data) {
-                    | Some(v) =>
-                      IDBStore.put(~key, st, encode_record(stamp, v))
+                    | Some((at, v)) =>
+                      IDBStore.put(~key, st, encode_record(at, v))
                     | None => IDBStore.delete(st, IDBStore.K(key))
                     }
                   )

@@ -1792,6 +1792,60 @@ let retried_list_only_does_not_regress = () =>
     });
   });
 
+/* Replaying an earlier refused patch that reconciles _meta must not downgrade
+   a newer stamp of the same tab on _meta, or a stale intermediate list-only
+   patch retried next can overwrite the newer selection. */
+let retried_patch_preserves_newer_list_stamp = () =>
+  DB.run(() => {
+    let s1 = DeckHistory.fresh("s1", 0);
+    let s2 = DeckHistory.fresh("s2", 1);
+    let s3 = DeckHistory.fresh("s3", 2);
+    let s4 = DeckHistory.fresh("s4", 3);
+    let d0: SlideDeck.t = {
+      current: 0,
+      slides: [s1, s2, s3],
+    };
+    SlideStore.save_current(~autosave=true, Scratch, d0);
+    DB.drain();
+    let d_add = SlideDeck.append(d0, s4);
+    SlideStore.save_left(Scratch, ~from=d0, d_add);
+    DB.abort();
+    let d_s2 = {
+      ...d_add,
+      current: 1,
+    };
+    SlideStore.save_left(Scratch, ~from=d_add, d_s2);
+    DB.abort();
+    DB.abort();
+    let d_s3 = {
+      ...d_s2,
+      current: 2,
+    };
+    SlideStore.save_left(Scratch, ~from=d_s2, d_s3);
+    DB.abort();
+    DB.abort();
+    DB.abort();
+    HazelDB.kv_journal(() => ());
+    /* First startup: add-patch and s2-switch abort, s3-switch commits. */
+    DB.crash();
+    DB.abort();
+    DB.abort();
+    DB.commit();
+    /* Second startup: add-patch retries and merges (selecting s4), then the
+       stale s2-switch must stay rejected rather than selecting s2. */
+    DB.crash();
+    DB.drain();
+    let meta = Option.value_exn(SlideStore.load_meta(Scratch));
+    Alcotest.(
+      check(
+        string,
+        "retried stale s2 switch was skipped after add-patch merged",
+        "s4",
+        List.nth_exn(meta.names, meta.current),
+      )
+    );
+  });
+
 /* A store written before stamps existed (no stamp headers on any key) must
    open with every slide and setting intact; an edit of one is saved with a
    stamp and read back; a second tab opened before that save cannot undo it. */
@@ -2639,6 +2693,11 @@ let tests = (
       "retried aborted slide switch does not regress newer switch",
       `Quick,
       retried_list_only_does_not_regress,
+    ),
+    Alcotest.test_case(
+      "retried journal patch preserves newer list stamp",
+      `Quick,
+      retried_patch_preserves_newer_list_stamp,
     ),
     Alcotest.test_case(
       "pre-stamp store opens intact and resists stale tab",
