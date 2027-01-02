@@ -795,6 +795,83 @@ let dormant_after_undo =
     same_place("Back lands on B's saved caret", on_b, returned);
   });
 
+let tutorial_and_documentation =
+  TestStore.with_clean_store(() => {
+    let m = Test_Undo.mk_model();
+    let doc_pads = [
+      pad("D1", Test_Editing.mk_zipper("a¦bc")),
+      pad("D2", Test_Editing.mk_zipper("d¦ef")),
+    ];
+    let doc = {
+      ...m,
+      current: {
+        ...m.current,
+        editors:
+          Documentation({
+            current: 0,
+            scratchpads: doc_pads,
+          }),
+      },
+    };
+    let doc1 = apply(doc, Test_SaveLeft.slide(1));
+    let doc_back = apply(doc1, back);
+    same_place("Back returns to first documentation slide", doc, doc_back);
+    same_place(
+      "Forward returns to second documentation slide",
+      doc1,
+      apply(doc_back, forward),
+    );
+    let lesson_index = (m: History.Model.t) =>
+      switch (m.current.editors) {
+      | Tutorial(t) => t.current
+      | _ => fail("expected Tutorial mode")
+      };
+    let tut0 = Test_SaveLeft.open_in(Tutorial);
+    let tut1 =
+      apply(
+        tut0,
+        Editors(Tutorial(Tutorial(TutorialMode.Update.MoveToNextExercise))),
+      );
+    check(
+      bool,
+      "MoveToNextExercise advances lesson",
+      true,
+      lesson_index(tut1) != lesson_index(tut0),
+    );
+    let tut_back = apply(tut1, back);
+    check(
+      int,
+      "Back returns to first lesson",
+      lesson_index(tut0),
+      lesson_index(tut_back),
+    );
+    same_place("Back restores first lesson caret", tut0, tut_back);
+    let tut_fwd = apply(tut_back, forward);
+    check(
+      int,
+      "Forward returns to second lesson",
+      lesson_index(tut1),
+      lesson_index(tut_fwd),
+    );
+    let tut_prev =
+      apply(
+        tut_fwd,
+        Editors(Tutorial(Tutorial(TutorialMode.Update.MoveToPrevExercise))),
+      );
+    check(
+      int,
+      "MoveToPrevExercise steps back to first lesson",
+      lesson_index(tut0),
+      lesson_index(tut_prev),
+    );
+    check(
+      int,
+      "Back returns to lesson left via MoveToPrevExercise",
+      lesson_index(tut1),
+      lesson_index(apply(tut_prev, back)),
+    );
+  });
+
 let tests = (
   "Jump history",
   [
@@ -815,6 +892,11 @@ let tests = (
       "Back hydrates a dormant scratchpad restored by Undo",
       `Quick,
       dormant_after_undo,
+    ),
+    test_case(
+      "tutorial lessons and documentation slides",
+      `Quick,
+      tutorial_and_documentation,
     ),
     test_case("independent undo and redo", `Quick, undo_redo),
     test_case("skip a deleted slide", `Quick, slides),
