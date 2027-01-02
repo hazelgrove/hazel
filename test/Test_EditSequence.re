@@ -10,6 +10,7 @@ type key =
   | Tab
   | Undo
   | Redo
+  | PasteInTextArea(string)
   | PasteClipboard;
 
 let show_key =
@@ -18,6 +19,7 @@ let show_key =
   | Tab => "Tab"
   | Undo => "Undo"
   | Redo => "Redo"
+  | PasteInTextArea(s) => Printf.sprintf("Paste in text area %S", s)
   | PasteClipboard => "Paste clipboard";
 
 let show = keys => String.concat(~sep="; ", List.map(keys, ~f=show_key));
@@ -161,6 +163,7 @@ let with_fake_dom = f => {
   );
 };
 
+/* Drawing the whole page must not raise. */
 let view_page = (m: History.Model.t): unit =>
   with_fake_dom(() =>
     ignore(
@@ -296,6 +299,73 @@ let elaborating = (m: History.Model.t): History.Model.t => {
   };
 };
 
+/* Native paste reaches the text area's input handler with the new value.
+   Send its actual SetSyntax through the page. */
+let textarea_input = (p: Base.projector, inserted) => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  module Js = Js_of_ocaml.Js;
+  let info = Test_ProjectorEdits.info(p);
+  let before =
+    info.utility.seg_to_term(info.syntax)
+    |> Option.bind(~f=TextAreaProj.string_of)
+    |> Option.value_exn;
+  let text = before ++ inserted;
+  let sent = ref(None);
+  let parent = action => {
+    switch (action) {
+    | ProjectorBase.SetSyntax(seg) => sent := Some(seg)
+    | SampleFocus(_)
+    | Probe(_)
+    | Remove
+    | Escape(_)
+    | EscapeToLineEnd(_)
+    | JoinTextLines(_)
+    | FocusById(_) => Alcotest.fail("expected a text edit")
+    };
+    Ui_effect.Ignore;
+  };
+  let (module P) = ProjectorInit.to_module(p.kind);
+  let view =
+    P.view({
+      info,
+      model: p.model,
+      local: _ => Ui_effect.Ignore,
+      parent,
+      view_typ: ProjectorStubs.view_typ,
+      view_seg: ProjectorStubs.view_seg,
+      status: {
+        ...Test_CheckboxProj.status,
+        kind: p.kind,
+      },
+      core_settings: Language.CoreSettings.off,
+    });
+  let node =
+    H.select_first_exn(
+      H.unsafe_convert_exn(view.inline),
+      ~selector="textarea",
+    );
+  let area =
+    Js.Unsafe.obj([|
+      ("id", Js.Unsafe.inject(Js.string(Util.Id.cls(p.id)))),
+      ("tagName", Js.Unsafe.inject(Js.string("TEXTAREA"))),
+      ("value", Js.Unsafe.inject(Js.string(text))),
+      (
+        "selectionStart",
+        Js.Unsafe.inject(Util.HazelString.utf16_length(text)),
+      ),
+      (
+        "selectionEnd",
+        Js.Unsafe.inject(Util.HazelString.utf16_length(text)),
+      ),
+      ("selectionDirection", Js.Unsafe.inject(Js.string("none"))),
+    |]);
+  FakePage.with_props(
+    FakePage.document(), [("activeElement", Js.Unsafe.inject(area))], () =>
+    H.User_actions.input_text(node, ~text)
+  );
+  Action.Project(SetSyntax(0, TextArea, Option.value_exn(sent^)));
+};
+
 let action = (clipboard, m: History.Model.t, key): Page.Update.t => {
   let paste = text =>
     Action.Paste(Parser.prepare_clipboard(zipper(m), text));
@@ -304,6 +374,13 @@ let action = (clipboard, m: History.Model.t, key): Page.Update.t => {
   | Undo => Globals(Undo)
   | Redo => Globals(Redo)
   | Tab => Editors(Scratch(CellAction(MainEditor(TAB))))
+  | PasteInTextArea(s) =>
+    let z = zipper(m);
+    switch (Zipper.zip(z)) {
+    | [Projector({ kind: TextArea, _ } as p)] =>
+      active(textarea_input(p, s))
+    | _ => Alcotest.fail("expected a text area before native paste")
+    };
   | PasteClipboard => active(paste(clipboard^))
   | Edit(Paste(text)) => active(paste(text))
   | Edit((Copy | Cut) as a) =>
@@ -347,9 +424,11 @@ let step = (~evaluate=?, clipboard, m: History.Model.t, key) => {
 let run = (~evaluate=?, ~observe, ~attempt, keys) => {
   let cache = Parser.segment_cache^;
   let force = CodeWithStatics.StaticsDebounce.force_on_next^;
+  let focus = FocusEffect.scheduled^;
   Exn.protect(
     ~finally=
       () => {
+        FocusEffect.scheduled := focus;
         Parser.segment_cache := cache;
         CodeWithStatics.StaticsDebounce.force_on_next := force;
       },
@@ -839,7 +918,21 @@ let quoted_deletion = {
   start @ [select(lo, stop), delete, Edit(Destruct(Line(Left)))];
 };
 
-let histories_of = (~max_blocks=21, ~slide=?, ()) => {
+/* The native field consumes paste itself, so code-editor Paste never
+   exercises this path. Start with one text area and append at its end. */
+let textarea_pastes = paste => {
+  open QCheck.Gen;
+  let* body =
+    oneof_list(List.filter(fragments, ~f=s => !String.equal(s, "\"")));
+  let+ text = paste;
+  let source =
+    "^^text("
+    ++ Token.string_quote(Util.StringUtil.escape_linebreaks(body))
+    ++ ")";
+  [Edit(Select(All)), Edit(Paste(source)), PasteInTextArea(text)];
+};
+
+let histories_of = (~slide=?, ()) => {
   open QCheck.Gen;
   let* s = source(~slide?, ());
   let* initial =
@@ -852,14 +945,21 @@ let histories_of = (~max_blocks=21, ~slide=?, ()) => {
         (1, gestures),
         (1, unfinished_alias),
         (2, quoted_deletion),
+        (
+          3,
+          textarea_pastes(
+            oneof_weighted([
+              (3, return("\"")),
+              (2, return("\n")),
+              (2, oneof_list(fragments)),
+            ]),
+          ),
+        ),
       ]);
     };
   let* p = point(s);
   let+ steps =
-    list_size(
-      int_range(6, max_blocks),
-      block(~slides=Option.is_some(slide), s),
-    );
+    list_size(int_range(6, 21), block(~slides=Option.is_some(slide), s));
   initial @ [click(p), ...List.concat(steps)];
 };
 
@@ -1883,53 +1983,45 @@ let shows_ended_constructors =
     )
   );
 
-/* Native paste reaches the text area's input handler with the new value.
-   Use its actual SetSyntax as the page edit, as in #3956. */
-let textarea_input = (p: Base.projector, text) => {
-  module H = Virtual_dom_test_helpers.Node_helpers;
-  module Js = Js_of_ocaml.Js;
-  let sent = ref(None);
-  let parent = action => {
-    switch (action) {
-    | ProjectorBase.SetSyntax(seg) => sent := Some(seg)
-    | _ => Alcotest.fail("expected a text edit")
-    };
-    Ui_effect.Ignore;
-  };
-  let (module P) = ProjectorInit.to_module(p.kind);
-  let view =
-    P.view({
-      info: Test_ProjectorEdits.info(p),
-      model: p.model,
-      local: _ => Ui_effect.Ignore,
-      parent,
-      view_typ: ProjectorStubs.view_typ,
-      view_seg: ProjectorStubs.view_seg,
-      status: {
-        ...Test_CheckboxProj.status,
-        kind: p.kind,
-      },
-      core_settings: Language.CoreSettings.off,
-    });
-  let node =
-    H.select_first_exn(
-      H.unsafe_convert_exn(view.inline),
-      ~selector="textarea",
-    );
-  let area =
-    Js.Unsafe.obj([|
-      ("id", Js.Unsafe.inject(Js.string(Util.Id.cls(p.id)))),
-      ("tagName", Js.Unsafe.inject(Js.string("TEXTAREA"))),
-      ("value", Js.Unsafe.inject(Js.string(text))),
-      ("selectionStart", Js.Unsafe.inject(String.length(text))),
-      ("selectionEnd", Js.Unsafe.inject(String.length(text))),
-      ("selectionDirection", Js.Unsafe.inject(Js.string("none"))),
-    |]);
-  FakePage.with_props(
-    FakePage.document(), [("activeElement", Js.Unsafe.inject(area))], () =>
-    H.User_actions.input_text(node, ~text)
+/* Every projector, including one hidden in a fold, accepts what the
+   page will give it to display. */
+let projectors_fit = (m: History.Model.t) => {
+  let syntax = Page.Update.get_editor(m.current).editor.syntax;
+  Util.Id.Map.iter(
+    syntax.projectors,
+    ~f=(p: Base.projector) => {
+      let (module P) = ProjectorInit.to_module(p.kind);
+      let info =
+        ProjectorInfo.mk_info(
+          ~show_implicit_quantifiers=syntax.shape_show_implicit_quantifiers,
+          p,
+          ~sample_focus=Language.Sample.Focus.init,
+          ~statics=syntax.shape_info_map,
+          ~dynamics=syntax.shape_dyn_map,
+          ~elaborated=syntax.shape_elaborated,
+        );
+      let operand = info.utility.seg_to_term(info.syntax);
+      let accepted =
+        switch (p.kind, operand, info.elaborated) {
+        | (Csv, Some(Exp({ term: ListLit(_), _ })), _) => true
+        | (_, _, Some(e)) => P.init(Exp(e)) |> Option.is_some
+        | (_, _, None) => Option.is_some(Option.bind(operand, ~f=P.init))
+        };
+      if (!accepted) {
+        wrong(
+          "projector",
+          ProjectorCore.Kind.name(p.kind),
+          Printer.of_segment(info.syntax),
+        );
+      };
+    },
   );
-  Edit(Project(SetSyntax(0, TextArea, Option.value_exn(sent^))));
+};
+
+/* The page can be drawn after each key. */
+let drawable = ((), _, _, _, after) => {
+  projectors_fit(after);
+  view_page(after);
 };
 
 let quote_in_textarea =
@@ -1937,47 +2029,49 @@ let quote_in_textarea =
     "paste a quote after Enter in a string (#4203)",
     `Quick,
     () => {
-      let clipboard = ref("");
-      let press = (m, key) => {
-        let after = step(clipboard, m, key);
-        view_page(after);
-        after;
-      };
-      let m =
-        List.fold(
-          [
-            Edit(Select(All)),
-            Edit(Paste("\"")),
-            click(at(1)),
-            Edit(Insert("1")),
-            Edit(Project(NewlineInString)),
-          ],
-          ~init=Test_Undo.mk_model(),
-          ~f=press,
+      let exposed = m =>
+        Alcotest.(check(string))(
+          "the edited characters are visible as code",
+          "\"1\\n\"\"",
+          Test_Undo.text_of(m)
+          |> String.filter(~f=c => !Char.is_whitespace(c)),
         );
-      let z = zipper(m);
-      Alcotest.(check(string))(
-        "Enter opened a text area",
-        "1\n",
-        Test_StringEnterProjector.content(z),
+      run(
+        ~attempt=_ => (),
+        ~observe=
+          (_, key, _, m) => {
+            view_page(m);
+            switch (key) {
+            | Edit(Project(NewlineInString))
+            | Undo =>
+              Alcotest.(check(string))(
+                "projected text",
+                "1\n",
+                Test_StringEnterProjector.content(zipper(m)),
+              )
+            | PasteInTextArea(_)
+            | Redo => exposed(m)
+            | Edit(Insert("2")) =>
+              Alcotest.(check(bool))(
+                "next key edits the source",
+                true,
+                String.is_substring(Test_Undo.text_of(m), ~substring="2"),
+              )
+            | _ => ()
+            };
+          },
+        [
+          Edit(Select(All)),
+          Edit(Paste("\"")),
+          click(at(1)),
+          Edit(Insert("1")),
+          Edit(Project(NewlineInString)),
+          PasteInTextArea("\""),
+          Undo,
+          Redo,
+          Edit(Insert("2")),
+        ],
       );
-      let p =
-        switch (Zipper.zip(z)) {
-        | [Projector(p)] => p
-        | _ => Alcotest.fail("expected one projector")
-        };
-      let m = press(m, textarea_input(p, "1\n\""));
-      Alcotest.(check(string))(
-        "exposed source",
-        "\"1\\n\"\"",
-        Test_Undo.text_of(m) |> String.filter(~f=c => !Char.is_whitespace(c)),
-      );
-      let restored = press(m, Undo);
-      Alcotest.(check(string))("undo restores the text area", "1\n", Test_StringEnterProjector.content(zipper(restored)));
-      let m = press(restored, Redo);
-      let after = press(m, Edit(Insert("2")));
-      Alcotest.(check(bool))("next key edits the source", true,
-        String.is_substring(Test_Undo.text_of(after), ~substring="2"));
     },
   );
 
@@ -2014,14 +2108,15 @@ let tests = (
       "every key agrees with a fresh check and evaluation",
     )
   @ law(
-      ~quick=2,
+      ~quick=1,
       ~parts=20,
-      ~cases=
-        histories_of(~max_blocks=10, ~slide=slide_slice(~max_lines=6), ()),
+      /* One short history that always tries a native quote paste. */
+      ~cases=textarea_pastes(QCheck.Gen.return("\"")),
       ~slow_cases=histories_of(~slide=slide_source, ()),
       ~max_shrinks=60,
       ~evaluate=evaluate_scratch,
-      ~start=((), _, _, _, after) => view_page(after),
-      "No sequence of edits raises",
+      ~kinds=["projector"],
+      ~start=drawable,
+      "after each edit every projector fits its operand and the page draws",
     ),
 );

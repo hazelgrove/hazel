@@ -59,6 +59,7 @@ let historic = (before, key) =>
     || Option.is_some(CompletionQuery.tab_action(z))
     || Zipper.can_put_down(z);
   | Edit(_)
+  | PasteInTextArea(_)
   | PasteClipboard => true
   };
 
@@ -79,6 +80,7 @@ let start = () => {
     | Redo => restore("redo", future, past, before, after)
     | Edit(_)
     | Tab
+    | PasteInTextArea(_)
     | PasteClipboard =>
       if (!phys_equal(before, after) && historic(before, key)) {
         past := [before, ...past^];
