@@ -184,11 +184,28 @@ let recut = (~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
             caret: Outer,
           },
         );
+      /* Lengthen a probed operator in place. Retyping the whole of +..
+         after cutting 1 from +.1.2 would orphan the probe on +. */
+      let* (start, olds, to_type) =
+        switch (olds, news, Zipper.adjacent_monotile_id(Right, start)) {
+        | ([old, ...os], [next, ...ns], Some(id))
+            when
+              Zipper.has_manual(start, id)
+              && is_symbol(old)
+              && String.is_prefix(next, ~prefix=old) =>
+          let+ past = Zipper.move(Right, start);
+          (
+            past,
+            os,
+            [String.drop_prefix(next, String.length(old)), ...ns],
+          );
+        | _ => Some((start, olds, news))
+        };
       let* start = delete_tokens(List.length(olds), start);
       let* (_, typed) =
         OptUtil.fold_left_opt(
           type_,
-          List.concat_map(news, ~f=t =>
+          List.concat_map(to_type, ~f=t =>
             String.equal(t, "@<") ? [t] : Token.to_list(t)
           ),
           (program(z), start),
@@ -408,14 +425,32 @@ let type_text =
       ~root,
     )
     : option(Zipper.t) => {
+  let type_key = (~file_end, ~apart, z, c) =>
+    Insert.go(~auto_indent, ~apart, c, z, ~root)
+    |> Option.map(~f=z' => {
+         let z' = step(~was=z, z', ~root);
+         defer_triggers ? z' : trigger(~file_end, ~loading, z', ~root);
+       });
+  /* A mark pasted next to a space or literal delimiter can share its
+     grapheme on readback. Type the boundary first, keeping emoji such
+     as the hash keycap together. */
   let typed =
     OptUtil.fold_left_opt(
       (z, c) =>
-        Insert.go(~auto_indent, ~apart, c, z, ~root)
-        |> Option.map(~f=z' => {
-             let z' = step(~was=z, z', ~root);
-             defer_triggers ? z' : trigger(~file_end, ~loading, z', ~root);
-           }),
+        if (String.length(c) > 1
+            && Token.length(c) == 1
+            && (
+              Option.is_some(Token.delimiter_of_cluster(c))
+              || Char.equal(c.[0], ' ')
+              && !Unicode.Width.is_wide_cluster(c)
+            )) {
+          type_key(~file_end=() => false, ~apart, z, String.prefix(c, 1))
+          |> Option.bind(~f=z =>
+               type_key(~file_end, ~apart=false, z, String.drop_prefix(c, 1))
+             );
+        } else {
+          type_key(~file_end, ~apart, z, c);
+        },
       cs,
       Option.value_map(was, ~default=z, ~f=was => step(~was, z, ~root)),
     );

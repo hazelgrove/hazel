@@ -73,9 +73,9 @@ let reads_as_typed =
 };
 
 /* The code as a file or a paste has it: regrouted as a whole. */
-let as_pasted = z =>
+let as_pasted = (z: Zipper.t) =>
   Zipper.unselect_and_zip(~erase_buffer=true, z)
-  |> Segment.regrout(Nib.Shape.(concave(), concave()));
+  |> Zipper.regrout_segment(z.refractors);
 
 /* The pieces that a pasted text is read in, joined, are the program that typing
    it gives. */
@@ -439,6 +439,8 @@ let arb_tokens_with = (~often) => {
     "#c#",
     "#c##d#",
     "^^probe(",
+    "^^probe()x",
+    "^^probe()^^probe()",
     "^^probe(a +)",
     "^^probe(a, b)",
     "^^probe(- a )",
@@ -496,6 +498,8 @@ let arb_tokens_with = (~often) => {
           "a, b",
           "a, b, c",
           "x = 1, y = 2",
+          "",
+          "^^statics(a)",
         ]),
         oneof_list([";", ";", "*", "+", ","]),
         QCheck.gen(any),
