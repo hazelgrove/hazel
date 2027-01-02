@@ -1107,6 +1107,13 @@ let age_or_size = "Age and Size";
 
 let nested = "module P = { module N = { type T = Int; let x : T = 1 } } in module Q = { module K = { type T = Int; let x : T = 2 } } in";
 let together_tests = [
+  together(
+    "A disagreement follows a payload past a nullary constructor",
+    ~said=age_or_size,
+    ages,
+    ["if true then (? : (+ A(Age) + B)) else (? : (+ B + A(Size)))"],
+    "+ B + A(Int)",
+  ),
   /* Also on dev. The last element chose the nested argument's name. */
   together(
     "Nested type arguments keep the same spelling in either list order",

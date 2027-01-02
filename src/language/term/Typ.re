@@ -7696,7 +7696,15 @@ and together = (~visits, ~args, ctx: Ctx.t, a: t, b: t): t => {
        and an application that unfolds to it can agree, but the arguments
        of the application say nothing about the names of the payloads. */
     | (Sum(xs), Sum(ys))
-        when !ConstructorMap.equal_ordered((_, _) => true, xs, ys) => a
+        when !ConstructorMap.equal_ordered((_, _) => true, xs, ys) =>
+      let payload = (x, y) => Some(together(~visits, ~args, ctx, x, y));
+      ConstructorMap.meet(equal, payload, xs, ys)
+      |> Option.value_map(~default=a, ~f=entries =>
+           {
+             ...a,
+             term: Sum(entries),
+           }
+         );
     | (Sum(_), Sum(_))
     | (Prod(_), Prod(_))
     | (List(_), List(_))
