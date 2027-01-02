@@ -311,14 +311,14 @@ let line_comment = () =>
     check(
       string,
       "comment inside braces",
-      "#let x = 1#",
+      "# let x = 1",
       Printer.of_segment(~holes="", ~refractors=[], control),
     );
     let changed = key(z, ToggleLineComment);
     check(
       string,
       "the same comment in context",
-      "module M = {" ++ OutlineHarness.text(control) ++ "} in M.x",
+      "module M = {" ++ OutlineHarness.text(control) ++ "\n} in M.x",
       U.text_of(changed),
     );
     check(bool, "still zoomed", true, inside(changed, body));
@@ -625,6 +625,7 @@ let reference = (m, a: Action.t) =>
       };
     let bare = Selection.is_empty(z.selection);
     switch (a) {
+    | ToggleLineComment when bare && edge(Left) && edge(Right) => `Stop
     | ToggleLineComment
         when
           CellStack.active(stack(m), body)
@@ -663,7 +664,18 @@ let on_members = (m, body, a, next) => {
   let (members, put) = Option.value_exn(Program.within(body, zipper(m)));
   switch (Comment.go(members, ~root=Mod)) {
   | Some(changed) =>
-    let expected = put(changed);
+    /* The standalone members have no closing delimiter. In a module
+       the last line note must stop before the right brace. */
+    let expected =
+      switch (Relatives.neighbor(~skip_gaps=true, Right, changed.relatives)) {
+      | None =>
+        let padding = Segment.closing_padding(Zipper.zip(changed));
+        put({
+          ...changed,
+          relatives: Relatives.prepend(Right, padding, changed.relatives),
+        });
+      | Some(_) => put(changed)
+      };
     let text = z => MakeTerm.semantic_source(z) |> OutlineHarness.text;
     let location = z => {
       let measured = CachedSyntax.init(z).measured;
@@ -2037,7 +2049,7 @@ let tests = (
     test_case(
       "comment indentation in the zoom",
       `Quick,
-      backspace("#x\n  y# let x = 1", false, ByChar),
+      backspace("#(x\n  y)# let x = 1", false, ByChar),
     ),
     test_case(
       "indent before an empty body",

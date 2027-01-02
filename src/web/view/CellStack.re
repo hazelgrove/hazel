@@ -841,6 +841,10 @@ let in_cell =
     };
   | Perform(Destruct(Local(d, _) | Line(d))) => erase(d)
   | Perform(Cut | AdjustIndent(_, AtBoundary)) => erase(Left)
+  /* An empty module token has no inner row to comment. */
+  | Perform(ToggleLineComment)
+      when Option.is_some(s.zoom) && List.is_empty(Zipper.zip(zipper)) =>
+    stay()
   /* A jump can lead to a closed definition. Resolve its destination
      in the whole program, including a sample's function parameters. */
   | Perform(Move(Goal(_)) | Probe(StepInto(_)))
