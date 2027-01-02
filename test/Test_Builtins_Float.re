@@ -459,27 +459,102 @@ let result_text = (f: float): string =>
      )
   |> Haz3lcore.Printer.of_segment(~holes="?");
 
-let conversion_tests = [
-  QCheck_alcotest.to_alcotest(
-    QCheck.Test.make(
-      ~name=
-        "string_of_float is a finite float's text in a result, and float_of_string reads it back",
-      ~count=1000,
-      /* any 64 bits, so nan and the infinities too */
-      QCheck.float,
-      f => {
-        let text = converted("string_of_float", String, Float(f));
-        let back = converted("float_of_string", Float, String(text));
-        /* a result names the infinities, as code has to */
-        (Float.is_inf(f) || String.equal(text, result_text(f)))
-        && (
-          Float.is_nan(f)
-            ? Float.is_nan(back) : Util.FloatUtil.same(back, f)
-        );
-      },
+let nonfinite = QuickAndSlow.aim(~minimum=10, "nonfinite");
+let zeros = QuickAndSlow.aim(~minimum=5, "signed zeros");
+
+/* Conversion text reads back bit for bit and results spell infinities by name. */
+let text_roundtrips = f => {
+  let text = converted("string_of_float", String, Float(f));
+  let back = converted("float_of_string", Float, String(text));
+  let displayed =
+    Float.is_inf(f)
+      ? Float.ieee_negative(f) ? "neg_infinity" : "infinity" : text;
+  String.equal(displayed, result_text(f)) && Util.FloatUtil.same(back, f);
+};
+
+/* A decimal power has its exponent as base-ten logarithm. */
+let log10_of_power = n => {
+  let x = float_of_string(Printf.sprintf("1e%d", n));
+  Float.(abs(call1("log10", x) -. of_int(n)) < 1e-12);
+};
+
+/* A float belongs to exactly its IEEE class. */
+let classification = x => {
+  let (finite, infinite, nan) =
+    switch (Stdlib.classify_float(x)) {
+    | FP_nan => (false, false, true)
+    | FP_infinite => (false, true, false)
+    | FP_normal
+    | FP_subnormal
+    | FP_zero => (true, false, false)
+    };
+  let is = (name, expected) =>
+    Test_Evaluator_Prelude.evaluation_test(
+      name,
+      Exp.bool(expected),
+      Exp.ap(Forward, Exp.builtin_fun(name), Exp.float(x)),
+    );
+  is("is_finite", finite);
+  is("is_infinite", infinite);
+  is("is_nan", nan);
+};
+
+/* In numerical order with -0 before +0, clamping is the median.
+   A NaN anywhere takes precedence. */
+let median = (x, a, b) => {
+  let compare = (p, q) => {
+    let c = Float.compare(p, q);
+    c == 0
+      ? Int64.compare(Int64.bits_of_float(p), Int64.bits_of_float(q)) : c;
+  };
+  let values = [x, a, b];
+  let expected =
+    List.exists(values, ~f=Float.is_nan)
+      ? nan : List.nth_exn(List.sort(values, ~compare), 1);
+  check(exact_float, "float_clamp", expected, call3("float_clamp", x, a, b));
+};
+
+let float_order =
+  QuickAndSlow.law(
+    ~quick=30,
+    ~count=300,
+    "Classification follows IEEE classes and clamping takes the median or NaN",
+    QCheck.triple(
+      Test_Atom.any_float,
+      Test_Atom.any_float,
+      Test_Atom.any_float,
     ),
-  ),
-];
+    ((x, a, b)) => {
+      classification(x);
+      median(x, a, b);
+      true;
+    },
+  );
+
+let conversion_tests =
+  QuickAndSlow.law(
+    ~quick=40,
+    ~count=1000,
+    ~aims=[nonfinite, zeros],
+    "Float text reads back exactly and results name the infinities",
+    Test_Atom.any_float,
+    f => {
+      if (!Float.is_finite(f)) {
+        QuickAndSlow.reach(nonfinite);
+      };
+      if (Float.equal(f, 0.)) {
+        QuickAndSlow.reach(zeros);
+      };
+      text_roundtrips(f);
+    },
+  )
+  @ QuickAndSlow.law(
+      ~quick=20,
+      ~count=200,
+      "log10 of a decimal power gives its exponent",
+      QCheck.int_range(-300, 300),
+      log10_of_power,
+    );
 
 let tests = (
   "Builtins.Float",
@@ -487,5 +562,6 @@ let tests = (
   @ mod_tests
   @ min_max_tests
   @ hazel_float_tests
-  @ conversion_tests,
+  @ conversion_tests
+  @ float_order,
 );

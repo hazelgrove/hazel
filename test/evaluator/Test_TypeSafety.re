@@ -2568,6 +2568,14 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
     holds_of("let (a=x,y):(?,?) = (_=1,2) in 0"),
     holds_of(
       ~require_complete=true,
+      {|(int_of_string(""), nat_of_string("-"), int_of_string("0x"), int_of_string("0x+1"), sint_of_float(nan), sint_of_float(2147483648.))|},
+    ),
+    holds_of(
+      ~require_complete=true,
+      "(2 ** 2147483647, int_power(2, 2147483647), 1 ** 2147483647)",
+    ),
+    holds_of(
+      ~require_complete=true,
       "(int_of_float(nan), int_of_float(infinity), int_of_float(neg_infinity), int_of_float(1.5))",
     ),
     holds_of(

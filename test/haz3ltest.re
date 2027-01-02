@@ -43,6 +43,7 @@ let suites =
       Test_BuiltinsADT.tests,
       Test_Builtins_String.tests,
       Test_Builtins_Float.tests,
+      Test_Builtins_Numbers.tests,
       Test_CsvUtil.tests,
       Test_Grammar.tests,
       Test_MapTerm.tests,
