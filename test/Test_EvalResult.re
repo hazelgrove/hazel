@@ -851,7 +851,7 @@ module ConstructorPrinting = {
     let base =
       oneof_list([("Int", "1"), ("Bool", "true"), ("String", "\"s\"")]);
     let* (t1, v1) = base;
-    let* (t2, _) =
+    let* (t2, v2) =
       oneof_list(
         List.filter(
           [("Int", "1"), ("Bool", "true"), ("String", "\"s\"")],
@@ -883,6 +883,13 @@ module ConstructorPrinting = {
         t2,
       ),
       Printf.sprintf(
+        "type S1 = abs a -> abs b -> + Two(a, b) in let x : S1(%s)(%s) = Two(%s, %s) in type S2 = abs a -> + Two(a, a) in x",
+        t1,
+        t2,
+        v1,
+        v2,
+      ),
+      Printf.sprintf(
         "type S1(a) = + No + So(a, %s) in let x : S1(%s) = No in type S2(a) = + No + So(a, ?) in x",
         t1,
         t2,
@@ -910,6 +917,16 @@ module ConstructorPrinting = {
       e,
     );
 
+  let has_poly_ctor = (names: list(string), e: Exp.t): bool =>
+    Programs.has(
+      fun
+      | Constructor(c, Some(Some({ term: Poly(_), _ }))) =>
+        List.mem(names, c, ~equal=String.equal)
+      /* Only Constructor carries a constructor name and schema. */
+      | _ => false,
+      e,
+    );
+
   let unique_law = {
     let one_param =
       QuickAndSlow.aim(
@@ -921,6 +938,16 @@ module ConstructorPrinting = {
         ~minimum=1,
         "two-parameter non-recursive constructor in result",
       );
+    let curried_param =
+      QuickAndSlow.aim(
+        ~minimum=1,
+        "curried parameterized constructor in result",
+      );
+    let poly_curried =
+      QuickAndSlow.aim(
+        ~minimum=1,
+        "unspecialized polymorphic constructor of curried family in result",
+      );
     let rec_param =
       QuickAndSlow.aim(
         ~minimum=1,
@@ -930,7 +957,14 @@ module ConstructorPrinting = {
     QuickAndSlow.law(
       ~quick=2,
       ~count=200,
-      ~aims=[one_param, two_param, rec_param, has_case],
+      ~aims=[
+        one_param,
+        two_param,
+        curried_param,
+        poly_curried,
+        rec_param,
+        has_case,
+      ],
       "Unique constructors print without type declarations and evaluate the same when put back",
       QCheck.make(~print=Fn.id, gen_unique),
       src => {
@@ -946,6 +980,12 @@ module ConstructorPrinting = {
           };
           if (has_ctor(["G0", "G1"], evaluated)) {
             QuickAndSlow.reach(two_param);
+          };
+          if (has_ctor(["K0", "K1"], evaluated)) {
+            QuickAndSlow.reach(curried_param);
+          };
+          if (has_poly_ctor(["K1"], evaluated)) {
+            QuickAndSlow.reach(poly_curried);
           };
           if (has_ctor(["E", "F"], evaluated)) {
             QuickAndSlow.reach(rec_param);

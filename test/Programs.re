@@ -47,6 +47,9 @@ type ty =
   /* a non-recursive two-parameter sum,
      `G(a, b) = + G0 + G1(a, b)` */
   | PairSum(ty, ty)
+  /* a non-recursive curried two-parameter sum,
+     `K = abs a -> abs b -> + K0 + K1(a, b)` */
+  | CurriedSum(ty, ty)
   /* a quoted expression of the derivation language */
   | Quoted
   /* the type without values, only as what a function takes */
@@ -69,6 +72,8 @@ let rec show = (~name=_ => None, t: ty): string => {
   | (None, Family(t)) => "P(" ++ show(t) ++ ")"
   | (None, Boxed(t)) => "D(" ++ show(t) ++ ")"
   | (None, PairSum(t1, t2)) => "G(" ++ show(t1) ++ ", " ++ show(t2) ++ ")"
+  | (None, CurriedSum(t1, t2)) =>
+    "K(" ++ show(t1) ++ ")(" ++ show(t2) ++ ")"
   | (None, List(t)) => "[" ++ show(t) ++ "]"
   | (None, Pair(t1, t2)) => "(" ++ show(t1) ++ ", " ++ show(t2) ++ ")"
   | (None, Arrow(t1, t2)) => "(" ++ show(t1) ++ " -> " ++ show(t2) ++ ")"
@@ -93,6 +98,8 @@ let rec instantiate = (arg: ty, t: ty): ty =>
   | Family(t) => Family(instantiate(arg, t))
   | Boxed(t) => Boxed(instantiate(arg, t))
   | PairSum(t1, t2) => PairSum(instantiate(arg, t1), instantiate(arg, t2))
+  | CurriedSum(t1, t2) =>
+    CurriedSum(instantiate(arg, t1), instantiate(arg, t2))
   | Pair(t1, t2) => Pair(instantiate(arg, t1), instantiate(arg, t2))
   | Arrow(t1, t2) => Arrow(instantiate(arg, t1), instantiate(arg, t2))
   | Labeled(fields) =>
@@ -129,7 +136,8 @@ let rec mentions = (what: ty => bool, t: ty): bool =>
     | Boxed(t) => mentions(what, t)
     | Pair(t1, t2)
     | Arrow(t1, t2)
-    | PairSum(t1, t2) => mentions(what, t1) || mentions(what, t2)
+    | PairSum(t1, t2)
+    | CurriedSum(t1, t2) => mentions(what, t1) || mentions(what, t2)
     | Labeled(fields) =>
       List.exists(fields, ~f=((_, t)) => mentions(what, t))
     }
@@ -381,7 +389,8 @@ let rec gen_ty = (scope, fuel, st): ty =>
     pick([Int, Int, String, Bool, Float, ...quoted @ scope.sums], st);
   } else {
     let ty = () => gen_ty(scope, fuel - 1, st);
-    let family = scope.has_family ? [`Family, `Boxed, `PairSum] : [];
+    let family =
+      scope.has_family ? [`Family, `Boxed, `PairSum, `CurriedSum] : [];
     let forms = [
       `Base,
       `Base,
@@ -397,6 +406,7 @@ let rec gen_ty = (scope, fuel, st): ty =>
     | `Family => Family(ty())
     | `Boxed => Boxed(ty())
     | `PairSum => PairSum(ty(), ty())
+    | `CurriedSum => CurriedSum(ty(), ty())
     | `Option => option_of(ty())
     | `List => List(ty())
     | `Pair => Pair(ty(), ty())
@@ -508,6 +518,7 @@ let rec to_quantified = (t: ty): option(Quantified.typ) => {
   | Family(_)
   | Boxed(_)
   | PairSum(_)
+  | CurriedSum(_)
   | Quoted
   | Void => None
   };
@@ -726,6 +737,15 @@ and gen_intro = (scope, t, fuel, st): string => {
           st,
         )
       : gen_untold(scope, "G0", t, st)
+  | CurriedSum(t1, t2) =>
+    percent(60, st)
+      ? gen_untold(
+          scope,
+          Printf.sprintf("K1(%s, %s)", exp(t1), exp(t2)),
+          t,
+          st,
+        )
+      : gen_untold(scope, "K0", t, st)
   /* Only read in a function that takes one, which is never called */
   | Void => "(? : Void)"
   | Numeral when is_hidden(scope, "M") => "(? : R)"
@@ -1027,6 +1047,13 @@ and gen_arms = (scope, t: ty, st): list((string, scope)) => {
     [
       ("G0", scope),
       (Printf.sprintf("G1(%s, %s)", x, y), bind(scope1, y, t2)),
+    ];
+  | CurriedSum(t1, t2) =>
+    let (x, scope1) = binder(scope, t1);
+    let y = name(~avoid=x, hide([x], scope1), t2, st);
+    [
+      ("K0", scope),
+      (Printf.sprintf("K1(%s, %s)", x, y), bind(scope1, y, t2)),
     ];
   | Sum(_, constructors) =>
     let arms =
@@ -1873,6 +1900,7 @@ let gen_types = (options: options, st): (scope, list(string)) => {
         "type P(a) = + E + F(a, P(a))",
         "type D(a) = + D0 + D1(a, Int) + D2([a])",
         "type G(a, b) = + G0 + G1(a, b)",
+        "type K = abs a -> abs b -> + K0 + K1(a, b)",
       ]
       : [];
   (scope, family @ List.map(sums, ~f=declare_sum) @ aliases);
@@ -1913,6 +1941,19 @@ let gen = (~one_result=false, options: options, st): string => {
       gen_exp(scope, gen_ty(scope, 1, st), fuel, st),
       ...operations @ List.map(vars(scope), ~f=fst),
     ]
+    @ (
+      scope.has_family && percent(30, st)
+        ? [
+          pick(
+            [
+              "(K1 : poly a, b -> (a, b) -> K(a)(b))",
+              "(G1 : poly a, b -> (a, b) -> G(a, b))",
+            ],
+            st,
+          ),
+        ]
+        : []
+    )
     @ (
       switch (modules(scope)) {
       | [_, ..._] as modules when percent(30, st) => [
