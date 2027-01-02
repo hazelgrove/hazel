@@ -289,11 +289,6 @@ module Update = {
             ...model,
             result: Calc.NewValue(ProgramResult.evaluating),
             streaming_outbox: Calc.Calculated(Some(merged)),
-            /* Replace the previous cache as soon as this run completes work.
-               Entries from different evaluations cannot be combined. */
-            incr_eval:
-              IncrEval.is_empty(merged.completed)
-                ? model.incr_eval : Calc.Calculated(merged.completed),
             streaming_state: Calc.Pending,
             pending_eval_ids:
               EvalWorklist.remove_streamed_ids(
@@ -350,12 +345,38 @@ module Update = {
     let targets =
       Calc.set(~eq=Sample.equal_targets, statics.targets, cached_targets);
 
-    /* Previous incremental map, if the last evaluation produced one. Pull
-     * from the saved field so it survives intermediate pending states
-     * (during which `result` itself is ResultPending). */
-    let prev_incr =
-      Calc.get_value(settings).incremental_eval
-        ? Calc.get_saved(IncrEval.empty, incr_eval) : IncrEval.empty;
+    /* Previous incremental cache, plus anything a still-running evaluation
+     * has completed so far. Keep an eligible saved cache until the partial
+     * cache would itself be reused by the worker; never combine entries from
+     * different evaluations. */
+    let saved_incr = Calc.get_saved(IncrEval.empty, incr_eval);
+    let streamed_incr =
+      streaming_outbox
+      |> Calc.get_saved(None)
+      |> Option.value_map(~default=IncrEval.empty, ~f=outbox =>
+           outbox.IncrEval.completed
+         );
+    let next_incr = ref(saved_incr);
+    let select_incr = (~expr, ~eval_info_map) => {
+      let usable = prev =>
+        WorkerServer.wants_incremental({
+          expr,
+          eval_info_map,
+          prev,
+        });
+      let chosen =
+        if (usable(streamed_incr)) {
+          streamed_incr;
+        } else if (usable(saved_incr)) {
+          saved_incr;
+        } else if (!IncrEval.is_empty(streamed_incr)) {
+          streamed_incr;
+        } else {
+          saved_incr;
+        };
+      next_incr := chosen;
+      chosen;
+    };
     /* Project statics to the serializable slice the incremental evaluator
      * needs. The raw info_map can't cross postMessage because LivelitCtx
      * entries contain OCaml closures. Lazy so unchanged updates skip
@@ -382,23 +403,27 @@ module Update = {
           ProgramResult.awaiting_worker_ack;
         // Using the webworker:
         | Some(queue_worker) =>
+          let eval_info_map = Lazy.force(eval_info_map);
+          let chosen = select_incr(~expr=elab, ~eval_info_map);
           asked :=
             Some(
               queue_worker({
                 expr: elab,
-                eval_info_map: Lazy.force(eval_info_map),
-                prev: prev_incr,
+                eval_info_map,
+                prev: settings.incremental_eval ? chosen : IncrEval.empty,
               }),
             );
           ProgramResult.awaiting_worker_ack;
         // Using the main thread:
         | None =>
+          let eval_info_map = Lazy.force(eval_info_map);
+          let chosen = select_incr(~expr=elab, ~eval_info_map);
           asked := None;
           switch (
             WorkerServer.evaluate_sync({
               expr: elab,
-              eval_info_map: Lazy.force(eval_info_map),
-              prev: prev_incr,
+              eval_info_map,
+              prev: settings.incremental_eval ? chosen : IncrEval.empty,
             })
           ) {
           | Ok((exp, state)) =>
@@ -490,8 +515,7 @@ module Update = {
       |> {
         let.calc result = result;
         switch (result) {
-        | ProgramResult.ResultPending(_) =>
-          incr_eval |> Calc.get_saved(IncrEval.empty)
+        | ProgramResult.ResultPending(_) => next_incr^
         | ProgramResult.ResultFail(_) => IncrEval.empty
         | ProgramResult.ResultOk({ state, _ }) => state.incr_eval
         };

@@ -555,6 +555,153 @@ let test_superseded_evaluation = () => {
   check(bool, "all marks at the end", true, reused(model) >= 2);
 };
 
+/* An eligible saved cache is kept when an interrupted run has only streamed
+   work below the worker reuse rule, and replaced once the stream qualifies. */
+let test_keeps_eligible_cache_until_stream_qualifies = () => {
+  open Language;
+  let requests = ref([]);
+  let calculate =
+    calculate(
+      ~queue_worker=
+        Some(
+          request => {
+            let id = Web.WorkerClient.new_request_id();
+            requests := [(id, request), ...requests^];
+            id;
+          },
+        ),
+    );
+  let update = (model, term, action) =>
+    calculate(update_result(action, model), term);
+  let last_request = (): (int, WorkerServer.Request.value) =>
+    List.hd_exn(requests^);
+  let exp =
+    Test_Evaluator_Prelude.parse_exp(
+      "let x = 1 + 2 in let y = 5 + 6 in let z = 100 in (x, y, z)",
+    );
+  let edited = n =>
+    Test_Evaluator_Incremental.replace_int_lit(~from=100, ~to_=n, exp);
+
+  let model = calculate(Web.EvalResult.Model.init, exp);
+  let (id1, req1) = last_request();
+  let model = update(model, exp, Answer(id1, StartStreamingEval));
+  let evaluation =
+    Evaluator.start_yielding_evaluation(
+      ~prev=req1.prev,
+      ~eval_info=req1.eval_info_map,
+      ~env=Builtins.env_init,
+      req1.expr,
+    );
+  let (result, state) =
+    switch (
+      Evaluator.run_yielding_slice(~step_budget=Int.max_value, evaluation)
+    ) {
+    | EvaluationCompleted(v) => v
+    | EvaluationYielded(_) => fail("evaluation yielded")
+    };
+  let eligible: EvaluatorState.incr_eval = {
+    ...state.incr_eval,
+    steps: WorkerServer.incremental_min_steps,
+  };
+  let model =
+    update(
+      model,
+      exp,
+      Answer(
+        id1,
+        UpdateResult(
+          ResultOk({
+            result,
+            state: {
+              ...state,
+              incr_eval: eligible,
+            },
+          }),
+        ),
+      ),
+    );
+
+  let model = calculate(model, edited(101));
+  let (id2, req2) = last_request();
+  let model = update(model, edited(101), Answer(id2, StartStreamingEval));
+  let evaluation =
+    Evaluator.start_yielding_evaluation(
+      ~prev=req2.prev,
+      ~eval_info=req2.eval_info_map,
+      ~env=Builtins.env_init,
+      req2.expr,
+    );
+  let rec until_completed = evaluation =>
+    switch (Evaluator.run_yielding_slice(~step_budget=1, evaluation)) {
+    | EvaluationCompleted(_) => fail("finished without streaming")
+    | EvaluationYielded(evaluation) =>
+      let stream = Evaluator.drain_streaming_outbox(evaluation);
+      IncrEval.is_empty(stream.completed)
+        ? until_completed(evaluation) : stream;
+    };
+  let cheap_stream = until_completed(evaluation);
+  check(
+    bool,
+    "early stream is below the worker reuse threshold",
+    true,
+    cheap_stream.completed.steps < WorkerServer.incremental_min_steps,
+  );
+  let after_cheap =
+    update(
+      model,
+      edited(101),
+      Answer(id2, MergeStreamingEval(cheap_stream)),
+    );
+  let _ = calculate(after_cheap, edited(102));
+  let (_, req3) = last_request();
+  check(
+    bool,
+    "early stream keeps the eligible previous cache",
+    true,
+    phys_equal(eligible, req3.prev) && WorkerServer.wants_incremental(req3),
+  );
+
+  let usable_stream: IncrEval.outbox(EvaluatorState.t) = {
+    ...cheap_stream,
+    completed: {
+      ...cheap_stream.completed,
+      steps: WorkerServer.incremental_min_steps,
+    },
+  };
+  let after_usable =
+    update(
+      model,
+      edited(101),
+      Answer(id2, MergeStreamingEval(usable_stream)),
+    );
+  let superseding = calculate(after_usable, edited(102));
+  let (_, req4) = last_request();
+  check(
+    bool,
+    "usable stream replaces the previous cache",
+    true,
+    Id.Map.equal(
+      phys_equal,
+      usable_stream.completed.entries,
+      req4.prev.entries,
+    )
+    && req4.prev.steps == usable_stream.completed.steps,
+  );
+  let _ = calculate(superseding, edited(103));
+  let (_, req5) = last_request();
+  check(
+    bool,
+    "subsequent interruption retains the promoted stream cache",
+    true,
+    Id.Map.equal(
+      phys_equal,
+      usable_stream.completed.entries,
+      req5.prev.entries,
+    )
+    && req5.prev.steps == usable_stream.completed.steps,
+  );
+};
+
 /* The cache that the worker's evaluation of a request leaves. */
 let run_worker_request = value => {
   Language.(
@@ -748,6 +895,11 @@ let tests = (
       "an edit during an evaluation: marks and cache",
       `Quick,
       test_superseded_evaluation,
+    ),
+    test_case(
+      "an eligible cache is kept until a streamed cache qualifies",
+      `Quick,
+      test_keeps_eligible_cache_until_stream_qualifies,
     ),
   ]
   @ IncrementalSetting.law,
