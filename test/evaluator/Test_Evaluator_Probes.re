@@ -531,6 +531,119 @@ in ^^probe(b + 1)|},
   ),
 ];
 
+/* Two functions that call each other down to zero, and the ways to write their
+   binder. Only a tuple of functions is recursive (Statics, `fn_vars`), so no
+   list or deeper tuple. */
+let gen_countdown = {
+  open QCheck.Gen;
+  let written = name =>
+    oneof_list([name, "(" ++ name ++ ")", "(" ++ name ++ " : Int -> Bool)"]);
+  let* e = written("e");
+  let* o = written("o");
+  let pair = "(" ++ e ++ ", " ++ o ++ ")";
+  let* binder =
+    oneof_list([
+      pair,
+      "(" ++ pair ++ ")",
+      "^^fold(" ++ pair ++ ")",
+      pair ++ " : ?",
+      pair ++ " : (Int -> Bool, Int -> Bool)",
+      "(a=" ++ e ++ ", b=" ++ o ++ ") : (a=?, b=?)",
+    ]);
+  let+ depth = int_range(0, 5);
+  (depth, Programs.mutual_recursion(~binder, depth));
+};
+
+/* Every pattern written in the binder is sampled once, however many calls take
+   the functions out of it. */
+let binder_sampled_once = (samples, binder: list(Pat.t)) => {
+  let counts = List.map(binder, ~f=p => List.length(samples(p)));
+  List.for_all(counts, ~f=Int.equal(1))
+  || QCheck.Test.fail_reportf(
+       "binder_sampled_once: the patterns of the binder have [%s] samples, expected 1 each",
+       List.map(counts, ~f=Int.to_string) |> String.concat(~sep=", "),
+     );
+};
+
+/* Starting at e, successive calls alternate between the two parameters. */
+let calls_sample_arguments = (samples, depth, parameters: list(Pat.t)) => {
+  let (even_calls, odd_calls) =
+    List.init(depth + 1, ~f=i => depth - i)
+    |> List.partition_tf(~f=n => (depth - n) mod 2 == 0);
+  let check_calls = (name, p, calls) => {
+    let seen =
+      List.rev_map(samples(p), ~f=(s: Sample.t) =>
+        format_sample_value(s.value)
+      );
+    let expected = List.map(calls, ~f=Int.to_string);
+    List.equal(String.equal, seen, expected)
+    || QCheck.Test.fail_reportf(
+         "calls_sample_arguments: %s saw [%s], expected [%s]",
+         name,
+         String.concat(~sep=", ", seen),
+         String.concat(~sep=", ", expected),
+       );
+  };
+  switch (List.rev(parameters)) {
+  | [e, o] =>
+    check_calls("e", e, even_calls) && check_calls("o", o, odd_calls)
+  | _ => QCheck.Test.fail_report("Expected two countdown parameters")
+  };
+};
+
+/* The patterns written in the binder of the program's `let`, and the parameters
+   of the functions it defines */
+let countdown_patterns = (prog: Exp.t): (list(Pat.t), list(Pat.t)) =>
+  switch (prog.term) {
+  | Let(binder, definition, _) =>
+    let patterns = ref([]);
+    let parameters = ref([]);
+    let _ =
+      Pat.map_term(
+        ~f_pat=
+          (continue, p) => {
+            patterns := [p, ...patterns^];
+            continue(p);
+          },
+        binder,
+      );
+    let _ =
+      Exp.map_term(
+        ~f_exp=
+          (continue, e) => {
+            switch (e.term) {
+            | Fun(p, _, _, _) => parameters := [p, ...parameters^]
+            /* Only a function has a parameter. */
+            | _ => ()
+            };
+            continue(e);
+          },
+        definition,
+      );
+    (patterns^, parameters^);
+  /* gen_countdown writes a `let` at the top. */
+  | _ => failwith("a countdown without its let")
+  };
+
+let check_countdown = ((depth, source)) => {
+  open Test_Evaluator_Prelude;
+  let prog = Programs.parse(source);
+  let (binder, parameters) = countdown_patterns(prog);
+  let probes = {
+    all: false,
+    own: List.map(binder @ parameters, ~f=Pat.rep_id),
+  };
+  let (info, elab) = statics_with_probes(probes, prog);
+  let eval_info = eval_info_with_probes(probes, prog, info);
+  let (_, state) =
+    Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, elab);
+  let map = EvaluatorState.get_probes(state);
+  let samples = p =>
+    Id.Map.find(map, Pat.rep_id(p)) |> Option.value(~default=[]);
+  calls_sample_arguments(samples, depth, parameters)
+  && binder_sampled_once(samples, binder);
+};
+
 let recursion_tests = [
   probe_line_test(
     "Factorial recursive probe",
@@ -681,6 +794,24 @@ a(3) + b(2)|},
 f(5)|},
     [(1, ["0", "5", "16"]), (2, ["1", "8"])],
   ),
+  /* Exercise the editor's probe targets separately, on the pair and on a name. */
+  probe_count_test(
+    "Probed tuple binder of mutually recursive functions samples once",
+    Programs.mutual_recursion(~binder="^^probe((e, o))", 4),
+    [(0, 1)],
+  ),
+  probe_count_test(
+    "Probed name in a recursive tuple binder samples once",
+    Programs.mutual_recursion(~binder="(^^probe(e), o)", 4),
+    [(0, 1)],
+  ),
+  ...QuickAndSlow.law(
+       ~quick=3,
+       ~count=200,
+       "The binder of two recursive functions samples once, each parameter sees its own arguments in order",
+       QCheck.make(~print=snd, gen_countdown),
+       check_countdown,
+     ),
 ];
 
 let ascription_tests = [
