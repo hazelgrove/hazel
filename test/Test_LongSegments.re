@@ -455,5 +455,45 @@ let tests = (
         );
       },
     ),
+    /* When every form stays, `reopen_forms` must not walk tile children to
+       maintain a token count it never reads (pasting lists or settling deeply
+       nested delimiters would otherwise walk children at every level). */
+    Alcotest.test_case(
+      "settling without reopening counts no tokens",
+      `Quick,
+      () => {
+        let nested_parens = depth => {
+          let rec wrap = (d, seg) =>
+            d <= 0
+              ? seg
+              : wrap(
+                  d - 1,
+                  [
+                    Piece.mk_tile(
+                      Form.classify_label(Sort.Exp, ["(", ")"]),
+                      [seg],
+                    ),
+                  ],
+                );
+          wrap(depth, [tile(["0"])]);
+        };
+        let ((_, read_again), nested_visits) =
+          WorkCount.counted(Segment.tokens_counted, () =>
+            Segment.settle_reading(~was=[], nested_parens(200), Sort.Exp)
+          );
+        Alcotest.(check(bool))("nested stayed", false, read_again);
+        Alcotest.(check(int))("nested visits", 0, nested_visits);
+        let list_text =
+          "["
+          ++ (List.init(64, ~f=string_of_int) |> String.concat(~sep=", "))
+          ++ "]";
+        let (parsed, parse_visits) =
+          WorkCount.counted(Segment.tokens_counted, () =>
+            FastParse.of_text(~root=Exp, list_text)
+          );
+        Alcotest.(check(bool))("parsed list", true, Option.is_some(parsed));
+        Alcotest.(check(int))("parse visits", 0, parse_visits);
+      },
+    ),
   ],
 );

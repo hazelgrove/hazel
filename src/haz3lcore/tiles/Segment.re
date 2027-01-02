@@ -2196,11 +2196,19 @@ let reopen_forms =
   };
   let has_opener = (waiting, t: Tile.t) =>
     List.exists(Lazy.force(waiting), ~f=((id, _)) => Id.equal(id, t.id));
-  /* `seen` is the token count of the pieces `acc` is made of. */
+  let flush = (seen: int, uncounted: t) =>
+    switch (uncounted) {
+    | [] => (seen, [])
+    | _ => (seen + count_tokens(uncounted), [])
+    };
+  /* `seen + count_tokens(uncounted)` is the token count of the pieces `acc`
+     is made of. Counting lazily keeps passes where every form stays from
+     walking tile children, while each piece is still counted at most once. */
   let rec go =
           (
             ~is_open,
             seen: int,
+            uncounted: t,
             waiting,
             place: Form.Expansion.place,
             acc: t,
@@ -2211,7 +2219,7 @@ let reopen_forms =
     | [] => List.rev(acc)
     | [p, ..._] when !is_open && stops(p) => List.rev_append(acc, seg)
     | [(Grout(_) | Secondary(_) | Projector(_)) as p, ...tl] =>
-      go(~is_open, seen + piece_tokens(p), waiting, place, [p, ...acc], tl)
+      go(~is_open, seen, [p, ...uncounted], waiting, place, [p, ...acc], tl)
     | [Tile(t) as p, ...tl] =>
       incr(pieces_searched);
       let place =
@@ -2236,36 +2244,61 @@ let reopen_forms =
         t.form == Compound(SigTypeAbstract)
         && place.local == Sig
         && has_type_definition(tl);
-      let stays =
-        (
-          Tile.has_end(Left, t)
-            ? !is_waited_for(waiting, t)
-              && (
-                opens_as_typed(place, t)
-                || keep_forms(t)
-                && Tile.is_multidelimiter(t)
-                && !opens_one(place, t)
-                /* In a signature a declaration opens on its own.
-                   The equals sign of the former definition is still
-                   written and must be read in its pattern. */
-                && !(
-                     Sort.equal(place.local, Sig)
-                     && Form.is_compound([Tile.token(t, 0)], Sig)
-                   )
-              )
-            : !opens_one(place, t) || has_opener(waiting, t)
-        )
-        || seen < Lazy.force(from);
-      let seen_after = seen + piece_tokens(p);
-      if (stays && !definition) {
+      let (stays, seen, uncounted) =
+        if (definition) {
+          (false, seen, uncounted);
+        } else {
+          let stays_here =
+            Tile.has_end(Left, t)
+              ? !is_waited_for(waiting, t)
+                && (
+                  opens_as_typed(place, t)
+                  || keep_forms(t)
+                  && Tile.is_multidelimiter(t)
+                  && !opens_one(place, t)
+                  /* In a signature a declaration opens on its own.
+                     The equals sign of the former definition is still
+                     written and must be read in its pattern. */
+                  && !(
+                       Sort.equal(place.local, Sig)
+                       && Form.is_compound([Tile.token(t, 0)], Sig)
+                     )
+                )
+              : !opens_one(place, t) || has_opener(waiting, t);
+          if (stays_here) {
+            (true, seen, uncounted);
+          } else {
+            let from = Lazy.force(from);
+            if (seen >= from) {
+              (false, seen, uncounted);
+            } else {
+              let (seen, uncounted) = flush(seen, uncounted);
+              (seen < from, seen, uncounted);
+            };
+          };
+        };
+      if (stays) {
         let waiting =
           Tile.is_complete(t)
             ? waiting : (lazy(waiting_after(t, Lazy.force(waiting))));
-        go(~is_open, seen_after, waiting, place_after, [p, ...acc], tl);
+        go(
+          ~is_open,
+          seen,
+          [p, ...uncounted],
+          waiting,
+          place_after,
+          [p, ...acc],
+          tl,
+        );
       } else {
-        if (Option.is_none(first^)) {
-          first := Some(seen + 1);
-        };
+        let (seen, uncounted) =
+          if (Option.is_none(first^)) {
+            let (seen, uncounted) = flush(seen, uncounted);
+            first := Some(seen + 1);
+            (seen, uncounted);
+          } else {
+            (seen, uncounted);
+          };
         let (sort, label, d) =
           definition
             ? (Sort.Sig, Form.label_of(Compound(ModType)), Direction.Left)
@@ -2304,7 +2337,8 @@ let reopen_forms =
           );
         go(
           ~is_open=true,
-          seen_after,
+          seen,
+          [p, ...uncounted],
           waiting,
           place_after,
           List.rev_append([Piece.Tile(opener), ...List.concat(rest)], acc),
@@ -2312,7 +2346,7 @@ let reopen_forms =
         );
       };
     };
-  let seg = go(~is_open=false, 0, waiting, place, [], seg);
+  let seg = go(~is_open=false, 0, [], waiting, place, [], seg);
   Option.map(first^, ~f=n => (n, seg));
 };
 
