@@ -2384,7 +2384,7 @@ and uexp_to_info_map_core =
         ~elab_term,
         ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
         ~marks=[IsMulti],
-        ~co_ctx=CoCtx.union(exp_co_ctxs),
+        ~co_ctx=CoCtx.union([CoCtx.hole, ...exp_co_ctxs]),
         ~probe_targets=SubexpProbeTargets.union_all(exp_probe_targets),
         m,
       );
@@ -8453,36 +8453,21 @@ and resolved_utyp_to_info_map_once =
     switch (expects) {
     | TypeExpected
     | AnyKindExpected
-    | ProductExpected =>
-      add_with_status(
-        ~co_ctx=inner.co_ctx,
-        ~ty=wrap(inner.ty) |> rewrap,
-        ~marks=inner.marks,
-        ~message=inner.message,
-        m,
-      )
+    | ProductExpected
     | EntryExpected
     | ProjectionExpected =>
-      /* What is wrong with the left of a path is said once, on what is
-         wrapped. A wrapper around a broken type is itself a parse failure. */
+      /* The inner type owns its errors. Keep its inspector message when
+         available, including the signature of a module path. */
       let ty = wrap(inner.ty) |> rewrap;
       add_with_status(
         ~co_ctx=inner.co_ctx,
         ~ty,
-        ~marks=
-          List.filter(
-            inner.marks,
-            ~f=
-              fun
-              | TypParseFailure => true
-              | _ => false,
-          ),
+        ~marks=[],
         ~message=
-          switch (inner.marks) {
-          | []
-          | [TypParseFailure] => inner.message
-          | [_, ..._] => Some(Message.TypOk(Message.Type(ty)))
-          },
+          Option.first_some(
+            inner.message,
+            Some(Message.TypOk(Message.Type(ty))),
+          ),
         m,
       );
     | VariantExpected(_)
@@ -9137,13 +9122,10 @@ and utpat_to_info_map =
      among them is marked, as duplicate pattern variables are. */
   let ids = IdTagged.(own_ids(ids(utpat)));
   let term = IdTagged.term_of(utpat);
-  let rec status_for_node =
-          (utpat: TPat.t): (list(Mark.t), option(Message.ok_tpat)) =>
-    switch (utpat.term) {
-    /* `Parens` is transparent — the cursor inspector entry for a
-       parens tile shows the inner node's info (class and message),
-       matching the exp/pat/typ convention. */
-    | Parens(inner) => status_for_node(inner)
+  let status_for_node = (): (list(Mark.t), option(Message.ok_tpat)) =>
+    switch (term) {
+    /* The inner binder supplies the message when it has one. */
+    | Parens(_) => ([], Some(Message.Default))
     | EmptyHole => ([], Some(Message.Empty))
     | Var(name) when Ctx.is_base_typ(name) => (
         [TPatShadowsType(TyVar.written(name), BaseTyp)],
@@ -9228,15 +9210,19 @@ and utpat_to_info_map =
     | Invalid(_) => ([TPatNotAVar(NotCapitalized)], None)
     | MultiHole(_) => ([TPatNotAVar(Other)], None)
     };
-  let add = (~co_ctx, m) => {
-    let st =
+  let add =
+      (~co_ctx, ~inner_message=None, ~definition_marks=definition_marks, m) => {
+    let (marks, message) =
       List.is_empty(definition_marks)
-        ? status_for_node(utpat) : (definition_marks, None);
+        ? status_for_node() : (definition_marks, None);
     let info: Info.tpat = {
       cls: Cls.TPat(TPat.cls_of_term(utpat.term)),
       ancestors,
-      marks: fst(st),
-      message: Option.map(~f=x => Message.TPatOk(x), snd(st)),
+      marks,
+      message:
+        Option.map(message, ~f=x =>
+          Option.value(inner_message, ~default=Message.TPatOk(x))
+        ),
       ctx,
       co_ctx,
       user_term: utpat,
@@ -9385,9 +9371,10 @@ and utpat_to_info_map =
       );
     add(~co_ctx=CoCtx.union(co_ctxs), m);
   | Parens(inner) =>
-    /* `Parens` is transparent — propagate `at_alias_head` and `alias_kind`
-       so e.g. `type (T(a)) = …` recognizes the inner `T(a)` as an alias
-       head with the right kind. */
+    /* `Parens` is transparent — propagate `at_alias_head`, `alias_kind`,
+       and `definition_marks` so e.g. `type (T(a)) = …` recognizes the
+       inner `T(a)` as an alias head with the right kind and keeps
+       definition errors on the inner binder. */
     let (inner, m) =
       utpat_to_info_map(
         ~pending,
@@ -9396,11 +9383,17 @@ and utpat_to_info_map =
         ~alias_kind?,
         ~ctx,
         ~ancestors=ancestors_inclusive,
+        ~definition_marks,
         ~duplicate_binders,
         inner,
         m,
       );
-    add(~co_ctx=inner.co_ctx, m);
+    add(
+      ~co_ctx=inner.co_ctx,
+      ~inner_message=inner.message,
+      ~definition_marks=[],
+      m,
+    );
   };
 }
 and variant_to_info_map =

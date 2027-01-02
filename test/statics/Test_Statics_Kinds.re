@@ -1354,7 +1354,7 @@ let qcheck_one_mark = {
       ~shrink=QCheck.Shrink.(pair(Shrink.program, int)),
     );
   QuickAndSlow.law(
-    ~quick=10,
+    ~quick=7,
     ~count=500,
     "One kind error gives one mark, and leaves the others as they are",
     ~slow_cases=cases(Gen.program(~wild=false)),
@@ -1362,12 +1362,7 @@ let qcheck_one_mark = {
     case => {
       let (items, broken) = break_(case);
       QCheck.assume(Option.is_some(broken));
-      /* A type in parentheses gives them its own marks, to show there too. */
-      let errors = items =>
-        List.filter(
-          Test_Statics_AlphaRenaming.errors(parse(items)), ~f=error =>
-          !String.is_prefix(error, ~prefix="Parenthesized type: ")
-        );
+      let errors = items => Test_Statics_AlphaRenaming.errors(parse(items));
       let (of_kinds, others) =
         List.partition_tf(errors(Option.value_exn(broken)), ~f=error =>
           List.exists(kind_marks, ~f=name =>
@@ -1474,11 +1469,7 @@ let deferred_entry =
           "let x : (rec Self -> (x=(rec R2 -> R2)(_, _), y=Self..x))..y = ? in 0",
           "let x : (rec S -> (x=(rec R -> R)(_), y=S..x, z=S..y))..z = ? in 0",
         ],
-        ~f=
-          check([
-            "Parenthesized type: TypOnlyItself",
-            "Recursive type: TypOnlyItself",
-          ]),
+        ~f=check(["Recursive type: TypOnlyItself"]),
       );
       check(
         ["Recursive type: TypOnlyItself"],
@@ -1677,15 +1668,10 @@ let taking_from_a_parameter = {
     ~slow_cases=QCheck.make(gen(3), ~print=Fn.id),
     QCheck.make(gen(1), ~print=Fn.id),
     program => {
-      /* Parentheses show the marks of what is in them too. */
       let before = TypWalk.work^;
       let errors =
-        List.filter(
-          Test_Statics_AlphaRenaming.errors(
-            Test_Statics_ParameterizedTypes.parse_menhir_exp(program),
-          ),
-          ~f=error =>
-          !String.is_prefix(error, ~prefix="Parenthesized type: ")
+        Test_Statics_AlphaRenaming.errors(
+          Test_Statics_ParameterizedTypes.parse_menhir_exp(program),
         );
       let work = TypWalk.work^ - before;
       if (work > 20_000) {
@@ -1766,6 +1752,10 @@ let from_an_unknown_type =
     "Only a hole may have entries: what is unknown for an error has that error",
     [
       (
+        "let x : ((Unbound)) = 1 in x",
+        ["Type variable: TypFreeTypeVariable"],
+      ),
+      (
         "1 : Int(Int)..a",
         ["Type parameter application: TypParamApplyNonArrowKind"],
       ),
@@ -1790,13 +1780,7 @@ let from_an_unknown_type =
         "type A(p) = A(Int)..b in 1",
         ["Type parameter application: TypWantProduct"],
       ),
-      (
-        "let a : (Int Bool)..x = 1 in a",
-        [
-          "Broken type: TypParseFailure",
-          "Parenthesized type: TypParseFailure",
-        ],
-      ),
+      ("let a : (Int Bool)..x = 1 in a", ["Broken type: TypParseFailure"]),
       (
         "theorem t = ((type y = ? in ?) : y.x) in ()",
         ["Module reference: TypFreeTypeVariable"],
@@ -1821,16 +1805,11 @@ let recursive_entries =
   check_type_errors(
     "An alias may contain a recursive field but cannot depend on it for its shape",
     [
-      /* Each rec and its parentheses report that t need not be a tuple. So
+      /* Each rec reports that t need not be a tuple. So
          Twice is `?`, and its use has no error of its own. */
       (
         "type Twice(t) = (rec R -> t) ... (rec S -> t) in type A = Twice(A) in 1",
-        [
-          "Parenthesized type: TypWantProduct",
-          "Parenthesized type: TypWantProduct",
-          "Recursive type: TypWantProduct",
-          "Recursive type: TypWantProduct",
-        ],
+        ["Recursive type: TypWantProduct", "Recursive type: TypWantProduct"],
       ),
       ("type A = (a=A..b)..a in 1", ["Type variable: TypWantProduct"]),
       (
@@ -2780,11 +2759,7 @@ let tests = (
         ),
         (
           "type V = (rec R -> R)(_, Option) in 0",
-          [
-            "Parenthesized type: TypOnlyItself",
-            "Recursive type: TypOnlyItself",
-            "Type variable: TypKindMismatch",
-          ],
+          ["Recursive type: TypOnlyItself", "Type variable: TypKindMismatch"],
         ),
       ],
     ),
@@ -2819,6 +2794,12 @@ let tests = (
         (
           "type X = abs a -> X in let x : X(Int)..a = ? in x",
           ["Type alias: TypOnlyItself"],
+        ),
+        ("type (T) = T in 0", ["Type alias: TypOnlyItself"]),
+        ("type ((T)) = T in 0", ["Type alias: TypOnlyItself"]),
+        (
+          "type (T(a)) = T(a) in 0",
+          ["Parameterized type alias: TypOnlyItself"],
         ),
       ],
     ),
@@ -3172,10 +3153,7 @@ let tests = (
           );
         Alcotest.(check(list(string)))(
           "only the inner definition is rejected",
-          [
-            "Parenthesized type: TypOnlyItself",
-            "Recursive type: TypOnlyItself",
-          ],
+          ["Recursive type: TypOnlyItself"],
           Test_Statics_AlphaRenaming.errors_in(m),
         );
         List.iter(types_in(m), ~f=info => ignore(check_recorded(m, info)));

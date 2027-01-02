@@ -1722,11 +1722,11 @@ let tests = (
         ["1 hidden error"],
       )
     ),
-    test_case("a folded type shows its copied error only once", `Quick, () =>
+    test_case("a folded type shows its inner error once", `Quick, () =>
       check_fold({|let a : ¦^^fold(Nope) = ? in a|}, ["Nope not found"])
     ),
     test_case(
-      "parentheses do not add copies of a folded type error", `Quick, () =>
+      "parentheses around a folded type show its inner error once", `Quick, () =>
       check_fold({|let a : ¦^^fold((Nope)) = ? in a|}, ["Nope not found"])
     ),
     test_case(
@@ -1737,7 +1737,7 @@ let tests = (
         ["Expected a variable name in a signature"],
       )
     ),
-    test_case("a hidden error and its copy are one", `Quick, () =>
+    test_case("a parenthesized hidden type error counts once", `Quick, () =>
       check_fold(
         {|let a : ¦^^fold(((Nope), Int)) = ? in a|},
         ["1 hidden error"],

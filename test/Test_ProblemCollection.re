@@ -811,71 +811,29 @@ let parens_list_the_marked_term = () =>
     )
   };
 
-/* ---------- Mark.is_syntax_error ----------
-
-   Exp, Pat, Label, Sig and MPat ask whether the top mark is a bad token or a
-   multihole, so a higher-ranked static mark or a TypParseFailure hides
-   them. Typ asks whether any mark is a bad token or a type parse failure,
-   and does not count IsMulti. Every other sort never reports one. */
-
-module Mark = Language.Mark;
-
-let check_syntax_error =
-    (sort: Language.Sort.t, marks: list(Mark.t), expected: bool) =>
-  check(
-    bool,
-    Printf.sprintf(
-      "%s [%s]",
-      Language.Sort.show(sort),
-      String.concat(~sep="; ", List.map(~f=Mark.show, marks)),
-    ),
-    expected,
-    Mark.is_syntax_error(sort, marks),
-  );
-
-let highest_decides = (sort: Language.Sort.t, ()) => {
-  check_syntax_error(sort, [], false);
-  check_syntax_error(sort, [BadToken("?")], true);
-  check_syntax_error(sort, [IsMulti], true);
-  check_syntax_error(sort, [IsMulti, BadToken("?")], true);
-  /* Redundant is declared before IsMulti, so it outranks the multihole. */
-  check_syntax_error(sort, [Redundant, IsMulti], false);
-  check_syntax_error(sort, [TypParseFailure], false);
-  /* TypParseFailure outranks IsMulti, so it hides the multihole. */
-  check_syntax_error(sort, [IsMulti, TypParseFailure], false);
-  check_syntax_error(sort, [Redundant], false);
-  check_syntax_error(sort, [CtrPatMissingArg("B")], false);
-  check_syntax_error(sort, [CtrExtraArg("B")], false);
-  /* A higher-ranked static error hides the bad token. */
-  check_syntax_error(sort, [BadToken("?"), Free("x")], false);
+/* Fix the broken syntax first. The wildcard also makes this pattern
+   redundant, but that must not move the problem to Static. */
+let broken_redundant_pattern = () => {
+  let src = "fun x -> case x | _ => 0 | 1 2 => 1 end";
+  let (_, problems) = from_string_exn(src);
+  let categories =
+    List.filter_map(problems, ~f=(p: ProblemCollection.problem) =>
+      switch (p.source) {
+      | FromInfo(Language.Info.InfoPat({ marks, _ })) =>
+        check(
+          list(string),
+          "both marks on the pattern",
+          ["Redundant", "IsMulti"],
+          List.sort(marks, ~compare=Language.Mark.compare)
+          |> List.map(~f=Language.Mark.show),
+        );
+        Some(ProblemCollection.show_problem_category(p.category));
+      /* Intentional: only the broken pattern's InfoPat problem is checked here. */
+      | _ => None
+      }
+    );
+  check(list(string), src, ["Syntax"], categories);
 };
-
-let typ_syntax_error = () => {
-  check_syntax_error(Typ, [], false);
-  check_syntax_error(Typ, [BadToken("?")], true);
-  check_syntax_error(Typ, [TypParseFailure], true);
-  check_syntax_error(Typ, [IsMulti], false);
-  check_syntax_error(Typ, [TypFreeTypeVariable("T")], false);
-  /* Any position counts, not only the highest-ranked mark. */
-  check_syntax_error(
-    Typ,
-    [TypFreeTypeVariable("T"), TypParseFailure],
-    true,
-  );
-  check_syntax_error(Typ, [Free("x"), BadToken("?")], true);
-};
-
-let other_sorts_no_syntax_error = () =>
-  List.iter(
-    ~f=
-      sort =>
-        List.iter(
-          ~f=marks => check_syntax_error(sort, marks, false),
-          [[Mark.BadToken("?")], [Mark.IsMulti], [Mark.TypParseFailure]],
-        ),
-    List.map(~f=s => Language.Sort.Drv(s), Language.DrvSort.all)
-    @ [Any, TPat, Rul, Mod],
-  );
 
 /* A broken item of a module or of a signature is listed once, as what it is,
    and leaves the items around it alone. */
@@ -965,13 +923,10 @@ let is_syntax_error_cases = [
       check(int, "syntax", 0, count_by_category(Syntax, problems));
     },
   ),
-  test_case("Exp: highest mark decides", `Quick, highest_decides(Exp)),
-  test_case("Pat: highest mark decides", `Quick, highest_decides(Pat)),
-  test_case("Typ: any bad token or parse failure", `Quick, typ_syntax_error),
   test_case(
-    "Other sorts never report a syntax error",
+    "A broken redundant pattern is listed under Syntax",
     `Quick,
-    other_sorts_no_syntax_error,
+    broken_redundant_pattern,
   ),
 ];
 

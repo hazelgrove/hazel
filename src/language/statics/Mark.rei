@@ -182,4 +182,4 @@ let highest: list(t) => option(t);
    Statics can mark the module with them and with a member that doesn't fit
    its signature both. The mismatch is reported after the first. */
 let beside_members: list(t) => list(t);
-let is_syntax_error: (Sort.t, list(t)) => bool;
+let is_syntax_error: list(t) => bool;
