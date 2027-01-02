@@ -19,8 +19,9 @@ let trim_non_content = (~members, seg: Segment.t) =>
   );
 
 /* Keep the two neighbours of each break. A hole is an operand. A comment
-   is content too, except that comments before a case rule line up with
-   the rule. Look through a run of breaks and comments just once. */
+   is content too, but what follows a break looks through comments to a
+   case rule below them: they keep the level of the code above. Look
+   through a run of breaks and comments just once. */
 let compute_context = (seg: Segment.t) => {
   let rec before = (rev, prev, was_break, pieces) =>
     switch (pieces) {

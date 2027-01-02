@@ -121,11 +121,8 @@ let after_edit =
         let (current, opening) = first_tokens(~local=!enabled, full);
         /* If the paste ends in indentation, any leading delimiter on
            the caret line was already to its right. Keep that suffix. */
-        /* Enter can put an existing closer on the new line. The
-           insertion has already chosen its indentation. */
         let skip_new_lines =
-          Poly.equal(edit, Typing)
-          || Poly.equal(edit, Paste)
+          Poly.equal(edit, Paste)
           && (
             enabled || Option.is_some(Zipper.leading_whitespace_context(z))
           );
@@ -133,6 +130,10 @@ let after_edit =
           Id.Map.filteri(current, ~f=(~key as lb, ~data as k) =>
             switch (k, Id.Map.find(old, lb)) {
             | (Some(_), None) when skip_new_lines => false
+            /* Enter before a member brace makes room for another member.
+               The insertion has already chosen its column. */
+            | (Some((_, _, "}")), None) when Poly.equal(edit, Typing) =>
+              false
             | (Some(key), was) =>
               !Poly.equal(was, Some(k))
               && (!Poly.equal(edit, Deletion) || corrected(z, key))

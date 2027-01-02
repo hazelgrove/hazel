@@ -1279,6 +1279,15 @@ let first_expression = (~typed, ~expected, ~completed) =>
   );
 
 let pending_delimiter_tests = [
+  /* With reindenting on, a closer on a new line gets the level Format would
+     give it. Only a member brace leaves room for another member. */
+  typed_with(
+    ~settings=reindent_on,
+    ~name="Enter before a closer puts it at the level Format does",
+    ~init="  case 1\n  | 1 => 2¦ end",
+    ~typed="\n",
+    ~expected="  case 1\n  | 1 => 2\n¦ end",
+  ),
   test_case(
     "Wrapping through a linebreak aligns the closer at the selection focus",
     `Quick,
