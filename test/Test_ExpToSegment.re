@@ -3276,6 +3276,7 @@ let roundtrip_defensive_paren_tests = (
     roundtrip_test("Comment in a function's parens", "( # c # fun x -> x )"),
     roundtrip_test("Space in a fixpoint's parens", "( fix f -> f )"),
     /* What can't be a label is molded with what is around it. */
+    roundtrip_test("Number as a label in a projection", "x.3"),
     roundtrip_test("Braces as a label in a type", "x @<? . {}>"),
     roundtrip_test("Number as a label in a pattern", "fun (3=x) -> x"),
     roundtrip_test("Number as a fact's name", "theorem - 007 = true in 0"),

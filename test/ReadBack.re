@@ -436,12 +436,14 @@ let holes_as_text = (e: Exp.t): Exp.t => {
   );
 };
 
-/* Whether two terms agree under Printed.equal everywhere outside the subtrees
-   that the caller's predicates excuse. Excused subtrees are replaced with a
+/* Whether two terms agree outside the subtrees that the caller's predicates
+   excuse. Printing laws compare Printed.form, while parser agreement keeps
+   the source parentheses. Excused subtrees are replaced with a
    unique sentinel before normalization so only those subtrees may differ;
    everything around and beside them is compared in full. */
 let same_outside_excused =
     (
+      ~form=Printed.form,
       ~normalize=Fn.id,
       ~excused_exp=_ => false,
       ~excused_pat=_ => false,
@@ -491,10 +493,7 @@ let same_outside_excused =
     let e' = normalize(mark_it ? mark(e') : e');
     Grammar.sexp_of_any_t(
       Tuple2.sexp_of_t(Option.sexp_of_t(String.sexp_of_t), Bool.sexp_of_t),
-      Grammar.map_any_annotation(
-        Printed.annotation_key,
-        Printed.form(Exp(e')),
-      ),
+      Grammar.map_any_annotation(Printed.annotation_key, form(Exp(e'))),
     );
   };
   let is_sentinel = (s: Sexp.t) =>
@@ -836,15 +835,14 @@ let types_as_text = {
   Exp.map_term(~f_typ, _);
 };
 
-let without_projectors = {
-  let rec f_exp = (continue: Exp.t => Exp.t, e: Exp.t): Exp.t =>
-    switch (e.term) {
-    | Projector(_, x) => f_exp(continue, x)
-    /* No other form folds what is in it. */
-    | _ => continue(e)
-    };
-  Exp.map_term(~f_exp, _);
-};
+let rec unfold_exp = (continue: Exp.t => Exp.t, e: Exp.t): Exp.t =>
+  switch (e.term) {
+  | Projector(_, x) => unfold_exp(continue, x)
+  /* No other form folds what is in it. */
+  | _ => continue(e)
+  };
+
+let without_projectors = Exp.map_term(~f_exp=unfold_exp, _);
 
 /* The text of a display. One that folds bodies would fold a body again that is
    folded already, so it gets the program without its folds. */
