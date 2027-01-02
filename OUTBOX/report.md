@@ -75,3 +75,34 @@ By code inspection, the closing-order pin precedence itself (`List.rev(refractor
 - `Parser:` (`-q`): PASS (464 tests)
 - `FastParse` (`-q`): PASS (115 tests)
 - `Typing` (`-q`): PASS (394 tests)
+
+---
+
+3379 376078e8467b1c1ad72a63aa37954995cf92b592 clean
+
+### 1. Claim and code argument
+Commit `376078e8467b1c1ad72a63aa37954995cf92b592` ("Handle Probe(ToggleFocused(_)) in CodeEditable scroll classification") adds `ToggleFocused(_)` to the `Never` arm of `CodeEditable.Update.update`'s `~scroll` classification alongside `ToggleManual | ToggleAuto | ToggleStatics | Pin(_) | RemoveAll`.
+
+Before merge `45a568a732`, `CodeEditable.re` (at `dc283659d1`) used a catch-all `| Probe(_) => Never` after `| Probe(StepInto(_)) => Always`. Merging `origin/dev` brought in PR #4184, which replaced that catch-all with an exhaustive list of `origin/dev`'s `Action.probe` constructors and missed PR #3379's `ToggleFocused(_)`.
+
+By code inspection, `Updated.Never` is correct:
+- In `src/haz3lcore/ProbePerform.re` (lines 802–818), `ToggleFocused(id)` checks `Refractors.kind_at(id, z.refractors) == Some(Probe)`. When absent (stale palette action), it returns `z` unchanged. When present, it calls `FocusEffect.schedule_editor()` (which uses `focus_no_scroll` with `preventScroll: true`) and `remove_samples([id], z)` (`rm_manual([id], z) |> add_suppression([id])`), which only updates `z.refractors` and never moves the caret or selection.
+- Using `Always` or `Jump` would erroneously scroll the viewport back to the caret when the user dismisses a focused probe scrolled away from the caret. Among `Action.probe` constructors, only `StepInto(_)` moves the caret (and maps to `Jump`).
+
+### 2. Inputs tried on `376078e846`
+Exercised directly through `Web.CodeEditable.Update.update` in a temporary test harness in `$TMPDIR/wt-3379`:
+1. `Perform(Probe(ToggleFocused(probe_id)))` on `"¦^^probe(1) + 2"` (live manual probe): `scroll = Never`, manual probe removed (`0` remaining), caret unchanged — OK.
+2. `Perform(Probe(ToggleFocused(Id.mk())))` on `"¦1 + 2"` (stale/unknown probe ID): `scroll = Never`, zipper unchanged — OK.
+3. `Perform(Probe(ToggleManual))` on `"¦1"`: `scroll = Never` — OK (consistent with `ToggleFocused`).
+4. `Perform(Probe(StepInto(...)))` on `"¦1"`: `scroll = Jump` — OK.
+(`ToggleFocused` does not exist on `origin/dev`.)
+
+### 3. Duplicated rules and test changes
+- No rule is duplicated: `CodeEditable.Update.update` is the single scroll-classification site for `Action.t`, and `ToggleFocused(_)` is already classified consistently in `reads_term_info` (`false`, line 107).
+- No tests were modified or weakened. (Minor observation, not a defect: `test/Test_CaretReveal.re`'s `action_scroll` tests `Probe(StepInto(_))` but does not assert `ToggleFocused(_)` -> `Never`.)
+
+### 4. Test groups run on `376078e846`
+- `dune build @check`: PASS
+- `CaretReveal` (`-q`): PASS (20 tests)
+- `CodeScroll` (`-q`): PASS (17 tests)
+- `ProbeKeys` (`-q`): PASS (9 tests)
