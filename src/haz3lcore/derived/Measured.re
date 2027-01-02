@@ -265,14 +265,9 @@ let find_pr_opt = (p: Base.projector, map) => projector(p.id, map);
 // returns the measurement spanning the whole tile
 let find_t = (t: Tile.t, map): measurement => {
   let shards = find_shards(t, map);
-  let (first, last) =
-    try({
-      let first = ListUtil.assoc_err(Tile.l_shard(t), shards, "find_t");
-      let last = ListUtil.assoc_err(Tile.r_shard(t), shards, "find_t");
-      (first, last);
-    }) {
-    | _ => failwith("find_t: inconsistent shard infor between tile and map")
-    };
+  let msg = "find_t: inconsistent shards between tile and map";
+  let first = ListUtil.assoc_err(Tile.l_shard(t), shards, msg);
+  let last = ListUtil.assoc_err(Tile.r_shard(t), shards, msg);
   {
     origin: first.origin,
     last: last.last,
@@ -288,6 +283,8 @@ let find_p = (~msg="", p: Piece.t, map): measurement =>
          p => find_pr(p, map),
        )
   ) {
+  /* Missing pieces and missing shards raise different exceptions.
+     Report both with the id of the piece the caller tried to locate. */
   | _ => failwith("find_p: " ++ msg ++ "id: " ++ Id.to_string(p |> Piece.id))
   };
 

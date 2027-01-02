@@ -837,14 +837,16 @@ and remold_typ_uni =
           seg,
         )
       | Some(t) when !Tile.has_end(Right, t) => remold_unclosed(acc, t, tl)
-      /* An infix operator, so what comes before it is convex: a type, or
-         the hole a missing one gets. */
+      /* Only an annotation gives a comma back to the surrounding
+         expression or pattern. */
       | Some(t)
           when
-            ends_a_type(
-              ~in_exp=List.mem(parent_sorts, Sort.Exp, ~equal=Sort.equal),
-              t,
-            ) => (
+            parent_sorts != [Sort.Mod]
+            && parent_sorts != [Sort.Sig]
+            && ends_a_type(
+                 ~in_exp=List.mem(parent_sorts, Sort.Exp, ~equal=Sort.equal),
+                 t,
+               ) => (
           acc,
           Nib.Shape.Convex,
           seg,
@@ -2369,11 +2371,7 @@ let settle_reading =
   let molds_alike = (p: Piece.t, q: Piece.t) =>
     switch (p, q) {
     | (Tile(t), Tile(u)) =>
-      phys_equal(t, u)
-      || Id.equal(t.id, u.id)
-      && List.equal(Int.equal, t.shards, u.shards)
-      && (phys_equal(t.form, u.form) || Poly.equal(t.form, u.form))
-      && Sort.equal(t.sort, u.sort)
+      phys_equal(t, u) || Id.equal(t.id, u.id) && Tile.same_header(t, u)
     | (Projector(_), Projector(_)) => true
     | (Tile(_) | Projector(_) | Grout(_) | Secondary(_), _) => false
     };

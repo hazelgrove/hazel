@@ -234,9 +234,29 @@ let argument = () => {
   after_key(~root=Exp, back);
 };
 
+/* Reusing the first member must replay all of its term data. */
+let adopted = () =>
+  List.iter(
+    Order.inline_collections,
+    ~f=((root, text, edits)) => {
+      let z = loaded(~root, text);
+      same_parse(~root, z);
+      let next = List.fold(edits, ~init=z, ~f=perform(~root));
+      require(
+        "edited the final use in " ++ text,
+        String.equal(
+          Order.print(MakeTerm.semantic_source(next)),
+          text ++ "2",
+        ),
+      );
+      same_parse(~root, next);
+    },
+  );
+
 let tests = (
   "IncrementalLaw",
   [
+    Alcotest.test_case("adopted ids in a reused member", `Quick, adopted),
     Alcotest.test_case(
       "a moved tuple keeps its term and takes its new position",
       `Quick,
@@ -279,6 +299,28 @@ let tests = (
       "making a literal a type argument changes its reading",
       `Quick,
       argument,
+    ),
+    /* Both plus signs belong to the sum, including when an edit
+       outside the braces leaves just the saved reading of its type. */
+    Alcotest.test_case(
+      "a saved sum keeps the positions of both plus signs",
+      `Quick,
+      () => {
+        ignore(inside(("module M={type T = + A + B} in z", "z", "x")));
+        ignore(inside(("z:{type T = + A + B}", "z", "x")));
+      },
+    ),
+    /* A constructor with a base type's name can own a tuple payload.
+       Reusing the sum must restore the final terms of all its slots. */
+    Alcotest.test_case(
+      "a saved constructor keeps its payload and folded slot",
+      `Quick,
+      () => {
+        ignore(inside(("z:{type T = + Bool(Int,Int)}", "z", "x")));
+        ignore(
+          inside(("module M={type T = + Int(_, ^^fold(_))} in z", "z", "x")),
+        );
+      },
     ),
   ]
   @ QuickAndSlow.law(

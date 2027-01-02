@@ -25,17 +25,6 @@ src/web/Worker.re
 # src/web/util/CoverageHook.rei.
 src/web/util/CoverageHook.disabled.re
 src/web/util/CoverageHook.enabled.re
-# These private parts of Typ share its public interface, Typ.rei.
-src/language/term/TypSyntax.re
-src/language/term/TypSubstitution.re
-src/language/term/TypBinding.re
-src/language/term/TypDisplay.re
-src/language/term/TypHead.re
-src/language/term/TypNormal.re
-src/language/term/TypSignature.re
-src/language/term/TypScope.re
-src/language/term/TypMeet.re
-src/language/term/TypMessage.re
 # Re-exports and functor instantiations: an interface would only restate the
 # module they include, and fall out of date whenever it changes.
 src/util/Util.re

@@ -51,8 +51,9 @@ module Settings = {
     show_unknown_as_hole: bool,
     /* Emit recorded surface spellings of literals/labels (007, 1e3, `a`).
        On for code display and roundtripping; off for result views, where
-       values print canonically (evaluation copies drop lexemes anyway,
-       so keeping them would render results inconsistently). Hole and
+       values print canonically (a computed value has no lexeme, so
+       using the ones that copied values keep would render results
+       inconsistently). Hole and
        unknown-operator lexemes are always emitted. */
     use_literal_lexemes: bool,
     /* Emit lexeme-less EmptyHole as an explicit "?" TILE instead of Grout —
@@ -244,14 +245,9 @@ let is_postfix_piece = (piece: Any.t) =>
   switch (piece) {
   | Exp({ term: Parens(_) | Tuple([]), annotation })
   | Pat({ term: Parens(_) | Tuple([]), annotation })
+  | Typ({ term: Parens(_) | Prod([]), annotation })
   | TPat({ term: Parens(_), annotation }) =>
     IdTagged.IdTag.is_hole_parens(annotation)
-  | Typ(t) =>
-    switch (Grammar.written(t)) {
-    | { term: Parens(_) | Prod([]), annotation } =>
-      IdTagged.IdTag.is_hole_parens(annotation)
-    | _ => false
-    }
   /* No other piece can stand for postfix parentheses. */
   | _ => false
   };
@@ -435,7 +431,7 @@ let token_ends_type = (token: Token.t): bool =>
 
 /* Whether what follows a type is read as part of it: not after such a token. */
 let rec stays_type = (typ: Typ.t): bool =>
-  switch (Typ.written_term(typ)) {
+  switch (typ.term) {
   | Unknown(Hole(Invalid(token))) => !token_ends_type(token)
   | Unknown(Hole(MultiHole(pieces))) =>
     switch (List.last(pieces)) {
@@ -582,7 +578,7 @@ let rec sides = (piece: Any.t): sides => {
     | MultiHole(pieces) => hole_sides(Sort.Pat, p.annotation, pieces)
     }
   | Typ(t) =>
-    switch (Typ.written_term(t)) {
+    switch (t.term) {
     | Path(Literal(_) | Hidden(_) | This) => closed
     | Path(Call(_) | Instantiate(_)) => postfix(Precedence.type_dot)
     | Path(Narrow(_, t)) => before_type(Precedence.asc, t)
@@ -595,7 +591,7 @@ let rec sides = (piece: Any.t): sides => {
     | Arrow(_, t) => before_type(Precedence.type_arrow, t)
     | Sum([]) => closed // the atomic token Void
     | Sum(variants)
-        when ConstructorMap.has_leading_plus(~ids=Typ.ids(t), variants) =>
+        when ConstructorMap.has_leading_plus(~ids=t.annotation.ids, variants) =>
       prefix(Precedence.or_)
     | Sum(_) => infix(Precedence.type_plus)
     | TypTuple([]) => closed
@@ -618,7 +614,7 @@ let rec sides = (piece: Any.t): sides => {
     | List(_)
     | Sig(_) => closed
     | Unknown(Hole(MultiHole(pieces))) =>
-      hole_sides(Sort.Typ, Grammar.written(t).annotation, pieces)
+      hole_sides(Sort.Typ, t.annotation, pieces)
     }
   | TPat(tp) =>
     switch (tp.term) {
@@ -715,7 +711,7 @@ let external_precedence = (piece: Any.t): Precedence.t => {
 let rec holds_other_sort = (~in_binder=false, typ: Typ.t): bool => {
   incr(types_searched);
   let holds = holds_other_sort(~in_binder);
-  switch (Typ.written_term(typ)) {
+  switch (typ.term) {
   | Unknown(Hole(Invalid(token))) => in_binder && token_ends_type(token)
   | Unknown(Hole(MultiHole(pieces))) =>
     List.exists(
@@ -777,7 +773,7 @@ let rec holds_other_sort = (~in_binder=false, typ: Typ.t): bool => {
    is no better to read. Between delimiters, as in `[A + B]`, it is bare. So is a
    binder, but for whoever reads it not in a tuple: `((poly t -> t), Int)`. */
 let external_precedence_typ = (typ: Typ.t): Precedence.t =>
-  switch (Typ.written_term(typ)) {
+  switch (typ.term) {
   | _ when holds_other_sort(typ) => external_precedence(Typ(typ))
   | Sum([_, ..._]) => Precedence.mod_seq
   | Rec(_)
@@ -893,9 +889,8 @@ let paren_typ_at =
 /* The hole made of pieces that a type is, or that its last part is: the `a ; b`
    of `poly t -> a ; b`. */
 let rec last_pieces = (typ: Typ.t): option((IdTagged.IdTag.t, list(Any.t))) =>
-  switch (Typ.written_term(typ)) {
-  | Unknown(Hole(MultiHole(pieces))) =>
-    Some((Grammar.written(typ).annotation, pieces))
+  switch (typ.term) {
+  | Unknown(Hole(MultiHole(pieces))) => Some((typ.annotation, pieces))
   | Rec(_, t)
   | Poly(_, t)
   | TypAbs(_, t)
@@ -933,25 +928,18 @@ let enclose = (piece: Any.t): Any.t =>
 /* A type with parens around what would be items at the end of the hole that it
    ends in. In parens as a whole `1 = (Int  a.b)` would be a labeled tuple. */
 let rec paren_last_piece = (typ: Typ.t): Typ.t => {
-  let at = (term: Typ.term) =>
-    Grammar.typ({
-      ...Grammar.written(typ),
-      term,
-    });
-  switch (Typ.written_term(typ)) {
+  let at = (term: Typ.term) => {
+    ...typ,
+    term,
+  };
+  switch (typ.term) {
   | Unknown(Hole(MultiHole(pieces))) =>
     let close = (piece: Any.t) =>
       switch (piece) {
       | Exp({ term: MultiHole(inner), annotation })
+      | Typ({ term: Unknown(Hole(MultiHole(inner))), annotation })
           when reads_as_items(annotation, inner) =>
         enclose(piece)
-      | Typ(t) =>
-        switch (Grammar.written(t)) {
-        | { term: Unknown(Hole(MultiHole(inner))), annotation }
-            when reads_as_items(annotation, inner) =>
-          enclose(piece)
-        | _ => piece
-        }
       /* any other piece ends no item, or not here */
       | _ => piece
       };
@@ -992,13 +980,9 @@ let rec has_type_piece = (piece: Any.t): bool =>
    that are types. Where no delimiter closes the type, they would be read as
    terms. */
 let rec is_cut_short = (typ: Typ.t): bool =>
-  switch (Typ.written_term(typ)) {
+  switch (typ.term) {
   | Unknown(Hole(MultiHole(pieces))) =>
-    operator_ends_type(
-      ~before_term=true,
-      Grammar.written(typ).annotation,
-      pieces,
-    )
+    operator_ends_type(~before_term=true, typ.annotation, pieces)
     && List.exists(List.drop(pieces, 1), ~f=has_type_piece)
     || List.exists(pieces, ~f=piece =>
          Option.exists(Any.is_typ(piece), ~f=is_cut_short)
@@ -1073,7 +1057,7 @@ let paren_typ_assoc_at =
    types, which would end it. */
 let paren_last_typ = (~parenthesization, t: Typ.t): Typ.t => {
   let ends_early =
-    switch (Typ.written_term(t)) {
+    switch (t.term) {
     | Unknown(Hole(MultiHole(_))) => true
     | _ => Equality.has_leading_plus(t)
     };
@@ -1266,16 +1250,11 @@ let paren_juxtaposed =
   let rec ends_at_plus = (piece: Any.t) =>
     switch (piece) {
     /* `Void`, the sum of nothing, has no `+`. */
-    | Typ(ty) =>
-      switch (Typ.written_term(ty)) {
-      | Sum(variants) => !List.is_empty(variants)
-      | Unknown(Hole(MultiHole(pieces))) =>
-        List.exists(pieces, ~f=ends_at_plus)
-      | Rec(_, t)
-      | Poly(_, t)
-      | TypAbs(_, t) => ends_at_plus(Typ(t))
-      | _ => false
-      }
+    | Typ({ term: Sum(variants), _ }) => !List.is_empty(variants)
+    | Typ({ term: Unknown(Hole(MultiHole(pieces))), _ }) =>
+      List.exists(pieces, ~f=ends_at_plus)
+    | Typ({ term: Rec(_, t) | Poly(_, t) | TypAbs(_, t), _ }) =>
+      ends_at_plus(Typ(t))
     /* no other piece has a type's `+` outside parens */
     | _ => false
     };
@@ -1286,14 +1265,8 @@ let paren_juxtaposed =
        would be a term if the parentheses came off. */
     let loses_sort =
       switch (piece) {
-      | Typ(ty) =>
-        switch (Typ.written_term(ty)) {
-        | Unknown(Hole(Invalid(token))) =>
-          Sort.equal(sort, Typ)
-          && after_operator(i)
-          && token_ends_type(token)
-        | _ => false
-        }
+      | Typ({ term: Unknown(Hole(Invalid(token))), _ }) =>
+        Sort.equal(sort, Typ) && after_operator(i) && token_ends_type(token)
       | _ => false
       };
     !(Sort.equal(sort, Exp) && ends_at_plus(piece))
@@ -2115,7 +2088,7 @@ and parenthesize_typ =
   let enclosed = (inner: Typ.t) =>
     already_paren || !should_auto_wrap_tuple || holds_other_sort(inner)
       ? inner : Parens(inner) |> Typ.fresh;
-  let (term, rewrap) = Typ.unwrap_written(typ);
+  let (term, rewrap) = Typ.unwrap(typ);
   switch (term) {
   // Indivisible forms dont' change
   | TypeMember(_)
@@ -2147,7 +2120,7 @@ and parenthesize_typ =
     let inner =
       Prod([
         Labeled(
-          IdTagged.IdTag.mk_internal(Typ.ids(typ)),
+          IdTagged.IdTag.mk_internal(IdTagged.ids(typ)),
           Label.temp(ExplicitNonlabel),
           parenthesize_typ(t) |> paren_typ_at(Precedence.comma),
         ),
@@ -2162,7 +2135,7 @@ and parenthesize_typ =
         Labeled(
           {
             ...eq,
-            ids: Typ.ids(typ),
+            ids: IdTagged.ids(typ),
           },
           parenthesize_label(~beside=Precedence.lab, l),
           parenthesize_typ(t) |> paren_typ_at(Precedence.comma),
@@ -2186,7 +2159,16 @@ and parenthesize_typ =
   | Label(_) => typ
   | Path(Literal(_) | Hidden(_) | This) => typ
   | Path(Call(f, x)) =>
-    Path(Call(callee(f), parenthesize_typ(x))) |> rewrap
+    Path(
+      Call(
+        callee(f),
+        parenthesize_typ(
+          ~already_paren=Option.is_some(Typ.tuple_elements(x)),
+          x,
+        ),
+      ),
+    )
+    |> rewrap
   | Path(Instantiate(p, t)) =>
     Path(Instantiate(callee(p), parenthesize_typ(t))) |> rewrap
   | Path(Narrow(p, t)) =>
@@ -2252,7 +2234,7 @@ and parenthesize_typ =
            ~parens=paren_typ_at(Precedence.type_arrow),
            Precedence.type_arrow,
          ),
-      switch (Typ.written_term(t2)) {
+      switch (t2.term) {
       /* Of `A -> B -> C`, only the C is asked whether it can end an arrow: the
          `B -> C` ends as it does, and has no other operator open. To ask each
          arrow of a chain would go through all that follow it. */
@@ -2347,7 +2329,7 @@ and parenthesize_typ =
      `?` it is, and not as the type it holds. A stranded prefix op is a
      multihole of the same shape, which has the op for a lexeme. */
   | Unknown(Hole(MultiHole([Typ(_)])))
-      when Option.is_none(op_lexeme(Grammar.written(typ).annotation)) =>
+      when Option.is_none(op_lexeme(typ.annotation)) =>
     Unknown(Internal) |> rewrap
   | Unknown(Hole(MultiHole(xs))) =>
     Unknown(
@@ -2363,7 +2345,7 @@ and parenthesize_typ =
           |> paren_juxtaposed(
                ~parenthesization,
                ~sort=Sort.Typ,
-               Grammar.written(typ).annotation,
+               typ.annotation,
              ),
         ),
       ),
@@ -2886,13 +2868,9 @@ and parenthesize_label =
                 None,
                 None,
                 Exp({ term: Parens(_), _ }) | Pat({ term: Parens(_), _ }) |
+                Typ({ term: Parens(_), _ }) |
                 TPat({ term: Parens(_), _ }),
               ) => kids
-            | (None, None, Typ(t)) =>
-              switch (Typ.written_term(t)) {
-              | Parens(_) => kids
-              | _ => [enclose(kid)]
-              }
             /* bare, a name would be the label, and a literal a broken one */
             | (None, None, _) => [enclose(kid)]
             /* A prefix such as `use T in` can take the next comma
@@ -4996,17 +4974,12 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
 }
 and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   let go = typ_to_pretty(~settings: Settings.t);
-  let wrap = (ty, seg) =>
-    wrap_with_secondary(
-      ~secondary=settings.secondary,
-      Grammar.written(ty),
-      seg,
-    );
+  let wrap = wrap_with_secondary(~secondary=settings.secondary);
   let (@) = concat_segment(~secondary=settings.secondary);
   /* The delimiter closing a type argument cannot join the next
      token in M@<A>.T or f@<A>(x). */
   let postfix = (t: Typ.t, left, right) =>
-    switch (Typ.written_term(t)) {
+    switch (t.term) {
     | Path(Instantiate(_)) => list_append(left, right)
     | _ => left @ right
     };
@@ -5054,7 +5027,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
         );
       }
     | BadEntry(x) => go(x);
-  switch (typ |> Typ.written_term) {
+  switch (typ |> Typ.term_of) {
   | Unknown(Hole(Invalid(s))) =>
     wrap(typ, invalid_to_pretty(typ |> Typ.rep_id, Sort.Typ, s))
   | Deferral =>
@@ -5064,7 +5037,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   | Unknown(Hole(EmptyHole)) =>
     wrap(
       typ,
-      switch (hole_lexeme(Grammar.written(typ).annotation)) {
+      switch (hole_lexeme(typ.annotation)) {
       | Some(tok) => text_to_pretty(typ |> Typ.rep_id, Sort.Typ, tok)
       | None =>
         if (settings.show_unknown_as_hole && !settings.hole_tiles) {
@@ -5084,7 +5057,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
         ~secondary=settings.secondary,
         Sort.Typ,
         typ |> Typ.rep_id,
-        Grammar.written(typ).annotation,
+        typ.annotation,
         pieces,
         segs,
       ),
@@ -5119,7 +5092,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
       t
       @ List.concat(
           List.map2_exn(
-            Typ.ids(typ) |> PadIds.pad_ids(PadIds.necessary_ids(typ)),
+            IdTagged.ids(typ) |> PadIds.pad_ids(PadIds.necessary_ids(typ)),
             ts,
             ~f=(id, t) =>
             [mk_form(Comma, id, [])] @ t
@@ -5132,7 +5105,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
       text_to_pretty(
         typ |> Typ.rep_id,
         Sort.Typ,
-        quoted_label_lexeme(~settings, Grammar.written(typ).annotation, l),
+        quoted_label_lexeme(~settings, typ.annotation, l),
       ),
     )
   | Path(Hidden({ name, _ })) =>
@@ -5148,12 +5121,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
       text_to_pretty(
         Typ.rep_id(typ),
         Sort.Typ,
-        atom_lexeme(
-          ~settings,
-          ~as_literal=true,
-          Grammar.written(typ).annotation,
-          a,
-        ),
+        atom_lexeme(~settings, ~as_literal=true, typ.annotation, a),
       ),
     )
   | Path(Instantiate(p, t)) =>
@@ -5167,7 +5135,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   | Path(Select(t, _, l))
   | ProdProjection(t, l) =>
     let form: Form.family =
-      switch (Typ.written_term(typ)) {
+      switch (typ.term) {
       | ProdProjection(_) => DoubleDot
       | _ => Dot
       };
@@ -5234,7 +5202,9 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
       t
       @ List.concat(
           List.map2_exn(
-            Typ.ids(typ) |> PadIds.pad_ids(List.length(ts)), ts, ~f=(id, t) =>
+            IdTagged.ids(typ) |> PadIds.pad_ids(List.length(ts)),
+            ts,
+            ~f=(id, t) =>
             [mk_form(Comma, id, [])] @ t
           ),
         ),
@@ -5251,7 +5221,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   | Sum([t, ...ts]) =>
     let n = PadIds.necessary_ids(typ);
     let has_leading =
-      ConstructorMap.has_leading_plus(~ids=Typ.ids(typ), [t, ...ts]);
+      ConstructorMap.has_leading_plus(~ids=IdTagged.ids(typ), [t, ...ts]);
     /* The entries after the first, each behind its plus. Not List.concat,
        which would put no space before a plus. */
     let plus_entries = (ids, ts) =>
@@ -5261,12 +5231,12 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     let+ t = go_constructor(t)
     and+ ts = ts |> List.map(~f=go_constructor) |> all;
     if (has_leading) {
-      let ids = Typ.ids(typ) |> PadIds.pad_ids(n);
+      let ids = IdTagged.ids(typ) |> PadIds.pad_ids(n);
       let id = List.hd_exn(ids);
       let ids = List.tl_exn(ids);
       wrap(typ, [mk_form(SumSingle, id, [])] @ t @ plus_entries(ids, ts));
     } else {
-      let ids = Typ.ids(typ) |> PadIds.pad_ids(n - 1);
+      let ids = IdTagged.ids(typ) |> PadIds.pad_ids(n - 1);
       wrap(typ, t @ plus_entries(ids, ts));
     };
   | Sig(s) when List.is_empty(Sig.items(s)) =>
@@ -5277,7 +5247,8 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     )
   | Sig(s) =>
     /* Non-empty sig: { let x : Int; type T = Bool; ... } */
-    let ids = Typ.ids(typ) |> PadIds.pad_ids(PadIds.necessary_ids(typ));
+    let ids =
+      IdTagged.ids(typ) |> PadIds.pad_ids(PadIds.necessary_ids(typ));
     let id = List.hd_exn(ids);
     let ids = List.tl_exn(ids);
     let+ items_pretty =
@@ -5767,7 +5738,7 @@ let iter_annotations =
       ~f_exp=f,
       ~f_pat=f,
       /* A list or cast holds a whole type, one object at many of them. */
-      ~f_typ=TypWalk.once_in_term(Grammar.map_written(f)),
+      ~f_typ=TypWalk.once_in_term(f),
       ~f_tpat=f,
       ~f_rul=f,
       ~f_mod=f,
@@ -6518,9 +6489,15 @@ let rec strip_synthesized_shards =
           x == y ? is_subsequence(xs', ys') : is_subsequence(xs, ys')
         };
       switch (Id.Map.find(masks, t.id)) {
-      /* No `;` between two items: there is a hole again. */
+      /* A missing separator can be an operator hole on the same line.
+         Keep a written break, or the next declaration can fill the
+         preceding operand instead of starting a new item. */
       | Some({ present: [], _ }) when Tile.is_semi(t) =>
-        go([Grout(Grout.mk(~id=t.id, Concave)), ...acc], rest)
+        let gap = Piece.mk_grout(~id=t.id, Concave);
+        let (acc, rest) =
+          !is_exact && starts_line(rest)
+            ? hole_ends_line(acc, gap, rest) : ([gap, ...acc], rest);
+        go(acc, rest);
       | Some({ present: [], _ }) =>
         /* Fully synthetic tile (e.g. the case/end wrapped around an
            orphaned rule chain): drop it, splice out all children */
@@ -6920,79 +6897,94 @@ and piece_with_operand_holes = (p: Piece.t): Piece.t =>
   | Secondary(_) => p
   };
 
-/* Display segments must never contain two tile pieces claiming the same
-   (id, shard): Segment.reassemble (run by PrettySegment.format during
-   drawer layout, and by editor init on result views) groups tile pieces
-   BY ID, and duplicated complete tiles make it die with
-   "Tile.reassemble: out-of-order shards [0,1,2,0,1,2,...]" — the study
+/* No id may stand twice in a displayed segment. Segment.reassemble (run by
+   PrettySegment.format during drawer layout, and by editor init on result
+   views) groups tile pieces BY ID, and duplicated complete tiles make it die
+   with "Tile.reassemble: out-of-order shards [0,1,2,0,1,2,...]" — the study
    tile-shard crash ("Exception during Calculate"; see
-   test/Test_ShardCrashRepro.re and the study's bug dossier).
+   test/Test_ShardCrashRepro.re and the study's bug dossier). Decorations and
+   the cursor look up holes and projectors by id, too.
 
    Printed VALUES can legitimately embed the same source subterm more than
    once (shared substructure in captured probe samples, stale worker
-   results displayed against a newer program, adoption/absorption paths —
-   cf. the pad_ids HACK note above, which only de-dupes ids WITHIN one
-   term's id list, not across sibling subterms). The printer is not the
-   place to enforce evaluator invariants: after printing, freshen every
-   tile whose (id, shard) was already emitted, keeping the FIRST
-   occurrence's id so sample→source linking still works.
+   results displayed against a newer program, adoption/absorption paths, a
+   recursive function shown inside itself — cf. the pad_ids HACK note above,
+   which only de-dupes ids WITHIN one term's id list, not across sibling
+   subterms). The printer is not the place to enforce evaluator invariants:
+   after printing, freshen every piece whose id was already emitted, keeping
+   the FIRST occurrence's id so sample→source linking and marks still work.
 
-   Keying on (id, shard) repeats — not bare id repeats — means a logical
-   tile legitimately split across pieces (distinct shard indices) is never
-   touched; only true duplicates are freshened. A hole is one piece, so it
-   shares its id with no tile and no other hole. */
-let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
-  /* Most tiles are complete. Hash the id just once for all their shards.
-     A hole has none. */
+   Two things may share an id. A logical tile can be split across pieces with
+   distinct shard indices: only a repeated (id, shard) is a repeat. And a
+   function's fold has the id of the `fun` that it hides (fold_fun_if): the two
+   are renewed together, so that the one still leads to the other. */
+let uniquify_repeated_pieces = (seg: Segment.t): Segment.t => {
+  /* Only tiles have shards.
+     Most tiles are complete. Hash the id just once for all their shards. */
   let seen = Hashtbl.create((module Id.Key));
-  let rec go_seg = (seg: Segment.t): Segment.t => List.map(~f=go_piece, seg)
-  and go_piece = (p: Piece.t): Piece.t =>
+  let renew = (~is_folded=false, ~shards, id) =>
+    switch (Hashtbl.add(seen, ~key=id, ~data=shards)) {
+    | `Ok => id
+    | `Duplicate =>
+      let previous = Hashtbl.find_exn(seen, id);
+      let is_apart =
+        switch (previous, shards) {
+        | ([], _) => is_folded
+        | (_, []) => false
+        | ([_, ..._], [_, ..._]) =>
+          !List.exists(shards, ~f=List.mem(previous, ~equal=Int.equal))
+        };
+      if (is_apart) {
+        Hashtbl.set(seen, ~key=id, ~data=List.append(shards, previous));
+        id;
+      } else {
+        let id = Id.is_implicit(id) ? Id.mk_implicit() : Id.mk();
+        Hashtbl.set(seen, ~key=id, ~data=shards);
+        id;
+      };
+    };
+  /* ~fold: the id of the projector around the piece, before and now */
+  let rec go_seg = (~fold, seg: Segment.t): Segment.t =>
+    List.map(~f=go_piece(~fold), seg)
+  and go_piece = (~fold, p: Piece.t): Piece.t =>
     switch (p) {
     | Tile(t) =>
-      let id =
-        switch (Hashtbl.add(seen, ~key=t.id, ~data=t.shards)) {
-        | `Ok => t.id
-        | `Duplicate =>
-          let previous = Hashtbl.find_exn(seen, t.id);
-          if (List.is_empty(previous)
-              || List.exists(
-                   t.shards,
-                   ~f=List.mem(previous, ~equal=Int.equal),
-                 )) {
-            let id = Id.is_implicit(t.id) ? Id.mk_implicit() : Id.mk();
-            Hashtbl.set(seen, ~key=id, ~data=t.shards);
-            id;
-          } else {
-            Hashtbl.set(
-              seen,
-              ~key=t.id,
-              ~data=List.append(t.shards, previous),
-            );
-            t.id;
-          };
+      let (is_folded, id) =
+        switch (fold) {
+        | Some((before, now)) when Id.equal(t.id, before) => (true, now)
+        | Some(_)
+        | None => (false, t.id)
         };
       Tile({
         ...t,
-        id,
-        children: List.map(~f=go_seg, t.children),
+        id: renew(~is_folded, ~shards=t.shards, id),
+        children: List.map(~f=go_seg(~fold), t.children),
       });
     | Projector(pr) =>
+      let id = renew(~shards=[], pr.id);
       Projector({
         ...pr,
-        syntax: go_piece(pr.syntax),
-      })
+        id,
+        syntax:
+          go_piece(
+            ~fold=
+              ProjectorCore.Kind.equal(pr.kind, Fold)
+                ? Some((pr.id, id)) : fold,
+            pr.syntax,
+          ),
+      });
     | Grout(g) =>
-      switch (Hashtbl.add(seen, ~key=g.id, ~data=[])) {
-      | `Ok => p
-      | `Duplicate =>
-        Grout({
-          ...g,
-          id: Id.mk(),
-        })
-      }
-    | Secondary(_) => p
+      Grout({
+        ...g,
+        id: renew(~shards=[], g.id),
+      })
+    | Secondary(w) =>
+      Secondary({
+        ...w,
+        id: renew(~shards=[], w.id),
+      })
     };
-  go_seg(seg);
+  go_seg(~fold=None, seg);
 };
 
 let in_scope_everywhere = Builtins.ctx_init(Some(Int));
@@ -7055,9 +7047,8 @@ let rec complete_data = (~settings: Settings.t, e: Exp.t) => {
     | Constructor(c, None) => Token.is_ctr(c)
     | Ap(Forward, f, x) => complete_data(f) && complete_data(x)
     | Parens(x) => complete_data(x)
-    | ListLit((xs, ty)) =>
-      Typ.written_unknown(ty)
-      && List.is_empty(Grammar.written(ty).annotation.incomplete)
+    | ListLit((xs, { term: Unknown(_), annotation })) =>
+      List.is_empty(annotation.incomplete)
       && List.for_all(xs, ~f=complete_data)
     | Tuple(xs) =>
       List.for_all(
@@ -7294,7 +7285,7 @@ let segment_of_any =
       written,
     );
   let seg = any_to_pretty(~settings, any) |> PrettySegment.select;
-  uniquify_repeated_tiles(
+  uniquify_repeated_pieces(
     ready ? seg : finish(~settings, ~written, any, seg),
   );
 };

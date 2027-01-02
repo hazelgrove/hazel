@@ -1,11 +1,10 @@
 // Build each checkout with dune build --profile release src. Serve each
 // _build/default/src/web/www and pass both URLs and the new scaling bundle.
-// --actions measures the letter and Enter of DrawingWork.measure. Without
-// the flag the sample is the original ten digits in one binding.
+// --actions measures the letter, Enter and Backspace of DrawingWork.measure.
+// Without the flag the sample is ten successive digits in one binding.
 "use strict";
 const { execFileSync } = require("node:child_process");
 const { loadavg } = require("node:os");
-const { chromium } = require("playwright-core");
 
 const actions = process.argv[2] === "--actions";
 const [bundle, base, head, size, ...shapes] = process.argv.slice(actions ? 3 : 2);
@@ -60,19 +59,27 @@ async function press(page, key, text) {
 }
 
 /* Start each edit at the original text. Warm up each key once on a
-   fresh page. Alternate which key comes first, and undo both kinds. */
+   fresh page. Rotate which key comes first and undo every edit. */
 async function edits(page, target, round) {
   const name = "x" + Math.trunc(Number(size) / 2);
   const keys = [];
   const original = await page.getByText(name, {exact: true}).first().evaluate(
     el => el.closest(".code-text").textContent);
   if (original.split("\n").length !== Number(size)) throw Error("wrong line count");
+  const order = ["a", "Enter", "Backspace"];
   for (let i = 0; i <= 3; i++) {
-    const order = (round + i) % 2 ? ["a", "Enter"] : ["Enter", "a"];
-    for (const key of order) {
+    const offset = (round + i) % order.length;
+    for (const key of order.slice(offset).concat(order.slice(0, offset))) {
       const anchor = key === "a" ? name : target;
       if (await clickAfter(page, anchor) !== original) throw Error("undo failed");
-      const text = anchor + (key === "a" ? "a" : "\n");
+      let text;
+      if (key === "Backspace") {
+        await page.keyboard.press("ArrowRight");
+        await frames(page);
+        text = original.replace(target + ")", target);
+      } else {
+        text = anchor + (key === "a" ? "a" : "\n");
+      }
       const timing = await press(page, key, text);
       if (i > 0) keys.push({key, ...timing});
       await page.keyboard.press("Control+z");
@@ -85,7 +92,18 @@ async function edits(page, target, round) {
   return keys;
 }
 
+function settledZero() {
+  // Both samples end in 0. Scratch can still show the previous value
+  // while it evaluates the paste, including in the folded dynamics bar.
+  const bar = document.querySelector("#dynamics");
+  const value = document.querySelector(bar ? ".program-value .value" : ".result");
+  const status = (bar || value)?.classList;
+  return status?.contains("ok") && !status.contains("running") &&
+    value?.innerText.trim() === "0";
+}
+
 async function turn(url, target, program, round) {
+  const { chromium } = require("playwright-core");
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM || "/usr/bin/chromium",
     args: ["--disable-dev-shm-usage", "--js-flags=--stack-size=16384"],
@@ -106,8 +124,7 @@ async function turn(url, target, program, round) {
     await page.keyboard.press("Control+v");
     const token = page.getByText(target, {exact: true}).first();
     await token.waitFor({timeout: 90000});
-    await page.waitForFunction(() =>
-      document.querySelector(".result")?.innerText.includes("0"), null, {timeout: 90000});
+    await page.waitForFunction(settledZero, null, {timeout: 90000});
     const chunks = await page.locator(".code-chunk").count();
     const load = loadavg()[0];
     if (actions) return {chunks, load, keys: await edits(page, target, round)};
@@ -144,7 +161,11 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { settledZero };

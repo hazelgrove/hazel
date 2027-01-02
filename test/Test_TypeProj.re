@@ -397,7 +397,7 @@ let readings_match = (~globals, ~map, read, info) => {
       /* An unrestricted hole, a label, or a diagnostic about other
          terms has no type in the bar. Ask its type view about the
          available statics at that place. */
-      switch (Info.cls_of(info), Typ.written_term(syn_ty)) {
+      switch (Info.cls_of(info), syn_ty.term) {
       | (Exp(EmptyHole | MultiHole) | Pat(EmptyHole | MultiHole), _)
       | (_, Label(_)) => ()
       | _

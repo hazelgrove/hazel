@@ -68,7 +68,7 @@ let to_segment = ({ typ, written, settings }) =>
   ExpToSegment.typ_to_pretty(~settings, typ)
   |> PrettySegment.select
   |> ExpToSegment.finish(~settings, ~written=Typ(written), Typ(typ))
-  |> ExpToSegment.uniquify_repeated_tiles;
+  |> ExpToSegment.uniquify_repeated_pieces;
 
 let diff_ids = (~ctx: Ctx.t, ~against: t, t: t) =>
   Typ.diff(~ctx, against.typ, t.typ) |> Id.Set.of_list;
@@ -80,12 +80,12 @@ let ids_sufficient = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
     Typ.map_term(
       ~f_typ=
         (cont, ty) => {
-          if (List.length(Typ.ids(ty)) < PadIds.necessary_ids(ty)) {
+          if (List.length(ty.annotation.ids) < PadIds.necessary_ids(ty)) {
             ok := false;
           };
           /* map_term visits the name as a Var. The application tile
              needs its own id on the variant, beside the name's. */
-          switch (Typ.written_term(ty)) {
+          switch (ty.term) {
           | Sum(variants) =>
             List.iter(
               ~f=

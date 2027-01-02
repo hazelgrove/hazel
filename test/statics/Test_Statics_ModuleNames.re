@@ -245,22 +245,19 @@ let note_tests = [
         bool,
         "B.T is disputed",
         true,
-        Option.exists(
-          Sig.find_type_def(members, "T"),
-          ~f=Typ.written_unknown,
-        ),
+        Option.exists(Sig.find_type_def(members, "T"), ~f=Typ.is_unknown),
       );
       check(
         bool,
         "B.x is disputed",
         true,
-        Option.exists(Sig.find_value(members, "x"), ~f=Typ.written_unknown),
+        Option.exists(Sig.find_value(members, "x"), ~f=Typ.is_unknown),
       );
       check(
         bool,
         "w does not adopt A.T",
         true,
-        Typ.written_unknown(Typ.normalize(w_info.ctx, w_info.syn_ty)),
+        Typ.is_unknown(Typ.normalize(w_info.ctx, w_info.syn_ty)),
       );
       check(
         bool,

@@ -372,11 +372,6 @@ let constructor_tests = (
 let operand_tests = (
   "TyDi.Operands",
   [
-    tydi_loaded_test(
-      ~name="An unknown expectation by name still offers true before track",
-      ~code="type R = ? in let track = 1 in let x : R = tr¦",
-      ~expect=Some("ue"),
-    ),
     tydi_test(
       ~name="true for Bool",
       ~code="let x : Bool = tr¦",

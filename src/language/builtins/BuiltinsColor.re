@@ -19,7 +19,7 @@ open Fresh.Typ;
    -- has components, so every other form responds. */
 module C = BuiltinsADT.Color;
 
-let ty = Typ.written_term(C.typ);
+let ty = C.typ.term;
 
 /* Lightness and alpha are percentages; chroma is unbounded in principle but
    negative values are meaningless. Hue wraps rather than clamps. */

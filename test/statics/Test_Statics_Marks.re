@@ -190,7 +190,7 @@ let type_case = rs => {
     Typ.map_term(
       ~f_typ=
         (go, t: Typ.t) =>
-          switch (Typ.written_term(t)) {
+          switch (t.term) {
           | Var(x) when String.equal(TyVar.written(x), "Target") => bad
           /* Only a variable is replaced. */
           | _ => go(t)
@@ -312,11 +312,7 @@ let token_case = {
     map(
       (e: Exp.t) =>
         switch (e.term) {
-        | TyAlias(_, ty, _) =>
-          switch (Typ.written_term(ty)) {
-          | Sig(Open(members)) => members
-          | _ => []
-          }
+        | TyAlias(_, { term: Sig(Open(members)), _ }, _) => members
         /* Only the alias that gen_item_exp_full makes holds a signature. */
         | _ => []
         },
@@ -346,11 +342,8 @@ let invalid = (any: Any.t) =>
   switch (any) {
   | Exp({ term: Invalid(token), _ }) => Some(("exp", token))
   | Pat({ term: Invalid(token), _ }) => Some(("pat", token))
-  | Typ(t) =>
-    switch (Typ.written_term(t)) {
-    | Unknown(Hole(Invalid(token))) => Some(("typ", token))
-    | _ => None
-    }
+  | Typ({ term: Unknown(Hole(Invalid(token))), _ }) =>
+    Some(("typ", token))
   | TPat({ term: Invalid(token), _ }) => Some(("tpat", token))
   | MPat({ term: Invalid(token), _ }) => Some(("mpat", token))
   | Mod({ term: Invalid(token), _ }) => Some(("mod", token))
@@ -360,6 +353,7 @@ let invalid = (any: Any.t) =>
   | Drv(_)
   | Exp(_)
   | Pat(_)
+  | Typ(_)
   | TPat(_)
   | Hyp(_)
   | MPat(_)
@@ -374,16 +368,12 @@ let empty = (term: Any.t) =>
   switch (term) {
   | Exp({ term: EmptyHole, _ })
   | Pat({ term: EmptyHole, _ })
+  | Typ({ term: Unknown(Hole(EmptyHole)), _ })
   | TPat({ term: EmptyHole, _ })
   | MPat({ term: EmptyHole, _ })
   | Mod({ term: EmptyHole, _ })
   | Sig({ term: EmptyHole, _ })
   | Label({ term: EmptyHole, _ }) => true
-  | Typ(t) =>
-    switch (Typ.written_term(t)) {
-    | Unknown(Hole(EmptyHole)) => true
-    | _ => false
-    }
   /* Other terms still have content. */
   | _ => false
   };

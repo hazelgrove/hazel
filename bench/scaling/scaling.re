@@ -135,6 +135,10 @@ let known: list(exception_) = {
     /* M_i.T is a path to M_{i-1}.T, and so on to the first: to compare it,
        all of them are gone through (Definition.look). */
     hold(2., Statics, ["module type chain"]),
+    /* M_i uses M_(i/2) for i > 0, so a changing range of modules is free
+       in each remaining body. IncrEval.project reads all those names at
+       each let to record exactly which bindings its cached result needs. */
+    hold(2., Eval, ["modules beside each other"]),
     hold(2., Edit, nested),
     /* n scopes end, one in the other, and what is known of each module in them is
        written anew where a name that it has ends. */
@@ -143,6 +147,9 @@ let known: list(exception_) = {
     /* What is known of a module is one object for each that is in it, and all of
        them are gone through where it gets a name (Path.bind). */
     hold(2., Statics, ["module held twice", "hidden module held twice"]),
+    /* Even before the call, each binding has the nested type of the
+       preceding pairs. The call must not visit both copies recursively. */
+    hold(2., Statics, ["shared tuple argument"]),
     /* The same where the function ends (Path.result), and an edit runs statics again. */
     hold(2., Statics, ["functor of two parameters holds twice"]),
     hold(2., Edit, ["functor of two parameters holds twice"]),
@@ -183,6 +190,7 @@ let known: list(exception_) = {
    goes into a type hole. And those that are one type, and a use of it. */
 let statics_only = [
   "nested type holes",
+  "shared tuple argument",
   "doubled entries",
   "doubled entries, of a hole",
   "doubled entries, of a variable",
@@ -951,65 +959,6 @@ let check = (~verbose: bool, name: string) => {
   };
 };
 
-/* A definition per line, either inside one module or in an in-chain.
-   The digit leaves the program finished. The next two keys open a
-   call and edit its argument while the closing parenthesis is missing. */
-let completion_program = (shape, n) =>
-  switch (shape) {
-  | "chain" => Families.module_chain(n - 1)
-  | "members" =>
-    "module M = {\n"
-    ++ String.concat(
-         ";\n",
-         List.init(n - 2, i =>
-           Printf.sprintf("  let x%d = %s", i, Families.lit(i))
-         ),
-       )
-    ++ "\n} in M.x0"
-  | _ => failwith("expected chain or members")
-  };
-
-/* Measure one real editor update, its preview, the semantic parse
-   and the syntax refresh, with no type checking or evaluation. */
-let completion_key = (shape, n, model, key) => {
-  let settings = EditorWork.settings;
-  let st = CachedStatics.empty;
-  skip_uncounted();
-  let (model, action) =
-    count(() => update(~settings, Insert(key), st, model));
-  let z = model.state.zipper;
-  let (preview, chips) =
-    count(() => CanonicalCompletion.for_editor(MakeTerm.semantic_source(z)));
-  let (_, read) = count(() => MakeTerm.from_zip_for_sem(z, ~root=Exp));
-  let (model, syntax) =
-    count(() => calculate(~settings, ~is_edited=true, st, model));
-  Printf.printf(
-    "%s %d %s %.0f %.0f %.0f %.0f %d\n%!",
-    shape,
-    n,
-    key,
-    action,
-    chips,
-    read,
-    syntax,
-    List.length(preview.shard_records),
-  );
-  model;
-};
-
-let completion_counts = (shape, n) => {
-  let text = completion_program(shape, n);
-  let z = EditorWork.zipper_of(text);
-  let syntax = CachedSyntax.init(z);
-  let point = point_after(~sub=Families.middle_lit(n), text);
-  let z = with_caret_at(point, syntax.measured, z);
-  let model = Editor.Model.mk(~root=Exp, z);
-  ignore(CanonicalCompletion.for_editor(MakeTerm.semantic_source(z)));
-  ignore(MakeTerm.from_zip_for_sem(z, ~root=Exp));
-  print_endline("shape lines key action preview semantic syntax records");
-  ignore(List.fold_left(completion_key(shape, n), model, ["1", "(", "2"]));
-};
-
 /* Isolate export collection and assigning each pattern its expected
    type. A module now has a signature and no intermediate tuple of lets. */
 let export_work = (~signed, n) => {
@@ -1180,7 +1129,6 @@ let () =
       );
     print_endline(target);
     print_string(program);
-  | ["--completion", shape, n] => completion_counts(shape, int_of_string(n))
   | ["--list"] =>
     self_test();
     check_constant("Caret move: MakeTerm", caret_work);
@@ -1228,7 +1176,7 @@ let () =
   | []
   | [_, _, ..._] =>
     prerr_endline(
-      "usage: scaling.bc.js --list | --completion SHAPE LINES | (--typing | --actions) SHAPE LINES | [--verbose] FAMILY",
+      "usage: scaling.bc.js --list | (--typing | --actions) SHAPE LINES | [--verbose] FAMILY",
     );
     exit(2);
   };

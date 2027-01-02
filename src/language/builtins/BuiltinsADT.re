@@ -116,7 +116,7 @@ module Option = {
           Unlabeled(applied),
           Unlabeled(arrow(unknown_internal, unknown_internal)),
         ]),
-      ret: TermBase.Typ.written_term(applied),
+      ret: applied.term,
       imp: {
         Fresh.(
           Exp.(
@@ -153,7 +153,7 @@ module Option = {
           Unlabeled(applied),
           Unlabeled(arrow(unknown_internal, applied)),
         ]),
-      ret: TermBase.Typ.written_term(applied),
+      ret: applied.term,
       imp: {
         Fresh.(
           Exp.(
@@ -181,7 +181,7 @@ module Option = {
     },
     {
       name: "option_to_list",
-      arg: TermBase.Typ.written_term(applied),
+      arg: applied.term,
       ret: List(unknown_internal),
       str: {|fix option_to_list -> fun opt -> case opt
                | None => []
@@ -1228,10 +1228,10 @@ let constructors: Ctx.t = {
     ~f=
       (ctx, (name, params, _typ, body)) => {
         let cons_map =
-          switch (Typ.written_term(body)) {
+          switch (Typ.term_of(body)) {
           | Sum(cons_map) => cons_map
           | Rec(_, tbody) =>
-            switch (Typ.written_term(tbody)) {
+            switch (Typ.term_of(tbody)) {
             | Sum(cons_map) => cons_map
             /* Builtin ADTs are all sum types, so any other body under `rec` is
                a mistake in the builtin's definition. */
@@ -1265,7 +1265,7 @@ let of_atom_compare =
   BuiltinsUtil.{
     name,
     arg: Prod([Unlabeled(ty), Unlabeled(ty)]),
-    ret: Typ.written_term(Ord.named),
+    ret: Ord.named.term,
     imp:
       binary((d1, d2) => {
         let-unbox n1 = (Atom(kind), d1);
@@ -1287,8 +1287,8 @@ let of_atom_compare =
 let invert_ord: BuiltinsUtil.fn =
   BuiltinsUtil.{
     name: "invert_ord",
-    arg: Typ.written_term(Ord.named),
-    ret: Typ.written_term(Ord.named),
+    arg: Ord.named.term,
+    ret: Ord.named.term,
     imp: d =>
       switch (DHExp.term_of(d)) {
       | Constructor("Lt", _) => Some(Ord.gt)

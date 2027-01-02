@@ -142,6 +142,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (BadLivelitModel(t1), BadLivelitModel(t2)) => typ_equal(t1, t2)
   | (Redundant, Redundant) => true
   | (CtrPatMissingArg(a), CtrPatMissingArg(b)) => Constructor.equal(a, b)
+  | (CtrExtraArg(a), CtrExtraArg(b)) => Constructor.equal(a, b)
   | (ExpectedConstructor, ExpectedConstructor) => true
   | (ExpectedSignatureName, ExpectedSignatureName) => true
   | (ExpectedTheoremName, ExpectedTheoremName) => true
@@ -244,6 +245,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       IsDeferral(_) |
       FreeConstructor(_) |
       CtrPatMissingArg(_) |
+      CtrExtraArg(_) |
       CompareFun(_) |
       NoMeet(_) |
       Redundant |
@@ -274,7 +276,7 @@ let testable_issue: testable(issue) =
 /* Whether a type has a name in it, free or bound. */
 let has_names: Typ.t => bool =
   TypWalk.somewhere((ty: Typ.t) =>
-    switch (Typ.written_term(ty)) {
+    switch (ty.term) {
     | Var(_)
     | TypeMember(_)
     | Poly(_)
@@ -327,7 +329,7 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
       Typ.map_term(
         ~f_typ=
           TypWalk.once((go, t) =>
-            switch (Typ.written_term(t)) {
+            switch (t.term) {
             | Path(Select(owner, TypeStep, _)) when declared_hidden(map, t) =>
               /* Visit the root of each type argument too. It can
                  be a selection with its own departing binder. */
@@ -382,15 +384,12 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
         @ acc
       | InfoTyp({
           ctx,
-          user_term: ty,
+          user_term: { term: Var(x), _ } as ty,
           expects: TypeExpected | AnyKindExpected,
           marks: [],
           _,
         })
-          when
-            Option.exists(Typ.var_of(ty), ~f=x =>
-              Option.is_none(Ctx.lookup_tvar(ctx, x))
-            ) => [
+          when Option.is_none(Ctx.lookup_tvar(ctx, x)) => [
           "a name with no error: " ++ Typ.show(ty),
           ...acc,
         ]
@@ -751,7 +750,7 @@ let open_signatures_of = (term: Exp.t): list(string) => {
       Language.Typ.map_term(
         ~f_typ=
           (continue, t: Language.Typ.t) =>
-            switch (Typ.written_term(t)) {
+            switch (t.term) {
             | Sig(Open(_)) =>
               found := [where, ...found^];
               continue(t);

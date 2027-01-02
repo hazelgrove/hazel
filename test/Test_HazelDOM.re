@@ -2326,7 +2326,7 @@ let rec gen_value =
   open QCheck.Gen;
   module Exp = IdTagged.FreshGrammar.Exp;
   module Pat = IdTagged.FreshGrammar.Pat;
-  switch (Typ.written_term(ty)) {
+  switch (Typ.term_of(ty)) {
   | Parens(ty)
   | Rec(_, ty) => gen_value(~fuel, ~shortest, ty)
   | TypParamAp(head, _) => gen_value(~fuel, ~shortest, head)

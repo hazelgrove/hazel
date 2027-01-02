@@ -25,7 +25,7 @@ let type_hole: float => Typ.t = {
 
 /* The bits of the literal in `type_hole(x)`. */
 let hole_bits = (t: Typ.t): int64 =>
-  switch (Typ.written_term(t)) {
+  switch (t.term) {
   | Unknown(Hole(MultiHole([Exp({ term: Atom(Float(x)), _ })]))) =>
     Util.FloatUtil.bits(x)
   /* Intentionally fails on any other shape: every type handed in here is

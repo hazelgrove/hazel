@@ -540,7 +540,46 @@ let format_sibling = () => {
     Order.print(MakeTerm.semantic_source(proposed)),
   );
 };
+/* A missing operator before the spaces has no width. A number on a
+   deeper line still belongs to the open module after deleting its =. */
+let after_operator_hole = (remove: Action.t) => {
+  let root = Sort.Mod;
+  let (z, point) = Test_TabDispatch.marked_point(~root, "{\n let x¦= 1");
+  let zipper_init =
+    List.fold(
+      [remove, Action.Insert("2")],
+      ~init=move(~root, z, point),
+      ~f=press(~root),
+    );
+  let z = Order.typed_zipper(~zipper_init, "\n", ~root) |> Option.value_exn;
+  after_key(~root, z);
+  let source = MakeTerm.semantic_source(z);
+  check(
+    string,
+    "a gap before the space",
+    "{\n let x2\n~ 1",
+    Print.print_seg(source),
+  );
+  let completed = CanonicalCompletion.complete_items(~sort=root, source);
+  switch (completed.completed_seg) {
+  | [Tile(body)] when Tile.has_label(body, ["{", "}"]) =>
+    let ones =
+      Test_Editing.find_tiles_by_label(["1"], List.concat(body.children));
+    check(int, "one number inside the module", 1, List.length(ones));
+  | _ => fail("the number escaped the module")
+  };
+};
+
 let boundaries = [
+  test_case("operator hole before indentation", `Quick, () =>
+    List.iter(
+      [
+        Action.Select(Resize(Local(Right, ByChar))),
+        Destruct(Local(Right, ByChar)),
+      ],
+      ~f=after_operator_hole,
+    )
+  ),
   test_case(
     "Format a sibling after the missing inner brace",
     `Quick,

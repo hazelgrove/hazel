@@ -19,9 +19,9 @@ let at = (path: typ): t => {
   parts: Nothing,
 };
 
-let hole = at(IdTagged.FreshGrammar.Typ.unknown(Internal));
+let hole = at(IdTagged.fresh(Unknown(Internal): typ_term(_)));
 let is_a_hole = (path: typ) =>
-  switch (Grammar.written(path).term) {
+  switch (path.term) {
   | Unknown(_) => true
   /* Any other path names a thing. */
   | _ => false
@@ -33,7 +33,8 @@ let of_parts = (parts): t => {
   parts,
 };
 let entries = ks =>
-  List.for_all(ks, ~f=is_nothing) ? nothing : of_parts(Entries(ks));
+  !List.is_empty(ks) && List.for_all(ks, ~f=is_nothing)
+    ? nothing : of_parts(Entries(ks));
 let members = ks =>
   switch (List.filter(ks, ~f=((_, k)) => !is_nothing(k))) {
   | [] => nothing

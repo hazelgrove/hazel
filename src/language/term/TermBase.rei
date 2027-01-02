@@ -144,13 +144,6 @@ and Typ: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = typ_t;
   type sum_map = ConstructorMap.t(t);
-  /* Only syntax and annotations. For the shape a type stands for use Typ.view. */
-  let written_term: t => term;
-  let with_term: (t, term) => t;
-  let unwrap_written: t => (term, term => t);
-  let ids: t => list(Util.Id.t);
-  let rep_id: t => Util.Id.t;
-  let fresh: term => t;
   let map_term:
     (
       ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,

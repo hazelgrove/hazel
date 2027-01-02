@@ -784,7 +784,7 @@ let numbers_are_decided_once_test =
                 },
             ~f_typ=
               (continue, ty) =>
-                switch (Language.Typ.written_term(ty)) {
+                switch (ty.term) {
                 | Atom(Int) => IdTagged.FreshGrammar.Typ.float()
                 /* any other type is kept */
                 | _ => continue(ty)
@@ -1400,7 +1400,7 @@ let list_label_hole_cast_test =
         ("let x : [(?=Int)] = ([(?=1)] : ?) in x", "[(?=1):(?=Int)]"),
         (
           "let x : [(a=?, ?=Int)] = ([(a=1, ?=2)] : ?) in x",
-          "[(a=1, ?=2):(a=?, ?=Int)]",
+          "[(a=1, ?=2):(a=Int, ?=Int)]",
         ),
       ],
       ~f=((src, expected)) => {

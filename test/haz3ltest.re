@@ -134,6 +134,7 @@ let suites =
     @ Test_TabDispatch.tests
     @ [Test_ArrowEscape.tests]
     @ [Test_SelectionEdits.tests]
+    @ [Test_SelectionFocus.tests]
     @ Test_ImpliedHole.tests
     @ Test_CaretPreserving.tests
     @ Test_FormatReading.tests

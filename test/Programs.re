@@ -2041,7 +2041,7 @@ let entries = [
   (AppliedEntry, "applied recursive entry"),
 ];
 let gen_box = QCheck.Gen.oneof_list(List.map(box_paths, ~f=fst));
-let gen_route = {
+let routes = (~finite) => {
   open QCheck.Gen;
   let all =
     List.filter_map(box_paths, ~f=((step, _)) =>
@@ -2066,7 +2066,7 @@ let gen_route = {
     });
   };
   let shifts = map(n => Shifts(n), int_range(1, 3));
-  let family = oneof_weighted([(4, wraps), (1, shifts)]);
+  let family = finite ? wraps : oneof_weighted([(4, wraps), (1, shifts)]);
   let+ steps =
     oneof_weighted([
       (1, pure([Direct])),
@@ -2078,6 +2078,9 @@ let gen_route = {
     family,
   };
 };
+
+let gen_route = routes(~finite=false);
+let gen_finite_route = routes(~finite=true);
 
 /* Shrink the derivation, preserving its declarations and owner paths. */
 let shrink_route = ({ steps, family }, yield) => {
@@ -2436,15 +2439,11 @@ let box = (~argument, ~body, path) => {
   );
 };
 
-let route_aims = (~minimum) => {
+let route_aims = (~finite, ~minimum) => {
   let paths = List.map(box_paths, ~f=snd);
   let others =
-    [
-      "1 signature step",
-      "2 signature steps",
-      "3 signature steps",
-      is_shifting,
-    ]
+    ["1 signature step", "2 signature steps", "3 signature steps"]
+    @ (finite ? [] : [is_shifting])
     @ List.map(entries, ~f=snd)
     @ [is_computed_inside, is_nested, is_deep, is_mutual];
   List.map(paths @ others, ~f=what =>
@@ -2884,7 +2883,7 @@ let hidden_law = (~quick, ~count, ~parts=?, name, holds) => {
   let named =
     QuickAndSlow.aim(~minimum=1, "Box of a hidden signature by name");
   let siblings = QuickAndSlow.aim(~minimum=1, "signature through a sibling");
-  let routes = route_aims(~minimum=0);
+  let routes = route_aims(~finite=false, ~minimum=0);
   let gen = st => {
     let fmt = Printf.sprintf;
     let (rep, value, read) =
@@ -3163,16 +3162,17 @@ let smaller = (info_map: Statics.Map.t, e: Exp.t): list(Exp.t) => {
   let ty =
     Statics.Map.lookup_exp(Exp.rep_id(e), info_map)
     |> Option.map(~f=(info: Statics.Info.exp) =>
-         Typ.view(info.ctx, info.elab_syn_ty)
+         Typ.head(info.ctx, info.elab_syn_ty)
        );
   let literals =
     switch (e.term, ty) {
     | (Atom(_) | ListLit(([] | [_], _)), _) => []
-    | (_, Some(Atom(Int))) => literal(Atom(Int(Bigint.of_int(1))))
-    | (_, Some(Atom(Bool))) => literal(Atom(Bool(true)))
-    | (_, Some(Atom(String))) => literal(Atom(String("s")))
-    | (_, Some(Atom(Float))) => literal(Atom(Float(1.5)))
-    | (_, Some(List(_))) =>
+    | (_, Some({ term: Atom(Int), _ })) =>
+      literal(Atom(Int(Bigint.of_int(1))))
+    | (_, Some({ term: Atom(Bool), _ })) => literal(Atom(Bool(true)))
+    | (_, Some({ term: Atom(String), _ })) => literal(Atom(String("s")))
+    | (_, Some({ term: Atom(Float), _ })) => literal(Atom(Float(1.5)))
+    | (_, Some({ term: List(_), _ })) =>
       literal(ListLit(([], Typ.fresh(Unknown(SynSwitch)))))
     /* A smaller part has to do for the other types. */
     | _ => []

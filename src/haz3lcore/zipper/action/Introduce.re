@@ -1,11 +1,18 @@
 open Language;
 open Poly;
 
-/* Predicates for checking if a type can be introduced: [under_implicit_polys] for
+/* The type whose form is introduced where an expression of type [ana] is
+   expected. A `typfun` is written only for a `poly` that was: under an implicit
+   one the form that the user means is that of its body. A pattern has no form
+   under a `poly`, whoever wrote it. */
+let introduced_type = (ctx: Ctx.t, ana: Typ.t): Typ.t =>
+  snd(ImplicitQuantification.under_implicit_polys(ctx, ana));
+
+/* Predicates for checking if a type can be introduced: [introduced_type] for
    an expression, the type's own head for a pattern.
    Used by ContextMenu to show/hide the Introduce action. */
-let can_introduce_exp_type = (ty: Typ.View.t): bool =>
-  switch (ty) {
+let can_introduce_exp_type = (ty: Typ.t): bool =>
+  switch (ty.term) {
   | Arrow(_, _)
   | Prod(_)
   | List(_)
@@ -15,8 +22,8 @@ let can_introduce_exp_type = (ty: Typ.View.t): bool =>
   | _ => false
   };
 
-let can_introduce_pat_type = (ty: Typ.View.t): bool =>
-  switch (ty) {
+let can_introduce_pat_type = (ty: Typ.t): bool =>
+  switch (ty.term) {
   | Prod(_) => true
   | Sum([_]) => true /* Single-variant sum only */
   | _ => false
@@ -38,7 +45,7 @@ module type Introducable = {
        This is useful for cases where the cursor should be placed inside of an term like inside of an empty list or string.
  *   Returns `None` if the introduction fails, meaning there is no form for that type.
  */
-  let introduce: Typ.View.t => option((t, Id.t, bool));
+  let introduce: Typ.t => option((t, Id.t, bool));
   let to_segment: (~settings: ExpToSegment.Settings.t, t, bool) => Segment.t;
 };
 
@@ -53,11 +60,11 @@ module IntroducePat: Introducable with type t = Pat.t = {
     };
   };
 
-  let introduce = (ty: Typ.View.t) =>
+  let introduce = (ty: Typ.t) =>
     (
       IdTagged.FreshGrammar.(
         Pat.(
-          switch (ty) {
+          switch (ty.term) {
           | Prod([]) =>
             Some(
               tuple([]) |> (pat => (pat, List.hd_exn(pat.annotation.ids))),
@@ -102,14 +109,23 @@ module IntroducePat: Introducable with type t = Pat.t = {
           | Unknown(_)
           | Atom(_)
           | DrvQuoteTy(_)
-          | Variable(_)
+          | Var(_)
           | List(_)
           | Arrow(_)
           | TypAbs(_)
+          | TypParamAp(_)
+          | TypTuple(_)
+          | Deferral
           | Label(_)
+          | Parens(_)
+          | Projector(_)
+          | Rec(_)
           | Poly(_)
+          | Path(_)
+          | ProdProjection(_)
+          | ProdExtension(_)
           | Sig(_)
-          | Hidden(_) => None
+          | TypeMember(_) => None
           }
         )
       ):
@@ -135,10 +151,10 @@ module IntroduceExp: Introducable with type t = Exp.t = {
     | _ => false
     };
   };
-  let introduce = (ty: Typ.View.t) =>
+  let introduce = (ty: Typ.t) =>
     IdTagged.FreshGrammar.(
       Exp.(
-        switch (ty) {
+        switch (ty.term) {
         | Arrow(_, _) =>
           let cursor_pat = Pat.empty_hole();
           Some((
@@ -231,11 +247,20 @@ module IntroduceExp: Introducable with type t = Exp.t = {
         | Sum(_)
         | Unknown(_)
         | DrvQuoteTy(_)
-        | Variable(_)
+        | Var(_)
         | TypAbs(_)
+        | TypParamAp(_)
+        | TypTuple(_)
+        | Deferral
         | Label(_)
+        | Parens(_)
+        | Projector(_)
+        | Rec(_)
+        | Path(_)
+        | ProdProjection(_)
+        | ProdExtension(_)
         | Sig(_)
-        | Hidden(_) => None
+        | TypeMember(_) => None
         }
       )
     )
@@ -252,7 +277,7 @@ module IntroduceExp: Introducable with type t = Exp.t = {
 module Make =
        (I: Introducable)
        : {
-         let introduce: (Zipper.t, Typ.View.t) => option(Zipper.t);
+         let introduce: (Zipper.t, Typ.t) => option(Zipper.t);
        } => {
   let rec move_right_until_id = (id: Id.t, z: Zipper.t): Zipper.t =>
     ZipperBase.MapPiece.left_sib_has_id(z, id)
@@ -310,7 +335,7 @@ module Make =
     |> (move_left ? Util.OptUtil.replace(Move.local(ByChar, Left)) : Fn.id);
   };
 
-  let introduce = (z: Zipper.t, ty: Typ.View.t) => {
+  let introduce = (z: Zipper.t, ty: Typ.t) => {
     open Util.OptUtil.Syntax;
     let selection = z.selection.content;
     let selected_term = I.parse(selection);
@@ -359,7 +384,7 @@ let introduce = (ci: option(Info.t), z: Zipper.t) => {
       }),
     ) =>
     module IE = Make(IntroduceExp);
-    IE.introduce(z, ImplicitQuantification.under_implicit_polys(ctx, ana));
+    IE.introduce(z, introduced_type(ctx, ana));
 
   | Some(
       InfoPat({
@@ -370,7 +395,7 @@ let introduce = (ci: option(Info.t), z: Zipper.t) => {
       }),
     ) =>
     module IP = Make(IntroducePat);
-    IP.introduce(z, Typ.view(ctx, ana));
+    IP.introduce(z, MatchedTyp.head(ctx, ana));
   /* What is introduced follows from the type that is expected, and only a
      hole for an expression or a pattern has one. */
   | _ => None

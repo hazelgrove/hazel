@@ -336,7 +336,13 @@ let padding =
       }
     | None => word ? " " : ""
     };
-  (before ++ hole, after);
+  /* Finishing a prefix types just the suffix. When the chip also
+     supplies a new hole, keep the space between it and the word. */
+  switch (d.typed_len, d.trailing_hole) {
+  | (None, _) => (before ++ hole, after)
+  | (Some(_), None) => ("", "")
+  | (Some(_), Some(_)) => ("", after)
+  };
 };
 
 let next_delimiters = (~seg=?, z) =>
@@ -364,15 +370,15 @@ let next_input = z => {
   let (protect_right, separator) =
     plain && List.is_empty(rest)
       ? (false, None) : after_delimiter(seg, d, rest);
-  let input =
+  let (before, after) = padding(z, d);
+  let text =
     switch (d.typed_len) {
-    | Some(n) => `Plain(String.drop_prefix(d.text, n))
-    | None =>
-      let (before, after) = padding(z, d);
-      let text = before ++ d.text;
-      plain
-        ? `Plain(text ++ after) : `ProtectHoles((text, after, protect_right));
+    | Some(n) => String.drop_prefix(d.text, n)
+    | None => before ++ d.text
     };
+  let input =
+    plain
+      ? `Plain(text ++ after) : `ProtectHoles((text, after, protect_right));
   (z, input, separator);
 };
 

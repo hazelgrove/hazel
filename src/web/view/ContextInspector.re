@@ -74,7 +74,7 @@ let context_entry_view =
       ]
     | Singleton(ty) =>
       let unwrapped =
-        switch (Language.Typ.written_term(ty)) {
+        switch (Language.Typ.term_of(ty)) {
         | Rec(binder, body)
             when
               Option.equal(
@@ -86,7 +86,7 @@ let context_entry_view =
         /* Not this alias's own `rec` wrapper: show the type as it is. */
         | _ => ty
         };
-      switch (Language.Typ.written_term(unwrapped)) {
+      switch (Language.Typ.term_of(unwrapped)) {
       | TypAbs(binder, body) => [
           div_name([
             typ_keyword,

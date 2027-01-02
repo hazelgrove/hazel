@@ -1147,7 +1147,7 @@ let deep =
           t(
             Prod([Unlabeled(lists(1002, int_ty())), Unlabeled(named(8))]),
           );
-        switch (Typ.written_term(Typ.normalize(ctx, both))) {
+        switch (Typ.term_of(Typ.normalize(ctx, both))) {
         | Prod([_, Unlabeled(part)]) =>
           check(
             bool,

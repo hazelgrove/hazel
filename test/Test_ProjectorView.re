@@ -7,10 +7,10 @@ module D = Test_ProbeDrawer;
 let globals = Test_HighlightProjector.globals;
 let html = n => H.to_string_html(H.unsafe_convert_exn(n));
 
-let data = (~elaborated=None, syntax) =>
+let data = (~indicated=None, ~elaborated=None, syntax) =>
   PV.Model.mk(
     ~syntax,
-    ~indicated=None,
+    ~indicated,
     ~statics=Id.Map.empty,
     ~dynamics=Id.Map.empty,
     ~sample_focus=Language.Sample.Focus.init,
@@ -20,39 +20,70 @@ let data = (~elaborated=None, syntax) =>
     ~warning_ids=[],
   );
 
-let frame = (~globals=globals, ~inject=_ => Ui_effect.Ignore, z) => {
+let frame =
+    (~globals=globals, ~inject=_ => Ui_effect.Ignore, ~indicated=None, z) => {
   let s = CachedSyntax.init(z);
   Cache.new_frame();
-  PV.all(inject, Ui_effect.Ignore, ~globals, data(s), s.projector_list)
+  PV.all(
+    inject,
+    Ui_effect.Ignore,
+    ~globals,
+    data(~indicated, s),
+    s.projector_list,
+  )
   |> Virtual_dom.Vdom.Node.div;
 };
 
-/* The click still edits the visible slider when a neighbour disappears
-   or returns. The projector list and the visual order need not coincide. */
-let moved = () => {
-  let both = AtOnce.zipper("^^slider(42);^^slider(64)");
-  let click = (id, z, n) => {
-    let sent = ref([]);
-    let inject = a => {
-      sent := [a, ...sent^];
-      Ui_effect.Ignore;
+/* Exercise both kinds of callbacks on a retained view. The slider changes
+   the syntax. Double-clicking an indicated fold changes its local model. */
+let interact = (p: Base.projector, z, n) => {
+  let sent = ref([]);
+  let inject = a => {
+    sent := [a, ...sent^];
+    Ui_effect.Ignore;
+  };
+  let indicated =
+    switch (p.kind) {
+    | Fold =>
+      Some(
+        Indicated.{
+          piece: Projector(p),
+          side: Left,
+          relation: Sibling,
+        },
+      )
+    | _ => None
     };
-    let inputs =
-      frame(~inject, z)
-      |> H.unsafe_convert_exn
-      |> H.select(~selector="input");
+  let view = frame(~inject, ~indicated, z) |> H.unsafe_convert_exn;
+  switch (p.kind) {
+  | Slider =>
+    let inputs = H.select(view, ~selector="input");
     H.User_actions.input_text(List.nth_exn(inputs, n), ~text="75");
-    switch (sent^) {
-    | [Project(SetSyntax(i, Slider, _))] =>
-      let ids = CachedSyntax.init(z).projector_list;
-      check(
-        option(testable(Fmt.of_to_string(Id.show), Id.equal)),
-        "edited slider",
-        Some(id),
-        List.nth(ids, i),
-      );
-    | _ => fail("expected one slider edit")
-    };
+  | Fold =>
+    let toggle = H.select_first_exn(view, ~selector=".indicated div");
+    H.trigger(toggle, ~event_name="ondblclick");
+  | _ => fail("expected a slider or a fold")
+  };
+  switch (p.kind, sent^) {
+  | (Slider, [Project(SetSyntax(i, Slider, _))])
+  | (Fold, [Project(SetModel(i, Fold, _))]) => i
+  | _ => fail("expected one slider edit or one local fold toggle")
+  };
+};
+
+/* The action still targets the same projector after a neighbour appears
+   or disappears. The action index need not be the visual position. */
+let moved = source => {
+  let both = AtOnce.zipper(source);
+  let click = (p: Base.projector, z, n) => {
+    let i = interact(p, z, n);
+    let ids = CachedSyntax.init(z).projector_list;
+    check(
+      option(testable(Fmt.of_to_string(Id.show), Id.equal)),
+      "action target in " ++ source,
+      Some(p.id),
+      List.nth(ids, i),
+    );
   };
   switch (Zipper.zip(both)) {
   | [Projector(a), _, Projector(b)] =>
@@ -60,12 +91,14 @@ let moved = () => {
       [a, b],
       ~f=(i, p) => {
         let one = Zipper.unzip([Projector(p)]);
-        click(p.id, one, 0);
-        click(p.id, both, i);
-        click(p.id, one, 0);
+        click(p, one, 0);
+        click(p, both, i);
+        check(int, "reused beside a neighbour", 1, Cache.hits^);
+        click(p, one, 0);
+        check(int, "reused alone", 1, Cache.hits^);
       },
     )
-  | _ => fail("two sliders")
+  | _ => fail("expected two projectors in " ++ source)
   };
 };
 
@@ -250,7 +283,10 @@ let tests = (
   "ProjectorView",
   [
     test_case("a projector that moved up or down", `Quick, () =>
-      isolated(moved)
+      isolated(() => moved("^^slider(42);^^slider(64)"))
+    ),
+    test_case("a moved fold toggles its own model", `Quick, () =>
+      isolated(() => moved("^^fold(1);^^fold(2)"))
     ),
     test_case("new syntax under the same id", `Quick, () =>
       isolated(syntax_changes)

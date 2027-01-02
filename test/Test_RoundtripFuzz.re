@@ -167,6 +167,8 @@ let wide_action_of = (~other_paste="^^probe()", n: int): Action.t => {
   | 2 =>
     let edits = [
       Action.Unselect,
+      Select(SetFocus(Left)),
+      Select(SetFocus(Right)),
       Cut,
       ...deletions(Left) @ deletions(Right),
     ];
@@ -1196,19 +1198,21 @@ let without_parens = (seg: Segment.t, e: Language.Exp.t): Language.Exp.t => {
         | e => e
         },
     ~f_typ=
-      (continue, t) => {
-        let t = continue(t);
-        switch (Typ.written_term(t)) {
-        | Parens(inner) =>
-          switch (Typ.written_term(inner)) {
-          /* In `typfun : (A) -> 1`, the parentheses make A a type
-             pattern inside the type's hole. Bare, it would be a type. */
-          | Unknown(Hole(EmptyHole | MultiHole([_]))) => t
-          | _ => groups(Typ.rep_id(t)) ? inner : t
-          }
-        | _ => t
-        };
-      },
+      (continue, t) =>
+        switch (continue(t)) {
+        /* In `typfun : (A) -> 1`, the parentheses make A a type
+           pattern inside the type's hole. Bare, it would be a type. */
+        | {
+            term:
+              Parens({
+                term: Unknown(Hole(EmptyHole | MultiHole([_]))),
+                _,
+              }),
+            _,
+          } as t => t
+        | { term: Parens(inner), _ } as t when groups(Typ.rep_id(t)) => inner
+        | t => t
+        },
     e,
   );
 };
@@ -1415,7 +1419,7 @@ let has_no_type_in_type = (e: Language.Exp.t): bool => {
     Exp.map_term(
       ~f_typ=
         (continue, t) => {
-          switch (Typ.written_term(t)) {
+          switch (t.term) {
           | Unknown(Hole(MultiHole(pieces)))
               when List.exists(pieces, ~f=p => Option.is_none(Any.is_typ(p))) =>
             found := true

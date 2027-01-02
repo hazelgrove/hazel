@@ -46,10 +46,9 @@ let extremes_opt = (id: Id.t, data: t) =>
   switch (Id.Map.find(data, id)) {
   | Some({ skel, base_seg, _ }) =>
     let (l, r) = Skel.range(skel);
-    switch (List.nth_exn(base_seg, l), List.nth_exn(base_seg, r)) {
-    | exception _ => None
-    | (l, r) => Some((l, r))
-    };
+    let* left = List.nth(base_seg, l);
+    let+ right = List.nth(base_seg, r);
+    (left, right);
   | None => None
   };
 
@@ -69,7 +68,9 @@ let extreme_measures = (id: Id.t, data: t, measured: Measured.t) =>
       let right = phys_equal(l, r) ? left : Measured.find_p(r, measured);
       Some((left.origin, right.last));
     }) {
-    | _ => None
+    /* A supplied delimiter or the syntax inside a projector can
+       belong to the term without having a position on screen. */
+    | Failure(_) => None
     }
   | None => None
   };

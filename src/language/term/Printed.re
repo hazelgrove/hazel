@@ -87,29 +87,12 @@ let form = (any: Any.t): Any.t => {
           term: Parens(p),
           annotation,
         })
-      | (Typ(ty), Typ(t)) =>
-        let node = Grammar.written(ty);
-        if (is_postfix(node.annotation)) {
-          switch (node.term) {
-          | Parens(_) =>
-            Typ(
-              Grammar.typ({
-                ...node,
-                term: Parens(t),
-              }),
-            )
-          | Prod([]) =>
-            Typ(
-              Grammar.typ({
-                ...Grammar.written(t),
-                annotation: node.annotation,
-              }),
-            )
-          | _ => formed
-          };
-        } else {
-          formed;
-        };
+      | (Typ({ term: Parens(_), annotation }), Typ(t))
+          when is_postfix(annotation) =>
+        Typ({
+          term: Parens(t),
+          annotation,
+        })
       | (TPat({ term: Parens(_), annotation }), TPat(tp))
           when is_postfix(annotation) =>
         TPat({
@@ -128,6 +111,12 @@ let form = (any: Any.t): Any.t => {
           when is_postfix(annotation) =>
         Pat({
           ...p,
+          annotation,
+        })
+      | (Typ({ term: Prod([]), annotation }), Typ(t))
+          when is_postfix(annotation) =>
+        Typ({
+          ...t,
           annotation,
         })
       /* Whatever else a piece is, it is no pair of postfix parentheses. */
@@ -287,22 +276,27 @@ let form = (any: Any.t): Any.t => {
     let arg =
       TypDeferral.map_slots(arg, ~f=slot =>
         TypDeferral.is_deferral(slot)
-          ? Typ.with_term(slot, Unknown(Hole(Invalid(Token.wild)))) : slot
+          ? {
+            ...slot,
+            term: Unknown(Hole(Invalid(Token.wild))),
+          }
+          : slot
       );
-    switch (Typ.written_term(arg)) {
-    | TypTuple(args) =>
-      Typ.with_term(arg, Prod(List.map(~f=Typ.entry_of_arg, args)))
+    switch (arg.term) {
+    | TypTuple(args) => {
+        ...arg,
+        term: Prod(List.map(~f=Typ.entry_of_arg, args)),
+      }
     /* Any other is one argument. */
     | _ => arg
     };
   };
 
   let rec typ = (continue, t: Typ.t): Typ.t => {
-    let rewrap = (term: Typ.term): Typ.t =>
-      Grammar.typ({
-        term,
-        annotation: without_token(Grammar.written(t).annotation),
-      });
+    let rewrap = (term: Typ.term): Typ.t => {
+      term,
+      annotation: without_token(t.annotation),
+    };
     let variant = (v: ConstructorMap.variant(Typ.t)) =>
       switch (v) {
       | Variant(c, ann, t) =>
@@ -310,39 +304,41 @@ let form = (any: Any.t): Any.t => {
       /* A sum's entry reads as a constructor if it is a name, alone or
          applied, and as a bad entry whatever else it is. */
       | BadEntry(t) =>
-        let constructor = ty =>
-          switch (Typ.written_term(ty)) {
-          | Var(name) => Some((name, None))
-          | TypParamAp(fn, arg) =>
-            switch (Typ.written_term(fn)) {
-            | Var(name) => Some((name, Some(arg)))
-            | _ => None
-            }
-          | _ => None
-          };
-        switch (constructor(t)) {
-        | Some((name, arg)) =>
-          Variant(
-            TyVar.written(name),
-            ConstructorMap.empty_variant_ann,
-            Option.map(arg, ~f=arg => typ(continue, payload(arg))),
-          )
-        | None =>
-          /* A name in parentheses is not a constructor, so the parens stay. */
-          let t = typ(continue, t);
-          BadEntry(
-            Option.is_some(constructor(t)) ? rewrap(Parens(t)) : t,
+        let as_constructor = (t: Typ.t) => {
+          let (head, arg) =
+            switch (t.term) {
+            | TypParamAp(head, arg) => (head, Some(arg))
+            /* Without an application the whole entry must be a name. */
+            | _ => (t, None)
+            };
+          Option.map(Typ.name_token(head.term), ~f=name =>
+            (TyVar.written(name), arg)
           );
         };
+        switch (as_constructor(t)) {
+        | Some((name, arg)) =>
+          Variant(
+            name,
+            ConstructorMap.empty_variant_ann,
+            Option.map(arg, ~f=a => typ(continue, payload(a))),
+          )
+        | None =>
+          let normalized = typ(continue, t);
+          /* Parentheses that prevent a constructor reading are significant. */
+          switch (as_constructor(normalized)) {
+          | Some(_) => BadEntry(rewrap(Parens(normalized)))
+          | None => BadEntry(normalized)
+          };
+        };
       };
-    switch (Typ.written_term(t)) {
+    switch (t.term) {
     | Parens(x)
     | Projector(_, x) => typ(continue, x)
     | Prod([Unlabeled(x)]) =>
-      continue(rewrap(Prod([marked(Grammar.written(t).annotation, x)])))
+      continue(rewrap(Prod([marked(t.annotation, x)])))
     | Prod(entries) =>
-      let formed = continue(rewrap(Typ.written_term(t)));
-      switch (Typ.written_term(formed)) {
+      let formed = continue(rewrap(t.term));
+      switch (formed.term) {
       | Prod(formed_entries) =>
         /* `((?), Int)` is not `(?, Int)`: only a bare `?` leaves its label
            open (TupleEntry.type_claim), so there the parentheses stay. */
@@ -354,16 +350,17 @@ let form = (any: Any.t): Any.t => {
       | _ => formed
       };
     | Sum(variants) => rewrap(Sum(List.map(~f=variant, variants)))
-    | Unknown(Internal | Erased(_) | SynSwitch | Hole(EmptyHole)) =>
-      Typ.with_term(t, Unknown(Hole(EmptyHole)))
+    | Unknown(Internal | Erased(_) | SynSwitch | Hole(EmptyHole)) => {
+        ...t,
+        term: Unknown(Hole(EmptyHole)),
+      }
     | Unknown(Hole(MultiHole(written))) =>
       let formed = continue(t);
-      switch (Typ.written_term(formed)) {
-      | Unknown(Hole(MultiHole(pieces))) =>
-        Typ.with_term(
-          formed,
-          Unknown(Hole(MultiHole(with_postfixes(written, pieces)))),
-        )
+      switch (formed.term) {
+      | Unknown(Hole(MultiHole(pieces))) => {
+          ...formed,
+          term: Unknown(Hole(MultiHole(with_postfixes(written, pieces)))),
+        }
       /* as in an expression */
       | _ => formed
       };
@@ -384,7 +381,7 @@ let form = (any: Any.t): Any.t => {
     | ProdProjection(_)
     | ProdExtension(_)
     | TypeMember(_)
-    | Sig(_) => continue(rewrap(Typ.written_term(t)))
+    | Sig(_) => continue(rewrap(t.term))
     };
   };
 
@@ -495,8 +492,8 @@ let form = (any: Any.t): Any.t => {
    `?a`, which are not `?`, and what joins its pieces, an operator
    (`1 === 2`), or a keyword or the start of one (`1 then 2`, `1 th 2`), and
    the `(` of a postfix `(…)` in it. A plain `?` has a token or none. */
-let equal: Equality.equality = {
-  let hole_token = (ann: IdTagged.IdTag.t) =>
+let annotation_key = (ann: IdTagged.IdTag.t) => {
+  let hole_token =
     Option.filter(ann.lexeme, ~f=lexeme =>
       IdTagged.IdTag.is_hole_parens(ann)
       || Token.is_potential_operator(lexeme)
@@ -506,12 +503,15 @@ let equal: Equality.equality = {
     );
   /* A nullary call and a call with the unit argument both carry
      an empty tuple. Its flag is the spelling the printer keeps. */
-  let same_annotation = (a, b) =>
-    Option.equal(String.equal, hole_token(a), hole_token(b))
-    && Bool.equal(
-         Id.is_nullary_ap_flag(a.ids),
-         Id.is_nullary_ap_flag(b.ids),
-       );
+  (hole_token, Id.is_nullary_ap_flag(ann.ids));
+};
+
+let equal: Equality.equality = {
+  let same_annotation = (a, b) => {
+    let (x, nullary_x) = annotation_key(a);
+    let (y, nullary_y) = annotation_key(b);
+    Option.equal(String.equal, x, y) && Bool.equal(nullary_x, nullary_y);
+  };
   let any = (a, b) =>
     Grammar.equal_any_t(same_annotation, form(a), form(b));
   {

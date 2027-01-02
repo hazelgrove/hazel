@@ -2,10 +2,23 @@
    signature expects of its items, what the body exports, and how the two
    compare. Signature types are closed (TypeDecl.close). */
 
-/* Whether the dot [id] takes a member of a module. */
+/* Only a tuple field names a value. A list column computes a new list. */
 let is_module_dot = (m, id) =>
   switch (StaticsBase.Map.lookup_exp(id, m)) {
   | Some({ cls: Exp(ModuleProjection), _ }) => true
+  | Some({
+      cls: Exp(TupleProjection),
+      user_term: { term: Dot(receiver, _), _ },
+      _,
+    }) =>
+    switch (StaticsBase.Map.lookup_exp(Exp.rep_id(receiver), m)) {
+    | Some({ ctx, elab_syn_ty, _ }) =>
+      switch (MatchedTyp.head(ctx, elab_syn_ty).term) {
+      | List(_) => false
+      | _ => true
+      }
+    | None => true
+    }
   | _ => false
   };
 
@@ -18,7 +31,7 @@ let as_expression = (ctx, path: Typ.t) => {
      can both have the temporary id. Give the dot a place of its own
      or the call overwrites the entry that invalid_dot reads. */
   let dot = p => {
-    let p = Grammar.typ(IdTagged.replace_temp(Grammar.written(p)));
+    let p = IdTagged.replace_temp(p);
     dots := [p, ...dots^];
     p;
   };
@@ -314,7 +327,7 @@ let left_in =
 /* Narrowing and the cast that implements it follow the same finite
    signature. Leave recursive references folded in its members. */
 let sig_inside = (ctx, ty) =>
-  switch (Typ.written_term(Typ.folded_head(ctx, ty))) {
+  switch (Typ.folded_head(ctx, ty).term) {
   | Sig(s) => Some(s)
   | _ => None
   };
@@ -336,7 +349,7 @@ let fits = (~seal, ~holes=Sig.no_holes, ctx, ~known=Known.nothing, ~ana, ty) =>
 
 /* [f] of each entry's type with the other's and its fit. */
 let map_entries = (~f, ctx, fits, ~ana, ty) =>
-  switch (Typ.view(ctx, ty), Typ.view(ctx, ana)) {
+  switch (Typ.head(ctx, ty).term, Typ.head(ctx, ana).term) {
   | (Prod(xs), Prod(ys)) =>
     Prod(
       List.map3_exn(fits, xs, ys, ~f=(fit, x, y) =>
@@ -347,15 +360,15 @@ let map_entries = (~f, ctx, fits, ~ana, ty) =>
   | _ => ty
   };
 
-/* Whether these members have one by this way through the modules in them. */
-let rec declares = (ctx, members, names) =>
+/* Whether these members declare a type at this path through submodules:
+   each leading segment names a module, and the last names a type. */
+let rec declares_type = (ctx, members, names) =>
   switch (names) {
   | [] => false
-  | [x] =>
-    Sig.has_type(members, x) || Option.is_some(Sig.find_value(members, x))
+  | [x] => Sig.has_type(members, x)
   | [m, ...names] =>
     switch (Option.bind(Sig.find_value(members, m), ~f=Typ.head_sig(ctx))) {
-    | Some(s) => declares(ctx, Typ.sig_members(~ctx, s), names)
+    | Some(s) => declares_type(ctx, Typ.sig_members(~ctx, s), names)
     | None => false
     }
   };
@@ -392,8 +405,10 @@ let rec at_expected =
           ignore(
             Typ.map_dependencies(
               ty,
-              ~f=(~out, ~call as _, names, ty) => {
-                stays := stays^ && (out > 0 || declares(ctx, expected, names));
+              ~f=(~out, ~call, names, ty) => {
+                stays :=
+                  stays^
+                  && (out > 0 || !call && declares_type(ctx, expected, names));
                 ty;
               },
             ),
@@ -700,7 +715,7 @@ let at_members = (items, ~below) => {
 let disputed_type = (ctx, ~declared, actual) => {
   let rec recover = (ctx, declared: Typ.t, actual: Typ.t) => {
     Util.OptUtil.Syntax.(
-      switch (Typ.written_term(declared), Typ.written_term(actual)) {
+      switch (declared.term, actual.term) {
       | (TypAbs(p, t), TypAbs(q, u)) =>
         let* (p, t, u) = Typ.shared_binders(ctx, p, t, q, u);
         let ctx = Typ.bind_apart(ctx, p);
@@ -751,7 +766,7 @@ let supplied = (~at_binding=false, ctx, ~ana, actual) => {
         : None
     )
   and parts = (visits, expected, ty) =>
-    switch (Typ.written_term(expected), Typ.written_term(ty)) {
+    switch (Typ.term_of(expected), Typ.term_of(ty)) {
     | (Sig(declared), Sig(provided)) =>
       let want = Sig.items(declared);
       let own = Typ.resolved_items(~ctx, provided);
@@ -843,8 +858,7 @@ let join_disputes = (ctx, ds, ty) => {
             Option.both(project(a), project(b))
           ),
         );
-      if (!is_value
-          || List.exists(pairs, ~f=((_, b)) => Typ.written_unknown(b))) {
+      if (!is_value || List.exists(pairs, ~f=((_, b)) => Typ.is_unknown(b))) {
         let actual =
           Typ.meet_all(
             ~empty=Typ.temp(Unknown(Internal)),
@@ -859,11 +873,11 @@ let join_disputes = (ctx, ds, ty) => {
             : disputed_type(ctx, ~declared=ty, actual),
         );
       } else {
-        switch (Typ.view(ctx, ty)) {
+        switch (MatchedTyp.head(ctx, ty).term) {
         | Sig(s) =>
           at_members(Sig.items(s), ~below=(~is_value, declared, find) =>
             below(~is_value, declared, t =>
-              switch (Typ.written_term(t)) {
+              switch (Typ.term_of(t)) {
               | Sig(s) => find(Sig.members(Sig.items(s)))
               | _ => None
               }
@@ -873,7 +887,7 @@ let join_disputes = (ctx, ds, ty) => {
           let parts =
             List.mapi(ts, ~f=(i, entry) =>
               below(TupleEntry.value(entry), t =>
-                switch (Typ.written_term(t)) {
+                switch (Typ.term_of(t)) {
                 | Prod(es) =>
                   Option.map(List.nth(es, i), ~f=TupleEntry.value)
                 | _ => None
@@ -884,7 +898,7 @@ let join_disputes = (ctx, ds, ty) => {
         | List(t) =>
           let (a, b) =
             below(t, t =>
-              switch (Typ.written_term(t)) {
+              switch (Typ.term_of(t)) {
               | List(elem) => Some(elem)
               | _ => None
               }

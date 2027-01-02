@@ -525,6 +525,25 @@ f@<{ type T; ? }>(1).v + 1|},
         int("7"),
       ),
       row(
+        "a list column used in a type path",
+        "fun (q:[a=Int],f:[Int] -> {type T}) -> type X=f(q.a).T in 0",
+        Errors([
+          "q.a: A call in a type needs a stable path. Give this argument a name with let first",
+        ]),
+      ),
+      row(
+        "a named column and a tuple field containing a list",
+        "let f(xs:[Int]):{type T}={type T=Int} in let q=[(a=1)] in let r=q.a in type X=f(r).T in let p=(a=r) in type Y=f(p.a).T in 0",
+        int("0"),
+      ),
+      row(
+        "an annotated name for the argument in a type path",
+        make_ids
+        ++ "type Key = { let n : Int } in module A = { let n = 1 } in module B : Key = A in "
+        ++ "let m = make_id@<Key>(A) in let t : make_id@<Key>(B).T = m.of_int(7) in make_id@<Key>(A).show(t)",
+        int("7"),
+      ),
+      row(
         "two types",
         make_ids
         ++ "let a = make_id@<Bool>(true) in\nlet b = make_id@<Int>(1) in\na.show(b.of_int(7))",
@@ -1087,13 +1106,13 @@ let call_paths = {
     ++ "type Arg = { let n : Int } in "
     ++ "module A = { let n = 1 } in module B = { let n = 1 } in "
     ++ "let f : poly a -> Arg -> S = typfun a -> fun m -> { type T = Int; let v = m.n; let read = fun x -> x } in ";
-  let check = (name, body, accepted) =>
+  let check = (~reader=read, name, body, accepted) =>
     Alcotest.test_case(
       name,
       `Quick,
       () => {
         let errors =
-          Test_Statics_Prelude.statics(read(setup ++ body))
+          Test_Statics_Prelude.statics(reader(setup ++ body))
           |> Haz3lcore.ErrorPrint.all;
         if (accepted) {
           Alcotest.(check(list(string)))(body, [], errors);
@@ -1103,6 +1122,22 @@ let call_paths = {
       },
     );
   [
+    check(
+      "the empty tuple has one path",
+      "fun (g:() -> S,u:()) -> let _:g(u).T=g(()).v in let _:g(()).T=g(u).v in 0",
+      true,
+    ),
+    check(
+      "a hole of empty tuple type still leaves the path open",
+      "fun (g:((),Int) -> S) -> let u:()=? in let _:g((),1).T=g(u,2).v in 0",
+      true,
+    ),
+    check(
+      ~reader=Test_Statics_Prelude.parse_exp,
+      "a folded literal names the same argument",
+      "fun (g:Int -> S) -> let _:g(^^fold(3)).T=g(3).v in 0",
+      true,
+    ),
     Alcotest.test_case("a non-path is marked at the argument", `Quick, () => {
       Language.(
         List.iter(
@@ -1110,8 +1145,7 @@ let call_paths = {
             "if true then A else B",
             "{let n=1}",
             "1+1",
-            "(A,B)",
-            "r.key",
+            "(A,1+1)",
             "(A:{type T})",
           ],
           ~f=arg => {
@@ -1137,7 +1171,7 @@ let call_paths = {
               source,
               true,
               List.exists(rejected, ~f=t =>
-                switch (Typ.written_term(t)) {
+                switch (Typ.term_of(t)) {
                 | Path(Call(_)) => false
                 | _ => true
                 }
@@ -1198,6 +1232,26 @@ let call_paths = {
       "a function member beside a type function",
       "module M = { type Box(a) = [a]; let make = f } in let x : M.Box(Int) = [] in let y : M.make@<Int>(A).T = f@<Int>(A).v in x",
       true,
+    ),
+    check(
+      "the labeled entries of a tuple parameter are that argument",
+      "module G(a=x:Arg,b=y:Arg):S=f@<Int>(x) in fun (p:(a=Arg,b=Arg)) -> let t:G(p.a,p.b).T=G(p).v in G(b=p.b,a=p.a).read(t)",
+      true,
+    ),
+    check(
+      "a call on a pair inside a pair, including a module function",
+      "module G(p:(Arg,Int),g:Arg -> S):S=g(A) in let h=f@<Int> in let p=(A,1) in let t:G((A,1),h).T=G(p,f@<Int>).v in G(p,h).read(t)",
+      true,
+    ),
+    check(
+      "a hole in either position leaves the result open",
+      "module G(x:Arg,y:Arg):S=f@<Int>(x) in let u:G(A,?).T=1 in let v:Int=G(?,B).v in 0",
+      true,
+    ),
+    check(
+      "an entry sealed at each call gives two results",
+      "module G(x:S,y:Arg):S=x in G((f@<Int>(A):S),B).read(G((f@<Int>(A):S),B).v)",
+      false,
     ),
     check(
       "a lowercase value in a path",

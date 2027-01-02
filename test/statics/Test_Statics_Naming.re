@@ -108,7 +108,7 @@ let kept_tests = [
       written_out(
         "type Tag(a) = Int in let it : poly c -> (Tag(c), Tag([c])) = ? in it",
       );
-    switch (Typ.written_term(ty)) {
+    switch (ty.term) {
     | Poly(tp, body) =>
       Alcotest.(check(list(string)))(
         "the body at Bool",
@@ -133,7 +133,7 @@ let kept_tests = [
       );
     let under: Typ.t =
       Poly(Var(d) |> TPat.fresh, tagged(TyVar.of_written("c"))) |> Typ.temp;
-    switch (Grammar.written(Typ.subst(Var(d) |> Typ.temp, c, under)).term) {
+    switch (Typ.subst(Var(d) |> Typ.temp, c, under).term) {
     | Poly({ term: Var(binder), _ }, body) =>
       Alcotest.(check(bool))(
         "the binder is renamed",
@@ -191,8 +191,8 @@ let unseen_tests = [
         ty(["(?, Age)", "(?, Size)"]),
         ty(["(Size, ?)", "(Age, ?)"]),
       );
-    switch (Option.map(met, ~f=Typ.written_term)) {
-    | Some(Prod(tys)) =>
+    switch (met) {
+    | Some({ term: Prod(tys), _ }) =>
       Alcotest.(check(list(string)))(
         "of the first",
         ["Size", "Age"],
@@ -218,7 +218,7 @@ let unseen_tests = [
           ),
         );
       let own: Typ.t =
-        switch (Typ.written_term(ty)) {
+        switch (ty.term) {
         | Sum([n, Variant(s, ann, _)]) =>
           Sum([n, Variant(s, ann, Some(Unknown(Internal) |> Typ.temp))])
           |> Typ.temp
@@ -887,7 +887,7 @@ let shown_tests = [
       last(
         "type Tag(a) = Int in type R(a) = [a] in let it : poly c -> (Tag(c), R(Int)) = ? in it",
       );
-    switch (Typ.written_term(Typ.normalize(ctx, ty))) {
+    switch (Typ.normalize(ctx, ty).term) {
     | Poly(_, body) =>
       Alcotest.(check(string))(
         "the body",
@@ -1746,7 +1746,7 @@ let laws =
       (_, ctx, ty) => {
         let named = Typ.normalize(ctx, ty);
         let plain = Typ.nameless(named);
-        switch (Typ.written_term(named), Typ.written_term(plain)) {
+        switch (named.term, plain.term) {
         | (Prod([a, b]), Prod([a', b'])) =>
           let (a, b, a', b') =
             TupleEntry.(value(a), value(b), value(a'), value(b'));
@@ -2251,7 +2251,7 @@ let meeting_law = (~unknown, name, holds) =>
    is called, and stay or go by where it was taken from. */
 let without_parens: Typ.t => Typ.t =
   Typ.map_term(~f_typ=(continue, ty) =>
-    switch (Typ.written_term(ty)) {
+    switch (ty.term) {
     | Parens(ty) => continue(ty)
     /* Only parentheses are dropped. */
     | _ => continue(ty)
@@ -2301,7 +2301,7 @@ let meeting_laws =
               String.concat(~sep=", ", elements),
             ),
           );
-        switch (Typ.written_term(ty)) {
+        switch (ty.term) {
         | Prod([a, b, ..._]) =>
           let (a, b) = TupleEntry.(value(a), value(b));
           /* A recursive type can come out unfolded less. */

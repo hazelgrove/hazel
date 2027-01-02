@@ -1131,7 +1131,7 @@ let prefix_tests = {
         fst(ProbeUtil.abbreviate(utility, 8, AtOnce.exp("[100, 200, 300]"))).
           term
       ) {
-      | ListLit((_, t)) when Language.Typ.written_unknown(t) => ()
+      | ListLit((_, { term: Unknown(_), _ })) => ()
       | _ => fail("expected a list with an unknown element type")
       }
     ),
@@ -2478,7 +2478,7 @@ let with_holes = (kept: Any.t): Any.t =>
         },
     ~f_typ=
       (k, t) =>
-        switch (Language.Typ.written_term(t)) {
+        switch (t.term) {
         | Var(v) when marked(TyVar.written(v)) =>
           Typ.fresh(Unknown(Internal))
         /* Unmarked syntax keeps its constructor. Look inside for cuts. */

@@ -141,11 +141,11 @@ let stops_at_the_cast = {
             ~f_exp=
               (continue, e: Language.Exp.t) => {
                 switch (e.term) {
-                | Asc({ term: Atom(String("bad")), _ }, ty) =>
-                  switch (Language.Typ.written_term(ty)) {
-                  | Atom(Int) => failed := true
-                  | _ => ()
-                  }
+                | Asc(
+                    { term: Atom(String("bad")), _ },
+                    { term: Atom(Int), _ },
+                  ) =>
+                  failed := true
                 /* Intentionally a wildcard: only that cast is looked for. */
                 | _ => ()
                 };
@@ -598,11 +598,21 @@ fun n -> if n == 0 then false else even(n - 1))) in even(1)|},
         );
       },
     ),
-    test_case("Recursive call sees definition-site bindings", `Quick, () =>
-      parse_and_evaluate_test(
-        {|1|},
-        {|let z = 1 in let f = fun n -> if n == 0 then z else (let z = 100 in f(n - 1)) in f(1)|},
-      )
+    /* A recursive call runs under the function's own environment, not the
+       caller's: the inner `z = 100` must not reach the body's `z`. */
+    test_case(
+      "Recursive call sees definition-site bindings",
+      `Quick,
+      () => {
+        let program = {|let z = 1 in let f = fun n -> if n == 0 then z else (let z = 100 in f(n - 1)) in f(1)|};
+        parse_and_evaluate_test(~msg="evaluator", "1", program);
+        check(
+          step_limited,
+          "stepper",
+          LimitedCompleted((parse_exp("1"), Language.EvaluatorState.empty)),
+          full_small_step_reduction(elaborate(parse_exp(program))),
+        );
+      },
     ),
     ...stops_at_the_cast
        @ whole_has_the_outer_type

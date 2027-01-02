@@ -1,6 +1,6 @@
 /*
    Matched type judgements (▷): extract expected shapes from the heads of types.
-   Prefer these over ad hoc `Typ.written_term` switches — parens, unknowns, SynSwitch.
+   Prefer these over ad hoc `Typ.term_of` switches — parens, unknowns, SynSwitch.
  */
 
 open Typ;
@@ -8,14 +8,17 @@ open Typ;
 let head = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
   is_own_head(ty) ? ty : Typ.head(ctx, ty);
 
-let atom = (ctx, ty) =>
-  switch (view(ctx, ty)) {
+let rec atom = (ctx, ty) =>
+  switch (term_of(head(ctx, ty))) {
+  | Parens(ty)
+  | Projector(_, ty) => atom(ctx, ty)
   | Atom(cls) => Some(cls)
   | _ => None
   };
 
-let arrow = (ctx, ty) =>
-  switch (view(ctx, ty)) {
+let rec arrow = (ctx, ty) =>
+  switch (term_of(head(ctx, ty))) {
+  | Parens(ty) => arrow(ctx, ty)
   | Arrow(ty_in, ty_out) => Some((ty_in, ty_out))
   | Unknown(SynSwitch) =>
     Some((Unknown(SynSwitch) |> temp, Unknown(SynSwitch) |> temp))
@@ -29,8 +32,9 @@ let arrow_tolerant = (ctx, ty) =>
        ~default=(Unknown(Internal) |> temp, Unknown(Internal) |> temp),
      );
 
-let poly_pair = (ctx, ty) =>
-  switch (view(ctx, ty)) {
+let rec poly_pair = (ctx, ty) =>
+  switch (term_of(head(ctx, ty))) {
+  | Parens(ty) => poly_pair(ctx, ty)
   | Poly(t, ty) => Some((Some(t), ty))
   | Unknown(SynSwitch) => Some((None, Unknown(SynSwitch) |> temp))
   /* No other head has the form of a polymorphic type. */
@@ -43,12 +47,13 @@ let poly_pair_tolerant = (ctx, ty) =>
 
 /* The elements arranged as the product's fields are, by what each says about
    its label (TupleEntry.arrange), and the fields */
-let prod_strict
-    : type a.
-        (Ctx.t, list(a), a => TupleEntry.claim, Typ.t) =>
-        (list(a), option(list(TupleEntry.t(Typ.t)))) =
-    (ctx: Ctx.t, es, claim, ty: Typ.t) => {
-  switch (view(ctx, ty)) {
+let rec prod_strict
+        : type a.
+            (Ctx.t, list(a), a => TupleEntry.claim, Typ.t) =>
+            (list(a), option(list(TupleEntry.t(Typ.t)))) =
+        (ctx: Ctx.t, es, claim, ty: Typ.t) => {
+  switch (term_of(head(ctx, ty))) {
+  | Parens(ty) => prod_strict(ctx, es, claim, ty)
   | Prod(tys) =>
     if (List.length(es) != List.length(tys)) {
       (es, None);
@@ -85,8 +90,9 @@ let prod = (ctx, es, claim, ty) => {
   );
 };
 
-let list_strict = (ctx, ty) =>
-  switch (view(ctx, ty)) {
+let rec list_strict = (ctx, ty) =>
+  switch (term_of(head(ctx, ty))) {
+  | Parens(ty) => list_strict(ctx, ty)
   | List(ty) => Some(ty)
   | Unknown(SynSwitch) => Some(Unknown(SynSwitch) |> temp)
   /* No other head has the form of a list type. */
@@ -98,8 +104,9 @@ let list_tolerant = (ctx, ty) =>
 
 /* Ok: the component types at the requested arity. Error: the arity the type
    actually has, when it disagrees. */
-let args = (ctx, ty, arity): result(list(TupleEntry.t(Typ.t)), int) => {
-  switch (view(ctx, ty)) {
+let rec args = (ctx, ty, arity): result(list(TupleEntry.t(Typ.t)), int) => {
+  switch (term_of(head(ctx, ty))) {
+  | Parens(ty) => args(ctx, ty, arity)
   | Prod(tys) when List.length(tys) == arity => Ok(tys)
   | Prod(tys) => Error(List.length(tys))
   | _ when arity == 1 => Ok([Grammar.Unlabeled(ty)])
@@ -116,16 +123,31 @@ type ana_ctr_decl =
   | NotInAna
   | DeclaredInAna(option(Id.t));
 
-/* A constructor stands for a sum or takes one payload to a sum. Look
-   through recursion for both shapes, and stop after that one arrow:
-   the result of a recursive arrow can itself be an arrow forever. */
+/* Look for the expected sum through arrows. A recursive arrow can
+   grow its arguments forever, so stop at a repeated definition site. */
 let constructor = (ctx, name, ana) => {
-  let (result, sums) =
-    switch (view(ctx, ana)) {
-    | Arrow(_, out) => (out, get_sum_constructors(ctx, out))
-    /* Only an arrow can supply a separate result type. */
-    | _ => (ana, get_sum_constructors(ctx, ana))
+  let rec find_sum = (seen, ty: Typ.t) =>
+    switch (ty.term) {
+    /* A written arrow needs no unfolding or recursion check. */
+    | Arrow(_, out) => find_sum(seen, out)
+    /* Ask for the sum first so a named sum is only unfolded once. */
+    | _ =>
+      switch (get_sum_constructors(ctx, ty)) {
+      | Some(_) as sums => (ty, sums)
+      | None =>
+        switch (head(ctx, ty).term) {
+        | Arrow(_, out) =>
+          switch (recursive_site(ctx, ty)) {
+          | Some(id) when List.mem(seen, id, ~equal=Id.equal) => (ty, None)
+          | Some(id) => find_sum([id, ...seen], out)
+          | None => find_sum(seen, out)
+          }
+        /* Only an arrow has a separate result. */
+        | _ => (ty, None)
+        }
+      }
     };
+  let (result, sums) = find_sum([], ana);
   let variant = (v: ConstructorMap.variant(Typ.t)) =>
     switch (v) {
     | Variant(ctr, { ids, _ }, payload) when Constructor.equal(ctr, name) =>

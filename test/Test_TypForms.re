@@ -251,9 +251,9 @@ let classification_tests = [
     "which forms each predicate accepts",
     `Quick,
     () => {
-      check_holding("is_arrow", ["arrow"], Typ.written_arrow);
-      check_holding("is_sig", ["signature"], Typ.written_sig);
-      check_holding("is_void", ["bad sum", "void"], Typ.written_void);
+      check_holding("is_arrow", ["arrow"], Typ.is_arrow);
+      check_holding("is_sig", ["signature"], Typ.is_sig);
+      check_holding("is_void", ["bad sum", "void"], Typ.is_void);
       check_holding("is_syn", ["synswitch"], Typ.is_syn);
       check_holding("is_syn_switch", ["synswitch"], Typ.is_syn_switch);
       check_holding("is_syn_plus", ["synswitch"], Typ.is_syn_plus);
@@ -290,8 +290,7 @@ let classification_tests = [
         bool,
         n,
         true,
-        String.length(Typ.show_cls(Typ.cls_of_term(Typ.written_term(ty))))
-        > 0,
+        String.length(Typ.show_cls(Typ.cls_of_term(ty.term))) > 0,
       )
     )
   ),
@@ -416,35 +415,6 @@ let law_tests = [
         check(bool, n, false, Option.is_some(Typ.folded(ctx(), ty)));
       }
     )
-  ),
-  test_case("an alias preserves the view, including its parts", `Quick, () =>
-    each((n, ty) => {
-      let (ctx, alias) = through_alias(ty);
-      check(
-        bool,
-        n,
-        true,
-        Poly.equal(Typ.view(ctx, ty), Typ.view(ctx, alias)),
-      );
-    })
-  ),
-  test_case(
-    "a hidden type function keeps its path and its arguments",
-    `Quick,
-    () => {
-      let member = tp(Param(tvar("F"), [tvar("a")]));
-      let typ = signature([sig_item(SigType(member, None))]);
-      let (ctx, m) =
-        Typ.bind_var(Ctx.empty, ~name="m", ~id=Id.mk(), ~typ, ());
-      let path = Typ.project(t(Var(m)), ["F"]);
-      let ctx = Ctx.extend_alias(ctx, name("A"), Id.mk(), path);
-      switch (Typ.view(ctx, t(TypParamAp(var("A"), int_())))) {
-      | Hidden(owner, [arg]) =>
-        same("member", path, owner);
-        same("argument", int_(), arg);
-      | _ => fail("expected m.F applied to Int")
-      };
-    },
   ),
   test_case("reducing is stable on its own result", `Quick, () =>
     each((n, ty) => {
@@ -619,8 +589,8 @@ let constructor_tests = [
       let trees = "type T(a) = + E + N(a, T(a)) in type A = T(Int) in type B = A in type R = + Z + S(R) in type Q = R in type P = Q";
       let payload = (ctr, name) => {
         let ctx = ctx_in(trees);
-        switch (Typ.view(ctx, Typ.resolve_vars(ctx, var(name)))) {
-        | Sum(sm) =>
+        switch (Typ.head(ctx, Typ.resolve_vars(ctx, var(name)))) {
+        | { term: Sum(sm), _ } =>
           Option.join(ConstructorMap.get_entry(ctr, sm))
           |> Option.value_map(~default="none", ~f=Typ.pretty_print)
         /* Each of these is a sum. */
@@ -745,12 +715,7 @@ let constructor_tests = [
         ConstructorStaticsHelpers.wrap_typ_param_aps(ctor, args).term;
       check(bool, "none", true, Stdlib.(wrap([]) == ctor.term));
       switch (wrap([int_()]), wrap([int_(), bool_()])) {
-      | (TypAp(_, one), TypAp(_, args)) =>
-        let two =
-          switch (Typ.written_term(args)) {
-          | TypTuple(ts) => ts
-          | _ => fail("expected a type tuple")
-          };
+      | (TypAp(_, one), TypAp(_, { term: TypTuple(two), _ })) =>
         same("one", int_(), one);
         check(int, "two", 2, List.length(two));
       /* A wildcard on purpose: any shape but the two applications means the
@@ -800,11 +765,7 @@ let shape_tests = [
       each((n, ty) => {
         let expands = arg =>
           Option.is_some(
-            TypDeferral.expand(
-              ~annotation=Grammar.written(ty).annotation,
-              var("F"),
-              arg,
-            ),
+            TypDeferral.expand(~annotation=ty.annotation, var("F"), arg),
           );
         check(bool, n, TypDeferral.has_deferral(ty), expands(ty));
         /* A group with one deferred slot binds one argument. */
@@ -819,11 +780,7 @@ let shape_tests = [
         ignore(TypDeferral.expand_ap(t(TypParamAp(ty, deferred()))));
         /* The binder is named apart from whatever the type mentions. */
         ignore(
-          TypDeferral.expand(
-            ~annotation=Grammar.written(ty).annotation,
-            ty,
-            deferred(),
-          ),
+          TypDeferral.expand(~annotation=ty.annotation, ty, deferred()),
         );
       });
     },

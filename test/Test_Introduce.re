@@ -96,7 +96,7 @@ let no_introduction_test = (before: string) => {
 /* The type pattern with the caret right after what Introduce asks to put it
    after: a binder left to name, or else the body. */
 let introduced_caret = (ty: Typ.t): option(string) =>
-  Haz3lcore.Introduce.IntroduceExp.introduce(Typ.view(Ctx.empty, ty))
+  Haz3lcore.Introduce.IntroduceExp.introduce(ty)
   |> Option.map(~f=((e: Exp.t, id, _)) =>
        switch (e.term) {
        | TypFun(tp, body, _) =>
@@ -119,7 +119,7 @@ let introduced_caret = (ty: Typ.t): option(string) =>
 
 let introduce_expression = (x: Typ.t): option(Exp.t) =>
   Haz3lcore.Introduce.IntroduceExp.introduce(
-    Typ.view(Builtins.ctx_init(Some(Operators.default_mode)), x),
+    Typ.head(Builtins.ctx_init(Some(Operators.default_mode)), x),
   )
   |> Option.map(~f=((a, _b, _c)) => a);
 

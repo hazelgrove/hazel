@@ -830,8 +830,7 @@ let wrap_quote = (~auto_indent, char: string, z: t, ~root): option(t) => {
 
 /* Try to wrap selection in a delimiter. Returns Some if wrapping
  * occurred, None to fall through to normal insert behavior. */
-let try_wrap_selection =
-    (~auto_indent=Indent, char: string, z: t, ~root): option(t) =>
+let try_wrap_selection = (~auto_indent, char: string, z: t, ~root): option(t) =>
   if (is_opening_delimiter(char)) {
     Some(wrap_balanced(char, z, ~root));
   } else if (Token.is_string_or_comment_delim(char)) {
@@ -894,17 +893,8 @@ let go = (~auto_indent, ~apart, char: string, z: t, ~root): option(t) => {
   };
 };
 
-let replace_shard = (~auto_indent=true, ~id=?, d, t, z, ~root) =>
-  replace_shard(
-    ~auto_indent=auto_indent ? Indent : Off,
-    ~id?,
-    d,
-    t,
-    z,
-    ~root,
-  );
-let try_wrap_selection = (~auto_indent=true, char, z, ~root) =>
-  try_wrap_selection(~auto_indent=auto_indent ? Indent : Off, char, z, ~root);
+let replace_shard = replace_shard(~auto_indent=Indent);
+let try_wrap_selection = try_wrap_selection(~auto_indent=Indent);
 
 /* What it leaves is not settled, and may trigger something then: see
  * Settle.trigger. */

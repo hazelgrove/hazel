@@ -807,18 +807,18 @@ let x : Either(Int, Bool) = A(3) in x
         let typ_ap_with_tuple = ref(0);
         walk_elaboration(src, e =>
           switch (e.term) {
-          | TypAp({ term: Constructor("A", _), _ }, ty) =>
-            switch (Language.Typ.written_term(ty)) {
-            | TypTuple([a, b]) =>
-              switch (
-                Language.Typ.written_term(a),
-                Language.Typ.written_term(b),
-              ) {
-              | (Atom(Int), Atom(Bool)) => incr(typ_ap_with_tuple)
-              | _ => ()
-              }
-            | _ => ()
-            }
+          | TypAp(
+              { term: Constructor("A", _), _ },
+              {
+                term:
+                  TypTuple([
+                    { term: Atom(Int), _ },
+                    { term: Atom(Bool), _ },
+                  ]),
+                _,
+              },
+            ) =>
+            incr(typ_ap_with_tuple)
           /* Only `A` applied to `Int` and `Bool`, in order, is counted. */
           | _ => ()
           }
@@ -857,18 +857,14 @@ let pair : poly a, b -> a -> b -> (a, b) =
           Exp.map_term(
             ~f_typ=
               (continue, t) => {
-                switch (Typ.written_term(t)) {
+                switch (t.term) {
                 | Poly({ term: Tuple([_, _]), _ }, _) =>
                   incr(poly_tuple_binders)
                 /* Only a `Poly` with a pair of binders is counted. */
                 | _ => ()
                 };
-                switch (Typ.written_term(t)) {
-                | Poly(_, body) =>
-                  switch (Language.Typ.written_term(body)) {
-                  | Poly(_) => incr(nested_poly)
-                  | _ => ()
-                  }
+                switch (t.term) {
+                | Poly(_, { term: Poly(_), _ }) => incr(nested_poly)
                 /* Only a `Poly` directly under another makes a chain. */
                 | _ => ()
                 };
@@ -1276,9 +1272,9 @@ A
           /* Schema shape: `Poly(Tuple([a, b]), Arrow(a, result_type))`.
              Result type = the rightmost component of the arrow. */
           let result =
-            switch (Typ.written_term(t)) {
+            switch (t.term) {
             | Poly(_, body) =>
-              switch (Typ.written_term(body)) {
+              switch (body.term) {
               | Arrow(_, out) => out
               /* A constructor without an argument has the result type as its
                  whole body. */
@@ -1288,9 +1284,9 @@ A
                below still applies. */
             | _ => t
             };
-          switch (Typ.written_term(result)) {
+          switch (result.term) {
           | TypParamAp(callee, arg) =>
-            switch (Typ.written_term(callee), Typ.written_term(arg)) {
+            switch (callee.term, arg.term) {
             | (Var(_), TypTuple(args)) =>
               Alcotest.check(
                 int,
@@ -1371,15 +1367,15 @@ A
              there's no self-reference, so we expect a bare
              `TypAbs(Tuple([a, b]), body)`. */
           let inner =
-            switch (Typ.written_term(t)) {
+            switch (t.term) {
             | Rec(_, body) => body
             /* Only a `Rec` wraps the alias body. */
             | _ => t
             };
           let n_top_binders =
-            switch (Typ.written_term(inner)) {
+            switch (inner.term) {
             | TypAbs(p, body) =>
-              switch (Typ.written_term(body)) {
+              switch (body.term) {
               | TypAbs(_, _) =>
                 Alcotest.fail(
                   "alias body is curried `TypAbs(a, TypAbs(b, _))` "
@@ -1617,12 +1613,10 @@ let xs : List(Int) = Cons((1, Nil)) in xs
         let l_refs =
           Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
             switch (info) {
-            | Info.InfoTyp({ user_term, _ })
+            | Info.InfoTyp({ user_term: { term: Var(v), _ }, _ })
                 when
                   Id.equal(id, Info.id_of(info))
-                  && Option.exists(Language.Typ.var_of(user_term), ~f=v =>
-                       String.equal(TyVar.written(v), "L")
-                     ) => [
+                  && String.equal(TyVar.written(v), "L") => [
                 info,
                 ...acc,
               ]
@@ -1723,11 +1717,9 @@ let xs : List(Int) = Cons((1, Nil)) in xs
         check(int, "1 None info", 1, List.length(none_infos));
         let none_syn = List.hd_exn(none_infos).syn_ty;
         let has_myint =
-          switch (Typ.written_term(none_syn)) {
-          | TypParamAp(_, arg) =>
-            Option.exists(Language.Typ.var_of(arg), ~f=v =>
-              String.equal(TyVar.written(v), "MyInt")
-            )
+          switch (none_syn.term) {
+          | TypParamAp(_, { term: Var(v), _ }) =>
+            String.equal(TyVar.written(v), "MyInt")
           /* The argument must be `MyInt` under an application, so any other
              type is a failure. */
           | _ => false
@@ -1766,7 +1758,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
                 },
               ~f_typ=
                 (cont, t) => {
-                  ids := Typ.ids(t) @ ids^;
+                  ids := IdTagged.ids(t) @ ids^;
                   cont(t);
                 },
               elab,
@@ -1890,8 +1882,8 @@ let xs : List(Int) = Cons((1, Nil)) in xs
           );
         check(int, "1 None info", 1, List.length(none_infos));
         let none_arg_is_unknown =
-          switch (Grammar.written(List.hd_exn(none_infos).syn_ty).term) {
-          | TypParamAp(_, arg) => Language.Typ.written_unknown(arg)
+          switch (List.hd_exn(none_infos).syn_ty.term) {
+          | TypParamAp(_, { term: Unknown(_), _ }) => true
           /* The argument must be unknown under an application, so any other
              type is a failure. */
           | _ => false
@@ -1926,8 +1918,8 @@ let xs : List(Int) = Cons((1, Nil)) in xs
           );
         check(int, "1 A info", 1, List.length(a_infos));
         let a_arg_is_unknown =
-          switch (Grammar.written(List.hd_exn(a_infos).syn_ty).term) {
-          | Arrow(arg, _) => Language.Typ.written_unknown(arg)
+          switch (List.hd_exn(a_infos).syn_ty.term) {
+          | Arrow({ term: Unknown(_), _ }, _) => true
           /* `A` must take an unknown argument; any other type fails. */
           | _ => false
           };

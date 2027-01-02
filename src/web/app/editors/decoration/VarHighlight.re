@@ -12,11 +12,29 @@ open Haz3lcore;
 let ids_from_info =
     (~info_map: Language.Statics.Map.t, ci: Language.Info.t): list(Id.t) => {
   let current_id =
-    Option.value_map(
-      Language.Info.projection_label(ci),
-      ~default=Language.Info.id_of(ci),
-      ~f=Language.Label.rep_id,
-    );
+    switch (ci) {
+    | InfoExp({ user_term: { term: Dot(_, label), _ }, _ })
+    | InfoTyp({
+        user_term:
+          {
+            term: ProdProjection(_, label) | Path(Select(_, _, label)),
+            _,
+          },
+        _,
+      }) =>
+      Language.Label.rep_id(label)
+    | InfoTyp(_)
+    | InfoExp(_)
+    | InfoPat(_)
+    | InfoTPat(_)
+    | InfoDrv(_)
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoHyp(_)
+    | InfoMPat(_)
+    | InfoLabel(_)
+    | Secondary(_) => Language.Info.id_of(ci)
+    };
   Language.Statics.Map.var_highlight_ids(info_map, ci)
   |> List.filter(~f=id => !Id.equal(id, current_id));
 };

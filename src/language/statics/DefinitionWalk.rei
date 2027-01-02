@@ -102,7 +102,7 @@ let prepare:
     Map.t => (let_binding, Map.t),
     (let_binding, CoCtx.t, Map.t) => (let_finished, Map.t)
   ) =>
-  (let_binding, Map.t, (CoCtx.t, Map.t) => (let_finished, Map.t));
+  (let_binding, Map.t, (let_binding, CoCtx.t, Map.t) => (let_finished, Map.t));
 let statement:
   (
     ~pass: pass,

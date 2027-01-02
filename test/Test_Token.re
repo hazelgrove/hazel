@@ -43,10 +43,7 @@ let tests = (
             )
           ) {
           | Some({ term: Fun({ term: Asc(p, t), _ }, _, _, _), _ }) =>
-            switch (
-              Pat.strip_wrappers(p).term,
-              Typ.written_term(Typ.strip_wrappers(t)),
-            ) {
+            switch (Pat.strip_wrappers(p).term, Typ.strip_wrappers(t).term) {
             | (Tuple([Labeled(_, l1, _)]), Prod([Labeled(_, l2, _)])) =>
               Some((l1.term, l2.term))
             /* The word was read as its form: there is no label. */

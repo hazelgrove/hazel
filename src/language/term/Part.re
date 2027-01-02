@@ -69,6 +69,7 @@ and path =
   | Beyond(int, string)
   | Select(path, string)
   | Call(path, path)
+  | Tuple(list(TupleEntry.t(path)))
   | Instantiate(path, list(t))
   | Narrow(path, t)
   | Ended(Grammar.hidden(IdTagged.IdTag.t))
@@ -200,7 +201,7 @@ let under_params = (scope, tp) => {
    Every object is read once in a scope (TypWalk), and one that has no name of
    the scope in it once for good: it means the same everywhere. */
 let rec read = (scope: scope, ty: Typ.t): t =>
-  switch (Typ.written_term(ty)) {
+  switch (ty.term) {
   | Parens(inner)
   | Projector(_, inner) => read(scope, inner)
   | _ =>
@@ -224,7 +225,7 @@ let rec read = (scope: scope, ty: Typ.t): t =>
   }
 and form = (scope, ty: Typ.t): form => {
   let here = read(scope);
-  switch (Typ.written_term(ty)) {
+  switch (ty.term) {
   | Unknown(p) => Unknown(p)
   | Atom(c) => Atom(c)
   | DrvQuoteTy(s) => DrvQuoteTy(s)
@@ -297,7 +298,8 @@ and form = (scope, ty: Typ.t): form => {
     switch (path(scope, owner), Label.name(label)) {
     | (Some(p), Some(name)) => Member(p, name)
     | (Some(_), None) => Unknown(Hole(EmptyHole))
-    | (None, _) => Project(here(owner), Label.name(label))
+    /* Only `..` projects from a type. Statics marks `.` here (TypDotOnType). */
+    | (None, _) => Unknown(Internal)
     }
   | TypeMember({ root: ValueRoot(_), _ })
   | Path(
@@ -403,7 +405,7 @@ and path = (scope, ty) =>
   ObjectTable.find_or_add(scope.paths, ty, () => path_form(scope, ty))
 and path_form = (scope, ty: Typ.t): option(path) => {
   let here = path(scope);
-  switch (Typ.written_term(ty)) {
+  switch (ty.term) {
   | Parens(ty)
   | Projector(_, ty) => here(ty)
   | Var(x) => Some(Root(x))
@@ -418,6 +420,10 @@ and path_form = (scope, ty: Typ.t): option(path) => {
     Option.map2(here(p), Label.name(label), ~f=(p, name) =>
       Select(p, name)
     )
+  | Prod(entries) =>
+    List.map(entries, ~f=e => here(TupleEntry.value(e)))
+    |> Option.all
+    |> Option.map(~f=xs => Tuple(TupleEntry.with_values(entries, xs)))
   | Path(Call(f, x)) =>
     Option.map2(here(f), here(x), ~f=(f, x) => Call(f, x))
   | Path(Instantiate(p, args)) =>
@@ -436,7 +442,6 @@ and path_form = (scope, ty: Typ.t): option(path) => {
   | Label(_)
   | List(_)
   | Arrow(_)
-  | Prod(_)
   | Sum(_)
   | TypAbs(_)
   | Poly(_)
@@ -452,7 +457,8 @@ and path_form = (scope, ty: Typ.t): option(path) => {
 
 let of_typ = read(nowhere);
 let of_known = {
-  let no_signature = lazy(of_typ(Typ.fresh(Unknown(Internal))));
+  let no_signature =
+    lazy(of_typ(IdTagged.fresh(Unknown(Internal): Typ.term)));
   read({
     binders: [Members(no_signature)],
     depth: 1,

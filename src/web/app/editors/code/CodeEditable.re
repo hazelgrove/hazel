@@ -514,6 +514,8 @@ module View = {
    * caret-tracking decorations (e.g. variable highlights) while the
    * selection is being actively manipulated — including the
    * zero-width frame when a drag crosses back through the anchor. */
+  /* A pointer target can disappear during a drag. Failure to set
+     or clear this visual hint must still let the gesture finish. */
   module DragClass = {
     let name = Js.string("is-resizing");
     let add = (target: Js.opt(Js.t(Dom_html.element))): unit =>
@@ -597,10 +599,7 @@ module View = {
                 |> Option.bind(_, ~f=(i: CanonicalCompletion.insertion) =>
                      List.hd(i.delimiters)
                    )
-                |> Option.bind(_, ~f=(d: CanonicalCompletion.delimiter_info) =>
-                     d.typed_len == None
-                       ? Some(CompletionQuery.padding(z, d)) : None
-                   ),
+                |> Option.map(~f=CompletionQuery.padding(z)),
               ~measured=syntax.measured,
               ~font_metrics=globals.live.font_metrics,
               ~caret_pos={
@@ -1082,7 +1081,9 @@ module View = {
               Measured.find_p(List.last_exn(content), measured),
             ))
           ) {
-          | _ => None
+          /* With no position for an endpoint we cannot count the click
+             as inside the selection. */
+          | Failure(_) => None
           }
         ) {
         | None => false

@@ -1,14 +1,7 @@
 /* `~id` overrides the new shard's id, which is otherwise the adjacent
  * monotile's or a fresh one. */
 let replace_shard:
-  (
-    ~auto_indent: bool=?,
-    ~id: Util.Id.t=?,
-    Util.Direction.t,
-    Token.t,
-    Zipper.t,
-    ~root: Sort.t
-  ) =>
+  (~id: Util.Id.t=?, Util.Direction.t, Token.t, Zipper.t, ~root: Sort.t) =>
   option(Zipper.t);
 /* Like replace_shard but without cursor position adjustment.
  * Used when caret is Inner — the token is replaced in-place
@@ -35,8 +28,7 @@ let merge_or_noop: (Zipper.t, ~root: Sort.t) => Zipper.t;
  * As it goes between the given quotes. */
 let selected_text: (string, ZipperBase.t) => string;
 let is_valid_quote_content: (string, string) => bool;
-let try_wrap_selection:
-  (~auto_indent: bool=?, string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
+let try_wrap_selection: (string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
 /* What it leaves is not settled: see Settle. With [apart] the character joins
  * no token before it and fills no hole there. */
 let go:

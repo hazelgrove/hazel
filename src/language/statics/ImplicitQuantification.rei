@@ -11,6 +11,7 @@
         means `let swap = typfun a, b -> fun (p : (a, b)) -> …`. An annotation
         deeper in the body does not count, as it would change how many types
         `x` takes, and a function literal anywhere else quantifies nothing.
+      A module function quantifies its header just as a `let` does.
       `module x : t = e` quantifies nothing, and neither does the line
       `module x : t` of a signature: a polymorphic module is written with its
       `poly`. The lines of its signature quantify as any other's.
@@ -145,7 +146,10 @@ let split_implicit_poly: Typ.t => option((TPat.t, Typ.t));
    is one that nobody wrote: without that, and the variables that it binds. One
    whose name means something else there is told apart from that by
    Typ.show_vars_in, with primes: `a' -> a'` for `a -> a` below `type a = Int`.
-   So what is shown, read there, is the type.
+   So what is shown, read there, is the type, but for a variable of an implicit
+   `typfun` that has no name there: it is shown by the name it was written with, and
+   would be read as one more that the type quantifies. [to_read_back] keeps the `poly`
+   beside one.
    [of_constructor]: the type is a constructor's own, whose `poly` is over the
    parameters of its type. Nobody wrote that one either. */
 let leave_out_poly:
@@ -167,8 +171,9 @@ let to_read_back: (Ctx.t, Typ.t) => Typ.t;
 /* The body of an implicit `typfun`. */
 let split_implicit_typfun: Exp.t => option(Exp.t);
 
-/* Introduce skips implicit type abstractions when choosing an expression. */
-let under_implicit_polys: (Ctx.t, Typ.t) => Typ.View.t;
+/* What an expected type is under its outermost implicit `poly`s, reduced to
+   its head, and the ctx there. */
+let under_implicit_polys: (Ctx.t, Typ.t) => (Ctx.t, Typ.t);
 
 /* A type, term or piece of syntax as written, for the setting off: a type
    without its outermost implicit `poly`, a term without the `typfun`s and

@@ -58,7 +58,7 @@ let rec of_pattern = (ctx: Ctx.t, pat: Pat.t): Typ.t => {
        a disputed type member. Use the same sum as for a payload below. */
     let head = Typ.head(ctx, ty);
     switch (
-      Typ.written_unknown(head) ? Typ.get_sum_constructors(ctx, head) : None
+      Typ.is_unknown(head) ? Typ.get_sum_constructors(ctx, head) : None
     ) {
     | Some(ctrs) => Sum(ctrs) |> Typ.temp
     | None => ty

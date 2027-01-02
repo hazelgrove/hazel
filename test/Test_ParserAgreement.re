@@ -386,8 +386,18 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
       ~operators="+ | - | :: | @ | ... | . | ; | && | == | ⧖ | , | , | = | =",
     );
   };
+  let path_arguments = {
+    let* label = choice("a = | _ = | ");
+    let* value = choice("1 | B . x");
+    let+ rest = choice(" | , 2 | , b = 2");
+    label ++ " " ++ value ++ " " ++ rest;
+  };
   let places = [
+    (path_arguments, "x : A (", ")"),
+    (path_arguments, "x : (", ")"),
     (typ, "type t =", "in 1"),
+    (typ_entries, "type t = ^^fold(¿) ,", "in 1"),
+    (typ_entries, "use", ", ^^fold(¿) in 1"),
     (typ, "let x :", "= 1 in 2"),
     (typ, "fun x :", "-> 1"),
     (typ, "case 1 | x :", "=> 1 end"),
@@ -545,6 +555,11 @@ let random_texts = {
 /* What the law found, or a review did, by the reason in Parser.mly or
    Lexer.mll. Giving up is as good as agreeing, so either passes. */
 let found = [
+  ("Folded grout in a tuple type", ["type T = ^^fold(¿), Int in 1"]),
+  (
+    "literals outside a call cannot form a tuple type",
+    ["x:(1,2)", "x:(a=1,B)", "x:[Int,2]", "x@<A,2>"],
+  ),
   (
     "unfinished fact names",
     [
@@ -835,6 +850,20 @@ let found = [
 /* These the editor reads as it reads any program, so Menhir must too. */
 let agree = [
   (
+    "a type definition owns its commas up to the next member",
+    [
+      "module M = {type T = Int, Bool} in 1",
+      "module M : {type T = Int, Bool} = {} in 1",
+      "{type T = a=Int, b=Bool -> Int; let x = 1}",
+      "type S = {type T = a=Int, b=Bool -> Int; type U} in 1",
+      "{let x = 1 : Int, true}",
+    ],
+  ),
+  (
+    "a call in a type path can take a nested tuple of literals",
+    ["x:F((1,2),3).T", "x:F(A,(a=1,b=B.x)).T"],
+  ),
+  (
     "a floating-point comparison keeps a numeric operand",
     ["x >. 1e3", "x@<Int> >. 1.00"],
   ),
@@ -1032,19 +1061,11 @@ let module_with_int_type = text => {
         term.
         term
     ) {
-    | Asc(_, ty) =>
-      switch (Language.Typ.written_term(ty)) {
-      | Sig(Open([item, ..._])) => item
-      | _ => Alcotest.fail(text)
-      }
+    | Asc(_, { term: Sig(Open([item, ..._])), _ }) => item
     | _ => Alcotest.fail(text)
     };
   switch (item.term) {
-  | SigModule({ term: Asc(name, ty), _ }) =>
-    switch (Language.Typ.written_term(ty)) {
-    | Atom(Int) => name.term
-    | _ => Alcotest.fail(text)
-    }
+  | SigModule({ term: Asc(name, { term: Atom(Int), _ }), _ }) => name.term
   | _ => Alcotest.fail(text)
   };
 };

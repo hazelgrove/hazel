@@ -148,7 +148,7 @@ let tests = (
              )
           |> Option.value_exn;
         let ids =
-          ExpToSegment.uniquify_repeated_tiles([tile, tile])
+          ExpToSegment.uniquify_repeated_pieces([tile, tile])
           |> List.map(
                ~f=
                  fun
@@ -166,6 +166,55 @@ let tests = (
         | [_]
         | [_, _, _, ..._] => fail("expected two tiles")
         };
+      },
+    ),
+    /* As in a recursive function shown inside itself: the same holes and
+     * folds stand there again. */
+    test_case(
+      "repeated holes and folds get ids of their own",
+      `Quick,
+      () => {
+        open Language.IdTagged.FreshGrammar;
+        let hole = Language.Exp.fresh(EmptyHole);
+        let f = Exp.fn(Pat.var("x"), hole, None, None);
+        let seg =
+          ExpToSegment.exp_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
+            ~settings={
+              ...display_settings,
+              fold_fn_bodies: `Fold,
+            },
+            Exp.tuple([hole, f, hole, f]),
+          );
+        Test_EditSequence.check_ids(Zipper.unzip(seg));
+        let parsed = MakeTerm.go(seg);
+        let folds = parsed.projector_list;
+        check(int, "two folds", 2, List.length(folds));
+        let kept = (ids, id) => List.mem(ids, id, ~equal=Id.equal);
+        check(
+          bool,
+          "original hole",
+          true,
+          kept(Segment.ids(seg), Language.Exp.rep_id(hole)),
+        );
+        check(
+          bool,
+          "original function",
+          true,
+          kept(folds, Language.Exp.rep_id(f)),
+        );
+        List.iter(
+          folds,
+          ~f=id => {
+            let p = Language.Id.Map.find_exn(parsed.projectors, id);
+            check(
+              int,
+              "fold shares its function's id",
+              1,
+              List.count(Segment.ids([p.syntax]), ~f=Id.equal(id)),
+            );
+          },
+        );
       },
     ),
     /* Minimal shape of the field crash: a lambda whose body contains a

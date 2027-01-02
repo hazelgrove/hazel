@@ -86,9 +86,8 @@ let tests = (
         let (second, shadow) = bind(first, Typ.fresh_atom(Int));
         let path = () => Test_Statics_Prelude.parse_typ("m.T");
         let root = (ctx, ty) =>
-          switch (Typ.written_term(Typ.resolve_vars(ctx, ty))) {
-          | Path(Select(root, TypeStep, _)) =>
-            Option.value_exn(Typ.var_of(root))
+          switch (Typ.resolve_vars(ctx, ty).term) {
+          | Path(Select({ term: Var(x), _ }, TypeStep, _)) => x
           | _ => fail("expected a module path")
           };
         let same = path();

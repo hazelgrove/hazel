@@ -153,8 +153,8 @@ let domain_error = (op: Exp.t, err: InvalidOperationError.t) =>
   | _ => false
   };
 
-/* The type of the observable data used by equality. An empty list says
-   nothing about its elements. Collect the evidence across *both* lists,
+/* The type of the observable data used by equality. An empty list still
+   supplies its stored type. Collect the evidence across *both* lists,
    including lists inside a tuple. A function is never comparable. */
 module Types = Test_Statics_ElabTypes;
 
@@ -193,15 +193,18 @@ let rec data = (v: Exp.t): option(Typ.t) => {
            Sig.item_of_member(TypeManifest(name, ty))
          );
     Typ.temp(Sig(Closed(ClosedSig.of_items(types @ fields))));
-  | ListLit((vs, _)) =>
-    let+ t = common(vs);
+  | ListLit((vs, stored)) =>
+    let* _ = Option.some_if(!Typ.has_fun(stored), ());
+    let* elements = common(vs);
+    let+ t = merge(stored, elements);
     Typ.temp(List(t));
-  | Constructor(_, Some(Some(t))) => Option.some_if(!Typ.has_fun(t), t)
-  | Ap(_, { term: Constructor(_, Some(Some(schema))), _ }, _) =>
-    switch (Typ.written_term(schema)) {
-    | Arrow(_, t) => Option.some_if(!Typ.has_fun(t), t)
-    | _ => None
-    }
+  | Constructor(_, Some(Some(t)))
+  | Ap(
+      _,
+      { term: Constructor(_, Some(Some({ term: Arrow(_, t), _ }))), _ },
+      _,
+    ) =>
+    Option.some_if(!Typ.has_fun(t), t)
   /* Nothing else is data for equality. */
   | _ => None
   };
@@ -213,11 +216,11 @@ and common = values =>
     Types.unknown,
   );
 
-/* A signature inside a constructor is evidence even at ?. Check the
+/* A constructor argument can carry evidence even at ?. Check the
    arguments at the same position together. In a list the position is
    shared by every element, including occurrences of a tag at different
    indices. Only the data of that tag are compared here. */
-let signatures_agree = (a, b) => {
+let rec evidence_agrees = (~payload=false, values) => {
   let payloads = Hashtbl.Poly.create();
   let rec collect = (path, v: Exp.t) =>
     switch (v.term) {
@@ -236,21 +239,62 @@ let signatures_agree = (a, b) => {
       )
       |> List.exists(~f=Fn.id)
     | ListLit((xs, _)) =>
-      List.map(xs, ~f=collect([`Element, ...path])) |> List.exists(~f=Fn.id)
+      List.iter(xs, ~f=x => ignore(collect([`Element, ...path], x)));
+      true;
     | Ap(_, { term: Constructor(c, _), _ }, arg) =>
       let key = [`Tag(c), ...path];
-      let has_module = collect(key, arg);
-      Hashtbl.add_multi(payloads, ~key, ~data=(has_module, arg));
-      has_module;
-    | _ => false
+      /* Wait until we know whether this tag has a peer. */
+      Hashtbl.add_multi(payloads, ~key, ~data=arg);
+      true;
+    | Constructor(_) => true
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | Fun(_)
+    | TypFun(_)
+    | LabelLit(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Parens(_)
+    | Projector(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | ModuleExp(_) => false
     };
-  ignore(collect([], a));
-  ignore(collect([], b));
-  Hashtbl.for_all(payloads, ~f=args =>
-    !List.exists(args, ~f=fst)
-    || List.length(args) == 1
-    || Option.is_some(common(List.map(args, ~f=snd)))
-  );
+  let evidence = List.map(values, ~f=collect([]));
+  payload
+  && !List.exists(evidence, ~f=Fn.id)
+  || Option.is_some(common(values))
+  && Hashtbl.for_all(payloads, ~f=args =>
+       List.length(args) == 1 || evidence_agrees(~payload=true, args)
+     );
 };
 
 /* A constructor's declared payload can be ?. Only the data actually
@@ -314,10 +358,7 @@ let rec observable = (a: Exp.t, b: Exp.t) => {
   };
 };
 
-let comparable = (a, b) =>
-  Option.is_some(common([a, b]))
-  && signatures_agree(a, b)
-  && observable(a, b);
+let comparable = (a, b) => evidence_agrees([a, b]) && observable(a, b);
 
 type demand =
   | Ready
@@ -375,13 +416,16 @@ let rec supplies = (v: Exp.t, t) =>
          )
          && supplies(TupleEntry.value(e), TupleEntry.value(t))
        )
-  | (Constructor(_, Some(Some(s))), Sum(_)) =>
+  | (Constructor(_, Some(Some(s))), Sum(_))
+  | (
+      Ap(
+        _,
+        { term: Constructor(_, Some(Some({ term: Arrow(_, s), _ }))), _ },
+        _,
+      ),
+      Sum(_),
+    ) =>
     Typ.is_consistent(Ctx.empty, s, t)
-  | (Ap(_, { term: Constructor(_, Some(Some(schema))), _ }, _), Sum(_)) =>
-    switch (Typ.written_term(schema)) {
-    | Arrow(_, s) => Typ.is_consistent(Ctx.empty, s, t)
-    | _ => false
-    }
   /* These demands are on the outer constructor. */
   | (_, List(_) | Prod(_) | Sum(_)) => false
   /* No other type witnesses a failed primitive demand. */

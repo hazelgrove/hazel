@@ -167,7 +167,7 @@ let check_core = (~wrapped=false, name, sexp_of, map, x) => {
       map(
         ~f_exp=?on(`Exp, visit(add)),
         ~f_pat=?on(`Pat, visit(add)),
-        ~f_typ=?on(`Typ, Grammar.map_written(visit(add))),
+        ~f_typ=?on(`Typ, visit(add)),
         ~f_tpat=?on(`TPat, visit(add)),
         ~f_rul=?on(`Rul, visit(add)),
         ~f_mod=?on(`Mod, visit(add)),
@@ -307,7 +307,7 @@ let keeps_results = (any: Any.t) => {
         ~f_mpat=f,
         ~f_hyp=f,
         ~f_any,
-        ~f_typ=?on(Grammar.map_written(f)),
+        ~f_typ=?on(f),
         ~f_tpat=?on(f),
         ~f_label=?on(f),
         ~f_eq=?on(_ => fresh(tag => Equals(tag))),
@@ -485,7 +485,7 @@ module Coverage = {
       note("Exp", Grammar.sexp_of_exp_term(ignore_tag), continue, e);
     };
     let f_typ = (continue, t: Typ.t) => {
-      switch (Typ.written_term(t)) {
+      switch (t.term) {
       | Sum(entries) =>
         seen("Typ.Sum");
         List.iter(entries, ~f=v => seen(entry(v)));

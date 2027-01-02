@@ -18,7 +18,7 @@ let strip_wrap =
         },
     ~f_typ=
       (cont, e) =>
-        switch (Grammar.written(e).term) {
+        switch (e.term) {
         | Parens(e) => cont(e)
         | _ => cont(e)
         },
@@ -281,12 +281,11 @@ let without_reasons_to_give_up = (e: Exp.t): Exp.t => {
         },
     ~f_typ=
       (continue, t) =>
-        switch (Grammar.written(t).term) {
-        | Unknown(Hole(Invalid(_))) =>
-          Grammar.typ({
-            ...Grammar.written(t),
+        switch (t.term) {
+        | Unknown(Hole(Invalid(_))) => {
+            ...t,
             term: Unknown(Hole(EmptyHole)),
-          })
+          }
         | _ => continue(t)
         },
     ~f_hyp=
@@ -450,6 +449,7 @@ type rare_form =
   | AscribedMember
   | ConstructorLabel
   | PlusVoid
+  | AppliedVoid
   | FieldNoName;
 let rare_forms_in = (e: Exp.t): list(rare_form) => {
   let found = ref([]);
@@ -475,12 +475,9 @@ let rare_forms_in = (e: Exp.t): list(rare_form) => {
         },
       ~f_typ=
         (continue, t) => {
-          switch (Grammar.written(t).term) {
-          | Sum([BadEntry(t)]) =>
-            switch (Grammar.written(t).term) {
-            | Sum([]) => note(PlusVoid)
-            | _ => ()
-            }
+          switch (t.term) {
+          | Sum([Variant("Void", _, None)]) => note(PlusVoid)
+          | Sum([Variant("Void", _, Some(_))]) => note(AppliedVoid)
           | _ => ()
           };
           continue(t);
@@ -522,7 +519,8 @@ let printed_programs_read_back = {
     QuickAndSlow.[
       (AscribedMember, aim(~minimum=5, "with an ascribed member")),
       (ConstructorLabel, aim(~minimum=30, "with a constructor as a label")),
-      (PlusVoid, aim(~minimum=3, "with `+ Void`")),
+      (PlusVoid, aim(~minimum=3, "with bare `+ Void`")),
+      (AppliedVoid, aim(~minimum=3, "with applied `+ Void`")),
       (FieldNoName, aim(~minimum=30, "with a field that is no name")),
     ];
   QuickAndSlow.law(
@@ -550,6 +548,26 @@ let printed_programs_read_back = {
     },
   );
 };
+
+let base_constructor = {
+  open QCheck.Gen;
+  let* name = oneof_list(BaseAtom.base_typs);
+  let+ payload = option(AST.gen_typ_full(~size=4, ~fuel=2, ()));
+  AST.Asc(Atom(Int(Bigint.one)), SumTyp([Variant(name, payload)]));
+};
+
+/* A base name in a sum reads back as a constructor with its original payload. */
+let constructor_reads_back = program =>
+  has_the_print_properties(print_and_read(for_printing(program)));
+
+let base_constructors_read_back =
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=300,
+    "base names in sums read back as constructors",
+    QCheck_Util.core_exps(QCheck.make(base_constructor)),
+    constructor_reads_back,
+  );
 
 /* The programs above seldom have a theorem. */
 let theorem_names_read_back = {
@@ -1310,26 +1328,16 @@ let (parse_cases, agreement_cases, read_back_cases) =
               let text = "type t = T(" ++ arg ++ ") in x";
               let ast = Haz3lcore.FastParse.parse_program(text);
               switch (Conversion.Exp.of_menhir_ast(ast).term) {
-              | TyAlias(_, ty, _) =>
-                switch (Grammar.written(ty).term) {
-                | TypParamAp(_, arg) => arg
-                | _ => fail(text)
-                }
+              | TyAlias(_, { term: TypParamAp(_, arg), _ }, _) => arg
               | _ => fail(text)
               };
             };
-            switch (Grammar.written(slot("{{{_}}}"))) {
+            switch (slot("{{{_}}}")) {
             | { term: Deferral, annotation: true } => ()
             | _ => fail("T({{{_}}}) should mark a deferral")
             };
-            switch (Grammar.written(slot("(_)")).term) {
-            | Parens(t)
-                when
-                  switch (Grammar.written(t).term) {
-                  | Unknown(Hole(Invalid("_"))) => true
-                  | _ => false
-                  } =>
-              ()
+            switch (slot("(_)").term) {
+            | Parens({ term: Unknown(Hole(Invalid("_"))), _ }) => ()
             | _ => fail("T((_)) should keep an invalid type in parentheses")
             };
           },
@@ -1727,6 +1735,14 @@ let (parse_cases, agreement_cases, read_back_cases) =
           "path arguments in a bare ascription",
           [
             "x : A(1)",
+            /* A(a=1) applies A to the one labeled entry with literal
+               path 1. A(1, 2) supplies two literal paths to A. */
+            "x : A(a=1)",
+            "x : A(_=1)",
+            "x : A(a=1, b=2)",
+            "x : A(1, 2)",
+            "x : A(a=B.x)",
+            "x : A(a=1, b=2).T",
             "x : Int(1)",
             "x : A@<B>",
             "x : A -> B(1)",
@@ -1741,13 +1757,7 @@ let (parse_cases, agreement_cases, read_back_cases) =
         ),
         gives_up_on_each_test(
           "an expression argument after a bare ascription",
-          [
-            "x : A(a=1)",
-            "x : A(_=1)",
-            "x : A()",
-            "x : A -> B()",
-            "let x : A() = 1 in 2",
-          ],
+          ["x : A()", "x : A -> B()", "let x : A() = 1 in 2"],
         ),
         gives_up_on_each_test(
           "an operator after an ascription's binder type or leading-plus sum",
@@ -3565,7 +3575,6 @@ let shrink_and_convert_group = {
             menhir_matches(expected, text);
             alco_check(text, expected, make_term_read(text));
             check(typ, name, TypVar(name), of_core(t));
-            /* In a sum such a name is a bad entry, not a constructor. */
             List.iter(
               [name, name ++ "(Int)", name ++ "(Int, Bool)"],
               ~f=entry => {
@@ -3924,13 +3933,9 @@ let found_parse = [
               Conversion.Exp.(get_indicated_ids(of_menhir_ast(e)));
             let field =
               switch (term.term) {
-              | Dot(_, field) => field
-              | TypAp(_, t) =>
-                switch (Grammar.written(t).term) {
-                | Path(Select(_, _, field))
-                | ProdProjection(_, field) => field
-                | _ => fail(show_exp(e))
-                }
+              | Dot(_, field)
+              | TypAp(_, { term: Path(Select(_, _, field)), _ })
+              | TypAp(_, { term: ProdProjection(_, field), _ }) => field
               | _ => fail(show_exp(e))
               };
             check(
@@ -4110,7 +4115,7 @@ let found_agreement = [
     {|(()) @< (+ (())) >|},
   ),
   menhir_maketerm_equivalent_test(
-    "BadEntry sum term Int",
+    "Constructor named Int",
     {|undefined @< (+ Int) >|},
   ),
   menhir_maketerm_equivalent_test(
@@ -4242,14 +4247,6 @@ let found_agreement = [
     "Nested singleton tuple pattern in case rule",
     {|case _ | (_=(_=?)) => ? end|},
   ),
-  /* `Void` is the empty sum, so this is a sum entry that is itself a sum:
-     both parsers keep it as one bad entry. */
-  menhir_maketerm_equivalent_test(
-    "Void as a bare sum entry",
-    {|1 : (+ Void)|},
-  ),
-  /* Other bare sum entries agree. */
-  menhir_maketerm_equivalent_test("bare sum entry Int", {|1 : (+ Int)|}),
   menhir_maketerm_equivalent_test("bare sum entry hole", {|1 : (+ ?)|}),
   /* Parenthesizing or nesting the item is fine. */
   menhir_maketerm_equivalent_test(
@@ -4386,6 +4383,26 @@ let found_agreement = [
 ];
 
 let found_read_back = [
+  test_case("Both parsers read the printed recursive JSON type", `Quick, () =>
+    check_printed_term(Fresh.Exp.asc(Fresh.Exp.int(1), BuiltinsADT.JSON.t))
+  ),
+  test_case(
+    "Every base name survives as a sum constructor",
+    `Quick,
+    () => {
+      let variants =
+        List.map(BaseAtom.base_typs, ~f=name =>
+          ConstructorMap.Variant(
+            name,
+            ConstructorMap.mk_variant_ann(~ids=[Id.mk()], ()),
+            None,
+          )
+        );
+      check_printed_term(
+        Fresh.Exp.asc(Fresh.Exp.int(1), Fresh.Typ.sum(variants)),
+      );
+    },
+  ),
   /* Singleton TuplePat([p]) prints as `_=p`. */
   menhir_ast_roundtrip_test(
     "TuplePat([EmptyHole]) theorem round-trip",
@@ -4670,6 +4687,7 @@ let tests = [
     "MenhirParser: printed terms read back",
     read_back_cases
     @ found_read_back
+    @ base_constructors_read_back
     @ printed_programs_read_back
     @ theorem_names_read_back,
   ),

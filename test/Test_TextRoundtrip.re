@@ -631,6 +631,11 @@ let edited_grout_cases = [
     ~keyword_sorts=false,
     "let x : (Int Bool) = 1 in x",
   ),
+  edited_grout_fast_case(
+    ~name="typ: in an unparenthesized tuple alias",
+    ~keyword_sorts=false,
+    "type t = Int, Bool String in 1",
+  ),
   edited_grout_fast_case(~name="tpat: alias binder", "type a b = Int in 1"),
   edited_grout_fast_case(
     ~name="all sorts in one program",
@@ -640,10 +645,11 @@ let edited_grout_cases = [
 
 /* Fast and slow loads agree on everything the editor writes: programs
    typed through the simulated-typing parser (operator holes in every
-   sort), saved as text, then loaded both ways. A few of these still
-   load on the slow path (an unparenthesized tuple type, an `->` molded
-   as Any), so this does not require the fast path; EditedGrout does. */
-let fast_slow_case = typed =>
+   sort), saved as text, then loaded both ways. Require the fast path for
+   bare tuples. Some ascriptions still need recovery. Unlike EditedGrout, molds are not compared: after a type
+   hole the editor can mold an `->` as Any (`let x : Int Bool -> Int`),
+   which the reload reads as the type arrow it is. */
+let fast_slow_case = (~require_fast, typed) =>
   test_case(
     typed,
     `Quick,
@@ -653,16 +659,27 @@ let fast_slow_case = typed =>
         Util.StringUtil.strip_final_newline(
           PersistentZipper.persist(z).backup_text,
         );
-      switch (PersistentZipper.parse_text(~source="test", ~root=Exp, text)) {
-      | None => fail("parse_text returned None")
-      | Some(z') => check_fast_matches_slow(text, z')
-      };
+      let loaded =
+        if (require_fast) {
+          switch (PersistentZipper.fast_load(~root=Exp, text)) {
+          | Error(why) => fail("fast load failed: " ++ why)
+          | Ok((_, z)) => z
+          };
+        } else {
+          switch (
+            PersistentZipper.parse_text(~source="test", ~root=Exp, text)
+          ) {
+          | None => fail("parse_text returned None")
+          | Some(z) => z
+          };
+        };
+      check_fast_matches_slow(text, loaded);
     },
   );
 
 let fast_slow_cases =
   List.map(
-    ~f=fast_slow_case,
+    ~f=fast_slow_case(~require_fast=false),
     [
       "1 2",
       "1 2 3 4",
@@ -721,7 +738,6 @@ let fast_slow_cases =
       "type t = Int -> Bool String in 1",
       "type t = Int Bool -> String in 1",
       "type t = (Int, Bool String) in 1",
-      "type t = Int, Bool String in 1",
       "type t = [Int Bool] in 1",
       "type t = + A + B C in 1",
       "type t = A + B C in 1",
@@ -742,7 +758,22 @@ let fast_slow_cases =
       "1 +  2 3",
       "1 2 +",
     ],
-  );
+  )
+  @ List.map(
+      ~f=fast_slow_case(~require_fast=true),
+      [
+        "use A, B, C in 1",
+        "type t = [Int, Bool String] in 1",
+        "use Int, Bool String in 1",
+        "f@<Int, Bool String>",
+        "type t = x=Int, y=Bool in 1",
+        "type t = [x=Int, y=Bool] in 1",
+        "type t = x=Int, y=Bool String in 1",
+        "type t = Int -> Bool, String in 1",
+        "type t = Int, Bool -> String in 1",
+        "type t = Int -> Bool, String String in 1",
+      ],
+    );
 
 let slow_parse_note_cases = [
   test_case(

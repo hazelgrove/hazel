@@ -182,7 +182,7 @@ let builtins =
           ),
           Unlabeled(unknown(Internal)),
         ]),
-      ret: Typ.written_term(unknown(Internal)),
+      ret: Typ.term_of(unknown(Internal)),
       imp: {
         Fresh.(
           Exp.(
@@ -1900,7 +1900,7 @@ let builtins =
            end|},
       name: "nth_opt",
       arg: Prod([Unlabeled(list(unknown(Internal))), Unlabeled(int())]),
-      ret: Typ.written_term(Option.applied),
+      ret: Option.applied.term,
       imp: {
         Fresh.(
           Exp.(
@@ -1948,7 +1948,7 @@ let builtins =
           Unlabeled(list(unknown(Internal))),
           Unlabeled(arrow(unknown(Internal), bool())),
         ]),
-      ret: Typ.written_term(Option.applied),
+      ret: Option.applied.term,
       imp: {
         Fresh.(
           Exp.(
@@ -1994,7 +1994,7 @@ let builtins =
           Unlabeled(list(unknown(Internal))),
           Unlabeled(arrow(unknown(Internal), bool())),
         ]),
-      ret: Typ.written_term(Option.applied),
+      ret: Option.applied.term,
       imp: {
         Fresh.(
           Exp.(
@@ -2063,7 +2063,7 @@ let builtins =
           Unlabeled(list(unknown(Internal))),
           Unlabeled(arrow(unknown(Internal), Option.applied)),
         ]),
-      ret: Typ.written_term(Option.applied),
+      ret: Option.applied.term,
       imp: {
         Fresh.(
           Exp.(
@@ -2122,7 +2122,7 @@ let builtins =
             arrow(prod([int(), unknown(Internal)]), Option.applied),
           ),
         ]),
-      ret: Typ.written_term(Option.applied),
+      ret: Option.applied.term,
       imp: {
         Fresh.(
           Exp.(
@@ -2312,7 +2312,7 @@ let builtins =
           Unlabeled(list(prod([unknown(Internal), unknown(Internal)]))),
           Unlabeled(unknown(Internal)),
         ]),
-      ret: Typ.written_term(Option.applied),
+      ret: Option.applied.term,
       imp: {
         Fresh.(
           Exp.(
@@ -2896,7 +2896,7 @@ let go: ([?], [?], [?]) -> [?] =
            end|},
       name: "hd_opt",
       arg: List(unknown(Internal)),
-      ret: Typ.written_term(Option.applied),
+      ret: Option.applied.term,
       imp: {
         Fresh.(
           Exp.(
@@ -2929,7 +2929,7 @@ let go: ([?], [?], [?]) -> [?] =
            end|},
       name: "tl_opt",
       arg: List(unknown(Internal)),
-      ret: Typ.written_term(Option.applied),
+      ret: Option.applied.term,
       imp: {
         Fresh.(
           Exp.(

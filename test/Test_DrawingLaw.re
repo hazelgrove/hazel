@@ -413,7 +413,7 @@ let pages =
     ~quick=1,
     ~count=30,
     ~aims=[frames],
-    "whole drawing after selection, paste and undo in a folded submodule with a probe",
+    "whole drawing after selection, paste and undo with a folded reference and a probe in a submodule",
     QCheck.make(Edit.history_draw, ~print=((member, spec, paste, redo)) =>
       Printf.sprintf(
         "%s paste %S redo %b",

@@ -91,8 +91,9 @@ and exp_term('a) =
      into them, and casts what they are made of where its type is another; what
      statics says is of type `t` is taken to be. The
      steps for Cons and ListConcat give the new list that type, and cast the
-     elements of a list that comes with another. A cast to `[t]` casts each
-     element and leaves `t`, whatever the list carried (Ascriptions). A builtin
+     elements of a list that comes with another. A cast to `[t]` refines the
+     stored type with `t` and casts each element to the result (Ascriptions).
+     A builtin
      written in Hazel is not elaborated: the lists it makes say themselves what
      they are of, or are of `?` (BuiltinsUtil.imp_of_builtin).
      The tests check that every elaboration has the type statics records
@@ -101,8 +102,9 @@ and exp_term('a) =
      type that it, or its custom statics, declares, or `?`. Statics starts the
      elements' meet from it, and falls back on it where they do not meet.
 
-     Only change detection (Exp.fast_equal) compares it: equal lists reached
-     along different paths carry different types. */
+     Change detection (Exp.fast_equal) compares stored types for equality.
+     Program equality (DHExp.ty_comparable) requires a common comparable
+     type even when both lists are empty. */
   | ListLit((list(exp_t('a)), typ_t('a)))
   /* The type double-option field of this constructor is required to assign the correct
      statics to constructors after evaluation. In dynamic expressions `Some(None)` means
@@ -226,6 +228,8 @@ and path_step('a) =
    entry is what is known of it. */
 and hidden('a) = {
   name: TyVar.t,
+  /* [name] is [Thing.name] of it. */
+  thing: Thing.t,
   typ: typ_t('a),
   known: known('a),
 }
@@ -331,14 +335,6 @@ and filter('a) = {
   pat: exp_t('a),
   act: FilterAction.t,
 };
-
-let typ = node => node;
-let written = ty => ty;
-
-/* Adapt the callback once. Wrapping its continuation would cost stack
-   frames for every level of a nested type. */
-type mapper('a) = ('a => 'a, 'a) => 'a;
-let map_written = visit => visit;
 
 let rec map_known: 'a 'b. (typ_t('a) => typ_t('b), known('a)) => known('b) =
         (f, { at, parts }) => {
@@ -612,10 +608,11 @@ and map_typ_annotation: 'a 'b. ('a => 'b, typ_t('a)) => typ_t('b) = (f, e) => {
       | Path(Narrow(p, t)) =>
         Path(Narrow(map_typ_annotation(f, p), map_typ_annotation(f, t)))
       | Path(This) => Path(This)
-      | Path(Hidden({ name, typ, known })) =>
+      | Path(Hidden({ name, thing, typ, known })) =>
         Path(
           Hidden({
             name,
+            thing,
             typ: map_typ_annotation(f, typ),
             known: map_known(map_typ_annotation(f), known),
           }),

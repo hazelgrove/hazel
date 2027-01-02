@@ -366,15 +366,11 @@ let tiles_of_term = (~term_data, ~measured, (id, any_term)) => {
   };
   let is_projection =
     switch (any_term) {
-    | Language.Grammar.Exp({ term: Dot(_, _), _ }) => true
-    | Typ(ty) =>
-      switch (Language.Typ.written_term(ty)) {
-      | ProdProjection(_)
-      | Path(Select(_)) => true
-      | _ => false
-      }
+    | Language.Grammar.Exp({ term: Dot(_, _), _ })
+    | Typ({ term: ProdProjection(_) | Path(Select(_)), _ }) => true
     | Exp(_)
     | Pat(_)
+    | Typ(_)
     | TPat(_)
     | Rul(_)
     | Drv(_)

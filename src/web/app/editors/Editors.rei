@@ -35,6 +35,7 @@ module Store: {
   let load:
     (~settings: Language.CoreSettings.t, ~instructor_mode: bool) => Model.t;
   let save: (~autosave: bool=?, Model.t) => unit;
+  let link_followed: Model.t => unit;
   /* Saves what left the screen when `from` became the given model. */
   let save_left: (~from: Model.t, Model.t) => unit;
   let reset:

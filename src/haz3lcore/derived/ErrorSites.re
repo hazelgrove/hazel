@@ -63,17 +63,17 @@ let enclosing_parens = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
       )
         when Id.equal(Pat.rep_id(tuple), id) =>
       Some(parent)
-    | Some(InfoTyp({ user_term, _ })) =>
-      switch (Typ.written_term(user_term)) {
-      | Parens(tuple) when Id.equal(Typ.rep_id(tuple), id) =>
-        switch (Typ.written_tuple(tuple)) {
-        | Entries(_) => Some(parent)
-        | _ => None
-        }
-      | _ => None
-      }
     | Some(
-        InfoExp(_) | InfoPat(_) | InfoDrv(_) | InfoTPat(_) | InfoMod(_) |
+        InfoTyp({
+          user_term: { term: Parens({ term: Prod(_), _ } as tuple), _ },
+          _,
+        }),
+      )
+        when Id.equal(Typ.rep_id(tuple), id) =>
+      Some(parent)
+    | Some(
+        InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoDrv(_) | InfoTPat(_) |
+        InfoMod(_) |
         InfoSig(_) |
         InfoHyp(_) |
         InfoMPat(_) |
@@ -104,10 +104,31 @@ let is_projection_label = (id: Id.t, label: Label.t): bool =>
    its enclosing projection. */
 let enclosing_projection = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) => {
   let projection_at = parent =>
-    Statics.Map.lookup(parent, info_map)
-    |> Option.bind(~f=Info.projection_label)
-    |> Option.filter(~f=is_projection_label(id))
-    |> Option.map(~f=_ => parent);
+    switch (Statics.Map.lookup(parent, info_map)) {
+    | Some(
+        InfoExp({ user_term: { term: Dot(_, label), _ }, _ }) |
+        InfoTyp({
+          user_term:
+            {
+              term: ProdProjection(_, label) | Path(Select(_, _, label)),
+              _,
+            },
+          _,
+        }),
+      )
+        when is_projection_label(id, label) =>
+      Some(parent)
+    | Some(
+        InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoDrv(_) | InfoTPat(_) |
+        InfoMod(_) |
+        InfoSig(_) |
+        InfoHyp(_) |
+        InfoMPat(_) |
+        InfoLabel(_) |
+        Secondary(_),
+      )
+    | None => None
+    };
   switch (Statics.Map.ancestors_of(id, info_map)) {
   | [parent, ...rest] =>
     switch (projection_at(parent)) {
@@ -144,3 +165,17 @@ let drawn =
     }
   )
   |> List.dedup_and_sort(~compare=Id.compare);
+
+/* The marks on `ids` that the projector `id` folds away: shown at it, but
+   on syntax it hides. */
+let folded_into =
+    (~info_map: Statics.Map.t, ~measured: Measured.t, id: Id.t, ids)
+    : list(Id.t) =>
+  List.filter(ids, ~f=error =>
+    !Id.equal(error, id)
+    && Option.equal(
+         Id.equal,
+         located(~info_map, ~measured, error),
+         Some(id),
+       )
+  );

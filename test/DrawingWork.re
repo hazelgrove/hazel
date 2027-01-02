@@ -183,7 +183,7 @@ let count = (~prior=?, shape, n, label, m: History.Model.t, action) => {
   changed;
 };
 
-let measure = (shape, n, keys) => {
+let measure = (shape, n) => {
   let (target, text) = EditorWork.drawing_program(~brackets=true, shape, n);
   let z = EditorWork.zipper_of(text);
   let m = model(z, target);
@@ -199,30 +199,28 @@ let measure = (shape, n, keys) => {
     after;
   };
   ignore(test("letter", letter, Insert("a"), name ++ "a"));
-  if (keys) {
-    ignore(test("open", m, Insert("("), target ++ "("));
-    ignore(test("equals", m, Insert("="), target ++ "="));
-    ignore(test("enter", m, Insert("\n"), target ++ "\n"));
-    let next = Test_Undo.apply(m, edit(Move(Local(Right, ByChar))));
-    let back = key("backspace", next, edit(Destruct(Local(Left, ByChar))));
-    let src = Test_Undo.text_of(m);
-    if (!
-          String.equal(
-            Test_Undo.text_of(back),
-            String.substr_replace_first(
-              src,
-              ~pattern=target ++ ")",
-              ~with_=target,
-            ),
-          )) {
-      failwith("missed bracket");
-    };
-    let undo = key("undo", back, Test_Undo.undo);
-    if (!String.equal(Test_Undo.text_of(undo), src)) {
-      failwith("undo failed");
-    };
-    ignore(test("paste", m, Paste("123"), target ++ "123"));
+  ignore(test("open", m, Insert("("), target ++ "("));
+  ignore(test("equals", m, Insert("="), target ++ "="));
+  ignore(test("enter", m, Insert("\n"), target ++ "\n"));
+  let next = Test_Undo.apply(m, edit(Move(Local(Right, ByChar))));
+  let back = key("backspace", next, edit(Destruct(Local(Left, ByChar))));
+  let src = Test_Undo.text_of(m);
+  if (!
+        String.equal(
+          Test_Undo.text_of(back),
+          String.substr_replace_first(
+            src,
+            ~pattern=target ++ ")",
+            ~with_=target,
+          ),
+        )) {
+    failwith("missed bracket");
   };
+  let undo = key("undo", back, Test_Undo.undo);
+  if (!String.equal(Test_Undo.text_of(undo), src)) {
+    failwith("undo failed");
+  };
+  ignore(test("paste", m, Paste("123"), target ++ "123"));
 };
 
 /* A frame with the last type check still visible. Anchor a manual probe

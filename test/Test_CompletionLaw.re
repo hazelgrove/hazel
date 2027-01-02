@@ -238,7 +238,11 @@ let check_accept = (model, key, after) => {
            placeholder, never a character to type into the call. */
         let offered =
           switch (d.typed_len) {
-          | Some(n) => String.drop_prefix(d.text, n)
+          | Some(n) =>
+            /* The new body must be separated from the word even
+               when the first letter was already in the buffer. */
+            String.drop_prefix(d.text, n)
+            ++ (String.is_empty(boundary) ? "" : " ")
           | None => d.text ++ snd(CompletionQuery.padding(z, d))
           };
         insert("chip", offered ++ boundary);

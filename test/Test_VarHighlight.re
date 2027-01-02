@@ -83,11 +83,8 @@ let find_tvar_refs =
   Id.Map.fold(
     nodes(info_map), ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
     switch (info) {
-    | InfoTyp({ user_term, _ } as ti)
-        when
-          Option.exists(Typ.var_of(user_term), ~f=n =>
-            String.equal(TyVar.written(n), name)
-          ) => [
+    | InfoTyp({ user_term: { term: Var(n), _ }, _ } as ti)
+        when String.equal(TyVar.written(n), name) => [
         (id, ti),
         ...acc,
       ]
@@ -379,14 +376,11 @@ let find_ctr_def =
     | None =>
       switch (info) {
       | InfoTyp({
-          user_term,
+          user_term: { term: Var(n), _ },
           expects: ConstructorExpected(_, _) | VariantExpected(_),
           _,
         })
-          when
-            Option.exists(Typ.var_of(user_term), ~f=n =>
-              String.equal(TyVar.written(n), name)
-            ) =>
+          when String.equal(TyVar.written(n), name) =>
         Some((id, info))
       | _ => None
       }
@@ -1303,10 +1297,8 @@ let test_sig_module_highlight =
       let root =
         having("path from B", info =>
           switch (info) {
-          | InfoTyp({ user_term, _ }) =>
-            Option.exists(Typ.var_of(user_term), ~f=x =>
-              String.equal(TyVar.written(x), "B")
-            )
+          | InfoTyp({ user_term: { term: Var(x), _ }, _ }) =>
+            String.equal(TyVar.written(x), "B")
           | _ => false
           }
         );
@@ -1333,14 +1325,17 @@ let recursive_label =
           Id.Map.fold(
             nodes(m), ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
             switch (info) {
-            | InfoTyp({ user_term, _ }) =>
-              switch (Typ.written_term(user_term)) {
-              | ProdProjection(_, { term: Label("item"), _ }) => [
-                  Statics.Map.binding_site_of(m, info),
-                  ...acc,
-                ]
-              | _ => acc
-              }
+            | InfoTyp({
+                user_term:
+                  {
+                    term: ProdProjection(_, { term: Label("item"), _ }),
+                    _,
+                  },
+                _,
+              }) => [
+                Statics.Map.binding_site_of(m, info),
+                ...acc,
+              ]
             /* Only the two uses of item, not the declaring label. */
             | _ => acc
             }

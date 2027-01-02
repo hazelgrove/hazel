@@ -141,9 +141,7 @@ let desugar =
       switch (ret_ty) {
       | Some(ty) =>
         (Asc(def, ty): TermBase.Exp.term)
-        |> IdTagged.fresh_deterministic(
-             IdTagged.rep_id(Grammar.written(ty)),
-           )
+        |> IdTagged.fresh_deterministic(IdTagged.rep_id(ty))
       | None => def
       };
     let fun_exp =

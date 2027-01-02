@@ -23,7 +23,7 @@ let is_free_var_readable = (ctx: Ctx.t, x: TyVar.t): bool =>
 /* Read each root in the namespace chosen at its first selection.
    Arguments of a projected type function must also be readable. */
 let rec can_read = (~as_root=false, ctx: Ctx.t, name: Typ.t): bool =>
-  switch (Typ.written_term(name)) {
+  switch (Typ.term_of(name)) {
   | Var(x) => is_readable(~as_root, ctx, x)
   | Parens(t)
   | Projector(_, t) => can_read(~as_root, ctx, t)
@@ -55,7 +55,7 @@ let same_type = (ctx: Ctx.t, a: Typ.t, b: Typ.t): bool =>
 /* What [ty] is written as, if that is a name, or one applied to arguments. */
 let written_name = (ty: Typ.t): option(IdTagged.IdTag.called) => {
   let rec go = (~args, ty: Typ.t): option(IdTagged.IdTag.called) =>
-    switch (Typ.name_of(ty), Typ.written_term(ty)) {
+    switch (Typ.name_of(ty), Typ.term_of(ty)) {
     | (Some(name), _) =>
       Some({
         name,
@@ -101,16 +101,33 @@ let definitions_in =
         /* Prefer the owner's own name to a longer route to it. */
         let (own, children) =
           List.fold_right(
-            Typ.sig_members(~ctx, ~self=path, s),
+            Typ.resolved_items(~ctx, ~self=path, s),
             ~init=([], []),
-            ~f=(member: Sig.member, (own, children) as both) =>
-            switch (member) {
-            | TypeManifest(label, def) => (
-                [(Typ.project(path, [label]), def), ...own],
-                children,
-              )
-            | Val(label, typ) => (own, [(label, typ), ...children])
-            | TypeAbstract(_) => both
+            ~f=(item, (own, children) as both) =>
+            switch (Sig.member_of_item(item)) {
+            | Some(TypeManifest(label, def)) =>
+              let member = Typ.project(path, [label]);
+              /* An elaborated value from M remembers T by its declaration
+                 inside M. M.T names that binder, even when the definition
+                 itself is not a name. */
+              let own = [(member, def), ...own];
+              let own =
+                switch (Sig.declared_by(item)) {
+                | Some((_, name)) =>
+                  switch (TyVar.site(name)) {
+                  | Some(Binder(id)) when !Id.equal(id, Id.invalid) => [
+                      (member, Typ.temp(Var(name))),
+                      ...own,
+                    ]
+                  | Some(Binder(_) | Builtin | PathRoot(_))
+                  | None => own
+                  }
+                | None => own
+                };
+              (own, children);
+            | Some(Val(label, typ)) => (own, [(label, typ), ...children])
+            | Some(TypeAbstract(_))
+            | None => both
             }
           );
         repeated
@@ -336,11 +353,11 @@ and called_in_scope = (~written_out, ~definitions, scope, ty) => {
         Typ.bind_binders(ctx, TPat.binders_of(tp)),
       ),
     );
-  let (term, rewrap) = Typ.unwrap_written(ty);
+  let (term, rewrap) = Typ.unwrap(ty);
   /* The name of a view or an explicit type argument can be
      shadowed while every value in the path is still in scope. */
   let name_in_scope = (by: IdTagged.IdTag.called) =>
-    switch (Typ.written_term(by.name)) {
+    switch (by.name.term) {
     | Path(Select(_)) => {
         ...by,
         name: TypWalk.map_path_types(go, by.name),
@@ -351,7 +368,7 @@ and called_in_scope = (~written_out, ~definitions, scope, ty) => {
   let by_name = names => {
     let try_name =
         ({ name, args } as called: IdTagged.IdTag.called): option(Typ.t) =>
-      switch (Typ.written_term(name)) {
+      switch (name.term) {
       /* A failed cast can name an abstract member after its enclosing
          module has disappeared. Its bound label needs no outer name. */
       | TypeMember(_)
@@ -411,11 +428,8 @@ and called_in_scope = (~written_out, ~definitions, scope, ty) => {
       switch (Ctx.lookup_tvar(ctx, x)) {
       /* An internal placeholder, e.g. a binder the typfun still
          leaves blank, supplies no definition to write in its place. */
-      | Some(Singleton(ty)) =>
-        switch (Typ.written_term(ty)) {
-        | Unknown(Internal) => None
-        | _ => Some(ty)
-        }
+      | Some(Singleton({ term: Unknown(Internal), _ })) => None
+      | Some(Singleton(ty)) => Some(ty)
       | Some(Abstract | Called(_))
       | None => None
       }
@@ -424,7 +438,7 @@ and called_in_scope = (~written_out, ~definitions, scope, ty) => {
         Typ.member_definition(ctx, name),
         Some(Typ.head(ctx, name))
         |> Option.filter(~f=ty =>
-             !Typ.written_unknown(ty) && !Typ.fast_equal(ty, name)
+             !Typ.is_unknown(ty) && !Typ.fast_equal(ty, name)
            ),
       )
     };
@@ -432,7 +446,7 @@ and called_in_scope = (~written_out, ~definitions, scope, ty) => {
   let defined_as = ({ name, args }: IdTagged.IdTag.called): option(Typ.t) =>
     definition_of(name)
     |> Option.map(~f=definition =>
-         Typ.written_unknown(definition)
+         Typ.is_unknown(definition)
            ? definition
            : List.fold(args, ~init=definition, ~f=(fn, arg) =>
                Typ.beta(fn, arg)
@@ -459,10 +473,14 @@ and called_in_scope = (~written_out, ~definitions, scope, ty) => {
   /* A member of a thing that has no name here is called by it, as `X~.n`. It is a thing,
      and no type to be written out. */
   let rec argument = (x: Typ.t): Typ.t =>
-    switch (Typ.written_term(x)) {
+    switch (x.term) {
+    | Prod(_) =>
+      TypWalk.map_parts(t => argument(Typ.written_spelling(ctx, t)), x)
     | Path(Select(owner, ModuleStep, label))
-        when !List.is_empty(TypWalk.hidden_in(Typ.hidden_in_scope(ctx, x))) =>
-      Typ.with_term(x, Path(Select(argument(owner), ModuleStep, label)))
+        when !List.is_empty(TypWalk.hidden_in(Typ.hidden_in_scope(ctx, x))) => {
+        ...x,
+        term: Path(Select(argument(owner), ModuleStep, label)),
+      }
     | _ => go(x)
     };
   let structure = (): Typ.t =>
@@ -481,7 +499,7 @@ and called_in_scope = (~written_out, ~definitions, scope, ty) => {
     | Parens(ty) =>
       let shown = go(ty);
       /* An entry `(?)` says that it has no label, and so does a name for it. */
-      Typ.written_unknown(ty) && !Typ.written_unknown(shown)
+      Typ.is_unknown(ty) && !Typ.is_unknown(shown)
         ? shown : Parens(shown) |> rewrap;
     | Projector(data, ty) => Projector(data, go(ty)) |> rewrap
     | List(ty) => List(go(ty)) |> rewrap
@@ -673,7 +691,7 @@ let signatures_in = (ty: Typ.t): list(Typ.t) => {
   let found = ref([]);
   TypWalk.each(
     ty =>
-      switch (Typ.written_term(ty)) {
+      switch (Typ.term_of(ty)) {
       | Sig(_) => found := [ty, ...found^]
       /* No other form is one. */
       | _ => ()
@@ -758,8 +776,28 @@ let exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
       f_binder: (ctx, tp) => Typ.bind_binders(ctx, TPat.binders_of(tp)),
       f_decl: (ctx, tp, def) => {
         let (head, params) = Typ.head_and_params(tp);
-        let (inside, ctx) = Typ.bind_alias(ctx, head, ~params);
-        (ctx, tp, called_here(inside, def));
+        let (inside, below) = Typ.bind_alias(ctx, head, ~params);
+        /* In an elaborated module even a type function is a plain binder
+           followed by its closed definition. Its original binding site is
+           still on the pattern. The definition itself cannot use this name. */
+        let below =
+          switch (tp.term) {
+          | Var(x) when !IdTagged.is_temp(tp) =>
+            Typ.bind_named(
+              ctx,
+              ~name=TPat.declared_name(tp, x),
+              tp,
+              Singleton(def),
+            )
+          | Var(_)
+          | Param(_)
+          | Tuple(_)
+          | Parens(_)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_) => below
+          };
+        (below, tp, called_here(inside, def));
       },
     },
     ctx,

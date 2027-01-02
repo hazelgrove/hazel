@@ -20,7 +20,7 @@ let levels = [
     {
       around: ty => t(Arrow(int_ty, ty)),
       inside: ty =>
-        switch (Typ.written_term(ty)) {
+        switch (Typ.term_of(ty)) {
         | Arrow(_, ty) => Some(ty)
         | _ => None
         },
@@ -31,7 +31,7 @@ let levels = [
     {
       around: ty => t(Arrow(ty, int_ty)),
       inside: ty =>
-        switch (Typ.written_term(ty)) {
+        switch (Typ.term_of(ty)) {
         | Arrow(ty, _) => Some(ty)
         | _ => None
         },
@@ -42,7 +42,7 @@ let levels = [
     {
       around: ty => t(Prod([Unlabeled(int_ty), Unlabeled(ty)])),
       inside: ty =>
-        switch (Typ.written_term(ty)) {
+        switch (Typ.term_of(ty)) {
         | Prod([_, Unlabeled(ty)]) => Some(ty)
         | _ => None
         },
@@ -54,7 +54,7 @@ let levels = [
       around: ty =>
         t(Sum([Variant("A", ConstructorMap.empty_variant_ann, Some(ty))])),
       inside: ty =>
-        switch (Typ.written_term(ty)) {
+        switch (Typ.term_of(ty)) {
         | Sum([Variant(_, _, ty)]) => ty
         | _ => None
         },
@@ -65,12 +65,8 @@ let levels = [
     {
       around: ty => t(List(t(Arrow(int_ty, ty)))),
       inside: ty =>
-        switch (Typ.written_term(ty)) {
-        | List(inner) =>
-          switch (Typ.written_term(inner)) {
-          | Arrow(_, ty) => Some(ty)
-          | _ => None
-          }
+        switch (Typ.term_of(ty)) {
+        | List({ term: Arrow(_, ty), _ }) => Some(ty)
         | _ => None
         },
     },
@@ -80,7 +76,7 @@ let levels = [
     {
       around: ty => t(TypParamAp(t(Var(f)), ty)),
       inside: ty =>
-        switch (Typ.written_term(ty)) {
+        switch (Typ.term_of(ty)) {
         | List(ty)
         | TypParamAp(_, ty) => Some(ty)
         | _ => None

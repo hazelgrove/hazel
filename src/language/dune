@@ -2,17 +2,6 @@
 
 (library
  (name language)
- (private_modules
-  TypSyntax
-  TypSubstitution
-  TypBinding
-  TypDisplay
-  TypHead
-  TypNormal
-  TypSignature
-  TypScope
-  TypMeet
-  TypMessage)
  (flags
   (:standard -open Core))
  (libraries core util variantslib)

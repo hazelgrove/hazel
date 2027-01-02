@@ -235,6 +235,7 @@ type materialize = (string, Segment.t) => option(Piece.t);
    in agreement with it forever. (Not the zipper's zip/unzip.) */
 let weave =
     (
+      ~literal_triggers=false,
       ~materialize: materialize,
       ~loading,
       ~collect_refractors: bool,
@@ -449,7 +450,7 @@ let weave =
   and weave_trigger = (seg: Segment.t): option((list(Piece.t), Segment.t)) =>
     switch (seg) {
     | [] => None
-    | [_, ..._] when !is_trigger_next() => None
+    | [_, ..._] when literal_triggers || !is_trigger_next() => None
     | [_, ..._]
         when collect_refractors && trigger_is_refractor(toks[idx^].text) =>
       /* refractor decoration: consume the trigger, splice the wrapped
@@ -463,6 +464,22 @@ let weave =
       Some((gap_pieces(trig_gap) @ inner, rest));
     | [_, ..._] when trigger_is_projector(toks[idx^].text) =>
       let (trigger, trig_gap, inner, rest) = consume_trigger(seg);
+      /* Turning a type hole into grout removes its sort. A projector
+         built from grout alone would wrap an expression hole. Let the
+         editor mold the hole in its enclosing type before folding it. */
+      if (switch (seg) {
+          | [Tile(t), ..._] =>
+            t.sort == Sort.Typ
+            && Tile.is_explicit_hole(t)
+            && List.for_all(inner, ~f=p =>
+                 Piece.is_grout(p) || Piece.is_secondary(p)
+               )
+          | []
+          | [_, ..._] => false
+          }) {
+        note("a projected type hole needs its enclosing sort");
+        raise(Mismatch);
+      };
       switch (materialize(trigger, inner)) {
       | Some(proj) => Some((gap_pieces(trig_gap) @ [proj], rest))
       | None =>
@@ -607,6 +624,30 @@ let weave =
   };
   (woven, refractors^);
 };
+
+/* After expanding pins, the tokens have their original IDs but a gap
+   inside a trigger may have moved outside it. Match the expanded tokens
+   literally and take the gaps from the file. Recovering parses need not
+   match the lexer, in which case keep their best available positions. */
+let with_source_gaps = (text, segment) =>
+  switch (lex_with_gaps(StringUtil.unix_linebreaks(text))) {
+  | None => segment
+  | Some({ toks, trailing_gap, _ }) =>
+    try({
+      let (woven, _) =
+        weave(
+          ~literal_triggers=true,
+          ~materialize=(_, _) => None,
+          ~loading=false,
+          ~collect_refractors=false,
+          toks,
+          segment,
+        );
+      woven @ gap_pieces(trailing_gap);
+    }) {
+    | Mismatch => segment
+    }
+  };
 
 /* A successful fast parse: the woven segment plus the refractor triggers
    the weave consumed from the source. Each attempt builds its own, so a

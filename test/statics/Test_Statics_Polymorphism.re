@@ -145,11 +145,8 @@ let y : Int = id@<Color> in y|};
           Language.Id.Map.fold(
             map, ~init=[], ~f=(~key as _, ~data as info, acc) =>
             switch (info) {
-            | Language.Info.InfoTyp({ user_term, _ })
-                when
-                  Option.exists(Language.Typ.var_of(user_term), ~f=a =>
-                    String.equal(Language.TyVar.written(a), "a")
-                  ) => [
+            | Language.Info.InfoTyp({ user_term: { term: Var(a), _ }, _ })
+                when String.equal(Language.TyVar.written(a), "a") => [
                 Language.Info.get_binding_site(info),
                 ...acc,
               ]

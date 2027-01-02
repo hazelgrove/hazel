@@ -70,6 +70,12 @@ let by_a_name = [
 ];
 let rows = [
   row(
+    "the label and type of a projected field",
+    "",
+    "type P=(□,b=Int) in fun (p:P,f:P -> {type T;let x:T}) -> let _:f(p).T=f(p.a,p.b).x in 0",
+    "a=Int",
+  ),
+  row(
     "the argument of a call, in a type",
     f0,
     "let g : F(□).T -> Int = F(A).read in g(F(A).x)",
@@ -255,14 +261,267 @@ let one_thing_or_two = (first, second) =>
   ++ ").x else ("
   ++ m0
   ++ "M.x)";
+/* A module that a branch or a function hides. */
+let hides = (x, items) =>
+  fmt(
+    "(%s%s)",
+    String.substr_replace_first(
+      m0,
+      ~pattern="module M",
+      ~with_="module " ++ x,
+    ),
+    items,
+  );
+/* What a function gives that a branch hides, or that is unfinished, or a hole. */
+let by_a_call = (g, items, other) =>
+  fmt(
+    "let %s = fun (n : Int) -> if n == 0 then %s else %s in ",
+    g,
+    hides("X", items),
+    other,
+  );
+let of_one = "{ module M = X; let v = X.x }";
+/* A number of A beside what two branches give, neither of them A. */
+let read_by_a = (one, other) =>
+  fmt(
+    "%slet a = if true then %s else %s in A.read(a.P.x)",
+    a0
+    ++ "module G : S -> S = fun m -> { type T = Bool; let x = true; let read(b) = 1 } in ",
+    one,
+    other,
+  );
+let hides_n = body => "(" ++ n0 ++ body ++ ")";
+let submodule = "(module K : { module P : S } = { module P = { type T = Bool; let x = true; let read(b) = 1 } } in K)";
+let no_a =
+  Test_HiddenTypesDesign.Errors([
+    "a.P.x: Expecting type A.T but got inconsistent type a.P.T",
+  ]);
 let says =
   Test_HiddenTypesDesign.[
+    /* No hole says that they can be one with A. */
+    row(
+      "a hidden module beside a submodule of another",
+      read_by_a(hides_n("{ module P = N }"), submodule),
+      no_a,
+    ),
+    row(
+      "a submodule beside a hidden module",
+      read_by_a(submodule, hides_n("{ module P = N }")),
+      no_a,
+    ),
+    row(
+      "a call at a hidden module beside a submodule of another",
+      read_by_a(hides_n("{ module P = G(N) }"), submodule),
+      no_a,
+    ),
+    /* What a function gives at other arguments than its own. */
+    row(
+      "a function that calls itself at another type",
+      "let f = typfun a -> fun (x : a, n : Int) -> if n < 1 then x else f@<Bool>(true, n - 1) in f@<Int>(1, 1) + 1",
+      Errors([
+        "f @< Bool > (true, n - 1): Expecting type a but got inconsistent type Bool",
+      ]),
+    ),
+    row(
+      "a function that calls itself at its own type",
+      "let f = typfun a -> fun (x : a, n : Int) -> if n < 1 then x else f@<a>(x, n - 1) in f@<Int>(1, 1) + 1",
+      Gives({
+        ty: "Int",
+        value: "2",
+      }),
+    ),
+    row(
+      "a function that calls itself at another module",
+      a0
+      ++ n0
+      ++ "let f = fun (m : S) -> fun (n : Int) -> if n < 1 then m.x else f(N)(n - 1) in A.read(f(A)(1))",
+      Errors([
+        "fun (n:Int) -> if n < 1 then m.x else f(N)(n - 1): Type m.T is hidden and m goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
+      ]),
+    ),
+    row(
+      "a list beside an empty one",
+      s0
+      ++ "case (if true then "
+      ++ hides("X", "[X.x]")
+      ++ " else []) | [v] => v + 1 | _ => 0 end",
+      Errors(["v: Expecting type Int but got inconsistent type X~.T"]),
+    ),
+    row(
+      "a list of one module beside an empty one, with another module",
+      s0
+      ++ "case (if true then "
+      ++ hides("X", hides("Y", "(X, [Y.x])"))
+      ++ " else "
+      ++ hides("X", "(X, [])")
+      ++ ") | (m, [v]) => m.read(v) | _ => 0 end",
+      Errors(["v: Expecting type m.T but got inconsistent type Y~.T"]),
+    ),
+    row(
+      "a list of the module that is beside it, and an empty one",
+      s0
+      ++ "case (if true then "
+      ++ hides("X", "(X, [X.x])")
+      ++ " else "
+      ++ hides("Y", "(Y, [])")
+      ++ ") | (m, [v]) => m.read(v) | _ => 0 end",
+      Gives({
+        ty: "Int",
+        value: "1",
+      }),
+    ),
+    row(
+      "a constructor beside one without an argument",
+      s0
+      ++ "type O(a) = + None + Some(a) in case (if true then "
+      ++ hides("X", "Some@<X.T>(X.x)")
+      ++ " else None) | Some(v) => v + 1 | None => 0 end",
+      Errors(["v: Expecting type Int but got inconsistent type X~.T"]),
+    ),
+    row(
+      "a function beside one whose parameter has no type",
+      s0
+      ++ "(if true then "
+      ++ hides("X", "fun (u : X.T) -> X.read(u)")
+      ++ " else (fun u -> 1))(3)",
+      Errors(["3: Expecting type X~.T but got inconsistent type Int"]),
+    ),
+    row(
+      "entries of two branches, each of one of them",
+      s0
+      ++ "let (x, read) = if true then "
+      ++ hides("X", "(X.x, ?)")
+      ++ " else "
+      ++ hides("Y", "(?, Y.read)")
+      ++ " in read(x)",
+      Gives({
+        ty: "Int",
+        value: "?(1):Int",
+      }),
+    ),
+    row(
+      "a module of a recursive function without a type, used as a number",
+      s0 ++ by_a_call("g", of_one, "g(n - 1)") ++ "g(1).v + 1",
+      Errors(["g(1).v: Expecting type Int but got inconsistent type ? .T"]),
+    ),
+    row(
+      "modules of two recursive functions without a type",
+      s0
+      ++ by_a_call("g", of_one, "g(n - 1)")
+      ++ by_a_call("h", of_one, "h(n - 1)")
+      ++ "g(1).M.read(h(1).v)",
+      /* Which modules these are is not known, but that they are hidden. */
+      Gives({
+        ty: "Int",
+        value: "1",
+      }),
+    ),
+    row(
+      "a module of a recursive function without a type",
+      s0 ++ by_a_call("g", of_one, "g(n - 1)") ++ "g(1).M.read(g(1).v)",
+      Gives({
+        ty: "Int",
+        value: "1",
+      }),
+    ),
+    /* What the call has for v is not known, so v can be of any hidden module. */
+    row(
+      "a value of a hidden module beside another, of a recursive function",
+      s0
+      ++ m0
+      ++ by_a_call("f", "{ module N = M; let v = X.x }", "f(n - 1)")
+      ++ "f(1).N.read(f(1).v)",
+      Gives({
+        ty: "Int",
+        value: "1",
+      }),
+    ),
+    row(
+      "such a value as a number",
+      s0
+      ++ m0
+      ++ by_a_call("f", "{ module N = M; let v = X.x }", "f(n - 1)")
+      ++ "f(1).v + 1",
+      Errors(["f(1).v: Expecting type Int but got inconsistent type ? .T"]),
+    ),
+    /* The first look at f has no error that is kept. */
+    row(
+      "a value of a module that goes out of scope, of a recursive function",
+      s0
+      ++ m0
+      ++ by_a_call(
+           "f",
+           "{ module N = M; let v = X.x }",
+           hides("Y", "{ module N = f(n - 1).N; let v = Y.x }"),
+         )
+      ++ "f(1).v + 1",
+      Errors([
+        "f(1).v: Expecting type Int but got inconsistent type ? .T",
+        "if n == 0 then (module X:S = { type T = Int; let x = 1; let read(n) = n } in { module N = M; let v = X.x }) else (module Y:S = { type T = Int; let x = 1; let read(n) = n } in { module N = f(n - 1).N; let v = Y.x }): Type Y.T is hidden and Y goes out of scope here. Return it in a module together with Y",
+      ]),
+    ),
+    /* The hole can be Y. */
+    row(
+      "a hole beside a call of the function itself, in a branch of a branch",
+      s0
+      ++ "let f = fun (n : Int) -> if n == 0 then "
+      ++ hides("X", "{ module M = X; let v = ? }")
+      ++ " else (if n == 1 then f(n - 1) else "
+      ++ hides("Y", "{ module M = ?; let v = Y.x }")
+      ++ ") in f(2).M.read(f(2).v)",
+      Gives({
+        ty: "Int",
+        value: "(?:{ type T; let x:T; let read:T -> Int }).read(1)",
+      }),
+    ),
+    row(
+      "a module by two names, of a recursive function without a type",
+      s0
+      ++ by_a_call(
+           "g",
+           "{ module M = X; module N = X; let v = X.x }",
+           "g(n - 1)",
+         )
+      ++ "g(1).v + 1",
+      Errors(["g(1).v: Expecting type Int but got inconsistent type ? .T"]),
+    ),
+    /* Which module v is of depends on the hole. */
+    row(
+      "a module by two names in one branch, and a hole",
+      s0
+      ++ by_a_call("f", "{ module M = X; module N = X; let v = X.x }", "?")
+      ++ "f(0).v",
+      Gives({
+        ty: "?.T",
+        value: "1",
+      }),
+    ),
+    /* With a v of a third module, none shows it. */
+    row(
+      "a module in one branch, and a hole, where `?` is expected",
+      a0
+      ++ "let f : Int -> { module M : S; let v : ? } = if true then (fun (n : Int) -> if n == 0 then "
+      ++ hides("X", of_one)
+      ++ " else ?) else (fun (n : Int) -> { module M = A; let v = 3 }) in f(0).v",
+      Gives({
+        ty: "?",
+        value: "1",
+      }),
+    ),
+    row(
+      "a module in one branch, and a hole",
+      s0 ++ by_a_call("f", of_one, "?") ++ "f(0).v",
+      Gives({
+        ty: "?.T",
+        value: "1",
+      }),
+    ),
     /* A choice among members (the page on holes, §4). */
     row(
       "a member that is a hole could be the parameter",
       a0 ++ "let f = fun (m : S) -> { module M = ?; let v = m.x } in f(A).v",
       Gives({
-        ty: "?",
+        ty: "?.T",
         value: "1",
       }),
     ),
@@ -273,7 +532,7 @@ let says =
       ++ m0
       ++ "{ module P = ?; module Q = M; let v = M.x }))(1).v",
       Gives({
-        ty: "?",
+        ty: "?.T",
         value: "1",
       }),
     ),
@@ -315,7 +574,7 @@ let says =
       ++ m0
       ++ "{ module P = M; module K = { module L = ?; let v = M.x } }))(1).K.v",
       Gives({
-        ty: "?",
+        ty: "?.T",
         value: "1",
       }),
     ),
@@ -339,7 +598,8 @@ let says =
         value: "(1, 1, 1, 1)",
       }),
     ),
-    /* Branches (§2). */
+    /* Branches (the page, §6). What one of them hides is not `?` beside a `?` of
+       another. */
     row(
       "a number that one branch does not know",
       s0
@@ -358,8 +618,9 @@ let says =
       ++ "(M.x, M.read)) else ("
       ++ n0
       ++ "(?, N.read))) else (module K : S = { type T = Int; let x = 1; let read(n) = n } in (K.x, K.read)))",
+      /* As it is with N.x in the hole. */
       Gives({
-        ty: "((?), (K.T) -> Int)",
+        ty: "(K.T, (K.T) -> Int)",
         value: "(1, fun n:T:Int -> n:Int)",
       }),
     ),
@@ -379,8 +640,10 @@ let says =
         "type T; let n : Int; let i : Int",
         "type T; let n : Int; ?",
       ),
+      /* With `let j : Bool` in the hole, G is given a number that has no name, and what
+         it gives is joined to M. So it is not known which module this is of. */
       Gives({
-        ty: "?",
+        ty: "?.T",
         value: "1",
       }),
     ),
@@ -388,7 +651,7 @@ let says =
       "two modules that are joined only by two holes, and one beside them",
       one_thing_or_two("type T; let n : Int; ?", "type T; let n : Int; ?"),
       Gives({
-        ty: "?",
+        ty: "?.T",
         value: "1",
       }),
     ),
@@ -398,10 +661,8 @@ let says =
       ++ "let r = (fun (n : Int) -> ("
       ++ m0
       ++ "{ let x = ?; let read = M.read }))(1) in (r.x, r.read(1))",
-      Gives({
-        ty: "((?), Int)",
-        value: "(?, 1)",
-      }),
+      /* With M.x in the hole, 1 is no x.T, and with a number M goes out of scope. */
+      Errors(["1: Expecting type ? .T but got inconsistent type Int"]),
     ),
     row(
       "a constructor of a module, whose type is no signature",
@@ -513,12 +774,15 @@ let with_holes = (places, e: Exp.t): (Exp.t, list(Any.t)) => {
           },
       ~f_typ=
         (continue, ty) =>
-          switch (Typ.written_term(ty)) {
+          switch (ty.term) {
           /* The arguments of an application are no type. */
           | TypTuple(_) => continue(ty)
           | _ when is_next() =>
             gone := [(Typ(ty): Any.t), ...gone^];
-            Typ.with_term(ty, Unknown(Hole(EmptyHole)));
+            {
+              ...ty,
+              term: Unknown(Hole(EmptyHole)),
+            };
           | _ => continue(ty)
           },
       e,
@@ -537,7 +801,7 @@ let with_holes = (places, e: Exp.t): (Exp.t, list(Any.t)) => {
 let is_of_what_went = (infos, gone: list(Any.t)) => {
   let undefined = ref([]);
   let rec is_open = (ctx, ana) =>
-    switch (Typ.written_term(Typ.head(ctx, ana))) {
+    switch (Typ.term_of(Typ.head(ctx, ana))) {
     | Unknown(_) => true
     /* It is applied. */
     | Arrow(_, sum) => is_open(ctx, sum)
@@ -568,7 +832,7 @@ let is_of_what_went = (infos, gone: list(Any.t)) => {
       Any.map_term(
         ~f_typ=
           (continue, ty) => {
-            switch (Typ.written_term(ty)) {
+            switch (ty.term) {
             | Sum(variants) =>
               List.iter(
                 variants,
@@ -602,6 +866,27 @@ let is_of_what_went = (infos, gone: list(Any.t)) => {
     && !List.is_empty(variables);
 };
 
+/* The argument type can come from the parameter, the function or both. */
+let tuple_calls = {
+  open Gen;
+  let* (ty, x, y) =
+    oneof_list([
+      ("()", "p", "()"),
+      ("(a=Int)", "p", "p.a"),
+      ("(a=Int,b=Int)", "p", "p.a,p.b"),
+      ("(a=Int,b=Int)", "p", "b=p.b,a=p.a"),
+      ("(a=Int,b=Int)", "b=2,a=1", "1,2"),
+      ("(a=(c=Int,d=Int),b=Int)", "p", "(p.a.c,p.a.d),p.b"),
+    ]);
+  let+ (x, y) = oneof_list([(x, y), (y, x)]);
+  fmt(
+    "type P=%s in fun (f:P -> {type T;let x:T},p:P) -> let _:f(%s).T=f(%s).x in 0",
+    ty,
+    x,
+    y,
+  );
+};
+
 /* Two holes side by side can be filled differently, so a third of the programs have
    more than one. */
 let gen: Gen.t((string, list(int))) = {
@@ -621,6 +906,7 @@ let gen: Gen.t((string, list(int))) = {
       );
   let program =
     oneof([
+      tuple_calls,
       oneof_list(written),
       map(
         (p: Laws.scoped_pair) => Laws.decl_scoped ++ p.s,
@@ -640,6 +926,8 @@ let gen: Gen.t((string, list(int))) = {
     ]),
   );
 };
+
+let counts_as_several = gone => List.length(gone) > 1;
 
 let law = {
   let holds = QuickAndSlow.aim(~minimum=300, "no error added");
@@ -668,7 +956,7 @@ let law = {
         switch (Haz3lcore.ErrorPrint.all(infos)) {
         | [] =>
           QuickAndSlow.reach(holds);
-          if (List.length(places) > 1) {
+          if (counts_as_several(gone)) {
             QuickAndSlow.reach(several);
           };
         | found =>
@@ -689,10 +977,71 @@ let law = {
   );
 };
 
+/* An agreement by a hole cannot settle the same question at a known input. */
+let known_inputs =
+  Alcotest.test_case(
+    "a hole cannot hide a known difference",
+    `Quick,
+    () => {
+      let (ctx, _) =
+        Test_ModuleNameLaws.(
+          at_it(
+            clean(
+              "fun (f:? -> {type T},g:Int -> {type T},p:?,q:?,i:Int,j:Int,t:(Int,Int)) -> let a=(x=1,y=2) in let b=(y=2,x=1) in let it=0 in it",
+            ),
+          )
+        );
+      let at = Test_Statics_Naming.read(ctx);
+      let check = (left, right, expected) => {
+        let actual =
+          switch (Compare.types(Consistent, ctx, at(left), at(right))) {
+          | Yes(used) => Some(Lazy.force(used))
+          | No => None
+          | Stopped => Alcotest.fail("comparison stopped")
+          };
+        Alcotest.(check(option(bool)))(
+          left ++ " and " ++ right,
+          expected,
+          actual,
+        );
+      };
+      check("f(p).T", "f(q).T", Some(true));
+      check("f(a=1,b=2).T", "f(1,2).T", Some(true));
+      check("f(a=1,1,2).T", "f(1,2,1).T", Some(true));
+      check("f(1).T", "f(2).T", None);
+      check("f(1,2).T", "f(2,1).T", None);
+      check("f(a=1,b=2).T", "f(b=1,a=2).T", None);
+      check("f(a=1,b=2).T", "f(1).T", None);
+      check("f(a).T", "f(b).T", None);
+      check("f(a).T", "f(2,1).T", None);
+      check("f(t).T", "f((),()).T", None);
+      check("f(i).T", "f(j).T", None);
+      check("(f(p).T,g(p).T)", "(f(q).T,g(q).T)", None);
+    },
+  );
+
+let several_counts_replaced_holes =
+  Alcotest.test_case(
+    "several-hole aim counts actually replaced holes",
+    `Quick,
+    () => {
+      let e = read("1 + 2");
+      let check_places = (label, places, expected) => {
+        let (_, gone) = with_holes(places, e);
+        Alcotest.(check(bool))(label, expected, counts_as_several(gone));
+      };
+      check_places("duplicate index", [0, 0], false);
+      check_places("modulo collision", [0, 3], false);
+      check_places("root hides child", [0, 1], false);
+      check_places("two distinct operands", [1, 2], true);
+    },
+  );
+
 let tests = (
   "Module holes",
   List.map(rows @ by_a_name, ~f=test_row)
   @ List.map(says, ~f=test_says)
   @ List.map(undefined, ~f=test_undefined)
-  @ law,
+  @ law
+  @ [known_inputs, several_counts_replaced_holes],
 );

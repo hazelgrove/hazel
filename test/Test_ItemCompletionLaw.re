@@ -136,6 +136,20 @@ let check_records = (check, kept: MakeTerm.t, fresh: MakeTerm.t) => {
   );
 };
 
+/* Every separator supplied during completion has a mask with no written shards. */
+let supplied_semis_marked = (source, completed, masks) => {
+  let semis = EditingPrelude.find_tiles(Tile.is_semi);
+  let written = semis(source);
+  List.for_all(semis(completed), ~f=(t: Tile.t) =>
+    List.exists(written, ~f=(w: Tile.t) => Id.equal(w.id, t.id))
+    || Option.exists(
+         Id.Map.find(masks, t.id),
+         ~f=(m: Language.IdTagged.IdTag.incomplete_mask) =>
+         List.is_empty(m.present)
+       )
+  );
+};
+
 /* Reparse exactly the completed pieces that supplied the editor's
    hole ids. The complete pass above checks how they were obtained. */
 let same_parse = (~root, z) => {
@@ -156,6 +170,10 @@ let same_parse = (~root, z) => {
   check(
     "completed pieces",
     same_pieces(snapshot.source, result.completed_seg, snapshot.completed),
+  );
+  check(
+    "supplied_semis_marked",
+    supplied_semis_marked(snapshot.source, snapshot.completed, masks),
   );
   check_records(check, kept, fresh);
 };

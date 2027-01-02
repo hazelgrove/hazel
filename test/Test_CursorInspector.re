@@ -339,6 +339,78 @@ let editor_statics =
     z,
   );
 
+/* The inspector's bar with the caret at the ¦ in [code]. */
+let bar_at =
+    (
+      ~projector_error: option(string)=?,
+      ~zipper=Test_TabDispatch.padding_zipper,
+      code,
+    )
+    : H.t => {
+  let z = zipper(code);
+  let statics = editor_statics(z);
+  let model =
+    Web.CodeWithStatics.Model.mk(
+      ~statics,
+      Haz3lcore.Editor.Model.mk(~root=Exp, z),
+    );
+  let cursor =
+    Web.Cursor.map_opt(
+      _ => None,
+      Web.CodeWithStatics.Model.get_cursor_info(model),
+    );
+  /* Pretend the indicated projector reports [projector_error]. */
+  let cursor =
+    switch (projector_error, cursor.indicated_piece, cursor.editor) {
+    | (Some(message), Some(Projector({ id, _ })), Some(editor)) =>
+      let projector_errors =
+        Id.Map.of_list([
+          (id, { Haz3lcore.ProjectorBase.message: message }),
+        ]);
+      {
+        ...cursor,
+        editor:
+          Some({
+            ...editor,
+            syntax: {
+              ...editor.syntax,
+              projector_errors,
+            },
+          }),
+      };
+    | (None, _, _) => cursor
+    | (Some(_), _, _) => fail("expected a projector at the caret")
+    };
+  cursor
+  |> Web.CursorInspector.view(
+       ~globals=Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
+     )
+  |> H.unsafe_convert_exn;
+};
+
+/* Whether the inspector in [bar] shows an error. */
+let is_error = (bar: H.t): bool =>
+  H.has_class(
+    H.select_first_exn(bar, ~selector="#cursor-inspector"),
+    ~cls="error",
+  );
+
+let check_fold = (~projector_error=?, ~zipper=?, code, expected) => {
+  let bar = bar_at(~projector_error?, ~zipper?, code);
+  check(bool, "marked as an error", true, is_error(bar));
+  check(
+    list(string),
+    code,
+    expected,
+    H.select(bar, ~selector="#cursor-inspector > .status")
+    |> List.map(~f=node =>
+         H.inner_text(node)
+         |> String.substr_replace_all(~pattern=" \u{200B}", ~with_="")
+         |> String.strip
+       ),
+  );
+};
+
 /* The inspector's text with the caret at ¦ in [code] */
 let at_caret = (code: string): string => {
   let z = Test_Editing.parse_zipper(code);
@@ -891,33 +963,38 @@ let many_members =
         };
       let at_type = (info: Info.t) =>
         switch (info) {
-        | InfoTyp({ user_term, _ }) =>
-          Option.exists(Typ.var_of(user_term), ~f=x =>
-            String.equal(TyVar.written(x), "M")
-          )
+        | InfoTyp({ user_term: { term: Var(x), _ }, _ }) =>
+          String.equal(TyVar.written(x), "M")
         | _ => false
         };
       let values = "module M = { " ++ items("let v# = 1") ++ " } in ";
       let types = "module M = { " ++ items("type T# = Int") ++ " } in ";
       List.iter(
         [
-          (values ++ "M.v7", at_label("v7")),
-          (values ++ "M.none", at_label("none")),
-          (types ++ "(? : M)", at_type),
+          (
+            values ++ "M.v7",
+            at_label("v7"),
+            "Module member v7 of a module with members: v1 , v2 , v3 , v4 , v5 and 195 more",
+          ),
+          (
+            values ++ "M.none",
+            at_label("none"),
+            "Module has no member none ; its members are v1 , v2 , v3 , v4 , v5 and 195 more",
+          ),
+          (
+            types ++ "(? : M)",
+            at_type,
+            "M is a module, not a type ; its types are M.T1 , M.T2 , M.T3 , M.T4 , M.T5 and 195 more",
+          ),
         ],
-        ~f=((program, is_at)) => {
-          let shown = shown(program, ~is_at);
-          check(
-            pair(bool, bool),
-            "the fifth and the number of others, and not the sixth: " ++ shown,
-            (true, false),
-            (
-              in_order(["5", "and 195 more"], shown),
-              String.is_substring(shown, ~substring="6"),
-            ),
-          );
-        },
-      );
+        ~f=((program, is_at, expected)) => {
+        check(
+          string,
+          "five members and the rest",
+          expected,
+          shown(program, ~is_at),
+        )
+      });
     },
   );
 
@@ -933,11 +1010,12 @@ let module_path_links =
       let roots =
         List.filter_map(all, ~f=info =>
           switch (info) {
-          | InfoTyp({ user_term, expects: ProjectionExpected, _ })
-              when
-                Option.exists(Typ.var_of(user_term), ~f=v =>
-                  String.equal(TyVar.written(v), "M")
-                ) =>
+          | InfoTyp({
+              user_term: { term: Var(v), _ },
+              expects: ProjectionExpected,
+              _,
+            })
+              when String.equal(TyVar.written(v), "M") =>
             Info.get_binding_site(info)
           | _ => None
           }
@@ -1124,6 +1202,8 @@ let warnings_switched_off = () => {
   );
 };
 
+let called_int = ": Int inconsistent with expected type ->";
+
 let tests = (
   "CursorInspector",
   warning_law
@@ -1169,11 +1249,8 @@ let tests = (
             infos(program),
             ~f=
               fun
-              | InfoTyp({ user_term, _ }) =>
-                switch (Typ.written_term(user_term)) {
-                | Path(Call(_)) => true
-                | _ => false
-                }
+              | InfoTyp({ user_term: { term: Path(Call(_)), _ }, _ }) =>
+                true
               | _ => false,
           );
         let shown = ref("");
@@ -1222,6 +1299,7 @@ let tests = (
     expected_member_labels,
     path_signature_spellings,
     left_out_names,
+    many_members,
     broken_signature_items,
     ...module_diagnostic_tests,
   ]
@@ -1399,11 +1477,16 @@ let tests = (
       },
     ),
     test_case(
-      "a projection shows its type at its label, and an entry's label its value's",
+      "a projection shows its type at its label, an entry's label its value's, and a constructor its error",
       `Quick,
       () =>
       List.iter(
         [
+          ("let x : + U = U¦(3) in 1", "U takes no argument"),
+          (
+            "let x : + A = A in case x | A¦(n) => 1 end",
+            "A takes no argument",
+          ),
           ("let p = (a=1, b=(c=\"s\")) in p.a¦", ": Int"),
           ("let p = (a=1, b=(c=\"s\")) in p.b¦.c", ": (c=String)"),
           ("let p = (a=1, b=(c=\"s\")) in p.b.¦c", ": String"),
@@ -1540,10 +1623,8 @@ let tests = (
         );
         let at_type = (name, info: Info.t) =>
           switch (info) {
-          | InfoTyp({ user_term, _ }) =>
-            Option.exists(Typ.var_of(user_term), ~f=x =>
-              String.equal(TyVar.written(x), name)
-            )
+          | InfoTyp({ user_term: { term: Var(x), _ }, _ }) =>
+            String.equal(TyVar.written(x), name)
           | _ => false
           };
         shows(
@@ -1588,11 +1669,12 @@ let tests = (
             infos(code),
             ~f=
               fun
-              | InfoExp({ user_term: { term: EmptyHole, _ }, ana, _ }) =>
-                switch (Typ.written_term(ana)) {
-                | Atom(String) => true
-                | _ => false
-                }
+              | InfoExp({
+                  user_term: { term: EmptyHole, _ },
+                  ana: { term: Atom(String), _ },
+                  _,
+                }) =>
+                true
               | _ => false,
           ),
         )
@@ -1615,6 +1697,108 @@ let tests = (
           }
         )
         |> Haz3lcore.ErrorPrint.term_string_of,
+      )
+    ),
+    test_case("a fold that hides errors says how many", `Quick, () =>
+      check_fold(
+        {|let a = ¦^^fold((1 + "s", 2 + "t")) in a|},
+        ["2 hidden errors"],
+      )
+    ),
+    test_case(
+      "a fold that hides one error says so in the singular", `Quick, () =>
+      check_fold({|let a = ¦^^fold((1 + "s", 2)) in a|}, ["1 hidden error"])
+    ),
+    test_case(
+      "a fold over a pattern says how many errors it hides", `Quick, () =>
+      check_fold(
+        {|let ¦^^fold((a, "s")) : (Int, Int) = (1, 2) in a|},
+        ["1 hidden error"],
+      )
+    ),
+    test_case("a fold over a type says how many errors it hides", `Quick, () =>
+      check_fold(
+        {|let a : ¦^^fold((Int, Nope)) = ? in a|},
+        ["1 hidden error"],
+      )
+    ),
+    test_case("a folded type shows its copied error only once", `Quick, () =>
+      check_fold({|let a : ¦^^fold(Nope) = ? in a|}, ["Nope not found"])
+    ),
+    test_case(
+      "parentheses do not add copies of a folded type error", `Quick, () =>
+      check_fold({|let a : ¦^^fold((Nope)) = ? in a|}, ["Nope not found"])
+    ),
+    test_case(
+      "the signature name error shown after a fold is not hidden", `Quick, () =>
+      check_fold(
+        ~zipper=code => Test_Editing.parse_zipper(code),
+        {|type S = { let start : Int; let ^^fold(3)¦ : Int } in 1|},
+        ["Expected a variable name in a signature"],
+      )
+    ),
+    test_case("a hidden error and its copy are one", `Quick, () =>
+      check_fold(
+        {|let a : ¦^^fold(((Nope), Int)) = ? in a|},
+        ["1 hidden error"],
+      )
+    ),
+    test_case("two uses of the same unknown type are two errors", `Quick, () =>
+      check_fold(
+        {|let a : ¦^^fold((Nope, Nope)) = ? in a|},
+        ["2 hidden errors"],
+      )
+    ),
+    test_case(
+      "a constructor error differs from the unknown type inside", `Quick, () =>
+      check_fold(
+        {|type T = A + ¦^^fold(Nope) in 1|},
+        ["Expected a constructor", "(+1 hidden error)"],
+      )
+    ),
+    test_case("a fold's type error precedes one hidden error", `Quick, () =>
+      check_fold(
+        {|let a = (¦^^fold(1 + "s"))(3) in a|},
+        [called_int, "(+1 hidden error)"],
+      )
+    ),
+    test_case("a fold's type error precedes two hidden errors", `Quick, () =>
+      check_fold(
+        {|let a = (¦^^fold(1 + "s" + "t"))(3) in a|},
+        [called_int, "(+2 hidden errors)"],
+      )
+    ),
+    test_case(
+      "a type error still takes priority over a projector error", `Quick, () =>
+      check_fold(
+        ~projector_error="boom",
+        {|let a = (¦^^fold((1 + "s")))(3) in a|},
+        [called_int, "(+1 hidden error)"],
+      )
+    ),
+    test_case("a projector error precedes the hidden count", `Quick, () =>
+      check_fold(
+        ~projector_error="boom",
+        {|let a = ¦^^fold((1 + "s", 2 + "t")) in a|},
+        ["boom", "(+2 hidden errors)"],
+      )
+    ),
+    test_case("a fold's type error stands alone with none hidden", `Quick, () =>
+      check_fold({|let a = (¦^^fold(1 + 2))(3) in a|}, [called_int])
+    ),
+    test_case(
+      "the outer fold counts an error inside another fold once", `Quick, () =>
+      check_fold(
+        {|let a = ¦^^fold((^^fold(1 + "s"), 2)) in a|},
+        ["1 hidden error"],
+      )
+    ),
+    test_case("a fold that hides no errors is ok", `Quick, () =>
+      check(
+        bool,
+        "not marked as an error",
+        false,
+        is_error(bar_at({|let a = ¦^^fold((1 + 1, 2 + 2)) in a|})),
       )
     ),
     test_case(
@@ -1951,11 +2135,7 @@ let tests = (
         let abs_typ =
           find(abs_infos, ~f=info =>
             switch (info) {
-            | InfoTyp({ user_term, _ }) =>
-              switch (Typ.written_term(user_term)) {
-              | TypAbs(_) => true
-              | _ => false
-              }
+            | InfoTyp({ user_term: { term: TypAbs(_), _ }, _ }) => true
             /* Only the info of the type function itself is sought. */
             | _ => false
             }
@@ -1973,10 +2153,8 @@ let tests = (
         let unapplied_opt =
           find(unapplied_infos, ~f=info =>
             switch (info) {
-            | InfoTyp({ user_term, _ }) =>
-              Option.exists(Typ.var_of(user_term), ~f=v =>
-                String.equal(TyVar.written(v), "Option")
-              )
+            | InfoTyp({ user_term: { term: Var(v), _ }, _ }) =>
+              String.equal(TyVar.written(v), "Option")
             /* Only the info of the `Option` reference is sought. */
             | _ => false
             }
@@ -1997,11 +2175,7 @@ let tests = (
         let arity_ap =
           find(arity_infos, ~f=info =>
             switch (info) {
-            | InfoTyp({ user_term, _ }) =>
-              switch (Typ.written_term(user_term)) {
-              | TypParamAp(_) => true
-              | _ => false
-              }
+            | InfoTyp({ user_term: { term: TypParamAp(_), _ }, _ }) => true
             /* Only the info of the type application is sought. */
             | _ => false
             }
@@ -2070,11 +2244,7 @@ let tests = (
         let non_arrow_ap =
           find(non_arrow_infos, ~f=info =>
             switch (info) {
-            | InfoTyp({ user_term, _ }) =>
-              switch (Typ.written_term(user_term)) {
-              | TypParamAp(_) => true
-              | _ => false
-              }
+            | InfoTyp({ user_term: { term: TypParamAp(_), _ }, _ }) => true
             /* Only the info of the type application is sought. */
             | _ => false
             }
@@ -2139,10 +2309,8 @@ let tests = (
         let m_typ_use =
           find(mod_infos, ~f=info =>
             switch (info) {
-            | InfoTyp({ user_term, _ }) =>
-              Option.exists(Typ.var_of(user_term), ~f=v =>
-                String.equal(TyVar.written(v), "M")
-              )
+            | InfoTyp({ user_term: { term: Var(v), _ }, _ }) =>
+              String.equal(TyVar.written(v), "M")
             /* Only the info of the type reference `M` is sought. */
             | _ => false
             }
@@ -2156,11 +2324,11 @@ let tests = (
         let ml_proj =
           find(mod_infos, ~f=info =>
             switch (info) {
-            | InfoTyp({ user_term, _ }) =>
-              switch (Typ.written_term(user_term)) {
-              | Path(Select(_, TypeStep, _)) => true
-              | _ => false
-              }
+            | InfoTyp({
+                user_term: { term: Path(Select(_, TypeStep, _)), _ },
+                _,
+              }) =>
+              true
             /* Only the info of the projection `M.L` is sought. */
             | _ => false
             }
@@ -2213,11 +2381,11 @@ let tests = (
         let projection_id =
           find(all_infos, ~f=info =>
             switch (info) {
-            | InfoTyp({ user_term, _ }) =>
-              switch (Typ.written_term(user_term)) {
-              | Path(Select(_, TypeStep, _)) => true
-              | _ => false
-              }
+            | InfoTyp({
+                user_term: { term: Path(Select(_, TypeStep, _)), _ },
+                _,
+              }) =>
+              true
             /* Only the info of the projection M.L is sought. */
             | _ => false
             }
@@ -2235,10 +2403,8 @@ let tests = (
         let m_use_id =
           find(all_infos, ~f=info =>
             switch (info) {
-            | InfoTyp({ user_term, _ }) =>
-              Option.exists(Typ.var_of(user_term), ~f=v =>
-                String.equal(TyVar.written(v), "M")
-              )
+            | InfoTyp({ user_term: { term: Var(v), _ }, _ }) =>
+              String.equal(TyVar.written(v), "M")
             /* Only the info of the type reference `M` is sought. */
             | _ => false
             }
@@ -2763,7 +2929,7 @@ let tests = (
             Exp.map_term(
               ~f_typ=
                 (continue, t) => {
-                  switch (Typ.written_term(t)) {
+                  switch (t.term) {
                   | Var(x) => note(Typ.rep_id(t), x)
                   /* No other form is a name. */
                   | _ => ()
@@ -2993,11 +3159,8 @@ let tests = (
                   _,
                 }) =>
                 Some(kind)
-              | InfoTyp({ user_term, typ_kind, _ })
-                  when
-                    Option.exists(Typ.var_of(user_term), ~f=x =>
-                      String.equal(TyVar.written(x), "R")
-                    ) =>
+              | InfoTyp({ user_term: { term: Var(x), _ }, typ_kind, _ })
+                  when String.equal(TyVar.written(x), "R") =>
                 Some(typ_kind)
               /* Only the binder `R` and its use are sought. */
               | _ => None

@@ -210,9 +210,7 @@ let rec observe =
   let observe = observe(~tuple_fields);
   /* A cast to ? asks nothing, including inside an annotated field. */
   let annotations =
-    List.filter(annotations, ~f=t =>
-      !Typ.written_unknown(Typ.strip_wrappers(t))
-    );
+    List.filter(annotations, ~f=t => !Typ.is_unknown(Typ.strip_wrappers(t)));
   let accepts = f => List.for_all(annotations, ~f=t => f(Types.head(t)));
   let element = t =>
     switch (Types.head(t)) {
@@ -231,12 +229,12 @@ let rec observe =
     switch (v.term) {
     | Constructor(c, Some(Some(t))) when fits(t) =>
       decide(String.equal(c, name) && Option.is_none(payload))
-    | Ap(_, { term: Constructor(c, Some(Some(schema))), _ }, arg)
-        when
-          switch (Typ.written_term(schema)) {
-          | Arrow(_, t) => fits(t)
-          | _ => false
-          } =>
+    | Ap(
+        _,
+        { term: Constructor(c, Some(Some({ term: Arrow(_, t), _ }))), _ },
+        arg,
+      )
+        when fits(t) =>
       switch (payload) {
       | Some(p) when String.equal(c, name) =>
         let args =

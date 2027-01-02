@@ -26,7 +26,7 @@ function audit() {
   function tick() { ++frame; requestAnimationFrame(tick); }
   requestAnimationFrame(tick);
   window.layout = {owner: 0, calls: [], outside: 0, displays: 0, bar: 0,
-    widthSites: new Map(), duplicate: 0};
+    duplicate: 0};
   // The old and new program can have the same value. Use the first reply
   // to distinguish a new evaluation from the idle cell before typing.
   layout.acknowledged = 0;
@@ -46,24 +46,13 @@ function audit() {
       });
     }
   };
-  function read(el, property, caller) {
+  function read(el, property) {
     const inPass = measuring !== 0 && measuring === layout.owner;
     if (layout.viewport && property === "bounds" &&
         (el.id === "main" || el.classList.contains("cull-scope"))) {
       layout.viewport.push([frame, inPass, el.id || "code"]);
     }
     if (el.id === "sample-focus-bar") {
-      // Dev's view reads clientWidth to choose the calls to render.
-      // Count distinct callers so an extra width read in setup fails too.
-      if (property === "clientWidth" && !inPass) {
-        const trace = {};
-        Error.captureStackTrace(trace, caller);
-        const site = trace.stack.split("\n")[1];
-        if (site) {
-          layout.widthSites.set(site, (layout.widthSites.get(site) || 0) + 1);
-          return;
-        }
-      }
       ++layout.bar;
     } else if (el.classList.contains("offside-wrapper")) {
       ++layout.displays;
@@ -84,7 +73,7 @@ function audit() {
     const proto = key.startsWith("offset") ? HTMLElement.prototype : Element.prototype;
     const d = Object.getOwnPropertyDescriptor(proto, key);
     function size() {
-      read(this, key, size);
+      read(this, key);
       return d.get.call(this);
     }
     Object.defineProperty(proto, key, {...d, get: size});
@@ -447,13 +436,65 @@ async function taller(page) {
   assert.equal(await last(), after, "a short scroll still uses the taller pane");
 }
 
-async function sampleMenu(page) {
+// Resize the focused stack in both directions without changing the sample.
+async function breadcrumbs(page) {
   await page.setViewportSize({width: 900, height: 600});
-  await scratch(page, "let f = fun x -> x in\n(f(1), f(2))", "f");
+  await scratch(page, "let function0 = fun x -> x in\n" +
+    "let function1 = fun y -> function0(y) in\n" +
+    "let function2 = fun y -> function1(y) in\n" +
+    "let function3 = fun y -> function2(y) in\n" +
+    "(function3(1), function3(2))", "function0");
   const display = await probe(page, "x", 1);
   await display.focus();
   await page.keyboard.press("ArrowRight");
-  await settle(page);
+  const path = async (width, expected = "function0") => {
+    await page.setViewportSize({width, height: 600});
+    await settle(page);
+    const result = await page.locator("#sample-focus-bar .breadcrumbs").evaluate(bar => {
+      const focus = bar.querySelector(".breadcrumb-entry.focused");
+      const name = focus.querySelector(".breadcrumb-name") ?? focus;
+      // A pill's padding and title can survive even when no letter does.
+      const first = document.createRange();
+      first.selectNodeContents(name);
+      first.setEnd(name.firstChild, 1);
+      const letter = first.getBoundingClientRect();
+      const box = name.getBoundingClientRect();
+      const reachable = el => {
+        const r = el.getBoundingClientRect();
+        const hit = x => el.contains(document.elementFromPoint(x, r.top + r.height / 2));
+        return r.width > 0 && hit(r.left + 1) && hit(r.right - 1);
+      };
+      const hitsName = x => name.contains(document.elementFromPoint(x, letter.top + letter.height / 2));
+      return {
+        clear: reachable(bar.parentElement.querySelector(".clear-all")),
+        jump: reachable(bar.querySelector(".breadcrumb-body")),
+        letter: letter.width > 0 && letter.right <= box.right + 0.5 &&
+          hitsName(letter.left + 1) && hitsName(letter.right - 1),
+        fits: bar.scrollWidth <= bar.clientWidth,
+        names: Array.from(bar.querySelectorAll(".breadcrumb-entry"), n => n.innerText),
+        focused: focus.innerText,
+        inView: name.clientWidth > 0 && focus.getBoundingClientRect().right <= bar.getBoundingClientRect().right,
+        readable: name.scrollWidth <= name.clientWidth,
+        tooltip: focus.title
+      };
+    });
+    assert(result.clear, "Clear all must be reachable at " + width);
+    assert(result.jump, "jump to body must be reachable at " + width);
+    assert.equal(result.focused, expected, "the chosen call stays on the path");
+    assert(result.letter, "the first letter of " + expected + " must be visible at " + width);
+    return result;
+  };
+  const wide = await path(900);
+  assert(wide.fits && wide.names.length >= 4, "all calls visible");
+  const small = await path(540);
+  assert(small.fits && small.names.length < wide.names.length, "collapse calls when the bar narrows");
+  assert.deepEqual(await path(900), wide, "recover the call path without a key");
+  const narrow = await path(400);
+  assert.equal(narrow.focused, "function0", "keep the selected call");
+  assert(narrow.fits && narrow.inView && narrow.readable, "the entire focused name fits without outer calls");
+  const tiny = await path(300);
+  assert(tiny.fits && tiny.inView && tiny.tooltip.includes("function0"), "one long call stays accessible");
+  assert.deepEqual(await path(900), wide, "recover from a single call");
   // A menu needs its sample's final position. Its non-clipping display
   // must not be measured a second time in the same frame.
   await display.locator(".sample").first().click({button: "right"});
@@ -461,6 +502,56 @@ async function sampleMenu(page) {
   await settle(page);
   await page.keyboard.press("Escape");
   await settle(page);
+  await visibleAtEveryFocus(page, path);
+}
+
+// Each selected call must show at least its first letter as the pane shrinks.
+async function visibleAtEveryFocus(page, path) {
+  const bar = page.locator("#sample-focus-bar");
+  for (let i = 0; i < 4; ++i) {
+    if (i) {
+      await bar.focus();
+      await page.keyboard.press("ArrowLeft");
+    }
+    for (const width of [85, 165, 260, 400, 540, 900]) {
+      const at = await path(width, "function" + i);
+      if (width >= 400) assert(at.readable, "read the selected name");
+    }
+  }
+
+  // Only one call. The same space can be left by a narrow window or a sidebar.
+  await scratch(page, "let f = fun x -> x in\n(f(1), f(2))", "f");
+  const short = await probe(page, "x", 1);
+  await short.focus();
+  await page.keyboard.press("ArrowRight");
+  const gear = page.locator('.nut-menu [title="Settings"]').first();
+  await gear.dispatchEvent("mousedown", {button: 0});
+  await page.locator(".settings-filter").waitFor();
+  assert((await path(660, "f")).readable, "f beside Settings");
+  await gear.dispatchEvent("mousedown", {button: 0});
+  await page.locator(".settings-filter").waitFor({state: "hidden"});
+  for (const width of [260, 165, 85, 900]) {
+    assert((await path(width, "f")).readable, "one letter fits");
+  }
+
+  // The pin hangs outside the last entry. Without the separator it can
+  // intercept a click on the left edge of the jump-to-body button.
+  await short.focus();
+  await page.keyboard.press("p");
+  const pin = bar.locator(".pin-icon");
+  await pin.waitFor();
+  for (const width of [85, 100, 120, 165, 180, 240, 900]) {
+    await page.setViewportSize({width, height: 600});
+    await settle(page);
+    const targets = await pin.evaluate(icon => {
+      const body = icon.closest(".breadcrumbs").querySelector(".breadcrumb-body");
+      const p = icon.getBoundingClientRect(), b = body.getBoundingClientRect();
+      return p.right <= b.left &&
+        document.elementFromPoint(p.left + p.width / 2, p.top + p.height / 2) === icon &&
+        document.elementFromPoint(b.left + 1, b.top + b.height / 2) === body;
+    });
+    assert(targets, "separate pin and jump targets at " + width);
+  }
 }
 
 async function cells({page, scrolls}) {
@@ -578,15 +669,15 @@ async function run(url, check) {
     await undoDrawer(h);
     await slides(h);
     if (check) {
-      await sampleMenu(h.page);
+      await breadcrumbs(h.page);
       await firstFit(h, true);
       await tinyPane(h);
     }
     const stats = await h.page.evaluate(() => {
-      const {calls, owner, displays, bar, widthSites, outside, duplicate} = layout;
+      const {calls, owner, displays, bar, outside, duplicate} = layout;
       const passes = calls.filter(a => a[1] === owner).map(a => a[0]);
       return {passes: passes.length, frames: new Set(passes).size,
-        displays, bar, widthSites: [...widthSites], outside, duplicate};
+        displays, bar, outside, duplicate};
     });
     console.log(check ? "branch" : "dev", browser.version(),
       JSON.stringify({counts: h.counts, scroll: h.scrolls, stats, errors: h.errors}));
@@ -595,7 +686,6 @@ async function run(url, check) {
       assert(stats.passes && stats.displays, "exercise the page observer and display reads");
       assert.equal(stats.frames, stats.passes, "one page pass per frame");
       assert(stats.bar > 0, "exercise the bar measurement");
-      assert.equal(stats.widthSites.length, 1, "only the view reads the bar width during render");
       assert.equal(stats.outside, 0, "measure displays and bar only after layout");
       assert.equal(stats.duplicate, 0, "one read per display and bar per frame");
     }

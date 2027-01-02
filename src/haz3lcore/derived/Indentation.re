@@ -18,44 +18,35 @@ let trim_non_content = (~members, seg: Segment.t) =>
       | p => Some(p),
   );
 
-/* Context (effective_prev, next, effective_next) per piece, one pass;
- * the effective_* fields skip linebreaks. Convex grout counts as
- * content: a hole filling a branch must anchor the next line's indent
- * exactly as a literal would, else the incrementor/child rules re-fire
- * and every hole-bearing line drifts deeper. */
-let compute_context =
-    (seg: Segment.t)
-    : list((option(Piece.t), option(Piece.t), option(Piece.t))) => {
-  /* Find next non-linebreak piece by scanning ahead */
-  let rec find_effective_next = (xs: list(Piece.t)): option(Piece.t) =>
-    switch (xs) {
-    | [] => None
-    | [Secondary(s), ...rest] when Secondary.is_linebreak(s) =>
-      find_effective_next(rest)
-    | [x, ..._] => Some(x)
-    };
-
-  let rec go =
-          (acc, xs: list(Piece.t), last_contentful: option(Piece.t))
-          : list((option(Piece.t), option(Piece.t), option(Piece.t))) =>
-    switch (xs) {
-    | [] => List.rev(acc)
-    | [x, ...rest] =>
-      let effective_prev = last_contentful;
-      let next = List.hd(rest);
-      let effective_next = find_effective_next(rest);
-      let new_last_contentful =
-        switch (x) {
-        | Secondary(s) when Secondary.is_linebreak(s) => last_contentful /* Skip linebreaks */
-        | _ => Some(x) /* Update for contentful pieces (incl. grout) */
-        };
-      go(
-        [(effective_prev, next, effective_next), ...acc],
+/* Keep the two neighbours of each break. A hole is an operand. A comment
+   is content too, except that comments before a case rule line up with
+   the rule. Look through a run of breaks and comments just once. */
+let compute_context = (seg: Segment.t) => {
+  let rec before = (rev, prev, was_break, pieces) =>
+    switch (pieces) {
+    | [] => rev
+    | [p, ...rest] =>
+      let lb = Piece.is_linebreak(p);
+      before(
+        [(prev, was_break, p), ...rev],
+        lb ? prev : Some(p),
+        lb,
         rest,
-        new_last_contentful,
       );
     };
-  go([], seg, None);
+  let rec after = (acc, next, following, pieces) =>
+    switch (pieces) {
+    | [] => acc
+    | [(prev, was_break, p), ...rest] =>
+      let ctx = (prev, next, following, was_break);
+      let here = Some(p);
+      let skip =
+        Piece.is_linebreak(p)
+        || Piece.is_secondary(p)
+        && Option.exists(following, ~f=Piece.is_case_rule);
+      after([ctx, ...acc], here, skip ? following : here, rest);
+    };
+  after([], None, None, before([], None, false, seg));
 };
 
 /* This does not strictly 'complete' a segment but rather does a
@@ -137,14 +128,9 @@ let is_complete_case_rule_with_body = (p: Piece.t): bool =>
 
 /* After a member, return to its own level. The operator gap of
    a missing semicolon can be on either side of the line break. */
-let member_boundary = (prev, next) => {
-  let gap =
-    fun
-    | Piece.Grout({ shape: Concave, _ }) => true
-    | _ => false;
-  Option.exists(prev, ~f=p => Piece.is_semi(p) || gap(p))
-  || Option.exists(next, ~f=gap);
-};
+let member_boundary = (prev, next) =>
+  Option.exists(prev, ~f=p => Piece.is_semi(p) || Segment.item_hole(p))
+  || Option.exists(next, ~f=Segment.item_hole);
 
 /* Linebreaks following these tiles should increment the indent. Basically
  * any non-infix-operator tiles which are concave on the right, except
@@ -262,32 +248,11 @@ and go_part =
   let trimmed = trim_non_content(~members, seg);
   let complete_trimmed_seg = shallow_complete_segment(trimmed);
   let context = compute_context(complete_trimmed_seg);
-  /* Mark pieces whose immediate predecessor (in the trimmed segment)
-     is a linebreak: a run of linebreaks must share one indent, not
-     staircase (each one's EFFECTIVE prev is still the incrementor) */
-  let prev_is_lb = {
-    let is_lb = (pc: Piece.t) =>
-      switch (pc) {
-      | Secondary(w) => Secondary.is_linebreak(w)
-      | _ => false
-      };
-    let rec mark = (acc, flag, xs) =>
-      switch (xs) {
-      | [] => List.rev(acc)
-      | [x, ...rest] => mark([flag, ...acc], is_lb(x), rest)
-      };
-    mark([], false, complete_trimmed_seg);
-  };
-  /* stack-safe zip (List.combine is not tail-recursive) */
-  let context =
-    List.rev(
-      List.rev_map2_exn(context, prev_is_lb, ~f=(ctx, lb) => (ctx, lb)),
-    );
   let (_, map) =
     List.fold2_exn(
       ~f=
         ((level: int, map: Id.Map.t(int)), p: Piece.t, ctx) => {
-          let ((prev, next, effective_next), prev_is_lb) = ctx;
+          let (prev, next, effective_next, prev_is_lb) = ctx;
           switch (p) {
           | Secondary(w) when Secondary.is_linebreak(w) =>
             let indent =
@@ -308,12 +273,7 @@ and go_part =
               | (Some(prev), _) when is_incrementor(prev) =>
                 prev_is_lb ? level : level + 2
               | (None, _) when not_top => base + 2
-              /* Check effective_next (skipping linebreaks) for case rule */
-              | _
-                  when
-                    Option.map(~f=Piece.is_case_rule, effective_next)
-                    == Some(true) => base
-              | (_, Some(next)) when Piece.is_case_rule(next) => base
+              | _ when Option.exists(effective_next, ~f=Piece.is_case_rule) => base
               /* Enter makes room for another member. Formatting a
                  closing brace itself still brings it back to base. */
               | _

@@ -806,28 +806,23 @@ x => Label colorings=[]|},
    and where they are used. */
 let texts_of_type_names = (src: string): list(string) =>
   Id.Map.data(info_map_of(src))
-  |> List.filter_map(~f=(info: Info.t) => {
-       let name =
-         switch (info) {
-         /* a constructor of a sum */
-         | InfoTyp(typ) when Info.typ_is_constructor_expected(typ) => false
-         | InfoTPat({ user_term: { term: Var(_), _ }, _ }) => true
-         | InfoTyp({ user_term, _ }) =>
-           Option.is_some(Typ.var_of(user_term))
-         | _ => false
-         };
-       if (name) {
+  |> List.filter_map(~f=(info: Info.t) =>
+       switch (info) {
+       /* a constructor of a sum */
+       | InfoTyp(typ) when Info.typ_is_constructor_expected(typ) => None
+       | InfoTPat({ user_term: { term: Var(_), _ }, _ })
+       | InfoTyp({ user_term: { term: Var(_), _ }, _ }) =>
          switch (ET.decide(~docs, ~indicated=None, Some(info))) {
          | Doc(d) => Some(d.explanation)
          | Prose(_)
          | Markdown(_)
          | NoDoc
          | DrvSyntax(_) => None
-         };
-       } else {
-         None;
-       };
-     })
+         }
+       /* Only names of types are of interest. */
+       | _ => None
+       }
+     )
   |> List.dedup_and_sort(~compare=String.compare);
 
 let alias_texts = ["`T` is the name of a type.", "`T` names a type."];
@@ -1237,11 +1232,7 @@ let parameterized_types_vdom_case =
           find_info(
             "type F = abs a -> [a] in let x : F(Int) = [1] in x",
             fun
-            | InfoTyp({ user_term, _ }) =>
-              switch (Typ.written_term(user_term)) {
-              | TypAbs(_) => true
-              | _ => false
-              }
+            | InfoTyp({ user_term: { term: TypAbs(_), _ }, _ }) => true
             /* Only the `abs` type is sought. */
             | _ => false,
           ),
@@ -1260,15 +1251,11 @@ let parameterized_types_vdom_case =
           find_info(
             "type Res = abs e -> abs o -> + Err(e) + Ok(o) in 1",
             fun
-            | InfoTyp({ user_term, _ }) =>
-              switch (Typ.written_term(user_term)) {
-              | TypAbs(_, body) =>
-                switch (Typ.written_term(body)) {
-                | TypAbs(_) => true
-                | _ => false
-                }
-              | _ => false
-              }
+            | InfoTyp({
+                user_term: { term: TypAbs(_, { term: TypAbs(_), _ }), _ },
+                _,
+              }) =>
+              true
             /* Only the outer `abs` is sought. */
             | _ => false,
           ),
@@ -1286,11 +1273,7 @@ let parameterized_types_vdom_case =
           find_info(
             "type T = rec R -> abs a -> + Leaf + Branch(R(a)) in 1",
             fun
-            | InfoTyp({ user_term, _ }) =>
-              switch (Typ.written_term(user_term)) {
-              | Rec(_) => true
-              | _ => false
-              }
+            | InfoTyp({ user_term: { term: Rec(_), _ }, _ }) => true
             /* Only the `rec` type is sought. */
             | _ => false,
           ),
@@ -1310,11 +1293,7 @@ let parameterized_types_vdom_case =
           find_info(
             "type F = abs a, b -> (a, b) in let x : F(Int, Bool) = (1, true) in x",
             fun
-            | InfoTyp({ user_term, _ }) =>
-              switch (Typ.written_term(user_term)) {
-              | TypAbs(_) => true
-              | _ => false
-              }
+            | InfoTyp({ user_term: { term: TypAbs(_), _ }, _ }) => true
             /* Only the `abs` type is sought. */
             | _ => false,
           ),
@@ -1352,11 +1331,7 @@ let parameterized_types_vdom_case =
           find_info(
             "type T(a, b) = (a, b) in let x : T(Int, Bool) = (1, true) in x",
             fun
-            | InfoTyp({ user_term, _ }) =>
-              switch (Typ.written_term(user_term)) {
-              | TypParamAp(_) => true
-              | _ => false
-              }
+            | InfoTyp({ user_term: { term: TypParamAp(_), _ }, _ }) => true
             /* Only the type application is sought. */
             | _ => false,
           ),
@@ -1382,11 +1357,8 @@ let parameterized_types_vdom_case =
           find_info(
             deferred_src,
             fun
-            | InfoTyp({ user_term, _ }) =>
-              switch (Typ.written_term(user_term)) {
-              | TypParamAp(_, arg) => TypDeferral.has_deferral(arg)
-              | _ => false
-              }
+            | InfoTyp({ user_term: { term: TypParamAp(_, arg), _ }, _ }) =>
+              TypDeferral.has_deferral(arg)
             /* Only the application with a deferred argument is sought. */
             | _ => false,
           ),
@@ -1414,11 +1386,7 @@ let parameterized_types_vdom_case =
           find_info(
             deferred_src,
             fun
-            | InfoTyp({ user_term, _ }) =>
-              switch (Typ.written_term(user_term)) {
-              | Deferral => true
-              | _ => false
-              }
+            | InfoTyp({ user_term: { term: Deferral, _ }, _ }) => true
             /* Only the `_` argument is sought. */
             | _ => false,
           ),
@@ -1436,11 +1404,8 @@ let parameterized_types_vdom_case =
           find_info(
             "type F(a) = [a] in type B = F(_) in 1",
             fun
-            | InfoTyp({ user_term, _ }) =>
-              switch (Typ.written_term(user_term)) {
-              | TypParamAp(_, arg) => TypDeferral.has_deferral(arg)
-              | _ => false
-              }
+            | InfoTyp({ user_term: { term: TypParamAp(_, arg), _ }, _ }) =>
+              TypDeferral.has_deferral(arg)
             /* Only the application with a deferred argument is sought. */
             | _ => false,
           ),
@@ -1458,11 +1423,7 @@ let parameterized_types_vdom_case =
           find_info(
             "let f : poly a, b -> (a, b) -> a = typfun a, b -> fun (x, _) -> x in f@<Int, Bool>",
             fun
-            | InfoTyp({ user_term, _ }) =>
-              switch (Typ.written_term(user_term)) {
-              | Poly(_) => true
-              | _ => false
-              }
+            | InfoTyp({ user_term: { term: Poly(_), _ }, _ }) => true
             /* Only the `poly` type is sought. */
             | _ => false,
           ),
@@ -1533,11 +1494,7 @@ let parameterized_types_vdom_case =
       check_examples(
         "type F = abs a -> [a] in 1",
         fun
-        | InfoTyp({ user_term, _ }) =>
-          switch (Typ.written_term(user_term)) {
-          | TypAbs(_) => true
-          | _ => false
-          }
+        | InfoTyp({ user_term: { term: TypAbs(_), _ }, _ }) => true
         /* Only the `abs` type is sought. */
         | _ => false,
       );
@@ -1553,22 +1510,14 @@ let parameterized_types_vdom_case =
         check_examples(
           src,
           fun
-          | InfoTyp({ user_term, _ }) =>
-            switch (Typ.written_term(user_term)) {
-            | TypParamAp(_) => true
-            | _ => false
-            }
+          | InfoTyp({ user_term: { term: TypParamAp(_), _ }, _ }) => true
           /* Only the type application is sought. */
           | _ => false,
         )
       );
       let is_rec: Info.t => bool =
         fun
-        | InfoTyp({ user_term, _ }) =>
-          switch (Typ.written_term(user_term)) {
-          | Rec(_) => true
-          | _ => false
-          }
+        | InfoTyp({ user_term: { term: Rec(_), _ }, _ }) => true
         /* Only the `rec` type is sought. */
         | _ => false;
       let rec_type = "type P = rec P -> + Z + S(P) in 1";
@@ -1596,11 +1545,7 @@ let parameterized_types_vdom_case =
       check_examples(
         "type T(a, b) = (a, b) in type U = T(Int, _) in 1",
         fun
-        | InfoTyp({ user_term, _ }) =>
-          switch (Typ.written_term(user_term)) {
-          | TypParamAp(_) => true
-          | _ => false
-          }
+        | InfoTyp({ user_term: { term: TypParamAp(_), _ }, _ }) => true
         /* Only the application with a deferred argument is sought. */
         | _ => false,
       );
@@ -1920,11 +1865,8 @@ let labeled_pat_and_typ_docs = () => {
     ("LabeledTyp", "Tuple2Typ"),
     eq_docs(~src="let x : (a=Int, b=Int) = ? in x", ~entries_of=info =>
       switch (info) {
-      | InfoTyp({ user_term, _ }) =>
-        switch (Typ.written_term(user_term)) {
-        | Prod(entries) => Some((TupleEntry.eq_ids(entries), info))
-        | _ => None
-        }
+      | InfoTyp({ user_term: { term: Prod(entries), _ }, _ }) =>
+        Some((TupleEntry.eq_ids(entries), info))
       | _ => None
       }
     ),

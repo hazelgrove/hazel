@@ -65,7 +65,7 @@ let graph = ty => {
       );
       id;
     };
-    switch (Typ.written_term(ty)) {
+    switch (ty.term) {
     | Rec(tp, body) =>
       let id = alloc();
       let body = build(bind(tp, Recursive(id)), body);

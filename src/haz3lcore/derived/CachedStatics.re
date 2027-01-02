@@ -109,20 +109,25 @@ let compute_targets =
   Id.Map.fold(
     effective_probe_ids,
     ~init=Id.Map.empty,
-    ~f=(~key as id, ~data as (), acc) => {
+    ~f=(~key as raw_id, ~data as (), acc) => {
+      let id = FunctionSugar.sample_id(raw_id, info_map);
       let refs =
         switch (Statics.Map.lookup_exp(id, info_map)) {
-        | Some(_) when ambient(id) => []
+        | Some(_) when ambient(raw_id) => []
         | Some(_) => Statics.Map.refs_in(info_map, id)
         | None =>
           switch (Statics.Map.lookup_pat(id, info_map)) {
-          | Some(_) when ambient(id) => []
+          | Some(_) when ambient(raw_id) => []
           | Some(_) => Statics.Map.bound_in(info_map, id)
           | None => []
           }
         };
       let spec: Sample.capture_spec = { refs: refs };
-      Id.Map.set(acc, ~key=id, ~data=spec);
+      if (List.is_empty(refs) && Id.Map.mem(acc, id)) {
+        acc;
+      } else {
+        Id.Map.set(acc, ~key=id, ~data=spec);
+      };
     },
   );
 };
@@ -145,8 +150,8 @@ let mark_cast = (m, cast, v: Exp.t, ana) => {
   /* A tuple already has its shape even when a field is unfinished.
      A cast waiting for a label hole has not failed. */
   let ready = () =>
-    switch (v.term, Ascriptions.view_of(ana)) {
-    | (Tuple(es), Prod(ts)) =>
+    switch (v.term, Ascriptions.head_of(ana)) {
+    | (Tuple(es), { term: Prod(ts), _ }) =>
       switch (
         TupleEntry.line_up_all(
           List.map(es, ~f=TupleEntry.value_claim),
@@ -314,11 +319,7 @@ let mark_dynamic_errors = (term, info_map) => {
   let written =
     Id.Map.exists(info_map, ~f=info =>
       switch (info) {
-      | Info.InfoTyp({ user_term, _ }) =>
-        switch (Typ.written_term(user_term)) {
-        | Sig(Open(_)) => true
-        | _ => false
-        }
+      | Info.InfoTyp({ user_term: { term: Sig(Open(_)), _ }, _ }) => true
       | _ => false
       }
     );

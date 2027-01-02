@@ -16,19 +16,6 @@ open Poly;
  * - A probed function application should have the same call_stack as before entering the function
  */
 
-/* Helper to get all samples from evaluated code with probes */
-let get_all_samples = (code: string): list(Sample.t) => {
-  let (_term, elaborated, _info_map, targets) = parse_with_probes(code);
-  let (_, state) =
-    Evaluator.evaluate(
-      ~eval_info=EvalInfo.of_targets(targets),
-      ~env=Builtins.env_init,
-      elaborated,
-    );
-  let probes = EvaluatorState.get_probes(state);
-  Id.Map.to_alist(probes) |> List.concat_map(~f=snd);
-};
-
 /* Show call stack for debugging */
 let show_call_stack = (cs: CallStack.t): string =>
   "["
@@ -566,7 +553,7 @@ let ids_of_term = (e: Exp.t): list(Id.t) => {
     Exp.map_term(
       ~f_exp=f,
       ~f_pat=f,
-      ~f_typ=Grammar.map_written(f),
+      ~f_typ=f,
       ~f_tpat=f,
       ~f_rul=f,
       ~f_label=f,
@@ -598,7 +585,7 @@ let with_fresh_ids = (e: Exp.t): Exp.t => {
   Exp.map_term(
     ~f_exp=f,
     ~f_pat=f,
-    ~f_typ=Grammar.map_written(f),
+    ~f_typ=f,
     ~f_tpat=f,
     ~f_rul=f,
     ~f_label=f,

@@ -85,6 +85,7 @@ type down('s, 'a) = {
 };
 type saved = {
   down: down(binding, let_binding),
+  signature_spelling: bool,
   uses: CoCtx.t,
   finished: let_finished,
   local: Map.t,
@@ -523,11 +524,14 @@ let prepare =
         );
       },
     );
-  let complete = (uses, m) => {
+  let complete = (binding, uses, m) => {
+    /* Statics may have chosen the signature spelling at the binder.
+       That choice depends on siblings outside the saved definition. */
+    let signature_spelling = !phys_equal(binding, down.binding);
     let prior =
       switch (old, kept) {
       | (Some(s), Unchanged | Moved(_))
-          when probes_unchanged(pass, s.local) && CoCtx.equal(s.uses, uses) =>
+          when Bool.equal(signature_spelling, s.signature_spelling) && probes_unchanged(pass, s.local) && CoCtx.equal(s.uses, uses) =>
         switch (kept) {
         | Unchanged => Some(s)
         | Moved(move) => move_finish(s, down, move)
@@ -539,9 +543,10 @@ let prepare =
       Option.value_or_thunk(
         prior,
         ~default=() => {
-          let (finished, local) = finish(down.binding, uses, down.infos);
+          let (finished, local) = finish(binding, uses, down.infos);
           {
             down,
+            signature_spelling,
             uses,
             finished,
             local,

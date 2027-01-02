@@ -2397,8 +2397,18 @@ let lexeme_edit_test =
  * id: an ascription edited in place. */
 let retype = (~from: Typ.term, ~to_: Typ.term, exp: Exp.t): Exp.t => {
   let f_typ = (continue, t: Typ.t): Typ.t =>
-    Typ.fast_equal(t, Typ.with_term(t, from))
-      ? Typ.with_term(t, to_) : continue(t);
+    Typ.fast_equal(
+      t,
+      {
+        ...t,
+        term: from,
+      },
+    )
+      ? {
+        ...t,
+        term: to_,
+      }
+      : continue(t);
   TermBase.Exp.map_term(~f_typ, exp);
 };
 
@@ -2483,9 +2493,12 @@ let module_annotation_edits =
           TermBase.Exp.map_term(
             ~f_typ=
               (continue, t) =>
-                switch (Typ.written_term(t)) {
+                switch (t.term) {
                 | Atom(Int)
-                | Unknown(_) => Typ.with_term(t, Atom(Bool))
+                | Unknown(_) => {
+                    ...t,
+                    term: Atom(Bool),
+                  }
                 | _ => continue(t)
                 },
             before,
@@ -2658,15 +2671,13 @@ let qcheck_remembering_equality_agrees = {
       lexeme: Some("respelled"),
     },
   };
-  let with_plus = (t: Typ.t): Typ.t =>
-    Grammar.typ({
-      ...Grammar.written(t),
-      annotation: {
-        ...Grammar.written(t).annotation,
-        ids:
-          Grammar.written(t).annotation.ids @ List.init(50, ~f=_ => Id.mk()),
-      },
-    });
+  let with_plus = (t: Typ.t): Typ.t => {
+    ...t,
+    annotation: {
+      ...t.annotation,
+      ids: t.annotation.ids @ List.init(50, ~f=_ => Id.mk()),
+    },
+  };
   /* The n-th term of the kind changed, modulo how many there are, or None if
      there is none. */
   let change_nth = (n, kind, e: Exp.t): option(Exp.t) => {
@@ -2689,12 +2700,11 @@ let qcheck_remembering_equality_agrees = {
         | `Paren => change(true, e => Exp.fresh(Parens(e)), continue, e)
         | _ => of_kind(`Exp, continue, e)
         };
-      let visit_typ = Grammar.map_written(of_kind(`Typ));
       let f_typ = (continue, t: Typ.t) =>
-        switch (kind, Typ.written_term(t)) {
+        switch (kind, t.term) {
         /* One entry alone always has the plus. */
         | (`Plus, Sum([_, _, ..._])) => change(true, with_plus, continue, t)
-        | _ => visit_typ(continue, t)
+        | _ => of_kind(`Typ, continue, t)
         };
       Exp.map_term(
         ~f_exp,
@@ -2738,10 +2748,10 @@ let qcheck_remembering_equality_agrees = {
         );
     let same = Equality.syntactic_with_annotations_remembering();
     let listing = Equality.(with_annotations(syntactic));
-    let agree = (id, same, listing, xs, ys) =>
+    let agree = (same, listing, xs, ys) =>
       List.for_all(xs, ~f=x =>
         List.for_all(ys, ~f=y =>
-          !Id.equal(id(x), id(y))
+          !Id.equal(IdTagged.rep_id(x), IdTagged.rep_id(y))
           || Bool.equal(same(x, y), listing(x, y))
         )
       );
@@ -2750,10 +2760,10 @@ let qcheck_remembering_equality_agrees = {
       versions,
       ~f=version => {
         let (exps', typs') = terms(version);
-        agree(Exp.rep_id, same.exp, listing.exp, exps, exps')
-        && agree(Exp.rep_id, same.exp, listing.exp, exps', exps)
-        && agree(Typ.rep_id, same.typ, listing.typ, typs, typs')
-        && agree(Typ.rep_id, same.typ, listing.typ, typs', typs);
+        agree(same.exp, listing.exp, exps, exps')
+        && agree(same.exp, listing.exp, exps', exps)
+        && agree(same.typ, listing.typ, typs, typs')
+        && agree(same.typ, listing.typ, typs', typs);
       },
     );
   };
@@ -2912,9 +2922,11 @@ let partial_completion_edit_test =
    the id it has. */
 let replace_type_name = (~from: string, ~to_: string, exp: Exp.t): Exp.t => {
   let f_typ = (continue, ty: Typ.t): Typ.t =>
-    switch (Typ.written_term(ty)) {
-    | Var(x) when String.equal(TyVar.written(x), from) =>
-      Typ.with_term(ty, Var(TyVar.of_written(to_)))
+    switch (ty.term) {
+    | Var(x) when String.equal(TyVar.written(x), from) => {
+        ...ty,
+        term: Var(TyVar.of_written(to_)),
+      }
     | _ => continue(ty)
     };
   TermBase.Exp.map_term(~f_typ, exp);
@@ -3064,7 +3076,11 @@ let replace_annotation = (~from: string, ~to_: string, exp: Exp.t): Exp.t => {
     ~f_typ=
       (continue, t: Typ.t) =>
         Typ.fast_equal(t, from)
-          ? Typ.with_term(t, Typ.written_term(to_)) : continue(t),
+          ? {
+            ...t,
+            term: to_.term,
+          }
+          : continue(t),
     exp,
   );
 };
@@ -3186,8 +3202,11 @@ let test_reversed_sum_edit = () => {
     Exp.map_term(
       ~f_typ=
         (continue, t: Typ.t) =>
-          switch (Typ.written_term(t)) {
-          | Sum(entries) => Typ.with_term(t, Sum(List.rev(entries)))
+          switch (t.term) {
+          | Sum(entries) => {
+              ...t,
+              term: Sum(List.rev(entries)),
+            }
           /* There is only the one sum. */
           | _ => continue(t)
           },
@@ -4312,11 +4331,11 @@ let without_items =
         },
     ~f_typ=
       (continue, ty) =>
-        switch (Typ.written_term(ty)) {
+        switch (ty.term) {
         | Sig(Open(items)) =>
-          continue(
-            Typ.with_term(
-              ty,
+          continue({
+            ...ty,
+            term:
               Sig(
                 Open(
                   List.filter(items, ~f=item =>
@@ -4328,8 +4347,7 @@ let without_items =
                   ),
                 ),
               ),
-            ),
-          )
+          })
         | _ => continue(ty)
         },
     exp,
@@ -4391,8 +4409,11 @@ let retype_int_to_string = (exp: Exp.t): Exp.t =>
   TermBase.Exp.map_term(
     ~f_typ=
       (continue, t: Typ.t) =>
-        switch (Typ.written_term(t)) {
-        | Atom(Int) => Typ.with_term(t, Atom(String))
+        switch (t.term) {
+        | Atom(Int) => {
+            ...t,
+            term: Atom(String),
+          }
         /* Intentionally a wildcard: only `Int` changes, and every other
            type, leaf or not, goes to `continue`, the standard traversal,
            which looks for `Int`s in its children. */

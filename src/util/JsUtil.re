@@ -728,11 +728,15 @@ let scroll_main_by = (dy: float): unit =>
  * Uses float arithmetic throughout: scrollTop is sub-pixel (especially with
  * trackpad scrolling), and OCaml int ops compile to JS `| 0` which truncates
  * the fractional part, causing visible drift on each toggle. */
+let bar_width = ref(None);
+let focus_bar_width = () => Option.value(bar_width^, ~default=600);
 let setup_focus_bar_scroll_compensation = {
   let current = ref(None);
   let height = ref(None);
   let measure = (bar: Js.t(Dom_html.element)) => {
-    let h = Js.to_float(bar##getBoundingClientRect##.height);
+    let rect = AfterLayout.bounds(bar);
+    bar_width := Some(int_of_float(Js.to_float(rect##.width)));
+    let h = Js.to_float(rect##.height);
     let delta = h -. Option.value(height^, ~default=h);
     height := Some(h);
     if (!Float.equal(delta, 0.) && Float.(main_scroll_top() > 0.)) {
@@ -764,6 +768,7 @@ let setup_focus_bar_scroll_compensation = {
     if (!Option.equal(phys_equal, bar, current^)) {
       Option.iter(current^, ~f=AfterLayout.unwatch(watcher));
       current := bar;
+      bar_width := None;
       height := None;
       Option.iter(
         bar,
@@ -975,6 +980,51 @@ module QueryParams = {
            Js.some(Js.string(href)),
          );
        });
+  };
+
+  /* Keep the raw page and fragment, including any escapes and the #. */
+  let parts = () => {
+    let href = Js.to_string(Dom_html.window##.location##.href);
+    let (address, fragment) =
+      switch (String.lsplit2(href, ~on='#')) {
+      | Some((address, fragment)) => (address, "#" ++ fragment)
+      | None => (href, "")
+      };
+    switch (String.lsplit2(address, ~on='?')) {
+    | Some((page, query)) => (page, query, fragment)
+    | None => (address, "", fragment)
+    };
+  };
+
+  /* Re-encoding the query would drop bare flags and rewrite escapes. Decode
+     only the keys, just as get_param does. */
+  let remove_params = (names: list(string)): unit => {
+    let (page, query, fragment) = parts();
+    let kept =
+      String.split(query, ~on='&')
+      |> List.filter(~f=param => {
+           let key =
+             switch (String.lsplit2(param, ~on='=')) {
+             | Some((key, _)) => key
+             | None => param
+             };
+           !List.mem(names, Url.urldecode(key), ~equal=String.equal);
+         });
+    let href =
+      page
+      ++ (List.is_empty(kept) ? "" : "?" ++ String.concat(~sep="&", kept))
+      ++ fragment;
+    /* A sandboxed frame may not change its address. */
+    let history = Dom_html.window##.history;
+    try(
+      history##replaceState(
+        history##.state,
+        Js.string(""),
+        Js.some(Js.string(href)),
+      )
+    ) {
+    | Js_error.Exn(_) => ()
+    };
   };
 };
 

@@ -66,7 +66,7 @@ let pad_ids =
 };
 
 let necessary_ids: Typ.t => int = ty =>
-  switch (Typ.written_term(ty)) {
+  switch (ty.term) {
   /* "()", "Void" and "{}" print from rep_id */
   | Prod([]) => 1
   | Sum([]) => 1
@@ -125,7 +125,7 @@ let pad_typ_ids: Typ.t => Typ.t =
   Typ.map_term(
     ~f_typ=
       (cont, ty) => {
-        let current_ids = Typ.ids(ty);
+        let current_ids = ty.annotation.ids;
         let needed_ids = necessary_ids(ty);
         let ids =
           current_ids
@@ -133,20 +133,18 @@ let pad_typ_ids: Typ.t => Typ.t =
               Id.mk()
             );
         let term: Typ.term =
-          switch (Typ.written_term(ty)) {
+          switch (ty.term) {
           | Sum(variants) => Sum(List.map(~f=pad_variant_ann, variants))
           /* Only a sum has variants. */
           | term => term
           };
-        cont(
-          Grammar.typ({
-            term,
-            annotation: {
-              ...Grammar.written(ty).annotation,
-              ids,
-            },
-          }),
-        );
+        cont({
+          term,
+          annotation: {
+            ...ty.annotation,
+            ids,
+          },
+        });
       },
     ~f_tpat=
       (cont, tp) => {

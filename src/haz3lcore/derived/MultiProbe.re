@@ -158,20 +158,17 @@ let term_is_hole = (term: Language.Any.t): bool =>
   switch (term) {
   | Exp({ term: EmptyHole | MultiHole(_), _ })
   | Pat({ term: EmptyHole | MultiHole(_), _ })
+  | Typ({ term: Unknown(Hole(EmptyHole | MultiHole(_))), _ })
   | TPat({ term: EmptyHole | MultiHole(_), _ })
   | MPat({ term: EmptyHole | MultiHole(_), _ })
   | Label({ term: EmptyHole | MultiHole(_), _ })
   /* A MultiHole of items is a sequence of them. */
   | Mod({ term: EmptyHole, _ })
   | Sig({ term: EmptyHole, _ }) => true
-  | Typ(ty) =>
-    switch (Language.Typ.written_term(ty)) {
-    | Unknown(Hole(EmptyHole | MultiHole(_))) => true
-    | _ => false
-    }
   /* Whatever has another form is no hole, in each of the sorts. */
   | Exp(_)
   | Pat(_)
+  | Typ(_)
   | TPat(_)
   | Hyp(_)
   | MPat(_)
@@ -186,12 +183,8 @@ let term_is_hole = (term: Language.Any.t): bool =>
 let term_is_parens = (term: Language.Any.t): bool =>
   switch (term) {
   | Exp({ term: Parens(_), _ })
-  | Pat({ term: Parens(_), _ }) => true
-  | Typ(ty) =>
-    switch (Language.Typ.written_term(ty)) {
-    | Parens(_) => true
-    | _ => false
-    }
+  | Pat({ term: Parens(_), _ })
+  | Typ({ term: Parens(_), _ }) => true
   /* Whether the term is itself in parentheses: no other form is. */
   | _ => false
   };
@@ -253,25 +246,21 @@ let let_body_is_hole = (term: Language.Any.t): bool =>
   | _ => false
   };
 
-/* Under any number of polys, only an arrow is evidence of a function.
-   An unknown alone would rule out probes on unfinished terms. */
-let has_function_type = (id: Id.t, info_map: Language.Statics.Map.t): bool => {
-  open Language;
-  let arrow = (ctx, ty) =>
-    switch (Typ.function_form(ctx, ty)) {
-    | Some(`Arrow) => true
-    | Some(`Unknown)
-    | None => false
-    };
-  switch (Statics.Map.lookup(id, info_map)) {
-  | Some(InfoExp({ typ_ctx, elab_syn_ty, ana, _ })) =>
-    arrow(typ_ctx, elab_syn_ty) || arrow(typ_ctx, ana)
-  | Some(info) =>
-    Statics.Map.ty_of(id, info_map)
-    |> Option.exists(~f=arrow(Info.typ_ctx_of(info)))
-  | None => false
+/* Also under `poly`s: a function whose `typfun` is left out has the type of
+   that. */
+let is_function_type = Language.Typ.is_arrow(~under_polys=true);
+
+/* Whether the term is a function: it synthesizes a function type, or a
+   function is what it is expected to be, as for a `?`-typed term in a
+   function's place. */
+let has_function_type = (id: Id.t, info_map: Language.Statics.Map.t): bool =>
+  switch (Language.Statics.Map.lookup_exp(id, info_map)) {
+  | Some({ elab_syn_ty, ana, _ }) =>
+    is_function_type(elab_syn_ty) || is_function_type(ana)
+  | None =>
+    Language.Statics.Map.ty_of(id, info_map)
+    |> Option.exists(~f=is_function_type)
   };
-};
 
 let term_spans_multiple_rows =
     (id: Id.t, data: TermData.t, measured: Measured.t): bool =>

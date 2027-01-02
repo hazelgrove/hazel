@@ -175,10 +175,8 @@ let rec map_html = (f, d) => {
 
 let builtin = (name, ty, map): BuiltinsUtil.fn => {
   name,
-  arg:
-    Grammar.written(Fresh.Typ.prod([ty, Fresh.Typ.arrow(unknown, unknown)])).
-      term,
-  ret: Typ.written_term(ty),
+  arg: Fresh.Typ.prod([ty, Fresh.Typ.arrow(unknown, unknown)]).term,
+  ret: ty.term,
   imp: binary((d, f) => map(f, d)),
   custom_statics: None,
 };
