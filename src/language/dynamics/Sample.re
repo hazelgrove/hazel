@@ -422,18 +422,42 @@ module Focus = {
     Some(CallStack.extend(ap_id, sample.call_stack));
   };
 
-  /* Returns Some(ap_id) only when cursor is on an application with a variable
-     in function position (enabling step-into and pinning). Excludes constructor
-     applications and applications with non-variable functions (e.g. lambdas). */
-  let cur_var_ap = (info: Info.t): option(Id.t) =>
+  /* The sample, its menu, and the breadcrumb all name the same call.
+     Keep the application's own id even when the name is wrapped. */
+  let call_head = (info: Info.t) =>
     switch (info) {
-    | InfoExp({
-        user_term: { term: Ap(_, { term: Var(_), _ }, _), _ } as ap,
-        _,
-      }) =>
-      Some(Exp.rep_id(ap))
+    | InfoExp({ user_term: { term: Ap(_, head, _), _ }, _ }) =>
+      Some(Exp.strip_wrappers(head))
+    /* Only an Ap has the application id paired with this call head. */
     | _ => None
     };
+
+  let named_head = (head: Exp.t) =>
+    switch (head.term) {
+    | Var(name) => Some(name)
+    | Dot(_, label) => Label.name(label)
+    /* This filter selects just variable and member references for binding lookup. */
+    | _ => None
+    };
+
+  let named_call_head = info =>
+    Option.filter(call_head(info), ~f=head =>
+      Option.is_some(named_head(head))
+    );
+
+  let cur_var_ap = info =>
+    Option.map(named_call_head(info), ~f=_ => Info.id_of(info));
+
+  let call_name = info => {
+    let+ head = call_head(info);
+    switch (head.term) {
+    | Constructor(name, _)
+    | BuiltinFun(name) => name
+    | Fun(_) => {js|λ|js}
+    /* Any expression can be called. Without a syntax-specific display name, use its reference name or the generic call label. */
+    | _ => Option.value(named_head(head), ~default="fn")
+    };
+  };
 
   let relation =
       (~trimmed: bool, ~ap_id: option(Id.t), cursor: t, sample: sample)
@@ -864,6 +888,7 @@ module Capture = {
     probe_id: Id.t, /* the clicked sample's identity (with call_stack) */
     time: float,
     seq: int,
+    frame: option(CallStack.frame),
     call_stack: CallStack.t,
     step_start: int,
     step_end: int,
@@ -874,6 +899,7 @@ let capture_of_sample = (sample: t): Capture.t => {
   probe_id: sample.syntax_id,
   time: sample.time,
   seq: sample.seq,
+  frame: sample.frame,
   call_stack: sample.call_stack,
   step_start: sample.step_start,
   step_end: sample.step_end,

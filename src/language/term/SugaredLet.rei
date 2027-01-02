@@ -1,4 +1,9 @@
 type parameter;
+type value_parameter = {
+  pattern: TermBase.Pat.t,
+  site: Util.Id.t,
+};
+let value_params_with_sites: list(parameter) => list(value_parameter);
 let value_params: list(parameter) => list(TermBase.Pat.t);
 let desugar_module:
   (TermBase.MPat.t, TermBase.Exp.t) => (TermBase.MPat.t, TermBase.Exp.t);

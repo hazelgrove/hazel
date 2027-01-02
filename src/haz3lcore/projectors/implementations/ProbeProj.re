@@ -930,43 +930,15 @@ let sample_menu = (probe: Id.t, sample: Sample.t): OpenMenu.owner => {
 
 let step_into_sample =
     (~id: Id.t, ~parent, ~sample: Sample.t, ~ap_id: Id.t): Ui_effect.t(unit) => {
-  /* ap_id (from statics) enriched with the sample's recorded fn_name/def_id. */
-  let dyn = sample.frame;
-  let frame: CallStack.frame = {
-    id: ap_id,
-    name: Option.bind(dyn, ~f=(f: CallStack.frame) => f.name),
-    fn_def_id: Option.bind(dyn, ~f=(f: CallStack.frame) => f.fn_def_id),
-  };
+  let frame = CallStack.frame_at(ap_id, sample.frame);
   Effect.Many([
     OpenMenu.close(sample_menu(id, sample)),
     parent(Probe(StepInto(sample.call_stack, frame))),
   ]);
 };
 
-/* Step-into possible when: (static) the call is a named non-builtin var, or
- * (dynamic) the sample recorded a navigable fn_def_id from user code — the
- * latter covers higher-order and partial-application calls. */
-let can_step_into = (statics: Language.Statics.Info.t, sample: Sample.t): bool => {
-  let fn_var_name =
-    switch (statics) {
-    | InfoExp({
-        user_term: { term: Ap(_, { term: Var(name), _ }, _), _ },
-        _,
-      }) =>
-      Some(name)
-    | _ => None
-    };
-  let is_builtin = name =>
-    Option.is_some(Environment.lookup(Builtins.env_init, name));
-  let static_ok = Option.exists(fn_var_name, ~f=name => !is_builtin(name));
-  /* Suppress the dynamic offer for direct builtin call sites: their fn_def_id
-     points to library code with nowhere to step. */
-  let static_fn_is_builtin = Option.exists(fn_var_name, ~f=is_builtin);
-  let dynamic_ok =
-    !static_fn_is_builtin
-    && Option.exists(sample.frame, ~f=f => Option.is_some(f.fn_def_id));
-  static_ok || dynamic_ok;
-};
+let can_step_into = (info: ProjectorBase.info, sample: Sample.t) =>
+  info.can_step_into(Option.bind(sample.frame, ~f=f => f.fn_def_id));
 
 let pin_action = (ctx: probe_ctx, sample: Sample.t) => {
   let is_pinned = show_pin(ctx, sample);
@@ -1076,20 +1048,6 @@ let sample_primary_actions =
   };
 };
 
-let get_fn_name_from_statics =
-    (statics: Language.Statics.Info.t): option(string) =>
-  switch (statics) {
-  | InfoExp({ user_term: { term: Ap(_, fn_exp, _), _ }, _ }) =>
-    switch (fn_exp.term) {
-    | Var(name) => Some(name)
-    | Constructor(name, _) => Some(name)
-    | Fun(_) => Some({js|λ|js})
-    | BuiltinFun(name) => Some(name)
-    | _ => Some("fn")
-    }
-  | _ => None
-  };
-
 let get_arg_var_info =
     (statics: Language.Statics.Info.t): list(option(string)) => {
   let rec extract_var = (e: Exp.t): option(string) =>
@@ -1177,7 +1135,7 @@ let call_arg_row =
 
 let sample_call_display =
     (ctx: probe_ctx, view_seg, sample: Sample.t): list(Node.t) =>
-  switch (sample.args, get_fn_name_from_statics(ctx.statics)) {
+  switch (sample.args, Sample.Focus.call_name(ctx.statics)) {
   | (Some(arg_val), Some(fn_name)) =>
     let length = dropdown_value_width;
     let arg_var_info = get_arg_var_info(ctx.statics);
@@ -1312,7 +1270,7 @@ let sample_context_sections =
   let primary =
     sample_primary_actions(
       ctx,
-      ~can_step_into=can_step_into(ctx.statics, sample),
+      ~can_step_into=can_step_into(ctx.p_info, sample),
       ~include_rich,
       sample,
     );
@@ -1807,7 +1765,7 @@ let key_handler =
   | D("Enter") =>
     /* Step into the indicated sample */
     switch (indicated_sample(ctx), ap_id) {
-    | (Some(sample), Some(ap_id)) =>
+    | (Some(sample), Some(ap_id)) when can_step_into(ctx.p_info, sample) =>
       Many([
         Stop_propagation,
         Prevent_default,

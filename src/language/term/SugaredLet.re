@@ -33,17 +33,25 @@ open Grammar;
    is below Pat and Exp so that all of them can; FunctionSugar has what statics
    adds. */
 
+type value_parameter = {
+  pattern: TermBase.Pat.t,
+  site: Util.Id.t,
+};
+
 type parameter =
-  | Values(TermBase.Pat.t)
+  | Values(value_parameter)
   | Types(TermBase.TPat.t);
 
-let value_params =
+let value_params_with_sites =
   List.filter_map(
     ~f=
       fun
       | Values(p) => Some(p)
       | Types(_) => None,
   );
+
+let value_params = args =>
+  List.map(value_params_with_sites(args), ~f=param => param.pattern);
 
 /* Match a parameter spine headed by `Var(f)`.
 
@@ -57,12 +65,21 @@ let match_inner_binder =
   let rec go = (pat, args) =>
     switch (IdTagged.term_of(pat)) {
     | Ap(fn, arg) =>
-      let arg =
+      /* The empty argument has no tile of its own. Its parentheses
+         belong to the application on the binder. */
+      let param =
         Id.is_nullary_ap_flag(IdTagged.ids(arg))
-          ? (Tuple([]): TermBase.Pat.term)
-            |> IdTagged.fresh_deterministic(IdTagged.rep_id(fn))
-          : arg;
-      go(fn, [Values(arg), ...args]);
+          ? {
+            pattern:
+              (Tuple([]): TermBase.Pat.term)
+              |> IdTagged.fresh_deterministic(IdTagged.rep_id(fn)),
+            site: IdTagged.rep_id(pat),
+          }
+          : {
+            pattern: arg,
+            site: IdTagged.rep_id(arg),
+          };
+      go(fn, [Values(param), ...args]);
     | TypeParams(fn, tp) => go(fn, [Types(tp), ...args])
     /* The name may carry an ascription. */
     | Var(_)
@@ -150,7 +167,7 @@ let desugar =
         ~f=
           (param, body) =>
             switch (param) {
-            | Values(p) =>
+            | Values({ pattern: p, _ }) =>
               (Fun(p, body, None, None): TermBase.Exp.term)
               |> IdTagged.fresh_deterministic(IdTagged.rep_id(p))
             | Types(tp) =>

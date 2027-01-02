@@ -476,115 +476,8 @@ let toggle_probe =
     };
   };
 
-/* STEP-INTO: Sample-Level Navigation Through Execution Traces
- *
- * Step-into operates at the SAMPLE level, not the syntax level. When f(x) is
- * called 5 times during evaluation, stepping into from a specific sample takes
- * you to the function body while maintaining your position in that particular
- * execution trace - you see the body's evaluation for THAT invocation, not all
- * invocations blended together.
- *
- * This is why step-into lives in the sample context menu (environment dropdown)
- * rather than the syntax context menu - being in that dropdown means you've
- * already selected a specific sample, so step-into uses that sample's exact
- * call_stack to maintain execution context.
- *
- * WHY THIS IS COMPLEX:
- *
- * 1. CALL STACK SEMANTICS: When stepping into ap_id from a sample with
- *    call_stack=[a,b,c], the new stack is [ap_id,a,b,c]. This matches what
- *    samples inside the function body will have (the evaluator adds ap_id
- *    when RecordStackFrame is processed).
- *
- * 2. TIMING: Even when samples are available (probe_all on), the projector
- *    DOM element won't exist until after a view cycle. Both probe_all on/off
- *    cases need deferred focus - the difference is just whether we're also
- *    waiting for the worker to return samples.
- *
- * 3. TWO-PASS CALCULATION: In CellEditor.calculate, Editor.calculate runs
- *    BEFORE EvalResult.calculate. The second pass (when pending_focus is set)
- *    ensures resolve_pending_focus sees fresh dynamics after worker results.
- *
- * 4. SAMPLE ID VS JUMP TARGET: For function literals, we distinguish between:
- *    - jump_target (pattern ID): where cursor goes for UX
- *    - sample_probe_id (inner body ID): where samples are stored in dynamics
- *    target_subterm_ids(Fun) returns [inner_body, pattern], and samples are
- *    stored under inner_body. pending_focus uses sample_probe_id for lookup.
- *
- * STEP-INTO FLOW:
- * 1. User clicks "Step Into" on a sample in ProbeProj context menu
- * 2. ProbeProj dispatches Probe(StepInto(sample, ap_id))
- * 3. step_into_sample (below) sets pending_focus with probe_id and target_stack
- * 4. If probe_all enabled, an ephemeral probe is added at target, triggering eval
- * 5. CellEditor.calculate runs:
- *    a. First pass: Editor.calculate → resolve_pending_focus (may have stale dynamics)
- *    b. EvalResult.calculate processes worker results, updating dynamics
- *    c. Second pass (if pending_focus still set): resolve_pending_focus with fresh dynamics
- * 6. When resolve_pending_focus finds a matching sample:
- *    a. SampleFocusPerform.resolve_pending_focus updates sample_focus, clears pending_focus
- *    b. FocusEffect.schedule(probe_id) schedules DOM focus
- * 7. Main.re's after_display hook calls FocusEffect.execute()
- * 8. execute() calls elem##focus, triggering CSS :focus styles on the probe
- *
- * KEY FILES:
- * - ProbeProj.re: UI, step_into_sample action dispatch
- * - ProbePerform.re: step_into_sample, resolve_pending_focus
- * - SampleFocusPerform.re: cursor update operations (sample matching)
- * - CellEditor.re: Two-pass calculation for timing
- * - Sample.re: pending_focus type in Cursor.t
- * - Main.re: after_display calls FocusEffect.execute()
- */
-
-/* For function-sugar (`let f(args) = body`, or curried `let f(x)(y) = body`),
-   params live in the surface binder outside the body's rows, so return their
-   pattern ids (one per argument group) to anchor separately.
-   Desugaring inserts Fun parents. Climb past them to the enclosing let
-   expression or module item. */
-let function_sugar_param_anchors =
-    (info_map: Statics.Map.t, def_id: Id.t): list(Id.t) => {
-  let anchors = {
-    let* ci = Statics.Map.lookup(def_id, info_map);
-    /* A call in the continuation belongs to its caller. Only the
-       definition itself receives the written value parameters. */
-    let anchor = (pat, def: Exp.t) =>
-      if (Id.equal(def_id, Exp.rep_id(def))) {
-        SugaredLet.detect(pat)
-        |> Option.map(~f=((_, args, _)) =>
-             List.map(SugaredLet.value_params(args), ~f=Pat.rep_id)
-           );
-      } else {
-        None;
-      };
-    let rec climb = (ancs: list(Id.t)): option(list(Id.t)) =>
-      switch (ancs) {
-      | [] => None
-      | [anc_id, ...rest] =>
-        switch (Statics.Map.lookup(anc_id, info_map)) {
-        | Some(InfoExp({ user_term: { term: Let(pat, def, _), _ }, _ }))
-        | Some(
-            InfoMod({
-              user_term:
-                { term: ModLet(pat, def) | ModRenamed(_, pat, def), _ },
-              _,
-            }),
-          ) =>
-          anchor(pat, def)
-        | Some(
-            InfoExp({ user_term: { term: ModuleExp(mp, def, _), _ }, _ }),
-          )
-        | Some(InfoMod({ user_term: { term: ModuleMod(mp, def), _ }, _ })) =>
-          anchor(MPat.to_pat(mp), def)
-        | _ => climb(rest)
-        }
-      };
-    climb(Info.ancestors_of(ci));
-  };
-  Option.value(anchors, ~default=[]);
-};
-
-/* Step-into is sample-level: a sample with call_stack [a,b,c] gives the body
- * stack [ap_id,a,b,c]. Sets pending_focus; CellEditor's second calculate pass
- * (once worker dynamics land) resolves it and FocusEffect schedules DOM focus. */
+/* Stepping into a sample focuses that invocation, including its caller stack.
+   Probe the definition and any parameters written separately on its binder. */
 let step_into_call_stack =
     (
       ~syntax: CachedSyntax.t,
@@ -595,29 +488,8 @@ let step_into_call_stack =
     )
     : option(Zipper.t) => {
   let ap_id = frame.id;
-  /* Tier 1 (static): resolve the fn via its name's let-binding (fn position is a let-bound var). */
-  let static_body_id = {
-    let* ci_ap = Statics.Map.lookup(ap_id, info_map);
-    let* binding_id =
-      switch (ci_ap) {
-      | InfoExp({
-          user_term: { term: Ap(_, { term: Var(_), _ } as fun_expr, _), _ },
-          _,
-        }) =>
-        let* ci_var =
-          Statics.Map.lookup(IdTagged.rep_id(fun_expr), info_map);
-        Info.get_binding_site(ci_var);
-      | _ => None
-      };
-    Statics.Map.enclosing_let_of_binding(~statics=info_map, ~binding_id);
-  };
-  /* Tier 2 (dynamic): fall back to the frame's recorded fn_def_id, for higher-order calls where the static binding site is only a parameter. */
-  let* body_id =
-    switch (static_body_id) {
-    | Some(id) => Some(id)
-    | None => frame.fn_def_id
-    };
-  let* ci_body = Statics.Map.lookup(body_id, info_map);
+  let* { body_id, param_anchors, jump_target, _ } =
+    step_target(~measured=syntax.measured, ~info_map, ap_id, frame.fn_def_id);
 
   /* Promote any multi probe on ap_id to manual so it persists across the jump. */
   let z =
@@ -641,7 +513,6 @@ let step_into_call_stack =
     };
 
   /* Function-sugar params live in the surface binder, not under body_id; anchor the param patterns too. */
-  let param_anchors = function_sugar_param_anchors(info_map, body_id);
   let z =
     List.fold_left(param_anchors, ~init=z, ~f=(z: Zipper.t, args_id) =>
       switch (probe_status(args_id, info_map, z.refractors)) {
@@ -657,20 +528,6 @@ let step_into_call_stack =
   /* Use the real captured frame (name + dynamic fn_def_id), not a synthesized id-only one, so the pin/focus is precise. */
   let new_stack: CallStack.t = [frame, ...call_stack];
 
-  /* jump_target = params (cursor for UX); samples live under body_id. */
-  let (jump_target, _sample_probe_id) =
-    switch (param_anchors, ci_body) {
-    | ([args_id, ..._], _) => (args_id, body_id)
-    | (
-        [],
-        InfoExp({ user_term: { term: Fun(pat, inner_body, _, _), _ }, _ }),
-      ) =>
-      let pat_id = IdTagged.rep_id(pat);
-      let inner_body_id = IdTagged.rep_id(inner_body);
-      (pat_id, inner_body_id);
-    | ([], _) => (body_id, body_id)
-    };
-
   let z =
     SampleFocusPerform.update(z, _ => {
       {
@@ -684,10 +541,9 @@ let step_into_call_stack =
       }
     });
 
-  /* Schedule focus back to the main editor after render */
+  let* z = Move.jump_to_tile(z, jump_target);
   FocusEffect.schedule_editor();
-
-  Move.jump_to_tile(z, jump_target);
+  Some(z);
 };
 
 /* An item of a module has no type, but what it defines does: its type probe is

@@ -92,6 +92,8 @@ type info = {
    * information. Statics may be disabled by the user;
    * this case (None) must be handled by projector authors */
   statics: option(Language.Statics.Info.t),
+  /* Can the editor enter this call, given the optional recorded definition? */
+  can_step_into: option(Language.Id.t) => bool,
   /* Dynamic information about the syntax including
    * live values of the syntax. Dynamics may be
    * disabled by the user; this case (None) must be

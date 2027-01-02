@@ -11,6 +11,7 @@ let pinned_interval:
   option((int, int));
 let mk_info:
   (
+    ~can_step_into: option(Language.Id.t) => bool=?,
     ~show_implicit_quantifiers: bool,
     Piece.projector,
     ~sample_focus: Language.Sample.Focus.t,

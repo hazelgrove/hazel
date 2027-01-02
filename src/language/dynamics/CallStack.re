@@ -29,14 +29,23 @@ let equal = (a: t, b: t): bool => List.equal(equal_frame, a, b);
 let ids_of_stack = (cs: t): list(Id.t) =>
   List.map(~f=(f: frame) => f.id, cs);
 
-/* Prepend an application as a nameless frame — used for perspective
- * extension / pinning when looking at a call without having entered it. */
+/* The application id belongs to the surface call. Its recording, when
+   available, identifies the function chosen for this sample. */
+let frame_at = (id, recorded) =>
+  switch (recorded) {
+  | Some(frame) => {
+      ...frame,
+      id,
+    }
+  | None => {
+      id,
+      name: None,
+      fn_def_id: None,
+    }
+  };
+
 let extend = (app_id: Id.t, stack: t): t => [
-  {
-    id: app_id,
-    name: None,
-    fn_def_id: None,
-  },
+  frame_at(app_id, None),
   ...stack,
 ];
 

@@ -9,6 +9,7 @@ let view:
   (
     ~globals: Globals.t,
     ~refractors: Haz3lcore.Refractors.t,
+    ~measured: Haz3lcore.Measured.t,
     ~info_map: Language.Statics.Map.t,
     ~indicated_id: option(Uuidm.t)
   ) =>

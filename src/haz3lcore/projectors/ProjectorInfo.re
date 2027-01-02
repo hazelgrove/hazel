@@ -109,6 +109,7 @@ let pinned_interval =
 
 let mk_info =
     (
+      ~can_step_into=_ => false,
       ~show_implicit_quantifiers: bool,
       p: Piece.projector,
       ~sample_focus: Sample.Focus.t,
@@ -122,6 +123,7 @@ let mk_info =
     id: p.id,
     syntax: Piece.unparenthesize(p.syntax),
     statics: info,
+    can_step_into,
     dynamics:
       switch (
         Dynamics.Map.lookup(FunctionSugar.sample_id(p.id, statics), dynamics)

@@ -1153,6 +1153,7 @@ module View = {
       Haz3lcore.Indicated.index(current_editor.editor.state.zipper);
     let closure_cursor_bar =
       SampleFocusBar.view(
+        ~measured=current_editor.editor.syntax.measured,
         ~globals,
         ~refractors=current_editor.editor.state.zipper.refractors,
         ~info_map=current_editor.statics.info_map,

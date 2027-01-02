@@ -135,6 +135,9 @@ module Focus: {
     (list(CallStack.frame), list(CallStack.frame)) => option(int);
   let relative_level: (CallStack.t, CallStack.t) => relative_level;
   let cur_call: (option(Util.Id.t), sample) => option(CallStack.t);
+  let named_call_head: Info.t => option(Exp.t);
+  let call_head: Info.t => option(Exp.t);
+  let call_name: Info.t => option(string);
   let cur_var_ap: Info.t => option(Util.Id.t);
   let relation:
     (~trimmed: bool, ~ap_id: option(Util.Id.t), t, sample) => relation;
@@ -187,6 +190,7 @@ module Capture: {
     probe_id: Util.Id.t,
     time: float,
     seq: int,
+    frame: option(CallStack.frame),
     call_stack: CallStack.t,
     step_start: int,
     step_end: int,
