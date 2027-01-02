@@ -420,6 +420,40 @@ let multiline_abstract_and_sum_highlights = () => {
   );
 };
 
+let poly_wrapper_descends_to_differing_member = () => {
+  open Alcotest;
+  let int_ty = Typ.fresh(Atom(Int));
+  let bool_ty = Typ.fresh(Atom(Bool));
+  let a_var = Typ.fresh(Var(TyVar.of_written("a")));
+  let poly_sig = res =>
+    Typ.fresh(
+      Poly(
+        IdTagged.FreshGrammar.TPat.var("a"),
+        Typ.fresh(
+          Sig(
+            Open([
+              Sig.val_item("same", a_var),
+              Sig.val_item("f", Typ.fresh(Arrow(a_var, res))),
+            ]),
+          ),
+        ),
+      ),
+    );
+  let pair =
+    Haz3lcore.OutlineDifference.compare(
+      ~ctx=Ctx.empty,
+      ~expected=poly_sig(int_ty),
+      ~actual=poly_sig(bool_ty),
+    );
+  check(
+    string,
+    "location descends through Poly into differing member",
+    "f · result",
+    Haz3lcore.OutlineDifference.location(pair),
+  );
+  check(int, "agreeing member inside Poly is folded", 1, pair.agree);
+};
+
 let tests = (
   "OutlineDifference",
   Alcotest.[
@@ -447,6 +481,11 @@ let tests = (
       "multiline abstract and sum highlights",
       `Quick,
       multiline_abstract_and_sum_highlights,
+    ),
+    test_case(
+      "Poly wrapper descends to differing member",
+      `Quick,
+      poly_wrapper_descends_to_differing_member,
     ),
   ]
   @ QuickAndSlow.law(~quick=2, ~count=40, "mismatch", examples, mismatch),

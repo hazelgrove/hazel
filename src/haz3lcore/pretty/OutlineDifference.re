@@ -153,7 +153,22 @@ let project = (ctx, other, full) => {
           Arrow(arg, descend("result", result));
         | Parens(inner) => Parens(focus(path, inner))
         | List(inner) => List(focus(part(path, "element"), inner))
-        | _ =>
+        | Poly(tp, inner) => Poly(tp, focus(path, inner))
+        | Rec(tp, inner) => Rec(tp, focus(path, inner))
+        | TypAbs(tp, inner) => TypAbs(tp, focus(path, inner))
+        | Projector(data, inner) => Projector(data, focus(path, inner))
+        | Unknown(_)
+        | Atom(_)
+        | DrvQuoteTy(_)
+        | Var(_)
+        | TypParamAp(_)
+        | TypTuple(_)
+        | Deferral
+        | Label(_)
+        | ProdProjection(_)
+        | ProdExtension(_)
+        | TypeMember(_)
+        | Path(_) =>
           record(path);
           ty.term;
         };
