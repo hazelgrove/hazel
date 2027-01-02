@@ -799,7 +799,8 @@ let called_here = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
 
 /* A signature already named for display, with its sibling references
    opened by Typ.members_as_written. A manifest declaration supplies the
-   definition that subsequent rows can open. Abstract members and values
+   definition that subsequent rows can open. An abstract member keeps the
+   name it is already shown by, so that later rows still mean it. Values
    bind exactly as they do when the type is read. */
 let in_signature = (ctx, items, ~f) =>
   List.folding_map(
