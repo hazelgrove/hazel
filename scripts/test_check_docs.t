@@ -192,6 +192,21 @@ Explicit links can enter directories skipped by discovery, with exact case.
   [1]
   $ mv README.bak README.md
 
+Dangling symlinks are skipped while indexing and treated as missing targets.
+
+  $ cp README.md README.bak
+  $ ln -s nonexistent-target docs/.#overview.md
+  $ ln -s nonexistent-target .github/dangling.md
+  $ ./check_docs.exe .
+  $ echo '[broken](.github/dangling.md#sec)' >> README.md
+  $ ./check_docs.exe .
+  README.md:3: broken link `.github/dangling.md#sec` (`.github/dangling.md` does not exist)
+  Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
+  [1]
+  $ unlink docs/.#overview.md
+  $ unlink .github/dangling.md
+  $ mv README.bak README.md
+
 A footnote contains prose and may itself have links.
 
   $ cp README.md README.bak

@@ -59,11 +59,13 @@ let collect_tree root =
       (fun name ->
         let path = if rel = "" then name else rel ^ "/" ^ name in
         let full_path = Filename.concat full name in
-        if Sys.is_directory full_path then (
-          if not (skip_dir name) then (
-            dirs := StringSet.add path !dirs;
-            walk path))
-        else files := StringSet.add path !files)
+        match Sys.is_directory full_path with
+        | true ->
+            if not (skip_dir name) then (
+              dirs := StringSet.add path !dirs;
+              walk path)
+        | false -> files := StringSet.add path !files
+        | exception Sys_error _ -> ())
       entries
   in
   walk "";
@@ -73,7 +75,7 @@ let collect_tree root =
    there one component at a time, with the same case sensitivity as the index. *)
 let linked_path_exists root path =
   let rec walk dir = function
-    | [] -> true
+    | [] -> Sys.file_exists dir
     | (".git" | "_build" | "node_modules") :: _ -> false
     | name :: rest ->
         Array.mem name (Sys.readdir dir) && walk (Filename.concat dir name) rest
