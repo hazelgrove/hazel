@@ -6967,7 +6967,8 @@ let is_to_fill =
   somewhere(ty =>
     switch (term_of(ty)) {
     | Unknown(SynSwitch) => true
-    | Prod(entries) => List.exists(entries, ~f=is_open_entry)
+    | Prod(entries) =>
+      List.exists(without_repeated_labels(entries), ~f=is_open_entry)
     /* Any other form is what it says. */
     | _ => false
     }
@@ -7030,6 +7031,10 @@ and match_within = (~ctx, ~filled, t1, t2) => {
     Arrow(match_synswitch(ty1, ty1'), match_synswitch(ty2, ty2')) |> rewrap1
   | (Arrow(_), _) => t1
   | (Prod(tys1), Prod(tys2)) when List.length(tys1) == List.length(tys2) =>
+    let (tys1, tys2) = (
+      without_repeated_labels(tys1),
+      without_repeated_labels(tys2),
+    );
     /* an unknown label takes t2's */
     let match_entry = (e1: TupleEntry.t(t), e2: TupleEntry.t(t)) =>
       switch (e1, e2) {

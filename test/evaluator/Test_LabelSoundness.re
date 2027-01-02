@@ -3667,6 +3667,7 @@ let tests = (
         "let f : (Int, Int, Int) -> ? = fun (a, b, c) -> (a, b, c) in f(@y=_, 2, @y=_)(1, 3)",
         "type U = ? in let v : (@y=U, @y=Int) = (x=1, 2) in 1",
         "type T(t) = (@y=t, @y=Int) in let v : T(?) = (x=1, 2) in 1",
+        "let m : { let v : (@y=Int, x=Int, @y=?) } = { let v = (z=1, 2, 3) } in m.v",
       ],
       ~f=marked =>
       holds("Repeated labels: " ++ with_repeated(marked), () =>
