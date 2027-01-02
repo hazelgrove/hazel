@@ -40,12 +40,14 @@ let child_key = (key, i) =>
    for the tail nor asks a printer about its members. */
 type node('source) = {
   origin: option('source),
+  segment: option(Lazy.t(Segment.t)),
+  label_segment: option((Lazy.t(Segment.t), string)),
   reveal: bool,
   inline: int => option(string),
   shape: shape('source),
 }
 and shape('source) =
-  | Leaf(option(Lazy.t(Segment.t)), int => Segment.t)
+  | Leaf(int => Segment.t)
   | Group(group('source))
 and group('source) = {
   /* An alias is a reference. Never infer a request to follow it from the
@@ -55,6 +57,8 @@ and group('source) = {
   opener: string,
   closer: string,
   separator: string,
+  /* What stands for the group when it is folded and not on one line. */
+  brief: string,
   count: Lazy.t(int),
   take: int => list((string, node('source))),
 };
@@ -62,11 +66,17 @@ let from = (value, n) => {
   ...n,
   origin: Some(value),
 };
+let with_label_segment = (seg, sep, n) => {
+  ...n,
+  label_segment: Some((seg, sep)),
+};
 let leaf = (~reveal=false, ~segment=?, ~inline, pretty) => {
   reveal,
   origin: None,
+  segment,
+  label_segment: None,
   inline,
-  shape: Leaf(segment, pretty),
+  shape: Leaf(pretty),
 };
 let group_by =
     (
@@ -77,10 +87,13 @@ let group_by =
       ~opener,
       ~closer,
       ~separator,
+      ~brief=opener ++ ellipsis ++ closer,
       ~children,
       items,
     ) => {
   origin: None,
+  segment: None,
+  label_segment: None,
   reveal,
   inline,
   shape:
@@ -90,6 +103,7 @@ let group_by =
       opener,
       closer,
       separator,
+      brief,
       count: lazy(List.length(items)),
       take: n => List.take(items, n) |> children,
     }),
@@ -104,6 +118,7 @@ let group =
       ~opener,
       ~closer,
       ~separator,
+      ~brief=?,
       ~child,
       items,
     ) =>
@@ -115,6 +130,7 @@ let group =
     ~opener,
     ~closer,
     ~separator,
+    ~brief?,
     ~children=List.map(~f=child),
     items,
   );
@@ -123,34 +139,38 @@ type body('source) =
   | Text(string, option('source))
   | Segment(Segment.t)
   | Summary(string, string)
-  | Reference(string, string, option('source))
   | Pretty(string, Segment.t, int)
   | More(string, int, int, string);
 
 type out('source) =
-  | Row(string, body('source), string)
+  | Row(string, option((Segment.t, string)), body('source), string)
   | Block(block('source))
 and block('source) = {
   key: string,
   label: string,
+  label_seg: option((Segment.t, string)),
   opener: string,
   kids: list(out('source)),
   closer: string,
   suffix: string,
 };
 
-let closing = (closer, suffix) =>
-  String.is_empty(closer) && String.is_empty(suffix) ? 0 : 1;
+/* A sum or a definition has nothing after its last row, unless it has to
+   be separated from a next entry. */
+let last_row = (closer, suffix) =>
+  Option.some_if(
+    !(String.is_empty(closer) && String.is_empty(suffix)),
+    closer ++ suffix,
+  );
+let closing_row = (b: block('source)) => last_row(b.closer, b.suffix);
+
 let rec rows = (o: out('source)): int =>
   switch (o) {
-  | Row(_, Pretty(_, _, r), _) => max(1, r)
-  | Row(_, Text(_) | Segment(_) | Summary(_) | Reference(_) | More(_), _) => 1
+  | Row(_, _, Pretty(_, _, r), _) => max(1, r)
+  | Row(_, _, Text(_) | Segment(_) | Summary(_) | More(_), _) => 1
   | Block(b) =>
-    List.fold_left(
-      ~f=(acc, k) => acc + rows(k),
-      ~init=1 + closing(b.closer, b.suffix),
-      b.kids,
-    )
+    let ends = Option.is_some(closing_row(b)) ? 2 : 1;
+    List.fold_left(~f=(acc, k) => acc + rows(k), ~init=ends, b.kids);
   };
 
 let row_count = seg =>
@@ -178,7 +198,7 @@ let fit = (~width, ~rows, ~folds, root) => {
           && !closed(folds, key)
           && Option.is_none(flat(n, room)) =>
       let count = Lazy.force(g.count);
-      let finish = closing(g.closer, suffix);
+      let finish = Option.is_some(last_row(g.closer, suffix)) ? 1 : 0;
       let whole = count + finish <= remaining^;
       let shown =
         whole ? count : String.is_empty(key) ? remaining^ - finish - 1 : 0;
@@ -228,7 +248,11 @@ let layout = (~width, ~rows, ~fit_rows=?, ~folds, root) => {
       && Option.is_none(choice)
       && Option.is_none(flat(n, room));
     let opened = Option.value(choice, ~default=auto || reveal);
-    let row = body => Row(label, body, suffix);
+    let label_seg =
+      Option.map(n.label_segment, ~f=((seg, sep)) =>
+        (Lazy.force(seg), sep)
+      );
+    let row = body => Row(label, label_seg, body, suffix);
     switch (n.shape) {
     | Group(g) when opened =>
       let count = Lazy.force(g.count);
@@ -258,6 +282,7 @@ let layout = (~width, ~rows, ~fit_rows=?, ~folds, root) => {
           ? [
             Row(
               "",
+              None,
               More(key, count - shown, min(count, shown + chunk), g.noun),
               "",
             ),
@@ -266,23 +291,22 @@ let layout = (~width, ~rows, ~fit_rows=?, ~folds, root) => {
       Block({
         key,
         label,
+        label_seg,
         opener: g.opener,
         kids: kids @ more,
         closer: g.closer,
         suffix,
       });
-    | Group({ reference: Some(name), _ }) =>
-      row(Reference(key, name, n.origin))
+    | Group({ reference: Some(name), _ }) => row(Text(name, n.origin))
     | Group(g) =>
-      let brief = () => g.opener ++ ellipsis ++ g.closer;
       switch (Poly.(choice == Some(false)) ? None : flat(n, room)) {
       | Some(s) => row(Text(s, n.origin))
-      | None => row(Summary(key, brief()))
-      };
-    | Leaf(segment, pretty) =>
+      | None => row(Summary(key, g.brief))
+      }
+    | Leaf(pretty) =>
       switch (flat(n, room)) {
       | Some(s) =>
-        switch (segment) {
+        switch (n.segment) {
         | Some(seg) => row(Segment(Lazy.force(seg)))
         | None => row(Text(s, n.origin))
         }

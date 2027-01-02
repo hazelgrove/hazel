@@ -15,6 +15,10 @@ type node('source);
 /* The caller can attach the original item for its ordinary, linked
    one-line view. A truncated row never carries that item. */
 let from: ('source, node('source)) => node('source);
+/* Preserve a labeled row's prefix segment (plus its plain separator) so
+   mismatch marks on a tuple label survive multiline layout. */
+let with_label_segment:
+  (Lazy.t(Segment.t), string, node('source)) => node('source);
 let leaf:
   (
     ~reveal: bool=?,
@@ -23,7 +27,9 @@ let leaf:
     int => Segment.t
   ) =>
   node('source);
-/* In a signature, an entry can introduce a name for the rest of
+/* [brief] stands for a folded group too wide for one line, by default an
+   ellipsis between the delimiters.
+   In a signature, an entry can introduce a name for the rest of
    this page. The adapter gets precisely the prefix being drawn. */
 let group_by:
   (
@@ -34,6 +40,7 @@ let group_by:
     ~opener: string,
     ~closer: string,
     ~separator: string,
+    ~brief: string=?,
     ~children: list('a) => list((string, node('source))),
     list('a)
   ) =>
@@ -48,6 +55,7 @@ let group:
     ~opener: string,
     ~closer: string,
     ~separator: string,
+    ~brief: string=?,
     ~child: 'a => (string, node('source)),
     list('a)
   ) =>
@@ -57,20 +65,22 @@ type body('source) =
   | Text(string, option('source))
   | Segment(Segment.t)
   | Summary(string, string)
-  | Reference(string, string, option('source))
   | Pretty(string, Segment.t, int)
   | More(string, int, int, string);
 type out('source) =
-  | Row(string, body('source), string)
+  | Row(string, option((Segment.t, string)), body('source), string)
   | Block(block('source))
 and block('source) = {
   key: string,
   label: string,
+  label_seg: option((Segment.t, string)),
   opener: string,
   kids: list(out('source)),
   closer: string,
   suffix: string,
 };
+/* The text of the row that ends a block, if it has one. */
+let closing_row: block('source) => option(string);
 let rows: out('source) => int;
 let layout:
   (~width: int, ~rows: int, ~fit_rows: int=?, ~folds: folds, node('source)) =>

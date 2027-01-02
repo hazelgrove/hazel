@@ -171,12 +171,12 @@ let layout = (~width, ~rows, ~fit_rows=?, ~folds, section, entries) => {
 let bindings = rows => {
   let rec loop = (acc, row) =>
     switch (row) {
-    | Row(_, Text(_, Some(entry)), _) => [entry, ...acc]
+    | Row(_, _, Text(_, Some(entry)), _) => [entry, ...acc]
     | Block({ kids, _ }) => List.fold(kids, ~init=acc, ~f=loop)
     | Row(
         _,
-        Text(_, None) | Segment(_) | Summary(_) | Reference(_) | Pretty(_) |
-        More(_),
+        _,
+        Text(_, None) | Segment(_) | Summary(_) | Pretty(_) | More(_),
         _,
       ) => acc
     };

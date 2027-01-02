@@ -14,11 +14,10 @@ let value =
    Independently printed tiles can have different fresh IDs. */
 let rec lines = (o: out('source)) =>
   switch (o) {
-  | Row(l, body, s) =>
+  | Row(l, _, body, s) =>
     let text =
       switch (body) {
       | Text(t, _)
-      | Reference(_, t, _)
       | Summary(_, t) => t
       | Pretty(_, seg, _)
       | Segment(seg) => Printer.of_segment(~holes="?", seg)
@@ -27,7 +26,7 @@ let rec lines = (o: out('source)) =>
     [l ++ text ++ s];
   | Block(b) =>
     [b.label ++ b.opener, ...List.concat_map(b.kids, ~f=lines)]
-    @ [b.closer ++ b.suffix]
+    @ Option.to_list(closing_row(b))
   };
 
 /* Opening a folded module again restores every row, including its page. */
@@ -323,21 +322,21 @@ let auto_layout_respects_budget = ((v, width, max_rows)) => {
   let cols = Util.Unicode.Width.columns_of_string;
   let rec fits_width = (indent, o) =>
     switch (o) {
-    | Row(label, Text(s, _) | Reference(_, s, _), suffix) =>
+    | Row(label, _, Text(s, _), suffix) =>
       indent + cols(label) + cols(s) + cols(suffix) <= width
-    | Row(label, Summary(_, s), suffix) =>
+    | Row(label, _, Summary(_, s), suffix) =>
       String.is_substring(s, ~substring="…")
       || indent
       + cols(label)
       + cols(s)
       + cols(suffix) <= width
-    | Row(_, Segment(_) | Pretty(_, _, _) | More(_, _, _, _), _) => true
+    | Row(_, _, Segment(_) | Pretty(_, _, _) | More(_, _, _, _), _) => true
     | Block(b) => List.for_all(b.kids, ~f=fits_width(indent + 2))
     };
   let root_pretty =
     switch (out) {
-    | Row(_, Pretty(_, _, _), _) => true
-    | Row(_, Text(_) | Segment(_) | Summary(_) | Reference(_) | More(_), _)
+    | Row(_, _, Pretty(_, _, _), _) => true
+    | Row(_, _, Text(_) | Segment(_) | Summary(_) | More(_), _)
     | Block(_) => false
     };
   (root_pretty || rows(out) <= max_rows) && fits_width(0, out);
@@ -374,7 +373,7 @@ let tests = (
     ),
   ]
   @ QuickAndSlow.law(
-      ~quick=3,
+      ~quick=6,
       ~count=120,
       "reopening_restores_the_rows",
       QCheck.make(

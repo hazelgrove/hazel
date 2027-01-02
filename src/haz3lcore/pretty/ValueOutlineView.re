@@ -33,13 +33,13 @@ let refocus = (head: Js.t(Dom_html.element), key, more) =>
 
 let mk =
     (~tabbable=true, ~view_inline=?, ~change, ~view_seg, o: out('source)) => {
-  let head = (~definition=false, key, choice, label) => {
+  let head = (~content=?, key, choice, label) => {
     let (kind, attrs, caret) =
       switch (choice) {
       | Open(opening) => (
           "disclosure",
           [Attr.create("aria-expanded", Bool.to_string(!opening))],
-          definition ? "" : opening ? "▸" : "−",
+          opening ? "▸" : "−",
         )
       | Show(_) => ("more", [], "")
       };
@@ -61,7 +61,6 @@ let mk =
     let name =
       switch (choice) {
       | Show(_) => label
-      | Open(_) when definition => "Definition of " ++ label
       | Open(opening) =>
         let action = opening ? "Expand " : "Collapse ";
         action ++ (String.is_empty(label) ? "this entry" : "entry " ++ label);
@@ -69,9 +68,7 @@ let mk =
     span(
       ~attrs=[
         Attr.create("aria-label", name),
-        Attr.classes(
-          ["fold-head", kind] @ (definition ? ["definition-name"] : []),
-        ),
+        Attr.classes(["fold-head", kind]),
         Attr.tabindex(tabbable ? 0 : (-1)),
         Attr.create("role", "button"),
         Attr.create("data-fold-head", key),
@@ -110,47 +107,72 @@ let mk =
           ],
           [],
         ),
-        text(label),
+        ...Option.value(content, ~default=[text(label)]),
       ],
     );
   };
   let row = nodes => div(~attrs=[Attr.classes(["fold-row"])], nodes);
+  let prefix_nodes = (label, label_seg: option(_), extra) =>
+    switch (label_seg) {
+    | None => [text(label ++ extra)]
+    | Some((seg, sep)) => [view_seg(seg), text(sep ++ extra)]
+    };
   let rec view = o =>
     switch (o) {
-    | Row(label, Text(s, source), suffix) =>
+    | Row(label, label_seg, Text(s, source), suffix) =>
       switch (Option.both(view_inline, source)) {
-      | None => row([text(label ++ s ++ suffix)])
-      | Some((render, t)) => row([text(label), render(t), text(suffix)])
+      | None => row(prefix_nodes(label, label_seg, s ++ suffix))
+      | Some((render, t)) =>
+        row(
+          prefix_nodes(label, label_seg, "") @ [render(t), text(suffix)],
+        )
       }
-    | Row(label, Segment(seg), suffix) =>
-      row([text(label), view_seg(seg), text(suffix)])
-    | Row(label, Summary(key, s), suffix) =>
-      row([head(key, Open(true), label ++ s), text(suffix)])
-    | Row(label, Reference(key, s, _), suffix) =>
+    | Row(label, label_seg, Segment(seg), suffix) =>
+      row(
+        prefix_nodes(label, label_seg, "") @ [view_seg(seg), text(suffix)],
+      )
+    | Row(label, label_seg, Summary(key, s), suffix) =>
       row([
-        text(label),
-        head(~definition=true, key, Open(true), s),
+        head(
+          ~content=prefix_nodes(label, label_seg, s),
+          key,
+          Open(true),
+          label ++ s,
+        ),
         text(suffix),
       ])
-    | Row(label, Pretty(key, seg, _), suffix) =>
+    | Row(label, label_seg, Pretty(key, seg, _), suffix) =>
       row([
-        head(key, Open(false), label),
+        head(
+          ~content=prefix_nodes(label, label_seg, ""),
+          key,
+          Open(false),
+          label,
+        ),
         div(~attrs=[Attr.classes(["fold-pretty"])], [view_seg(seg)]),
         text(suffix),
       ])
-    | Row(_, More(key, hidden, next, noun), _) =>
+    | Row(_, _, More(key, hidden, next, noun), _) =>
       row([head(key, Show(next), count_note(hidden, noun))])
     | Block(b) =>
       div(
         ~attrs=[Attr.classes(["fold-block"])],
         [
-          row([head(b.key, Open(false), b.label ++ b.opener)]),
+          row([
+            head(
+              ~content=prefix_nodes(b.label, b.label_seg, b.opener),
+              b.key,
+              Open(false),
+              b.label ++ b.opener,
+            ),
+          ]),
           div(
             ~attrs=[Attr.classes(["fold-kids"])],
             List.map(~f=view, b.kids),
           ),
-          String.is_empty(b.closer ++ b.suffix)
-            ? none : row([text(b.closer ++ b.suffix)]),
+          ...closing_row(b)
+             |> Option.map(~f=s => row([text(s)]))
+             |> Option.to_list,
         ],
       )
     };
