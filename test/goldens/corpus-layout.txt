@@ -6315,7 +6315,7 @@ let entries
   ] = [("strength", 10), ("agility", 8), ("intelligence", 7)] in
 let reconstructed = from_lvs(entries) in
 reconstructed;
-# Edge case: duplicate labels in from_lvs (projection is stuck) #
+# Edge case: no tuple has a label twice, so this from_lvs is stuck #
 ^^fold((
   let entries_with_dupes : [(label=String, value=Int)] = [("x", 1), ("x", 2)] in
   let duplicate_entries = from_lvs(entries_with_dupes) in

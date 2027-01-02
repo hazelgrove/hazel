@@ -205,6 +205,8 @@ let has_leading_plus = (t: Typ.t): bool =>
 /* With `memory`, each pair of expressions, types or module tails is compared once. */
 let equality_with =
     (
+      ~evaluation=false,
+      ~targets=Id.Map.empty,
       memory: option(memory),
       {
         type_alpha,
@@ -275,6 +277,15 @@ let equality_with =
     };
   let differs: 'a. (IdTagged.t('a), IdTagged.t('a)) => bool = (x, y) =>
     compare_annotations && !IdTagged.same_annotation_entry(x, y);
+  /* Probe all samples even a literal with no placed probe. A hit on
+     its parent would replay the sample at the previous tile. Only
+     compare sites the current evaluation actually samples, since
+     lowering can give fresh ids to inserted terms on every check. */
+  let sampling = !Id.Map.is_empty(targets);
+  let moved_sample = (previous, current) =>
+    sampling
+    && !Id.equal(IdTagged.rep_id(previous), IdTagged.rep_id(current))
+    && Id.Map.mem(targets, IdTagged.rep_id(current));
   let differently_called = (same: (Typ.t, Typ.t) => bool, t1: Typ.t, t2) =>
     compare_annotations && !same_names(same, t1, t2);
 
@@ -313,7 +324,19 @@ let equality_with =
     let filter' = filter(alphas_exp, alphas_typ);
     let any' = any(alphas_exp, alphas_typ);
     switch (e1 |> Annotated.term_of, e2 |> Annotated.term_of) {
-    | _ when differs(e1, e2) => false
+    | _ when differs(e1, e2) || moved_sample(e1, e2) => false
+    /* EvaluatorState records tests and theorems at their own tile,
+       and call frames at the application and definition. Repasting the
+       same text moves those observations. Comparing every id would also
+       invalidate unchanged modules on the fresh ids in their lowering. */
+    | (
+        Test(_) | HintedTest(_) | Theorem(_) | Ap(_) | TypAp(_) | Fun(_) |
+        TypFun(_),
+        _,
+      )
+        when
+          evaluation && !Id.equal(IdTagged.rep_id(e1), IdTagged.rep_id(e2)) =>
+      false
     // Wrappers when ignored: unwrap. These cases must come first.
     | (DynamicErrorHole(x, _), _) when ignore_dynamic_errors => exp'(x, e2)
     | (_, DynamicErrorHole(x, _)) when ignore_dynamic_errors => exp'(e1, x)
@@ -645,6 +668,35 @@ let equality_with =
      [T]. Gives what [T] is bound to when the two are equal.
      [type_alpha]: whether [T] may be renamed, as the parameters may whenever
      type variables may. */
+  /* The head of a type declaration: `T` or `T(a, b)`. [type_alpha] governs
+     whether `T` itself may be renamed; its parameters follow the enclosing
+     [type_alpha] setting and are returned separately from `T` so callers
+     can scope them to this declaration only. */
+  and type_head =
+      (~type_alpha as name_alpha: bool, tp1: TPat.t, tp2: TPat.t)
+      : option((Alphas.t(TyVar.t), Alphas.t(TyVar.t))) =>
+    switch (tp1 |> Annotated.term_of, tp2 |> Annotated.term_of) {
+    | _ when differs(tp1, tp2) => None
+    | (Parens(tp1), _) when ignore_parens =>
+      type_head(~type_alpha=name_alpha, tp1, tp2)
+    | (_, Parens(tp2)) when ignore_parens =>
+      type_head(~type_alpha=name_alpha, tp1, tp2)
+    | (Parens(tp1), Parens(tp2)) =>
+      type_head(~type_alpha=name_alpha, tp1, tp2)
+    | (Param(name1, ps1), Param(name2, ps2)) =>
+      open OptUtil.Syntax;
+      let* name = tpat(~type_alpha=name_alpha, name1, name2);
+      let+ params = tpats(~type_alpha, ps1, ps2);
+      (name, params);
+    /* Without a parameter list on both sides, the whole head is the name. */
+    | (
+        Parens(_) | Param(_) | Var(_) | Tuple(_) | Invalid(_) | EmptyHole |
+        MultiHole(_),
+        _,
+      ) =>
+      tpat(~type_alpha=name_alpha, tp1, tp2)
+      |> Option.map(~f=name => (name, Alphas.empty))
+    }
   and type_def =
       (
         ~type_alpha as name_alpha: bool,
@@ -655,27 +707,7 @@ let equality_with =
         (tp2: TPat.t, t2: Typ.t),
       )
       : option(Alphas.t(TyVar.t)) => {
-    let rec head = (tp1: TPat.t, tp2: TPat.t) =>
-      switch (tp1 |> Annotated.term_of, tp2 |> Annotated.term_of) {
-      | _ when differs(tp1, tp2) => None
-      | (Parens(tp1), _) when ignore_parens => head(tp1, tp2)
-      | (_, Parens(tp2)) when ignore_parens => head(tp1, tp2)
-      | (Parens(tp1), Parens(tp2)) => head(tp1, tp2)
-      | (Param(name1, ps1), Param(name2, ps2)) =>
-        open OptUtil.Syntax;
-        let* name = tpat(~type_alpha=name_alpha, name1, name2);
-        let+ params = tpats(~type_alpha, ps1, ps2);
-        (name, params);
-      /* Without a parameter list on both sides, the whole head is the name. */
-      | (
-          Parens(_) | Param(_) | Var(_) | Tuple(_) | Invalid(_) | EmptyHole |
-          MultiHole(_),
-          _,
-        ) =>
-        tpat(~type_alpha=name_alpha, tp1, tp2)
-        |> Option.map(~f=name => (name, Alphas.empty))
-      };
-    switch (head(tp1, tp2)) {
+    switch (type_head(~type_alpha=name_alpha, tp1, tp2)) {
     | Some((name, params)) =>
       typ_under(
         equal_to,
@@ -886,7 +918,7 @@ let equality_with =
     let typ' = typ_among(equal_to, alphas_exp, alphas_typ);
     let any' = any(alphas_exp, alphas_typ);
     switch (p1 |> Annotated.term_of, p2 |> Annotated.term_of) {
-    | _ when differs(p1, p2) => None
+    | _ when differs(p1, p2) || moved_sample(p1, p2) => None
     // Wrappers when ignored: unwrap.
     | (Parens(x), _) when ignore_parens => pat'(x, p2)
     | (_, Parens(x)) when ignore_parens => pat'(p1, x)
@@ -1349,7 +1381,7 @@ let equality_with =
       |> binds_nothing
     | (SigLet(_), _) => None
     | (SigType(tp1, None), SigType(tp2, None)) =>
-      tpat(~type_alpha=false, tp1, tp2)
+      type_head(~type_alpha=false, tp1, tp2) |> Option.map(~f=fst)
     | (SigType(tp1, Some(t1)), SigType(tp2, Some(t2))) =>
       type_def(
         ~type_alpha=false,
@@ -1954,13 +1986,19 @@ let syntactic_with_annotations_settings = {
 };
 let syntactic_with_annotations =
   equality(syntactic_with_annotations_settings);
+let memory = () =>
+  Some({
+    exps: PhysMemo.create(),
+    typs: PhysMemo.create(),
+    suffixes: PhysMemo.create(),
+  });
 let syntactic_with_annotations_remembering = (): equality =>
+  equality_with(memory(), syntactic_with_annotations_settings);
+let for_evaluation = (~remember, ~targets=?, ()): equality =>
   equality_with(
-    Some({
-      exps: PhysMemo.create(),
-      typs: PhysMemo.create(),
-      suffixes: PhysMemo.create(),
-    }),
+    ~evaluation=true,
+    ~targets?,
+    remember ? memory() : None,
     syntactic_with_annotations_settings,
   );
 let semantic_with_annotations = with_annotations(semantic);

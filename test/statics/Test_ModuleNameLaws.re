@@ -1236,54 +1236,39 @@ let returns_as_module = d => {
   );
 };
 
-/* The signature Q leads back to itself only through the argument of S, which
-   may be used at a harmless argument before. What it leads back to is a module
-   or a type, and has a [ty] in it. */
+/* Q refers to itself through the argument of S. Select the member in Q,
+   where its type is known. Selecting it from a parameter in S gives a hole. */
 let followed_between = (d, ty) => {
-  let is_module = !List.is_empty(d.inside);
-  let back = Poly.(d.head == Simple) ? "S(a)" : "S(S(a))";
-  let (entry, q, harmless, use) =
-    is_module
+  let back = Poly.(d.head == Simple) ? "S(Q)..J" : "S(S(Q))..J..J";
+  let (entry, harmless, use) =
+    List.is_empty(d.inside)
       ? (
-        fmt("module M:{module N:%s..J..M; let x:%s}", back, ground(d)),
-        "module M:S(Q)..M",
-        fmt("{module M:{let x:%s}}", ground(d)),
-        fmt("fun (q:%s) -> (q.M.N.N.x:%s)", d.int_ ? "Q" : "S(Q)", ty),
-      )
-      : (
-        fmt("type F=(%s,[%s..J..F])", ground(d), back),
-        "type F=S(Q)..F",
+        fmt("type F=(%s,[%s..F])", ground(d), back),
         fmt("{type F=%s}", ground(d)),
         fmt("fun (q:Q..F) -> (q:(%s,[(%s,?)]))", ground(d), ty),
+      )
+      : (
+        fmt("module M:{module N:%s..M; let x:%s}", back, ground(d)),
+        fmt("{module M:{let x:%s}}", ground(d)),
+        fmt("fun (q:%s) -> (q.M.N.N.x:%s)", d.int_ ? "Q" : back, ty),
       );
   fmt(
-    "type S(a)={%s; %s} in type Q={%s} in %s%s",
+    "type S(a)={%s} in type Q={%s} in %s%s",
     d.other_first ? "module J:a" : "type J=a",
     entry,
-    q,
     d.shadow ? fmt("let _=(fun (p:S(%s)) -> p) in ", harmless) : "",
     use,
   );
 };
 let is_clean = source => List.is_empty(check(source).errors);
-/* J of the parameter a itself has no members to select. That is an error of its own in
-   S, and the entry is `?`, whatever a is given. So a wrong type is asked to be found
-   only where the definitions are right. */
+
+/* Following the recursive member preserves its ground type and rejects its opposite. */
 let leads_back_between = d => {
-  let mismatches = ty =>
-    List.filter(check(followed_between(d, ty)).errors, ~f=error =>
-      word(error, "inconsistent")
-    );
-  let source = followed_between(d, ground(d));
-  expect(
-    source,
-    "no mismatch",
-    "",
-    String.concat(~sep="\n", mismatches(ground(d))),
+  ignore(clean(followed_between(d, ground(d))));
+  read_mismatch(
+    List.is_empty(d.inside) ? "Q..F" : ground(d),
+    followed_between(d, opposite(d)),
   );
-  if (is_clean(source) && List.is_empty(mismatches(opposite(d)))) {
-    fail(followed_between(d, opposite(d)), "expected a mismatch");
-  };
 };
 let entry_of_a_parameter =
   Alcotest.test_case(
@@ -2544,9 +2529,76 @@ let local_types =
     },
   );
 
+let cast_at_hidden_type =
+  Alcotest.test_case(
+    "a sealed argument shows the cast at its hidden type's definition",
+    `Quick,
+    () =>
+    List.iter(
+      ["T", "U"],
+      ~f=name => {
+        let source =
+          fmt(
+            {|let f(m : { module %s : {}; let x : ? }) = m.x("hello") in
+          f({ type T = Int; module %s = {}; let x : T -> Int = fun y -> y + 1 })|},
+            name,
+            name,
+          );
+        expect(
+          source,
+          "cast at the hidden type",
+          {|"hello":Int + 1|},
+          value(clean(source)),
+        );
+      },
+    )
+  );
+
 let visible =
   [
-    [member_annotations, local_types],
+    [member_annotations, local_types, cast_at_hidden_type],
+    law(
+      ~paths=false,
+      "a visible module namesake does not change the cast for a hidden type",
+      d => {
+        let run = name => {
+          let member =
+            wrap(d, ~declared=true, fmt("{ module %s : {} }", name));
+          let body =
+            wrap(
+              d,
+              ~declared=false,
+              fmt("{ type T = %s; module %s = {} }", ground(d), name),
+            );
+          /* Give M its full type before applying the outer seal. A literal
+             checked against the view would pass that view down to M. */
+          let source =
+            fmt(
+              {|let it = { module M = %s; let x : %s.T -> Int = fun y -> %s } in
+                (it : { module M : %s; let x : ? }).x("hello")|},
+              body,
+              path(d, "M"),
+              d.int_ ? "y + 1" : "if y then 0 else 1",
+              member,
+            );
+          /* A named receiver can supply the missing type again at run time.
+             Check the sealed member before evaluating the selection. */
+          let c = clean(source);
+          let (ctx, ty) = at_it(c);
+          let x =
+            Typ.head_sig(ctx, ty)
+            |> Option.bind(~f=s =>
+                 Sig.find_value(Sig.members(Sig.items(s)), "x")
+               )
+            |> Option.value_exn(~message=source);
+          if (Typ.needs_owner(x)) {
+            fail(source, "the hidden type still needs its owner");
+          };
+          value(c);
+        };
+        expect(print(d), "same cast after renaming", run("U"), run("T"));
+      },
+    ),
     law(
       ~more=[shadow],
       "a signature checks x like a local annotation",
@@ -5234,7 +5286,7 @@ let computed_signatures = {
     List.map(properties, ~f=((name, _, _)) =>
       (name, QuickAndSlow.aim(~minimum=1, "property: " ++ name))
     );
-  let routes = Programs.route_aims(~minimum=1);
+  let routes = Programs.route_aims(~finite=false, ~minimum=1);
   let hidden = QuickAndSlow.aim(~minimum=1, "an abstract type");
   let public = QuickAndSlow.aim(~minimum=1, "a manifest type");
   let gen = {
