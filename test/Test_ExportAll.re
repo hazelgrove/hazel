@@ -134,6 +134,29 @@ let invalid_slide_roster = () => {
       check(string, "opened the default slide", default_name, selected());
     },
   );
+  HazelDB.kv_save(
+    "scratch:_meta",
+    "((selected 0)(slots((a First)(b Second))))",
+  );
+  check(string, "distinct ids", "First", selected());
+  /* Distinct display names can still share a record in a damaged index. */
+  List.iter(
+    [
+      "((selected 0)(slots((a First)(a Second))))",
+      "((selected 0)(slots((a First)(a:agent Second))))",
+      "((selected 0)(slots((_meta First))))",
+    ],
+    ~f=raw => {
+      HazelDB.kv_save("scratch:_meta", raw);
+      check(string, "opened the default slide", default_name, selected());
+      check(
+        string,
+        "discarded the unsafe mapping",
+        "scratch:First",
+        SlideStore.slide_key(Scratch, "First"),
+      );
+    },
+  );
   HazelDB.kv_clear();
 };
 

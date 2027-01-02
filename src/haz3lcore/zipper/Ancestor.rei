@@ -13,6 +13,7 @@ let label: t => FormLabel.t;
 let l_shard: t => int;
 let nibs: t => (Nib.t, Nib.t);
 let zip: (Segment.t, t) => Tile.t;
+let unzip: (int, Tile.t) => (Segment.t, t);
 let sort: t => Sort.t;
 let disassemble: t => Siblings.t;
 let missing_middle_shards: t => list(Tile.t);

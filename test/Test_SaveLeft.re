@@ -31,6 +31,14 @@ let open_in = (mode: Editors.Model.mode): History.Model.t => {
 let mark = "zq";
 let marked = String.is_substring(~substring=mark);
 
+let stored_code = (mode, name) =>
+  switch (
+    SlideStore.load_slide(~settings=Language.CoreSettings.on, mode, name).kind
+  ) {
+  | Code({ editor, _ }) => CellEditor.Model.to_string(editor)
+  | Drv(_) => fail("expected code")
+  };
+
 let paste: Page.Update.t = Globals(ActiveEditor(Paste(mark)));
 let undo: Page.Update.t = Globals(Undo);
 let redo: Page.Update.t = Globals(Redo);
@@ -137,10 +145,7 @@ let redo_elsewhere =
 let undo_past_opening =
   with_clean_store(() => {
     let name = List.nth_exn(snd(Editors.Store.doc_defaults()), 1);
-    let stored = () =>
-      SlideStore.slide_key(Documentation, name)
-      |> HazelDB.kv_get
-      |> Option.exists(~f=marked);
+    let stored = () => marked(stored_code(Documentation, name));
     let m =
       run_all(open_in(Documentation), [paste, slide(1), paste, Save]);
     check(bool, "saved", true, stored());
@@ -486,9 +491,7 @@ let share_link_keeps_the_scratchpad =
       SlideStore.save_current(~autosave=false, Scratch, loaded);
       (SlideDeck.current(loaded).name, SlideDeck.names(loaded));
     };
-    let stored = name =>
-      HazelDB.kv_get(SlideStore.slide_key(Scratch, name))
-      |> Option.value(~default="");
+    let stored = stored_code(Scratch);
     let (first, names) = follow("1 + 2");
     check(string, "a name of its own", mine ++ " (shared)", first);
     check(bool, "mine is kept", true, marked(stored(mine)));

@@ -154,11 +154,11 @@ let doc_drv_reset_test = () => {
   let globals = Globals.Model.init();
   let (name, spec) = List.hd_exn(Init.documentation_drv_slides);
   /* the stored slides of earlier tests would replace the registered one */
-  let saved = HazelDB.cache^;
-  HazelDB.cache := Util.Maps.StringMap.empty;
+  let saved = HazelDB.tab^;
+  HazelDB.tab := HazelDB.new_tab();
   let slides =
     Exn.protect(
-      ~finally=() => HazelDB.cache := saved,
+      ~finally=() => HazelDB.tab := saved,
       ~f=
         () =>
           SlideStore.load_all(

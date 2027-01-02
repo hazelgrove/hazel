@@ -15,6 +15,25 @@ let item_group = (name: string, ts) => {
   div_c("group", [div_c("name", [text(name)]), div_c("contents", ts)]);
 };
 
+/* All modes reset the same database. Leave the page only after both
+   clears commit, or the browser may cancel them during navigation. */
+let reset_hazel =
+  Widgets.button_named(
+    Icons.bomb,
+    _ => {
+      if (Util.JsUtil.confirm(
+            "Are you SURE you want to reset Hazel to its initial state? You will lose any existing code that you have written, and course staff have no way to restore it!",
+          )) {
+        HazelDB.clear_all(
+          ~callback=() => Js_of_ocaml.Dom_html.window##.location##reload,
+          (),
+        );
+      };
+      Effect.Ignore;
+    },
+    ~tooltip="Reset Hazel (LOSE ALL DATA)",
+  );
+
 let item_class = "top-menu-item";
 
 let submenu = (~tooltip, ~icon, menu) =>

@@ -839,6 +839,14 @@ let on_dpr_change = (callback: unit => unit): unit => {
   listen();
 };
 
+/* visibilityState is not in js_of_ocaml's Dom_html.document type. */
+let page_hidden = () =>
+  Js.Optdef.case(
+    Js.Unsafe.get(Dom_html.document, "visibilityState"),
+    () => false,
+    state => String.equal(Js.to_string(state), "hidden"),
+  );
+
 /* Runs `f` when the page is hidden or unloaded (tab switch, close,
    reload). */
 let on_page_leave = (f: unit => unit): unit => {
@@ -855,12 +863,8 @@ let on_page_leave = (f: unit => unit): unit => {
       ),
     );
   listen(Dom_html.window, "pagehide", f);
-  /* visibilityState is not in js_of_ocaml's Dom_html.document type */
   listen(Dom_html.document, "visibilitychange", () =>
-    if (String.equal(
-          Js.to_string(Js.Unsafe.get(Dom_html.document, "visibilityState")),
-          "hidden",
-        )) {
+    if (page_hidden()) {
       f();
     }
   );

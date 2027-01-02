@@ -528,7 +528,20 @@ module Update = {
     | Save =>
       print_endline("Saving...");
       Store.save(~autosave=true, model);
-      model |> return_quiet;
+      let editors: Editors.Model.t =
+        switch (model.editors) {
+        | Scratch(m) => Scratch(SlideStore.sync_names(Scratch, m))
+        | Documentation(m) =>
+          Documentation(SlideStore.sync_names(Documentation, m))
+        | Tutorial(_)
+        | Exercises(_)
+        | Config(_) => model.editors
+        };
+      {
+        ...model,
+        editors,
+      }
+      |> return_quiet;
     };
   };
 

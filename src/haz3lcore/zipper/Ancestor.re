@@ -39,6 +39,23 @@ let zip = (child: Segment.t, { id, form, sort, shards, children }: t): Tile.t =>
   children: fst(children) @ [child, ...snd(children)],
 };
 
+/* The inverse of zip, also for partial tiles. The child between
+   shards k and k + 1 is child k in the stored tile. */
+let unzip = (k, tile: Tile.t): (Segment.t, t) => {
+  let (before, rest) = ListUtil.split_n(k, tile.children);
+  let (child, after) = ListUtil.split_first(rest);
+  (
+    child,
+    {
+      id: tile.id,
+      form: tile.form,
+      sort: tile.sort,
+      shards: ListUtil.split_n(k + 1, tile.shards),
+      children: (before, after),
+    },
+  );
+};
+
 let sort = (a: t): Sort.t => {
   let (pre, _suf) = a.shards;
   switch (ListUtil.split_last_opt(pre)) {

@@ -178,19 +178,7 @@ let relatives_beside_id =
           if (k >= n) {
             None;
           } else {
-            let (before, after) = ListUtil.split_n(k, t.children);
-            let (c, after) =
-              switch (after) {
-              | [c, ...after] => (c, after)
-              | [] => failwith("relatives_beside_id: child index")
-              };
-            let anc: Ancestor.t = {
-              id: t.id,
-              form: t.form,
-              sort: t.sort,
-              shards: ListUtil.split_n(k + 1, t.shards),
-              children: (before, after),
-            };
+            let (c, anc) = Ancestor.unzip(k, t);
             switch (in_seg(c, [(anc, sibs), ...ancestors])) {
             | Some(_) as found => found
             | None => child(k + 1)
