@@ -34,9 +34,54 @@ let parse = (s: string): Segment.t =>
   | None => fail("Failed to parse: " ++ s)
   };
 
+/* Selecting a literal covers exactly the columns occupied by its text. */
+let literal_columns = lines => {
+  let literal = "\"" ++ String.concat(~sep="\n", lines) ++ "\"";
+  let text = "let b = " ++ literal ++ " in b";
+  let spans =
+    String.split(literal, ~on='\n')
+    |> List.mapi(~f=(i, line) => {
+         let start = i == 0 ? 8 : 0;
+         (i, start, start + Token.columns(line));
+       });
+  let (row, _, col) = List.last_exn(spans);
+  Test_MultilineComments.check_extents(
+    spans,
+    Test_MultilineComments.select(text, (0, 8), (row, col)),
+  );
+  true;
+};
+
+let literals = {
+  open QCheck.Gen;
+  let line =
+    list_size(int_bound(12), oneof_list(["r", " ", "x", "日"]))
+    |> map(String.concat(~sep=""));
+  QCheck.make(
+    ~print=QCheck.Print.list(QCheck.Print.string),
+    list_size(int_range(2, 5), line),
+  );
+};
+
 let tests = (
   "Highlight",
-  [
+  QuickAndSlow.law(
+    ~quick=6,
+    ~count=80,
+    "A selected string covers its literal columns",
+    literals,
+    literal_columns,
+  )
+  @ [
+    test_case(
+      "A multiline literal keeps its columns and adjoining code", `Quick, () =>
+      check(
+        list(string),
+        "rows",
+        ["0 0-12 convex/none", "1 0-10 none/convex"],
+        rows(parse("let b = \"red\nblue\" in b")),
+      )
+    ),
     test_case("Indented rows start at their first token", `Quick, () =>
       check(
         list(string),

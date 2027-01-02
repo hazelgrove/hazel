@@ -1151,7 +1151,11 @@ module View = {
           @ [inject(ContextMenu(ContextMenu.Model.Toggle))],
         )
       | { button: Left, _ } =>
-        MouseState.pointerdown(loc(mouse));
+        MouseState.pointerdown(
+          ~cell=mouse.current_target,
+          ~active=selected,
+          loc(mouse),
+        );
         DragClass.add(mouse.current_target);
         let click_count = MouseState.count();
         let side = snd(loc_and_side(mouse));
