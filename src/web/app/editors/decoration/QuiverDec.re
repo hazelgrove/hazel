@@ -264,15 +264,10 @@ let flagpole_view = (~font_metrics, ~row, ~col, ~caret_form, body) => {
         "quiver-flagpole",
         "floating-fixed",
       ]),
-      Attr.create("data-float-anchor-class", "code-container"),
-      Attr.create("data-float-local-top", Float.to_string(top)),
-      Attr.create("data-float-local-left", Float.to_string(left)),
+      Attr.create("style", "visibility: hidden; top: 0; left: 0;"),
       Attr.create("data-float-min-top", "2"),
       Attr.create("data-float-local-bottom", Float.to_string(top +. height)),
-      Attr.create(
-        "style",
-        "position: fixed; visibility: hidden; top: 0; left: 0;",
-      ),
+      ...FloatingElement.code_anchor(~left, ~top),
     ],
     [
       div(
@@ -322,25 +317,26 @@ let chip_view =
         @ (live ? ["chip-live"] : [])
         @ (at_caret ? ["chip-at-caret"] : []),
       ),
+      /* Keep the chevron offset separate from the column used for clipping. */
+      Attr.create(
+        "style",
+        Printf.sprintf(
+          "left: %fpx; top: %fpx; --chip-offset: %fpx;",
+          x,
+          y,
+          body_left,
+        ),
+      ),
     ],
     [
       div(
         ~attrs=[
-          Attr.classes(["quiver-chip-anchor"]),
-          Attr.create(
-            "style",
-            Printf.sprintf("left: %fpx; top: %fpx;", x, y),
-          ),
+          Attr.classes(["quiver-chip-body"]),
+          Attr.create("data-float-row", Int.to_string(row)),
+          Attr.create("data-float-pass-through-above", "main"),
+          ...FloatingElement.code_anchor(~left=x, ~top=y),
         ],
-        [
-          div(
-            ~attrs=[
-              Attr.classes(["quiver-chip-body"]),
-              Attr.create("style", Printf.sprintf("left: %fpx;", body_left)),
-            ],
-            body,
-          ),
-        ],
+        body,
       ),
     ],
   );
@@ -545,6 +541,15 @@ let view =
                  body,
                );
          });
-    div(~attrs=[Attr.classes(["quiver-decorations"])], chips);
+    div(
+      ~attrs=[
+        Attr.classes(["quiver-decorations", "floating-fixed"]),
+        Attr.create(
+          "data-float-row-height",
+          Float.to_string(font_metrics.row_height),
+        ),
+      ],
+      chips,
+    );
   };
 };
