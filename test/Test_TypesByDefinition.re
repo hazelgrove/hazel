@@ -928,8 +928,9 @@ let slides_and_settings = () => {
   );
 };
 
-/* Replacing one token keeps its id. Check typing, then undo and redo. */
-let replace = (~index=0, ~speed=`Quick, (name, text, needle, repl)) =>
+/* Replacing one token keeps its id. Undo it, then redo it or try another edit. */
+let replace =
+    (~index=0, ~speed=`Quick, ~after_undo=?, (name, text, needle, repl)) =>
   test_case(
     name,
     speed,
@@ -938,9 +939,13 @@ let replace = (~index=0, ~speed=`Quick, (name, text, needle, repl)) =>
       let edited = retoken(~index, seg, needle, repl);
       let a = Zipper.unzip(seg);
       let b = Zipper.unzip(edited);
+      let next =
+        Option.value_map(after_undo, ~default=b, ~f=edit =>
+          Zipper.unzip(edit(seg))
+        );
       ignore(
         List.fold(
-          [a, b, a, b],
+          [a, b, a, next],
           ~init=CachedStatics.empty,
           ~f=step(~root=Exp),
         ),
@@ -1995,12 +2000,14 @@ let abandoned = () => {
   };
 };
 
-/* Editing the first use leaves both bindings in scope. A fresh check
-   now expands the two applications together in the list element type. */
+/* Edit the body of f, undo, then edit its first use. The last edit
+   leaves both bindings in scope but makes a fresh check expand both
+   applications together in the list element type. */
 let applications = {
   let twice = (name, aliases, body) =>
     replace(
       ~index=1,
+      ~after_undo=retoken(~index=1, _, "f", "1"),
       (
         name,
         "type Id(a) = a in "
@@ -2012,7 +2019,7 @@ let applications = {
         ++ body
         ++ " in "
         ++ "let first = [f] in [(f, g)]",
-        "f",
+        "z",
         "1",
       ),
     );
@@ -2020,17 +2027,17 @@ let applications = {
     twice(
       "An application through an alias",
       "type Apply(x) = Id(x) -> Int in ",
-      "fun x -> x",
+      "fun z -> z",
     ),
     twice(
       "An application through two aliases",
       "type Next(b) = Id(b) in type Apply(x) = Next(x) -> Int in ",
-      "fun x -> x",
+      "fun z -> z",
     ),
     twice(
       "A parameterized signature",
       "type Apply(x) = {let h : Id(x) -> Int} in ",
-      "{let h = fun x -> x}",
+      "{let h = fun z -> z}",
     ),
   ];
 };

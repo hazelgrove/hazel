@@ -4253,23 +4253,32 @@ let normalize_tests = (
             TPat.temp(Var(TyVar.of_written("x"))),
             list(typ_param_ap(identity, var("x"))),
           );
-        let pair = arrow(typ_param_ap(outer, a), typ_param_ap(outer, b));
-        switch (Typ.normalize(Ctx.empty, pair).term) {
-        | Arrow({ term: List(x), _ }, { term: List(y), _ }) =>
-          check(
-            Alcotest.bool,
-            "first inner argument",
-            true,
-            Id.equal(site(x), site(a)),
+        let check_pair = (a, b) => {
+          let pair = arrow(typ_param_ap(outer, a), typ_param_ap(outer, b));
+          let wrapper =
+            typ_abs(TPat.temp(Var(TyVar.of_written("z"))), pair);
+          List.iter([pair, typ_param_ap(wrapper, bool())], ~f=ty =>
+            switch (Typ.normalize(Ctx.empty, ty).term) {
+            | Arrow({ term: List(x), _ }, { term: List(y), _ }) =>
+              check(
+                Alcotest.bool,
+                "first inner argument",
+                true,
+                Id.equal(site(x), site(a)),
+              );
+              check(
+                Alcotest.bool,
+                "second inner argument",
+                true,
+                Id.equal(site(y), site(b)),
+              );
+            | _ => fail("expected an arrow between lists")
+            }
           );
-          check(
-            Alcotest.bool,
-            "second inner argument",
-            true,
-            Id.equal(site(y), site(b)),
-          );
-        | _ => fail("expected an arrow between lists")
         };
+        check_pair(a, b);
+        /* The arguments can differ in the place of a constructor alone. */
+        check_pair(list(a), list(a));
       },
     ),
     test_case(
