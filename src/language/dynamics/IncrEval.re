@@ -43,6 +43,9 @@ type scope = {
   bindings: reuse_map,
   /* how many patterns around the expression bind names */
   depth: int,
+  /* Whether any binding in this scope may be Dirty. False guarantees all
+     bindings are Clean, letting reuse_check skip definition_is_dirty. */
+  has_dirty: bool,
   binder: option(binder),
 }
 and binder = {
@@ -53,12 +56,13 @@ and binder = {
 let scope_of = (bindings: reuse_map): scope => {
   bindings,
   depth: 0,
+  has_dirty: false,
   binder: None,
 };
 let empty_scope = scope_of(empty_reuse_map);
 
 /* The scope inside a pattern that makes these bindings */
-let bind = (added: reuse_map, around: scope): scope =>
+let bind_with_flag = (~dirty: bool, added: reuse_map, around: scope): scope =>
   Maps.StringMap.is_empty(added)
     ? around
     : {
@@ -68,12 +72,22 @@ let bind = (added: reuse_map, around: scope): scope =>
           inner
         ),
       depth: around.depth + 1,
+      has_dirty: around.has_dirty || dirty,
       binder:
         Some({
           added,
           around,
         }),
     };
+
+let bind = (added: reuse_map, around: scope): scope =>
+  bind_with_flag(
+    ~dirty=
+      !around.has_dirty
+      && Maps.StringMap.exists(added, ~f=p => equal_flag(p.flag, Dirty)),
+    added,
+    around,
+  );
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type dependencies = {
@@ -226,19 +240,26 @@ let rebase = (~from: scope, ~into: scope): (dependencies => dependencies) => {
     | (None, Some(_) | None) => put_back(into)
     };
   };
-  ({ scope, names }) => {
-    scope:
-      switch (names) {
-      /* These hold no more than the bindings read (remember_dependencies). */
-      | []
-      | [_] => {
-          ...scope,
-          depth: scope.depth - from.depth + into.depth,
+  let shift = into.depth - from.depth;
+  ({ scope, names } as deps) =>
+    switch (names) {
+    /* These hold no more than the bindings read (remember_dependencies). */
+    | []
+    | [_] =>
+      shift == 0
+        ? deps
+        : {
+          scope: {
+            ...scope,
+            depth: scope.depth + shift,
+          },
+          names,
         }
-      | [_, _, ..._] => move([], scope)
-      },
-    names,
-  };
+    | [_, _, ..._] => {
+        scope: move([], scope),
+        names,
+      }
+    };
 };
 
 /* The entries that a reuse of `entry` keeps: its own and those of all the
@@ -254,8 +275,13 @@ let keep_entries =
     : (entry('state), t('state)) => {
   let rebase = rebase(~from=entry.prev_dependencies.scope, ~into=scope);
   let rebased = entry => {
-    ...entry,
-    prev_dependencies: rebase(entry.prev_dependencies),
+    let deps = rebase(entry.prev_dependencies);
+    phys_equal(deps, entry.prev_dependencies)
+      ? entry
+      : {
+        ...entry,
+        prev_dependencies: deps,
+      };
   };
   let root = rebased(entry);
   let acc = ref(add_reused(root_id, root, incr));
@@ -388,16 +414,16 @@ let remember_dependencies = ({ scope, names } as deps) => {
     scope: {
       bindings,
       depth: scope.depth,
+      has_dirty: false,
       binder: None,
     },
     names,
   };
-  let closed = only(empty_reuse_map, []);
   switch (names) {
-  | [] => closed
+  | [] => only(empty_reuse_map, [])
   | [(name, _)] =>
     switch (Maps.StringMap.find(scope.bindings, name)) {
-    | None => closed
+    | None => only(empty_reuse_map, [])
     | Some(binding) =>
       only(
         Maps.StringMap.set(empty_reuse_map, ~key=name, ~data=binding),
@@ -535,7 +561,8 @@ let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
 let update_maps_after_binding =
     (~rhs_reused: bool, ~source_id: Id.t, pat: Pat.t, ~reuse_map: scope)
     : scope =>
-  bind(
+  bind_with_flag(
+    ~dirty=!rhs_reused,
     pat_provenance(~source_id, ~flag=rhs_reused ? Clean : Dirty, pat),
     reuse_map,
   );
@@ -585,7 +612,7 @@ let reuse_check =
        reads of the definition first, and tell the body what the let
        found in it. */
     | Let(pat, rhs, body) =>
-      let definition =
+      let definition = () =>
         EvalInfo.find_opt(Exp.rep_id(rhs), eval_info)
         |> Option.map(~f=(def: EvalInfo.entry) => def.co_ctx);
       let bound_here = name =>
@@ -595,7 +622,8 @@ let reuse_check =
          cast can leave those names in the definition's entry. Leave them
          to the full comparison. */
       let definition_is_dirty = () =>
-        definition
+        scope.has_dirty
+        && definition()
         |> Option.bind(
              ~f=
                List.find(~f=((name, _)) =>
@@ -609,7 +637,7 @@ let reuse_check =
       /* What the let reads and neither the definition nor the pattern's own
          type annotations/qualifiers read, the body reads. */
       let pass_on = name =>
-        if (Option.exists(definition, ~f=reads =>
+        if (Option.exists(definition(), ~f=reads =>
               !VarMap.contains(reads, name)
             )
             && !
@@ -621,7 +649,10 @@ let reuse_check =
             && !bound_here(name)) {
           Stdlib.Hashtbl.replace(stale, Exp.rep_id(body), name);
         };
-      switch (Stdlib.Hashtbl.find_opt(stale, id)) {
+      switch (
+        Stdlib.Hashtbl.length(stale) > 0
+          ? Stdlib.Hashtbl.find_opt(stale, id) : None
+      ) {
       | Some(name) =>
         pass_on(name);
         false;

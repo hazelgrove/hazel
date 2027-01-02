@@ -28,6 +28,7 @@ let empty_reuse_map: reuse_map;
 type scope = {
   bindings: reuse_map,
   depth: int,
+  has_dirty: bool,
   binder: option(binder),
 }
 and binder = {
