@@ -1206,6 +1206,7 @@ let operations_on_any_operands = {
           `Sub,
           `Parse,
           `Arithmetic,
+          `FromLvs,
         ])
       ) {
       | `Compare =>
@@ -1243,6 +1244,20 @@ let operations_on_any_operands = {
       | `Arithmetic =>
         let (a, b) = (number(), number());
         pick([a ++ " / " ++ b, a ++ " ** " ++ b, call("int_mod", [a, b])]);
+      | `FromLvs =>
+        let label = () =>
+          pick([{|"a"|}, {|"b"|}, "?", {|string_sub("a", 5, 1)|}]);
+        let entry = () => "(" ++ label() ++ ", " ++ number() ++ ")";
+        let entries =
+          pick([
+            [],
+            [entry()],
+            [entry(), entry()],
+            [{|"a"|}, {|"a"|}]
+            |> List.map(~f=l => "(" ++ l ++ ", " ++ number() ++ ")"),
+            [entry(), entry(), entry()],
+          ]);
+        call("from_lvs", ["[" ++ String.concat(~sep=", ", entries) ++ "]"]);
       };
     let payload = pick(["?", "Int", "(a=Int)", "(?=Int)", "(?=Int)"]);
     Printf.sprintf("type T = + A + B(%s) in ", payload)
@@ -1577,6 +1592,50 @@ let operations = () => {
       let e = call(name, args);
       expect_stop(Types.text(e), expected, error(e, InvalidPattern));
     },
+  );
+  let lv = (label, v) =>
+    Exp.temp(
+      Tuple([
+        TupleEntry.labeled("label", label),
+        TupleEntry.labeled("value", v),
+      ]),
+    );
+  let from_lvs_call = pairs =>
+    Exp.temp(
+      Ap(
+        Forward,
+        Exp.temp(BuiltinFun("from_lvs")),
+        IdTagged.FreshGrammar.Exp.list_lit(~ty=Types.unknown, pairs),
+      ),
+    );
+  let dup_pairs = from_lvs_call([lv(s("a"), n(1)), lv(s("a"), n(2))]);
+  expect_stop("unmarked repeated label in from_lvs", false, dup_pairs);
+  expect_stop(
+    "marked repeated label in from_lvs",
+    true,
+    error(dup_pairs, DuplicateLabel("a")),
+  );
+  expect_stop(
+    "wrong repeated label name in from_lvs",
+    false,
+    error(dup_pairs, DuplicateLabel("b")),
+  );
+  expect_stop(
+    "marked repeated label beside a label hole",
+    true,
+    error(
+      from_lvs_call([
+        lv(s("a"), n(1)),
+        lv(s("a"), n(2)),
+        lv(open_, n(3)),
+      ]),
+      DuplicateLabel("a"),
+    ),
+  );
+  expect_stop(
+    "distinct labels in from_lvs must step",
+    false,
+    from_lvs_call([lv(s("a"), n(1)), lv(s("b"), n(1))]),
   );
   List.iter(
     [("on its own", hole), ("in a function", f)],
@@ -3241,6 +3300,7 @@ module A : B = {
          power_size,
          branch_examples,
          [
+           holds_of(~speed=`Quick, {|from_lvs([("a", 1), ("a", 2)])|}),
            holds_of(
              ~speed=`Quick,
              ~require_complete=true,

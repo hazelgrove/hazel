@@ -252,8 +252,7 @@ let gen_ppx_atom: QCheck.Gen.t(Language.Atom.t) =
  * Conversion.Exp.of_menhir_ast feeds it to t_of_sexp. */
 let gen_ppx_error: QCheck.Gen.t(string) =
   QCheck.Gen.map(
-    err =>
-      Sexplib.Sexp.to_string(Language.InvalidOperationError.sexp_of_t(err)),
+    Language.InvalidOperationError.to_string,
     QCheck.Gen.oneof_list(Language.InvalidOperationError.all),
   );
 

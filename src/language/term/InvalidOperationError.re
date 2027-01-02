@@ -1,4 +1,6 @@
-[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
+open Util;
+
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t =
   | InvalidOfString
   | InvalidBoolOfString
@@ -14,7 +16,36 @@ type t =
   | ListIndexOutOfBounds
   | NoMatchingElement
   | MissingKey
-  | Incomparable;
+  | Incomparable
+  | DuplicateLabel(string);
+
+let all: list(t) = [
+  InvalidOfString,
+  InvalidBoolOfString,
+  InvalidEscape,
+  InvalidPattern,
+  IndexOutOfBounds,
+  DivideByZero,
+  NegativeExponent,
+  NegativeNat,
+  IntegerTooBig,
+  NonFiniteFloat,
+  EmptyList,
+  ListIndexOutOfBounds,
+  NoMatchingElement,
+  MissingKey,
+  Incomparable,
+  DuplicateLabel("a"),
+];
+
+let to_string = (err: t): string => Sexplib.Sexp.to_string(sexp_of_t(err));
+
+let of_string_opt = (s: string): option(t) =>
+  try(Some(t_of_sexp(Sexplib.Sexp.of_string(s)))) {
+  | Sexplib.Conv.Of_sexp_error(_)
+  | Sexplib.Sexp.Parse_error(_)
+  | Failure(_) => None
+  };
 
 /* What the inspector says at the operation that is marked. */
 let err_msg = (err: t): string =>
@@ -34,6 +65,11 @@ let err_msg = (err: t): string =>
   | NoMatchingElement => "No list element satisfies the predicate"
   | MissingKey => "This key is absent from the list"
   | Incomparable => "These values cannot be compared with each other"
+  | DuplicateLabel(label) =>
+    Printf.sprintf(
+      "Duplicate label `%s`: a tuple cannot have the same label twice",
+      label,
+    )
   };
 
 /* The same where there is little room, as in a probe that is narrow. */
@@ -54,4 +90,5 @@ let short_msg = (err: t): string =>
   | NoMatchingElement => "no match"
   | MissingKey => "missing key"
   | Incomparable => "not comparable"
+  | DuplicateLabel(label) => "duplicate label `" ++ label ++ "`"
   };

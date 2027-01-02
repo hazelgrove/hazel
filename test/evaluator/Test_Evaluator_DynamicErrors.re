@@ -90,6 +90,27 @@ let partial_primitives = {
     ),
     stopped("int_power", tuple([int(1), big_int(large)]), IntegerTooBig),
     stopped("nat_power", tuple([nat7, nat(large)]), IntegerTooBig),
+    stopped(
+      "from_lvs",
+      list_lit(
+        ~ty=
+          Typ.prod_entries([
+            Typ.labeled("label", Typ.string()),
+            Typ.labeled("value", Typ.unknown(Internal)),
+          ]),
+        [
+          tuple_entries([
+            TupleEntry.labeled("label", string("a")),
+            TupleEntry.labeled("value", int(1)),
+          ]),
+          tuple_entries([
+            TupleEntry.labeled("label", string("a")),
+            TupleEntry.labeled("value", int(2)),
+          ]),
+        ],
+      ),
+      DuplicateLabel("a"),
+    ),
     power("Int exponent too large", Int(Power), int(1), big_int(large)),
     power("Nat exponent too large", Nat(Power), nat7, nat(large)),
   ];

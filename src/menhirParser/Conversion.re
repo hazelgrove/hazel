@@ -559,7 +559,7 @@ module rec Exp: {
     | DynamicErrorHole(e, s) =>
       dynamic_error_hole(
         of_menhir_ast(e),
-        Language.InvalidOperationError.t_of_sexp(sexp_of_string(s)),
+        Option.value_exn(Language.InvalidOperationError.of_string_opt(s)),
       )
     | IndicationExp(e) => {
         annotation: true,
@@ -758,7 +758,7 @@ module rec Exp: {
     | DynamicErrorHole(e, s) =>
       DynamicErrorHole(
         of_core(e),
-        Sexplib.Sexp.to_string(Language.InvalidOperationError.sexp_of_t(s)),
+        Language.InvalidOperationError.to_string(s),
       )
     | Deferral(_) => Deferral
     | Filter(Residue(_), _) => raise(Failure("Residue not supported"))

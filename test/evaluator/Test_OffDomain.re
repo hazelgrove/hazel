@@ -123,6 +123,31 @@ let tests = (
         check_no_verdict("int_of_float(nan)", "int_of_float(nan)");
       },
     ),
+    test_case(
+      "from_lvs marks repeated labels with the repeated name",
+      `Quick,
+      () => {
+        check_error(
+          "from_lvs([(\"a\", 1), (\"a\", 2)]) is a DuplicateLabel(\"a\") error hole",
+          DuplicateLabel("a"),
+          {|from_lvs([("a", 1), ("a", 2)])|},
+        );
+        check_error(
+          "names the first repeated label",
+          DuplicateLabel("b"),
+          {|from_lvs([("a", 1), ("b", 2), ("b", 3), ("a", 4)])|},
+        );
+        check_error(
+          "marks repeated label even alongside a label hole",
+          DuplicateLabel("a"),
+          {|from_lvs([("a", 1), ("a", 2), (?, 3)])|},
+        );
+        check_no_verdict(
+          "from_lvs([(\"a\", 1), (\"a\", 2)])",
+          {|from_lvs([("a", 1), ("a", 2)])|},
+        );
+      },
+    ),
     test_case("IEEE floats are total by design", `Quick, () => {
       /* 1.0 /. 0.0 is the value infinity, not an error: float
          arithmetic is deliberately total (section 1.5), so equality

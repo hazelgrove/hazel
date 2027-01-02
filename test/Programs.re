@@ -533,6 +533,7 @@ let failed_calls: list((string, InvalidOperationError.t)) = [
   ({|string_search("[", "x", 0)|}, InvalidPattern),
   ("int_power(2, -1)", NegativeExponent),
   ("int_divide(1, 0)", DivideByZero),
+  ({|from_lvs([("a", 1), ("a", 2)])|}, DuplicateLabel("a")),
 ];
 
 let rec gen_exp = (scope: scope, t: ty, fuel: int, st): string => {

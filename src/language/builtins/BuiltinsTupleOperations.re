@@ -192,7 +192,26 @@ let builtins: list(BuiltinsUtil.fn) = [
           elems,
         );
 
-      Some(Exp.to_tuple(tuple_entries));
+      /* No tuple has a label twice. Mark the call with the first repeated
+         label, in the same way as the other partial builtins. */
+      let rec first_duplicate = seen =>
+        fun
+        | [] => None
+        | [entry, ...rest] =>
+          switch (TupleEntry.known_label_name(entry)) {
+          | Some(name) when Set.mem(seen, name) => Some(name)
+          | Some(name) => first_duplicate(Set.add(seen, name), rest)
+          | None => first_duplicate(seen, rest)
+          };
+      switch (first_duplicate(String.Set.empty, tuple_entries)) {
+      | Some(label) =>
+        undefined_call(
+          "from_lvs",
+          e,
+          InvalidOperationError.DuplicateLabel(label),
+        )
+      | None => Some(Exp.to_tuple(tuple_entries))
+      };
     },
     custom_statics: None,
   },

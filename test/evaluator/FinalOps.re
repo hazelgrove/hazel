@@ -120,11 +120,53 @@ let exhausted = (name, arg: Exp.t): option(InvalidOperationError.t) =>
   | _ => None
   };
 
+/* Each entry of from_lvs is a (label, value) pair whose label is a string
+   literal or an empty hole (possibly under a cast to String). */
+let from_lvs_labels = (arg: Exp.t): option(list(option(string))) =>
+  switch (arg.term) {
+  | ListLit((pairs, _)) =>
+    Util.OptUtil.traverse(
+      (pair: Exp.t) =>
+        switch (pair.term) {
+        | Tuple([e1, e2]) =>
+          switch (
+            TupleEntry.label_status(e1),
+            DHExp.strip_ascriptions(TupleEntry.value(e1)).term,
+            TupleEntry.label_status(e2),
+          ) {
+          | (Named("label"), Atom(String(s)), Named("value")) =>
+            Some(Some(s))
+          | (Named("label"), EmptyHole, Named("value")) => Some(None)
+          /* Only a string or empty hole at label with a value field fits from_lvs. */
+          | _ => None
+          }
+        /* Only a two-field tuple supplies a (label, value) entry. */
+        | _ => None
+        },
+      pairs,
+    )
+  /* Only a list literal supplies from_lvs. */
+  | _ => None
+  };
+
+let first_duplicate_label = (labels: list(option(string))): option(string) => {
+  let rec go = seen =>
+    fun
+    | [] => None
+    | [Some(name), ..._] when Set.mem(seen, name) => Some(name)
+    | [Some(name), ...rest] => go(Set.add(seen, name), rest)
+    | [None, ...rest] => go(seen, rest);
+  go(String.Set.empty, labels);
+};
+
 /* Why a primitive has no result on data it can unbox. */
 let outside_domain = (name, arg: Exp.t): option(InvalidOperationError.t) => {
   let error = (undefined, err) =>
     Option.some_if(undefined, err: InvalidOperationError.t);
   switch (name, arg.term) {
+  | ("from_lvs", _) =>
+    Option.bind(from_lvs_labels(arg), ~f=first_duplicate_label)
+    |> Option.map(~f=label => InvalidOperationError.DuplicateLabel(label))
   | ("string_unescaped", Atom(String(s))) =>
     /* The whole input must be readable as the contents of a string. */
     error(
@@ -570,15 +612,19 @@ let tuple_input = (kind: Ctx.custom_statics, v: Exp.t) =>
   };
 
 let accepts_input = (name, arg) =>
-  switch (Ctx.lookup_var(Builtins.ctx_init(None), name)) {
-  | Some({ custom_statics: Some(kind), _ }) => tuple_input(kind, arg)
-  | Some({ typ, _ }) =>
-    switch (Types.head(Typ.normalize(Builtins.ctx_init(None), typ))) {
-    | Arrow(input, _) => supplies(arg, input)
-    /* No declaration of a demand cannot justify a stop. */
-    | _ => true
+  switch (name) {
+  | "from_lvs" => Option.is_some(from_lvs_labels(arg))
+  | _ =>
+    switch (Ctx.lookup_var(Builtins.ctx_init(None), name)) {
+    | Some({ custom_statics: Some(kind), _ }) => tuple_input(kind, arg)
+    | Some({ typ, _ }) =>
+      switch (Types.head(Typ.normalize(Builtins.ctx_init(None), typ))) {
+      | Arrow(input, _) => supplies(arg, input)
+      /* No declaration of a demand cannot justify a stop. */
+      | _ => true
+      }
+    | None => true
     }
-  | None => true
   };
 
 let builtin = (name, arg) =>
