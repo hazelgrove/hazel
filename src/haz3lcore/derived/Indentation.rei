@@ -2,9 +2,10 @@ let shallow_complete_segment: Segment.t => Segment.t;
 exception Found_indent(int);
 let level_map: Segment.t => Id.Map.t(int);
 let level_of: (~target_id: Id.t, Segment.t) => int;
-/* Column of each multiline comment's opening `#` */
+/* Column of each multiline comment's opening `#`. For a paste, supply
+   the original prefix and a predicate identifying new pieces. */
 let comment_columns:
-  (~restart: Tile.piece => bool=?, Segment.t) => Id.Map.t(int);
+  (~paste: (Segment.t, Tile.piece => bool)=?, Segment.t) => Id.Map.t(int);
 /* New text for each multiline comment whose `#` sits at a different
    column than in `before`. Later rows see earlier comments already moved,
    so a comment opening on another's continuation row moves with it. */
