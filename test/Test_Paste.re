@@ -915,6 +915,19 @@ let edge_cases =
       check_paste_vs_fresh("let y = 1 ", "in y", "let x = 1 in\n");
       check_paste_vs_fresh("", "#abc#", "1 + 2 +");
       check_paste_vs_fresh("#abc#", "", "| ");
+      /* Module-body pastes keep leading and trailing whitespace */
+      check_paste_vs_fresh(
+        ~must_be_linear=true,
+        "{ let a = 1;",
+        "}",
+        " let b = 2",
+      );
+      check_paste_vs_fresh(
+        ~must_be_linear=true,
+        "{ let a = 1;",
+        "}",
+        "\n  let b = 2\n",
+      );
     },
   );
 
