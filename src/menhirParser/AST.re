@@ -761,19 +761,21 @@ let gen_exp_mixed = after_angle => {
   let all = gen_full(gen_exp_sized);
   /* Through an arbitrary expression the signature spends its fuel
      before a binder can draw its annotation. Start at the item. */
-  let signature = {
+  let signature = size => {
     open QCheck.Gen;
     let* x = Var.gen;
-    let+ t = gen_signature_member(~size=2, ~fuel=2, ());
+    let+ t = gen_signature_member(~size, ~fuel=2, ());
     Asc(Var(x), t);
   };
-  (~size=?, ~fuel=?, ()) =>
+  (~size=default_ppx_size, ~fuel=?, ()) => {
+    let focused = Int.min(size, 2);
     QCheck.Gen.oneof_weighted([
-      (10, all(~size?, ~fuel?, ())),
+      (10, all(~size, ~fuel?, ())),
       (1, after_angle(Var.gen, Label.gen)),
-      (2, signature),
-      (2, gen_module_member(~size=2, ~fuel=2, ())),
+      (2, signature(focused)),
+      (2, gen_module_member(~size=focused, ~fuel=2, ())),
     ]);
+  };
 };
 
 /* TypAp under a projection or comparison needs two levels. Putting

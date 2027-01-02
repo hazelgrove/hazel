@@ -246,12 +246,20 @@ let zipper_of = (text: string): Zipper.t =>
    none of them has seen, without clearing anything. */
 let fresh_copy =
     (~make=Util.Id.mk, ~renaming=ref(Util.Id.Map.empty), z: Zipper.t)
-    : Zipper.t =>
+    : Zipper.t => {
+  /* A selection or the caret can separate a released delimiter from
+     its owner. Let replace see the entire unfinished program in its
+     usual right-to-left order, then replay that renaming on the zipper. */
+  let seg = Zipper.zip(z);
+  if (!Segment.deep_tile_complete(seg)) {
+    ignore(Segment.IDs.replace(~make, ~renaming, seg));
+  };
   ZipperBase.map_segments(
     ~ancestor_id=Segment.IDs.fresh(~make, ~renaming),
     seg => fst(Segment.IDs.replace(~make, ~renaming, seg)),
     z,
   );
+};
 
 /* --- The pipeline --- */
 
