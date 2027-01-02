@@ -54,6 +54,8 @@ and group('source) = {
   opener: string,
   closer: string,
   separator: string,
+  /* What stands for the group when it is folded and not on one line. */
+  brief: string,
   count: Lazy.t(int),
   take: int => list((string, node('source))),
 };
@@ -74,6 +76,7 @@ let group_by =
       ~opener,
       ~closer,
       ~separator,
+      ~brief=opener ++ ellipsis ++ closer,
       ~children,
       items,
     ) => {
@@ -86,6 +89,7 @@ let group_by =
       opener,
       closer,
       separator,
+      brief,
       count: lazy(List.length(items)),
       take: n => List.take(items, n) |> children,
     }),
@@ -99,6 +103,7 @@ let group =
       ~opener,
       ~closer,
       ~separator,
+      ~brief=?,
       ~child,
       items,
     ) =>
@@ -109,6 +114,7 @@ let group =
     ~opener,
     ~closer,
     ~separator,
+    ~brief?,
     ~children=List.map(~f=child),
     items,
   );
@@ -116,7 +122,6 @@ let group =
 type body('source) =
   | Text(string, option('source))
   | Summary(string, string)
-  | Reference(string, string, option('source))
   | Pretty(string, Segment.t, int)
   | More(string, int, int, string);
 
@@ -132,12 +137,21 @@ and block('source) = {
   suffix: string,
 };
 
+/* A sum or a definition has nothing after its last row, unless it has to
+   be separated from a next entry. */
+let closing_row = (b: block('source)) =>
+  Option.some_if(
+    !(String.is_empty(b.closer) && String.is_empty(b.suffix)),
+    b.closer ++ b.suffix,
+  );
+
 let rec rows = (o: out('source)): int =>
   switch (o) {
   | Row(_, Pretty(_, _, r), _) => max(1, r)
-  | Row(_, Text(_) | Summary(_) | Reference(_) | More(_), _) => 1
+  | Row(_, Text(_) | Summary(_) | More(_), _) => 1
   | Block(b) =>
-    List.fold_left(~f=(acc, k) => acc + rows(k), ~init=2, b.kids)
+    let ends = Option.is_some(closing_row(b)) ? 2 : 1;
+    List.fold_left(~f=(acc, k) => acc + rows(k), ~init=ends, b.kids);
   };
 
 let row_count = seg =>
@@ -244,14 +258,12 @@ let layout = (~width, ~rows, ~folds, root) => {
         closer: g.closer,
         suffix,
       });
-    | Group({ reference: Some(name), _ }) =>
-      row(Reference(key, name, n.origin))
+    | Group({ reference: Some(name), _ }) => row(Text(name, n.origin))
     | Group(g) =>
-      let brief = () => g.opener ++ ellipsis ++ g.closer;
       switch (Poly.(choice == Some(false)) ? None : flat(n, room)) {
       | Some(s) => row(Text(s, n.origin))
-      | None => row(Summary(key, brief()))
-      };
+      | None => row(Summary(key, g.brief))
+      }
     | Leaf(pretty) =>
       switch (flat(n, room)) {
       | Some(s) => row(Text(s, n.origin))

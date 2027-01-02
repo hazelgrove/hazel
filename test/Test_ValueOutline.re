@@ -18,7 +18,6 @@ let rec lines = (o: out('source)) =>
     let text =
       switch (body) {
       | Text(t, _)
-      | Reference(_, t, _)
       | Summary(_, t) => t
       | Pretty(_, seg, _) => Printer.of_segment(~holes="?", seg)
       | More(_, n, _, noun) => count_note(n, noun)
@@ -26,7 +25,7 @@ let rec lines = (o: out('source)) =>
     [l ++ text ++ s];
   | Block(b) =>
     [b.label ++ b.opener, ...List.concat_map(b.kids, ~f=lines)]
-    @ [b.closer ++ b.suffix]
+    @ Option.to_list(closing_row(b))
   };
 
 /* Opening a folded module again restores every row, including its page. */
@@ -322,7 +321,7 @@ let auto_layout_respects_budget = ((v, width, max_rows)) => {
   let cols = Util.Unicode.Width.columns_of_string;
   let rec fits_width = (indent, o) =>
     switch (o) {
-    | Row(label, Text(s, _) | Reference(_, s, _), suffix) =>
+    | Row(label, Text(s, _), suffix) =>
       indent + cols(label) + cols(s) + cols(suffix) <= width
     | Row(label, Summary(_, s), suffix) =>
       String.is_substring(s, ~substring="…")
@@ -336,7 +335,7 @@ let auto_layout_respects_budget = ((v, width, max_rows)) => {
   let root_pretty =
     switch (out) {
     | Row(_, Pretty(_, _, _), _) => true
-    | Row(_, Text(_) | Summary(_) | Reference(_) | More(_), _)
+    | Row(_, Text(_) | Summary(_) | More(_), _)
     | Block(_) => false
     };
   (root_pretty || rows(out) <= max_rows) && fits_width(0, out);

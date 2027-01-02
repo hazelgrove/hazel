@@ -150,8 +150,7 @@ let mk =
       |> ValueOutline.layout(~width, ~rows, ~folds=state.folds);
     let main =
       switch (layout) {
-      | Row("", Text(_, Some(t)) | Reference(_, _, Some(t)), "") =>
-        view_inline(t)
+      | Row("", Text(_, Some(t)), "") => view_inline(t)
       | Row(_, Summary(_, s), _) when Poly.(place == Bar) =>
         Node.span(
           ~attrs=[Attr.classes(["code", "compact-type"])],
@@ -159,8 +158,7 @@ let mk =
         )
       | Row(
           _,
-          Text(_, _) | Reference(_, _, _) | Summary(_, _) | Pretty(_, _, _) |
-          More(_, _, _, _),
+          Text(_, _) | Summary(_, _) | Pretty(_, _, _) | More(_, _, _, _),
           _,
         )
       | Block(_) =>

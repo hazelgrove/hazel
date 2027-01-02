@@ -72,19 +72,16 @@ let fragment = seg =>
     width => Lazy.force(seg) |> PrettySegment.prettify(~width),
   );
 
-let rec make = (~already_paren=false, ~settings, ~ctx, ty: Typ.t) => {
-  let print = t =>
-    TypToSegment.named_to_segment(~already_paren, ~settings, t);
-  let child = (~ctx=ctx, ~already_paren=false, t) =>
-    make(~already_paren, ~settings, ~ctx, t);
+let rec make = (~settings, ~ctx, ty: Typ.t) => {
+  let print = TypToSegment.named_to_segment(~settings);
+  let child = (~ctx=ctx, t) => make(~settings, ~ctx, t);
   let inline = limit =>
     Abbreviate.small_type(~limit, ty) ? Some(text(print(ty))) : None;
   let atom = () =>
     leaf(~inline, width => print(ty) |> PrettySegment.prettify(~width));
-  let parts = (~noun=?, ~opener, ~closer, ~separator="", ~child, xs) =>
-    group(~noun?, ~inline, ~opener, ~closer, ~separator, ~child, xs);
+  let parts = (~noun=?, ~opener, ~closer, ~separator="", ~brief=?, ~child, xs) =>
+    group(~noun?, ~inline, ~opener, ~closer, ~separator, ~brief?, ~child, xs);
   let one = t => ("", child(t));
-  let enclosed = t => ("", child(~already_paren=true, t));
   let entry = (ctx, item: Sig.t) => {
     let whole = () => (
       "",
@@ -119,27 +116,21 @@ let rec make = (~already_paren=false, ~settings, ~ctx, ty: Typ.t) => {
         "",
         fragment(lazy(print(Typ.temp(Var(TyVar.of_written(name)))))),
       )
-    | Variant(name, _, Some(t)) =>
-      let inline = limit =>
-        Abbreviate.small_type(~limit, t)
-          ? Some(
-              text(print(Typ.fresh(Sum([v]))))
-              |> String.chop_prefix_if_exists(~prefix="+")
-              |> String.strip,
-            )
-          : None;
-      (
-        "",
-        group(
-          ~inline,
-          ~opener=name ++ "(",
-          ~closer=")",
-          ~separator="",
-          ~child=enclosed,
-          [t],
-        ),
-      );
+    | Variant(name, _, Some(t)) => (name, child(Typ.fresh(Parens(t))))
     };
+  /* A function type has no delimiters. On rows it is put in parentheses,
+     so that its first and last rows are not empty. */
+  let arrow = (~brief, arg, result) => {
+    let side = ((place, t)) => one(operand(~settings, place, t));
+    parts(
+      ~opener="(",
+      ~closer=")",
+      ~separator=" ->",
+      ~brief,
+      ~child=side,
+      [(ExpToSegment.Argument, arg), (Result, result)],
+    );
+  };
   let node =
     switch (ty.term) {
     | Sig(s) when !List.is_empty(Sig.items(s)) =>
@@ -152,10 +143,12 @@ let rec make = (~already_paren=false, ~settings, ~ctx, ty: Typ.t) => {
         ~children=items => Naming.in_signature(ctx, items, ~f=entry),
         Sig.items(s),
       )
-    | Prod([_, ...rest] as xs) =>
+    /* Parentheses around a tuple or a function type are its own. */
+    | Prod([_, ...rest] as xs)
+    | Parens({ term: Prod([_, ...rest] as xs), _ }) =>
       parts(
-        ~opener=already_paren ? "" : "(",
-        ~closer=already_paren ? "" : ")",
+        ~opener="(",
+        ~closer=")",
         ~separator=",",
         ~child=component(~single=List.is_empty(rest)),
         xs,
@@ -172,17 +165,13 @@ let rec make = (~already_paren=false, ~settings, ~ctx, ty: Typ.t) => {
         ~child=variant,
         xs,
       )
-    | Arrow(arg, result) =>
-      let side = ((place, t)) => one(operand(~settings, place, t));
-      parts(
-        ~opener="",
-        ~closer="",
-        ~separator=" ->",
-        ~child=side,
-        [(ExpToSegment.Argument, arg), (Result, result)],
-      );
+    | Arrow(arg, result) => arrow(~brief="… -> …", arg, result)
+    | Parens({ term: Arrow(arg, result), _ }) =>
+      arrow(~brief="(… -> …)", arg, result)
     | List(t) => parts(~opener="[", ~closer="]", ~child=one, [t])
-    | Parens(t) => parts(~opener="(", ~closer=")", ~child=enclosed, [t])
+    /* It prints with these parentheses already, `(M : {type T})`. */
+    | Parens({ term: Path(Narrow(_, _)), _ }) => atom()
+    | Parens(t) => parts(~opener="(", ~closer=")", ~child=one, [t])
     | Sig(_)
     | Prod([])
     | Sum([])
@@ -225,7 +214,7 @@ let rec make = (~already_paren=false, ~settings, ~ctx, ty: Typ.t) => {
         );
       }
     };
-  already_paren ? node : from((ctx, ty), node);
+  from((ctx, ty), node);
 };
 let make = (~settings, ~ctx, ty) =>
   from((ctx, ty), make(~settings, ~ctx, Typ.members_as_written(ty)));

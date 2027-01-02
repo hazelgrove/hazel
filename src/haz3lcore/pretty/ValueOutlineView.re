@@ -33,13 +33,13 @@ let refocus = (head: Js.t(Dom_html.element), key, more) =>
 
 let mk =
     (~tabbable=true, ~view_inline=?, ~change, ~view_seg, o: out('source)) => {
-  let head = (~definition=false, key, choice, label) => {
+  let head = (key, choice, label) => {
     let (kind, attrs, caret) =
       switch (choice) {
       | Open(opening) => (
           "disclosure",
           [Attr.create("aria-expanded", Bool.to_string(!opening))],
-          definition ? "" : opening ? "▸" : "−",
+          opening ? "▸" : "−",
         )
       | Show(_) => ("more", [], "")
       };
@@ -61,7 +61,6 @@ let mk =
     let name =
       switch (choice) {
       | Show(_) => label
-      | Open(_) when definition => "Definition of " ++ label
       | Open(opening) =>
         let action = opening ? "Expand " : "Collapse ";
         action ++ (String.is_empty(label) ? "this entry" : "entry " ++ label);
@@ -69,9 +68,7 @@ let mk =
     span(
       ~attrs=[
         Attr.create("aria-label", name),
-        Attr.classes(
-          ["fold-head", kind] @ (definition ? ["definition-name"] : []),
-        ),
+        Attr.classes(["fold-head", kind]),
         Attr.tabindex(tabbable ? 0 : (-1)),
         Attr.create("role", "button"),
         Attr.create("data-fold-head", key),
@@ -124,12 +121,6 @@ let mk =
       }
     | Row(label, Summary(key, s), suffix) =>
       row([head(key, Open(true), label ++ s), text(suffix)])
-    | Row(label, Reference(key, s, _), suffix) =>
-      row([
-        text(label),
-        head(~definition=true, key, Open(true), s),
-        text(suffix),
-      ])
     | Row(label, Pretty(key, seg, _), suffix) =>
       row([
         head(key, Open(false), label),
@@ -147,7 +138,9 @@ let mk =
             ~attrs=[Attr.classes(["fold-kids"])],
             List.map(~f=view, b.kids),
           ),
-          row([text(b.closer ++ b.suffix)]),
+          ...closing_row(b)
+             |> Option.map(~f=s => row([text(s)]))
+             |> Option.to_list,
         ],
       )
     };
