@@ -214,6 +214,8 @@ and sig_item =
   | SigItemType(tpat, typ)
   | SigItemTypeAbstract(tpat)
   | SigItemModule(mpat);
+/* A single name in constructor or label position, including built-in types. */
+let name_of_typ: typ => option(string);
 let nonascii_name_chars: list(string);
 let nonascii_name_suffix: QCheck.Gen.t(string);
 /* Tokens that read as one invalid token in every sort */

@@ -146,9 +146,6 @@ let matches = (env, x: EvalObj.t) => {
             ids,
           });
         switch ((term: EvalCtx.term)) {
-        | Closure(env, ctx) =>
-          let+ ctx = walk(env, flt, ctx, exp, s);
-          Closure(env, ctx) |> rewrap;
         | Filter(Unresolved(fexp), ctx) =>
           let+ ctx = walk(env, flt, ctx, exp, s);
           Filter(Unresolved(fexp), ctx) |> rewrap;
@@ -173,32 +170,15 @@ let matches = (env, x: EvalObj.t) => {
         | Seq1(ctx, d2) =>
           let+ ctx = walk(env, flt, ctx, exp, s);
           Seq1(ctx, d2) |> rewrap;
-        | Seq2(d1, ctx) =>
-          let+ ctx = walk(env, flt, ctx, exp, s);
-          Seq2(d1, ctx) |> rewrap;
         | Let1(d1, ctx, d3) =>
           let+ ctx = walk(env, flt, ctx, exp, s);
           Let1(d1, ctx, d3) |> rewrap;
-        | Let2(d1, d2, ctx) =>
-          let+ ctx = walk(env, flt, ctx, exp, s);
-          Let2(d1, d2, ctx) |> rewrap;
-        | Theorem(dp, d1, ctx) =>
-          let+ ctx = walk(env, flt, ctx, exp, s);
-          Theorem(dp, d1, ctx) |> rewrap;
         | ModuleItem(prefix, item, ctx, suffix) =>
           let+ ctx = walk(env, flt, ctx, exp, s);
           ModuleItem(prefix, item, ctx, suffix) |> rewrap;
         | ModuleVal(items, ctx, ds) =>
           let+ ctx = walk(env, flt, ctx, exp, s);
           ModuleVal(items, ctx, ds) |> rewrap;
-        | Fun(dp, ctx, ty, name) =>
-          // TODO: Should this env include the bound variables?
-          let+ ctx = walk(env, flt, ctx, exp, s);
-          Fun(dp, ctx, ty, name) |> rewrap;
-        | FixF(name, ctx, env') =>
-          let+ ctx =
-            walk(Option.value(~default=env, env'), flt, ctx, exp, s);
-          FixF(name, ctx, env') |> rewrap;
         | Ap1(dir, ctx, d2) =>
           let+ ctx = walk(env, flt, ctx, exp, s);
           Ap1(dir, ctx, d2) |> rewrap;
@@ -217,12 +197,6 @@ let matches = (env, x: EvalObj.t) => {
         | If1(ctx, d2, d3) =>
           let+ ctx = walk(env, flt, ctx, exp, s);
           If1(ctx, d2, d3) |> rewrap;
-        | If2(d1, ctx, d3) =>
-          let+ ctx = walk(env, flt, ctx, exp, s);
-          If2(d1, ctx, d3) |> rewrap;
-        | If3(d1, d2, ctx) =>
-          let+ ctx = walk(env, flt, ctx, exp, s);
-          If3(d1, d2, ctx) |> rewrap;
         | UnOp(op, ctx) =>
           let+ ctx = walk(env, flt, ctx, exp, s);
           UnOp(op, ctx) |> rewrap;
@@ -250,9 +224,6 @@ let matches = (env, x: EvalObj.t) => {
         | HintedTest(ctx, hint) =>
           let+ ctx = walk(env, flt, ctx, exp, s);
           HintedTest(ctx, hint) |> rewrap;
-        | Parens(ctx) =>
-          let+ ctx = walk(env, flt, ctx, exp, s);
-          Parens(ctx) |> rewrap;
         | ListLit(ctx, ds, ty) =>
           let+ ctx = walk(env, flt, ctx, exp, s);
           ListLit(ctx, ds, ty) |> rewrap;
@@ -268,18 +239,12 @@ let matches = (env, x: EvalObj.t) => {
         | ListConcat2(d1, ctx, ty) =>
           let+ ctx = walk(env, flt, ctx, exp, s);
           ListConcat2(d1, ctx, ty) |> rewrap;
-        | MultiHole(ctx, (dl, dr)) =>
-          let+ ctx = walk(env, flt, ctx, exp, s);
-          MultiHole(ctx, (dl, dr)) |> rewrap;
         | Asc(ctx, ty) =>
           let+ ctx = walk(env, flt, ctx, exp, s);
           Asc(ctx, ty) |> rewrap;
         | MatchScrut(ctx, rs) =>
           let+ ctx = walk(env, flt, ctx, exp, s);
           MatchScrut(ctx, rs) |> rewrap;
-        | MatchRule(scr, p, ctx, rs) =>
-          let+ ctx = walk(env, flt, ctx, exp, s);
-          MatchRule(scr, p, ctx, rs) |> rewrap;
         };
       };
     let rctx =
@@ -510,8 +475,8 @@ module Decompose = {
   };
 
   module Decomp = Transition(DecomposeEVMode);
-  let rec decompose = (~in_closure=?, env, exp) =>
-    Decomp.transition(decompose, ~mode=`Substitution, ~in_closure?, env, exp);
+  let rec decompose = (env, exp) =>
+    Decomp.transition(decompose, ~mode=`Substitution, env, exp);
 };
 
 module TakeStep = {
@@ -546,14 +511,8 @@ module TakeStep = {
 
   module TakeStepEV = Transition(TakeStepEVMode);
 
-  let take_step = (~in_closure=?, env, d) =>
-    TakeStepEV.transition(
-      (~in_closure as _=?, _, _) => None,
-      ~mode=`Substitution,
-      ~in_closure?,
-      env,
-      d,
-    );
+  let take_step = (env, d) =>
+    TakeStepEV.transition((_, _) => None, ~mode=`Substitution, env, d);
 };
 
 let take_step = TakeStep.take_step;

@@ -725,8 +725,8 @@ let tests = (
             [
               ("prints compared", 6136),
               ("prints that Menhir gives up on", 428),
-              ("pairs needed", 2139),
-              ("a tuple or a labeled entry", 61),
+              ("pairs needed", 2105),
+              ("a tuple or a labeled entry", 95),
               ("a looser form in a tighter one", 438),
               ("the type of a pattern", 3),
               ("a sum type in another type", 18),
