@@ -920,6 +920,17 @@ let form_mismatch = ((container, edit, siblings, slot, with_hole, width)) => {
     | (_, TuplePayload) => " · entry 1"
     | (_, ParenAtom | AliasAtom | WholeForm) => ""
     };
+  /* `F((Int))` prints with both pairs: one is part of the type. */
+  let own_parens =
+    switch (edit) {
+    | ParenAtom => true
+    | ArrowArg
+    | ArrowRes
+    | ListElem
+    | TuplePayload
+    | AliasAtom
+    | WholeForm => false
+    };
   let mk_var = (~payload=?, name) =>
     ConstructorMap.Variant(
       name,
@@ -1084,7 +1095,8 @@ let form_mismatch = ((container, edit, siblings, slot, with_hole, width)) => {
     || QCheck.Test.fail_reportf("noun mismatch")
   )
   && (
-    !String.is_substring(rendered, ~substring="DifferingVariant((")
+    own_parens
+    || !String.is_substring(rendered, ~substring="DifferingVariant((")
     || QCheck.Test.fail_reportf("doubled parens in %s", rendered)
   )
   && (
