@@ -83,11 +83,7 @@ let replace_shard =
   let id =
     switch (id) {
     | Some(id) => id
-    | None
-        when
-          Token.is_empty_tuple(t)
-          || Token.is_empty_list(t)
-          || Token.is_empty_module(t) =>
+    | None when Token.is_empty_brackets(t) =>
       /* Retyping either end of an empty pair replaces its sole remaining
          shard. A partner elsewhere must keep its own id. */
       switch (Siblings.neighbor(d, z.relatives.siblings)) {
@@ -498,9 +494,7 @@ let split =
     && (
       Token.is_potential_operator(prefix)
       || Token.is_potential_operand(prefix)
-      || Token.is_empty_tuple(prefix)
-      || Token.is_empty_list(prefix)
-      || Token.is_empty_module(prefix)
+      || Token.is_empty_brackets(prefix)
     );
   let l = joined ? prefix : l;
   /* The character reads what the halves make: which form it opens
