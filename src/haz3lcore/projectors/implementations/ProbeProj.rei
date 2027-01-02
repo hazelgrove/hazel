@@ -2,9 +2,10 @@
 type probe_model = {
   active_renderer: option(RichProbe.packed_model),
   drawer_mode: bool,
-  auto_rich: bool,
   rich_off: bool,
 };
+/* Keep a valid stored probe model or use the fresh model on rejection. */
+let restore_model_string: string => string;
 let model_string_for_renderer: string => option(string);
 let renderer_of_model_string: string => option(string);
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -33,10 +34,6 @@ module Settings: {
   type settings = {
     window: Language.Sample.Window.mode,
     sample_base,
-    before_cutoff: option(int),
-    after_cutoff: option(int),
-    caller_cutoff: option(int),
-    callee_cutoff: option(int),
     drawer: drawer_settings,
     auto_rich_default: bool,
   };
@@ -44,11 +41,7 @@ module Settings: {
     | ToggleAutoRichDefault
     | ToggleWindow
     | SetWindow(Language.Sample.Window.mode)
-    | SetSampleBase(sample_base)
-    | ToggleBeforeCutoff
-    | ToggleAfterCutoff
-    | ToggleCallerCutoff
-    | ToggleCalleeCutoff;
+    | SetSampleBase(sample_base);
   let init_drawer: drawer_settings;
   let init: settings;
   let skip_unaligned_nav: bool;
@@ -76,7 +69,6 @@ type probe_ctx = {
   auto_rich_ready: bool,
   rich_model: option(RichProbe.packed_model),
   auto_rich_on: bool,
-  auto_unbounded: bool,
   editor_active: bool,
   p_info: ProjectorBase.info,
 };

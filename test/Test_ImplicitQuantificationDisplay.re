@@ -1310,7 +1310,6 @@ let g : b -> a -> ? = f in g|},
           ProbeProj.sexp_of_probe_model({
             active_renderer: None,
             drawer_mode: true,
-            auto_rich: false,
             rich_off: false,
           })
           |> Sexplib.Sexp.to_string;

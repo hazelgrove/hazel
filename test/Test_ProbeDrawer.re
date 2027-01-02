@@ -100,15 +100,20 @@ let drawer_rows = (info, model): int =>
   | Block(_) => 0
   };
 
-let in_window = (window: Sample.Window.mode, f: unit => 'a): 'a => {
+let with_settings = (settings, f: unit => 'a): 'a => {
   let before = ProbeProj.Settings.s^;
-  ProbeProj.Settings.s :=
-    {
-      ...before,
-      window,
-    };
+  ProbeProj.Settings.s := settings;
   Exn.protect(~f, ~finally=() => ProbeProj.Settings.s := before);
 };
+
+let in_window = (window: Sample.Window.mode, f) =>
+  with_settings(
+    {
+      ...ProbeProj.Settings.s^,
+      window,
+    },
+    f,
+  );
 
 /* What the probe draws, inline and in its drawer. Embedded code is its text. */
 let view =
@@ -256,6 +261,77 @@ let with_keyboard = (f: keyboard => unit): unit => {
 let tests = (
   "ProbeDrawer",
   [
+    test_case(
+      "only the current probe format restores the selected view",
+      `Quick,
+      () => {
+        let saved =
+          ProbeProj.model_string_for_renderer("table") |> Option.value_exn;
+        let load = sexp =>
+          ProbeProj.M.model_of_sexp(sexp) |> ProbeProj.M.sexp_of_model;
+        let original = Sexplib.Sexp.of_string(saved);
+        check(
+          string,
+          "round trip",
+          saved,
+          Sexplib.Sexp.to_string(load(original)),
+        );
+        switch (original) {
+        | List([Atom(_), payload]) =>
+          check(
+            string,
+            "unsupported version discards the whole view",
+            Sexplib.Sexp.to_string(ProbeProj.M.sexp_of_model(plain)),
+            Sexplib.Sexp.to_string(load(List([Atom("999"), payload]))),
+          )
+        | Atom(_)
+        | List(_) => fail("missing probe format number")
+        };
+      },
+    ),
+    test_case(
+      "a malformed card renderer payload is rejected rather than kept",
+      `Quick,
+      () => {
+        let fresh = Sexplib.Sexp.to_string(ProbeProj.M.sexp_of_model(plain));
+        let bad = "(2 ((active_renderer ((card (bogus)))) (drawer_mode false) (rich_off false)))";
+        check(
+          string,
+          "normalized to fresh probe",
+          fresh,
+          ProbeProj.restore_model_string(bad),
+        );
+      },
+    ),
+    test_case(
+      "a probe can opt out of automatic card views and back in",
+      `Quick,
+      () => {
+        let info = probe([card]);
+        let cards = model =>
+          view(info, model).offside
+          |> Option.value_exn
+          |> H.unsafe_convert_exn
+          |> count(_, ".sample .value-rich");
+        let text = plain |> update(info, ToggleAutoRich);
+        with_settings(
+          {
+            ...ProbeProj.Settings.init,
+            auto_rich_default: false,
+          },
+          () =>
+          check(int, "sidebar disables automatic views", 0, cards(plain))
+        );
+        check(int, "automatic", 1, cards(plain));
+        check(int, "text", 0, cards(text));
+        check(
+          int,
+          "restored",
+          1,
+          cards(text |> update(info, ToggleAutoRich)),
+        );
+      },
+    ),
     test_case(
       "viewing even a short table opens the drawer, and again hides it",
       `Quick,

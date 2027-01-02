@@ -17,33 +17,58 @@ open RichProbeRegistry;
 type probe_model = {
   active_renderer: option(packed_model),
   drawer_mode: bool,
-  /* When no renderer is explicitly active, render the first applicable
-   * one automatically (canvas value wells). Off for editor probes. */
-  [@default false]
-  auto_rich: bool,
   /* dbl-click toggles the auto rendering back to the text view */
-  [@default false]
   rich_off: bool,
 };
 
 let init_probe_model: probe_model = {
   active_renderer: None,
   drawer_mode: false,
-  auto_rich: false,
   rich_off: false,
 };
 
-/* Any deserialization failure resets to defaults (transient UI state). */
+/* Manual probes store this S-expression in the zipper. An unsupported
+   model loses its display choices, leaving the probe itself in place. */
+let probe_format = "2";
+let sexp_of_probe_model = model =>
+  Sexp.List([Sexp.Atom(probe_format), sexp_of_probe_model(model)]);
+
+let reject_model = message => {
+  prerr_endline(message ++ ". Using the default probe view.");
+  None;
+};
+
+let read_probe_model = sexp =>
+  switch (sexp) {
+  | Sexp.List([Sexp.Atom(version), payload])
+      when String.equal(version, probe_format) =>
+    switch (probe_model_of_sexp(payload)) {
+    | model => Some(model)
+    | exception (RichProbeRegistry.Unknown_renderer(rid)) =>
+      reject_model("Unknown probe renderer " ++ rid)
+    | exception (Sexplib.Conv.Of_sexp_error(_)) =>
+      reject_model("Malformed probe model")
+    }
+  | Sexp.Atom(_)
+  | Sexp.List(_) => reject_model("Unsupported probe format")
+  };
+
 let probe_model_of_sexp = sexp =>
-  switch (probe_model_of_sexp(sexp)) {
-  | model => model
-  | exception (RichProbeRegistry.Unknown_renderer(rid)) =>
-    print_endline("probe_model_of_sexp: unknown renderer " ++ rid);
-    init_probe_model;
-  | exception (Failure(msg)) =>
-    print_endline("probe_model_of_sexp: malformed payload: " ++ msg);
-    init_probe_model;
-  | exception _ => init_probe_model
+  Option.value(read_probe_model(sexp), ~default=init_probe_model);
+
+let read_model_string = model =>
+  switch (Sexp.of_string(model)) {
+  | sexp => read_probe_model(sexp)
+  | exception (Sexp.Parse_error(_))
+  | exception (Failure(_)) => reject_model("Malformed probe S-expression")
+  };
+
+/* Undo compares the stored strings. Preserve supported models byte for
+   byte and replace a rejected one before it can enter a snapshot. */
+let restore_model_string = model =>
+  switch (read_model_string(model)) {
+  | Some(_) => model
+  | None => sexp_of_probe_model(init_probe_model) |> Sexp.to_string
   };
 
 /* `^^probe_<rid>` trigger-option mapping: a pin whose model selects
@@ -61,10 +86,11 @@ let model_string_for_renderer = (rid: string): option(string) =>
      );
 
 let renderer_of_model_string = (model: string): option(string) =>
-  switch (probe_model_of_sexp(Sexplib.Sexp.of_string(model))) {
-  | { active_renderer: Some(PModel(rid, _, _)), _ } => Some(rid)
-  | { active_renderer: None, _ } => None
-  | exception _ => None
+  switch (read_model_string(model)) {
+  | Some({ active_renderer: Some(pm), _ }) =>
+    Some(RichProbe.renderer_id_of_model(pm))
+  | Some({ active_renderer: None, _ })
+  | None => None
   };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -97,10 +123,6 @@ module Settings = {
   type settings = {
     window: Sample.Window.mode,
     sample_base,
-    before_cutoff: option(int),
-    after_cutoff: option(int),
-    caller_cutoff: option(int),
-    callee_cutoff: option(int),
     drawer: drawer_settings,
     /* render the first applicable rich view in place of sample text for
        ANY probe (small content only — the in-chip embed); per-probe
@@ -112,21 +134,13 @@ module Settings = {
     | ToggleAutoRichDefault
     | ToggleWindow
     | SetWindow(Sample.Window.mode)
-    | SetSampleBase(sample_base)
-    | ToggleBeforeCutoff
-    | ToggleAfterCutoff
-    | ToggleCallerCutoff
-    | ToggleCalleeCutoff;
+    | SetSampleBase(sample_base);
 
   let init_drawer: drawer_settings = { width: 80 };
 
   let init: settings = {
     window: Single,
     sample_base: Simple,
-    before_cutoff: None,
-    after_cutoff: None,
-    caller_cutoff: None,
-    callee_cutoff: None,
     drawer: init_drawer,
     auto_rich_default: true,
   };
@@ -154,25 +168,6 @@ module Settings = {
     | SetSampleBase(base) => {
         ...settings,
         sample_base: base,
-      }
-    | ToggleBeforeCutoff => {
-        ...settings,
-        before_cutoff:
-          Option.is_none(settings.before_cutoff) ? Some(1) : None,
-      }
-    | ToggleAfterCutoff => {
-        ...settings,
-        after_cutoff: Option.is_none(settings.after_cutoff) ? Some(1) : None,
-      }
-    | ToggleCallerCutoff => {
-        ...settings,
-        caller_cutoff:
-          Option.is_none(settings.caller_cutoff) ? Some(1) : None,
-      }
-    | ToggleCalleeCutoff => {
-        ...settings,
-        callee_cutoff:
-          Option.is_none(settings.callee_cutoff) ? Some(1) : None,
       }
     };
 
@@ -229,9 +224,6 @@ type probe_ctx = {
   rich_model: option(packed_model),
   /* auto-rich is on and not toggled off */
   auto_rich_on: bool,
-  /* per-probe auto (canvas wells): embed regardless of size — the
-     global default only auto-embeds content that fits inline_rows_cap */
-  auto_unbounded: bool,
   /* the parent editor is the selected one (ProjectorBase.View.status) */
   editor_active: bool,
   p_info: info,
@@ -345,6 +337,12 @@ let inline_rows_cap = 4;
 let in_drawer = (r: packed_renderer, rows: int): bool =>
   rows > inline_rows_cap || r.drawer_only;
 
+/* Whether `r` can embed `exp` inside a sample chip (not drawer-only and
+   within `inline_rows_cap`). */
+let fits_in_chip = (r: packed_renderer, sort: Sort.t, exp: Exp.t): bool =>
+  !r.drawer_only
+  && Option.for_all(r.drawer_rows(sort, exp), ~f=n => !in_drawer(r, n));
+
 module DrawerHeight = {
   /* Cap; taller content scrolls inside `.below-wrapper`. */
   let max_rows = 15;
@@ -417,34 +415,21 @@ let length_cls = (length: int): string =>
   };
 
 /* Depth classes from call stack relation (structural effects: displacement, stacking) */
-let depth_clss =
-    (~settings, ~ap_id, dynamics: Dynamics.Info.t, sample: Sample.t)
-    : list(string) => {
-  let relation =
-    Sample.Focus.relation(
-      ~trimmed=true,
-      ~ap_id,
-      dynamics.sample_focus,
-      sample,
-    );
-  switch (relation.relative_level_to_cursor) {
+let depth_clss = (level: Sample.Focus.relative_level): list(string) =>
+  switch (level) {
   | Same => ["depth-same"]
-  | Below(n)
-      when Option.for_all(settings.before_cutoff, ~f=cutoff => n <= cutoff) => [
-      "depth-below",
-      "depth-" ++ string_of_int(n),
-    ]
-  | Above(n)
-      when Option.for_all(settings.after_cutoff, ~f=cutoff => n <= cutoff) => [
-      "depth-above",
-      "depth-" ++ string_of_int(n),
-    ]
-  | _ => []
+  | Below(n) => ["depth-below", "depth-" ++ string_of_int(n)]
+  | Above(n) => ["depth-above", "depth-" ++ string_of_int(n)]
+  | Unrelated => []
   };
-};
 
 let color_clss =
-    (~settings, ~ap_id, dynamics: Dynamics.Info.t, sample: Sample.t)
+    (
+      ~settings,
+      relation: Sample.Focus.relation,
+      dynamics: Dynamics.Info.t,
+      sample: Sample.t,
+    )
     : list(string) => {
   let step_range_clss = () =>
     switch (
@@ -462,75 +447,45 @@ let color_clss =
     };
   switch (settings.sample_base) {
   | Calls =>
-    let relation =
-      Sample.Focus.relation(
-        ~trimmed=true,
-        ~ap_id,
-        dynamics.sample_focus,
-        sample,
-      );
     switch (
       relation.is_call_cursor,
       relation.is_call_above_call_cursor,
       relation.is_below_indicated_call,
     ) {
     | (true, _, _) => ["focus"]
-    | (_, Some(0), _) => ["related-before"]
-    | (_, Some(_), _) when Option.is_none(settings.caller_cutoff) => [
-        "related-before",
-      ]
-    | (_, _, Some(0)) => ["related-after"]
-    | (_, _, Some(_)) when Option.is_none(settings.callee_cutoff) => [
-        "related-after",
-      ]
-    | (_, _, _) =>
+    | (_, Some(_), _) => ["related-before"]
+    | (_, _, Some(_)) => ["related-after"]
+    | (false, None, None) =>
       switch (relation.relative_level_to_cursor) {
-      | Above(n)
-          when Option.for_all(settings.after_cutoff, ~f=cutoff => n <= cutoff) => [
-          "tangent-before",
-        ]
-      | Below(n)
-          when Option.for_all(settings.before_cutoff, ~f=cutoff => n <= cutoff) => [
-          "tangent-after",
-        ]
-      | _ => ["unrelated"]
+      | Above(_) => ["tangent-before"]
+      | Below(_) => ["tangent-after"]
+      | Same
+      | Unrelated => ["unrelated"]
       }
-    };
+    }
   | StepRange => step_range_clss()
   | Hybrid =>
-    if (List.is_empty(sample.call_stack)) {
-      step_range_clss();
+    if (!List.is_empty(sample.call_stack) && relation.is_call_cursor) {
+      ["focus"];
     } else {
-      let relation =
-        Sample.Focus.relation(
-          ~trimmed=true,
-          ~ap_id,
-          dynamics.sample_focus,
-          sample,
-        );
-      if (relation.is_call_cursor) {
-        ["focus"];
-      } else {
-        step_range_clss();
-      };
+      step_range_clss();
     }
-  | Simple =>
-    let relation =
-      Sample.Focus.relation(
-        ~trimmed=true,
-        ~ap_id,
-        dynamics.sample_focus,
-        sample,
-      );
-    relation.is_call_cursor ? ["focus"] : ["off-focus"];
+  | Simple => relation.is_call_cursor ? ["focus"] : ["off-focus"]
   };
 };
 
 let cursor_clss =
     (~settings, ~ap_id, dynamics: Dynamics.Info.t, sample: Sample.t)
     : list(string) => {
-  color_clss(~settings, ~ap_id, dynamics, sample)
-  @ depth_clss(~settings, ~ap_id, dynamics, sample);
+  let relation =
+    Sample.Focus.relation(
+      ~trimmed=true,
+      ~ap_id,
+      dynamics.sample_focus,
+      sample,
+    );
+  color_clss(~settings, relation, dynamics, sample)
+  @ depth_clss(relation.relative_level_to_cursor);
 };
 
 module Debug = {
@@ -810,8 +765,8 @@ let value_view =
          (pointer-events: none), so the chip keeps every sample
          interaction: right/alt-click dropdown (with Hide), click to
          capture, dbl-click toggles. Explicit renderers embed unless
-         they live in the drawer (in_drawer); auto-rich (wells) embeds
-         unconditionally. */
+         they live in the drawer (in_drawer). Automatic views must fit
+         in the chip. */
       let render_rich = (r: packed_renderer, pm: packed_model) =>
         r.render_model(
           pm,
@@ -833,9 +788,7 @@ let value_view =
           | Some(r)
               when
                 r.can_handle(ctx.sort, sample.value)
-                && Option.for_all(r.drawer_rows(ctx.sort, sample.value), ~f=n =>
-                     !in_drawer(r, n)
-                   ) =>
+                && fits_in_chip(r, ctx.sort, sample.value) =>
             render_rich(r, pm)
           | _ => None
           }
@@ -852,12 +805,7 @@ let value_view =
                      ctx.dynamics.samples,
                    )
               )
-              && (
-                ctx.auto_unbounded
-                || Option.for_all(r.drawer_rows(ctx.sort, sample.value), ~f=n =>
-                     n <= inline_rows_cap
-                   )
-              )
+              && fits_in_chip(r, ctx.sort, sample.value)
             )
           ) {
           | Some(r) =>
@@ -1886,18 +1834,23 @@ let prepare_offside =
     let active_renderer_id =
       Option.map(~f=RichProbe.renderer_id_of_model, model.active_renderer);
     let auto_rich_ready =
-      (model.auto_rich || settings.auto_rich_default)
+      settings.auto_rich_default
       && Option.is_none(model.active_renderer)
       && List.exists(
            ~f=
-             (sample: Sample.t) =>
+             (r: packed_renderer) =>
                List.exists(
-                 ~f=
-                   (r: packed_renderer) =>
-                     r.auto_applies(sort, sample.value),
-                 renderers,
-               ),
-           dynamics.samples,
+                 ~f=(sample: Sample.t) => r.auto_applies(sort, sample.value),
+                 dynamics.samples,
+               )
+               && List.exists(
+                    ~f=
+                      (sample: Sample.t) =>
+                        r.can_handle(sort, sample.value)
+                        && fits_in_chip(r, sort, sample.value),
+                    dynamics.samples,
+                  ),
+           renderers,
          );
     let ctx = {
       id,
@@ -1912,9 +1865,7 @@ let prepare_offside =
       active_renderer_id,
       auto_rich_ready,
       rich_model: model.active_renderer,
-      auto_rich_on:
-        (model.auto_rich || settings.auto_rich_default) && !model.rich_off,
-      auto_unbounded: model.auto_rich,
+      auto_rich_on: settings.auto_rich_default && !model.rich_off,
       editor_active,
       p_info: info,
     };
@@ -2294,7 +2245,6 @@ let rich_drawer_view =
     (
       ~local: action => Ui_effect.t(unit),
       ~overflowing: bool,
-      ~closable: bool=true,
       content: Node.t,
     )
     : Node.t =>
@@ -2302,21 +2252,17 @@ let rich_drawer_view =
     ~attrs=[
       Attr.classes(["rich-drawer"] @ (overflowing ? ["overflowing"] : [])),
     ],
-    (
-      closable
-        ? [
-          div(
-            ~attrs=[
-              Attr.classes(["rich-drawer-close"]),
-              Attr.title("Close"),
-              Attr.on_click_js_of_ocaml(_ => local(ToggleRenderer(None))),
-            ],
-            [text("×")],
-          ),
-        ]
-        : []
-    )
-    @ [content],
+    [
+      div(
+        ~attrs=[
+          Attr.classes(["rich-drawer-close"]),
+          Attr.title("Close"),
+          Attr.on_click_js_of_ocaml(_ => local(ToggleRenderer(None))),
+        ],
+        [text("×")],
+      ),
+      content,
+    ],
   );
 
 let probed_sort = (info: info): Sort.t =>
@@ -2325,14 +2271,11 @@ let probed_sort = (info: info): Sort.t =>
   | None => Sort.Exp
   };
 
-/* The rich renderer in use (picked, or the automatic pick) and the rows
- * it wants in the drawer, when it applies to the indicated value (in Many
- * mode, the tallest of the samples' views). */
+/* The selected rich renderer and the rows it wants in the drawer for
+ * the indicated value (in Many mode, the tallest of the samples' views). */
 let rich_renderer_rows =
     (model: probe_model, info: info): option((packed_renderer, int)) => {
   let sort = probed_sort(info);
-  let rows_of = (r: packed_renderer, rows: option(int)) =>
-    rows |> Option.map(~f=n => (r, n));
   switch (model.active_renderer) {
   | Some(pm) =>
     switch (
@@ -2346,20 +2289,10 @@ let rich_renderer_rows =
       | [] => None
       | rows => Some((r, List.fold(~f=max, ~init=0, rows)))
       };
-    | (Some(r), None, Some(exp)) => rows_of(r, r.drawer_rows(sort, exp))
+    | (Some(r), None, Some(exp)) =>
+      r.drawer_rows(sort, exp) |> Option.map(~f=n => (r, n))
     | (None, _, _)
     | (Some(_), None, None) => None
-    }
-  | None when model.auto_rich =>
-    switch (get_current(info)) {
-    | Some(exp) =>
-      List.find(renderers, ~f=(r: packed_renderer) =>
-        r.auto_applies(sort, exp)
-      )
-      |> Option.bind(~f=(r: packed_renderer) =>
-           rows_of(r, r.drawer_rows(sort, exp))
-         )
-    | None => None
     }
   | None => None
   };
@@ -2419,20 +2352,14 @@ type a = action;
 module M: Projector = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = probe_model;
-  let init_model: model = init_probe_model;
-  /* Fall back to defaults on any sexp parse failure (old serialized models). */
-  let model_of_sexp = sexp =>
-    try(model_of_sexp(sexp)) {
-    | _ => init_model
-    };
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = a;
 
   let init = (any: Any.t) => {
     switch (any) {
     | Exp(_)
-    | Pat(_) => Some(init_model)
-    | Any(_) => Some(init_model) /* Grout don't have sorts */
+    | Pat(_) => Some(init_probe_model)
+    | Any(_) => Some(init_probe_model) /* Grout don't have sorts */
     | _ => None
     };
   };
@@ -2692,14 +2619,7 @@ module M: Projector = {
             }
           )
           |> Option.map(~f=content =>
-               rich_drawer_view(
-                 ~local,
-                 ~overflowing=drawer_overflow,
-                 /* auto-rich (no explicit renderer) has nothing to close:
-                    dismissal would just re-trigger */
-                 ~closable=Option.is_some(model.active_renderer),
-                 content,
-               )
+               rich_drawer_view(~local, ~overflowing=drawer_overflow, content)
              )
         : None;
     View.{
