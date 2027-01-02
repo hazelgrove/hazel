@@ -908,6 +908,7 @@ let deferred_argument =
     | (Prod(_), _) =>
       Definition.argument(ctx, input, Known.entries(entries))
     | (_, [one]) => Definition.argument(ctx, input, one)
+    /* Only a product type or a single bare argument can form a deferred argument path. */
     | _ => None
     };
   };

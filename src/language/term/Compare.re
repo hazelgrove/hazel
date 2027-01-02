@@ -1176,6 +1176,7 @@ let fits =
     let signature = () =>
       switch (head_of(s, b)) {
       | Sig(_) => true
+      /* Only a signature head has member equations to check by parts. */
       | _ => false
       };
     switch (run(s, Types(Consistent, a, b))) {

@@ -45,7 +45,10 @@ let result = (~parameter=?, k) =>
 let parameter = (k: t) =>
   switch (k.parts) {
   | Result(x, _) => x
-  | _ => None
+  | Entries(_)
+  | Members(_)
+  | Elements(_)
+  | Nothing => None
   };
 let elements = k => is_nothing(k) ? nothing : of_parts(Elements(k));
 

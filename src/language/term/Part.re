@@ -437,7 +437,8 @@ and path_form = (scope, ty: Typ.t): option(path) => {
   | Var(x) =>
     switch (Ctx.TyVarMap.find(scope.names, x)) {
     | Some((depth, A_value)) => Some(bound_path(scope, depth))
-    | _ => Some(Root(x))
+    | Some((_, A_param(_) | A_definition(_)))
+    | None => Some(Root(x))
     }
   | TypeMember({ up, root: ValueRoot(name) }) =>
     Some(

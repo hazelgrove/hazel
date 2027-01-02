@@ -40,6 +40,7 @@ let at_domain = (ctx, path, typ) =>
     let* fn = Typ.path_value_type(ctx, path());
     let* (input, _) = MatchedTyp.arrow(ctx, fn);
     Some(Typ.temp(Arrow(input, result)));
+  /* Only an arrow with an omitted domain can borrow its callee's domain for eta checking. */
   | _ => None
   };
 
@@ -192,6 +193,7 @@ let own_parts =
           Typ.known_result(Some(Typ.at_argument(inner, node))),
         ),
       );
+    /* Without a named parameter on an arrow head, the result does not depend on the argument. */
     | _ => one(k => Known.result(k), result_in, Known.result_of)
     }
   | Elements(_) => one(Known.elements, element_in, Known.element_of)
@@ -336,7 +338,7 @@ let module_path =
             )
           );
         check(Typ.temp(Sig(Closed(ClosedSig.of_items(items)))));
-      | is => is
+      | (Is | Is_not) as is => is
       };
     };
   let rec check = (parent, open_, rest: list(export)) =>
@@ -366,6 +368,7 @@ let module_path =
         | Is => check(Some(q), open_, rest)
         | Open => check(Some(q), true, rest)
         };
+      /* Any export whose spelling is not a same-named bound module projection cannot witness the module's source. */
       | _ => None
       };
     | [_, ..._] => None
@@ -668,6 +671,7 @@ let function_path =
     Option.bind(body.at, ~f=result =>
       switch (Typ.term_of(Typ.written_spelling(inner, result))) {
       | Path(Call(f, _)) => Some(f)
+      /* Only a call path can be an eta-expanded call to a function. */
       | _ => None
       }
     );
@@ -686,6 +690,7 @@ let function_path =
     let typ =
       switch (Pat.strip_wrappers(pat).term) {
       | Var(_) => Option.value(at_domain(inner, () => f, typ), ~default=typ)
+      /* Only a bare variable parameter forwards a single argument without changing its domain shape. */
       | _ => typ
       };
     switch (Definition.argument(inner, input, parameter())) {
@@ -1750,6 +1755,7 @@ let result =
         switch (path.term) {
         | Path(Hidden({ name, _ })) when is_argument(name) =>
           Typ.temp(Var(name))
+        /* Only hidden paths naming the function's own argument are restored to its parameter variable. */
         | _ => path
         }
       )

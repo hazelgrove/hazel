@@ -442,7 +442,8 @@ let step_into = (p: path, step, ~about, typ) => {
   parameters:
     switch (step, Known.parameter(p.about)) {
     | (Argument(q, _), Some(x)) => [(x, q), ...p.parameters]
-    | _ => p.parameters
+    | (Argument(_), None)
+    | (Field(_) | Types(_), _) => p.parameters
     },
   base:
     switch (step) {
@@ -1279,6 +1280,7 @@ and field = (s, p: path, name) =>
     | Some(entry) => TupleEntry.value(entry)
     | None => selected(s, p, name)
     };
+  /* Only a bare tuple root has entries to project directly; every other root or stepped path projects through its type. */
   | _ => selected(s, p, name)
   }
 and selected = (s, p: path, name) => {

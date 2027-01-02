@@ -1234,6 +1234,7 @@ let rec subst = (s: t, x: TPat.t): (t => t) => {
         | Prod(entries) =>
           LabeledTuple.find_label(TupleEntry.get_label, entries, label)
           |> Option.value_map(~default=select(), ~f=TupleEntry.value)
+        /* Only a tuple of paths can project directly to an entry; every other receiver keeps the selection. */
         | _ => select()
         };
       | Path(_) => TypWalk.map_parts(~made, go, ty)
@@ -4189,6 +4190,7 @@ let canonical_path = {
       | Path(Select(_, ModuleStep, _)) => first(s, with_spelling(path, it))
       | _ when has_arguments_or_view(path) =>
         first(s, with_spelling(path, it))
+      /* Only projections, applications, and narrowed views shorten to a path whose spelling must be kept. */
       | _ => it
       }
     | Some(_) => first(s, path)
@@ -4947,6 +4949,7 @@ let result_at = (argument, fn) => {
   switch (Definition.head_of(s, Definition.of_typ(s, fn)), path) {
   | (Arrow(_, body), Some(p)) =>
     typ_of(s, Definition.result_at(s, body, p))
+  /* Only an arrow head applied to a resolved argument path has a dependent result type. */
   | _ => temp(Unknown(Internal))
   };
 };

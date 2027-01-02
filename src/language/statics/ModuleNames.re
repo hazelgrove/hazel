@@ -57,7 +57,21 @@ let rec parameter = (ctx, m, pat) => {
     |> Option.value_map(~default=Known.nothing, ~f=ps =>
          Known.entries(List.map(ps, ~f=parameter(ctx, m)))
        );
-  | _ => Known.nothing
+  | Parens(_)
+  | Projector(_)
+  | Asc(_)
+  | ListLit(_)
+  | Cons(_)
+  | Qualified(_)
+  | Wild
+  | Atom(_)
+  | Constructor(_)
+  | TypeParams(_)
+  | Ap(_)
+  | LabelLit(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => Known.nothing
   };
 };
 

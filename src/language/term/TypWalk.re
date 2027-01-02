@@ -12,6 +12,7 @@ let rec parameter = (domain: t) =>
   | Projector(_, t) => parameter(t)
   | Path(Narrow({ term: Var(x), _ } as node, input)) =>
     Some((x, node, input))
+  /* Only a parenthesized or projected `x : S` ascription names an arrow parameter. */
   | _ => None
   };
 
@@ -31,6 +32,7 @@ let rec domain = (~written=?, node, input): t => {
       switch (ty.term) {
       | Parens(t) => Parens(inside(t))
       | Projector(data, t) => Projector(data, inside(t))
+      /* Only Parens and Projector wrap a domain ascription; every other node is the ascription itself. */
       | _ => asc
       };
     {
