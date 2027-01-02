@@ -77,9 +77,8 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
    Drop it before splicing so regrouting places any new hole at the caret and
    redeems any owed spaces. */
 let drop_filled_right_grout = (seg: Segment.t, z: Zipper.t): Zipper.t => {
-  let rec has_right_shape = (shape: Grout.shape, seg: Segment.t) =>
-    List.exists(
-      seg,
+  let has_right_shape = (shape: Grout.shape) =>
+    Segment.exists_deep(
       ~f=
         fun
         | Piece.Tile(t) =>
@@ -88,7 +87,6 @@ let drop_filled_right_grout = (seg: Segment.t, z: Zipper.t): Zipper.t => {
               ? Grout.Convex : Grout.Concave,
             shape,
           )
-          || List.exists(t.children, ~f=has_right_shape(shape))
         | Projector(pr) =>
           Poly.equal(
             Nib.Shape.equal(snd(ProjectorCore.shapes(pr)), Convex)
@@ -97,13 +95,14 @@ let drop_filled_right_grout = (seg: Segment.t, z: Zipper.t): Zipper.t => {
           )
         | Grout(_)
         | Secondary(_) => false,
+      seg,
     );
   let (l, r) = z.relatives.siblings;
   let rec clean = (acc, r: Segment.t): Segment.t =>
     switch (r) {
     | [Piece.Secondary(_) as p, ...rest] => clean([p, ...acc], rest)
     | [Piece.Grout(g), ...rest]
-        when !Zipper.has_manual(z, g.id) && has_right_shape(g.shape, seg) =>
+        when !Zipper.has_manual(z, g.id) && has_right_shape(g.shape) =>
       let spaces = List.map(Grout.owed_spaces(g), ~f=Piece.secondary);
       clean(List.rev_append(spaces, acc), rest);
     | [Piece.Grout(_) | Piece.Tile(_) | Piece.Projector(_), ..._]
@@ -999,42 +998,11 @@ let read_apart =
   };
 };
 
-let rec has_tile = (~f: Tile.t => bool, seg: Segment.t): bool =>
-  List.exists(
-    seg,
-    ~f=
-      fun
-      | Piece.Tile(t) => f(t) || List.exists(t.children, ~f=has_tile(~f))
-      | Grout(_)
-      | Secondary(_)
-      | Projector(_) => false,
-  );
-
-/* THE CONDITION for putting a text in as one piece, and all of it: the text
-   stands by itself, that is, neither it nor what is around the caret would be
-   read otherwise for being typed next to the other. Then what it reads as by
-   itself can go in at the caret, and settling there gives what typing it
-   does (the law in Test_Paste). Whether a form around the caret is open or
-   closed makes no difference, nor how deep the caret is.
-
-   A text does not stand by itself if
-   - the caret is inside a token, which the text splits. Not so for `[]`, `()`
-     and `{}`: only the brackets are left of those, so they are opened first;
-   - the caret is where no expression goes, as the text is read as one;
-   - it closes a bracket, string or comment that it did not open, or leaves one
-     open that would take in what follows;
-   - it has a word that a form around the caret waits for, or that is right
-     at the caret as part of one and belongs to nothing in the text;
-   - its first or last token joins with the one beside it;
-   - it has a `|` outside its own `case`s, and the caret is in one: that makes
-     a rule (Insert.expansion). So does a `;` in a module make a new item.
-
-   Gives the zipper to put it in, the text read, and its probes. */
 /* Walk [seg] to see whether any code token right before a hole (or at the end
    of [seg]) can join [r]: typing that token before [r] merges them and the
    following blank splits them via Insert.split, shifting the hole or turning a
-   space into an owed space. Only top-level pieces and trailing children of
-   incomplete tiles face [r] while typing. */
+   space into an owed space. Only top-level pieces and children of incomplete
+   tiles face [r] while typing. */
 let merges_right_at_hole_or_end = (seg: Segment.t, z: Zipper.t): bool => {
   let z =
     Zipper.destroy_selection(z)
@@ -1086,23 +1054,12 @@ let moves_left_grout = (text: string, z: Zipper.t): bool =>
   | None => false
   };
 
-/* Typing `^^fold(...)` before a probed token that joins `^` (e.g. `¦^^probe(a)`)
-   temporarily merges `^^fold` with `a`, stealing `a`'s probe ID when `(` splits
-   them and turning it into a probed hole (see OUTBOX/faults.md). */
-let rec has_projector = (seg: Segment.t): bool =>
-  List.exists(
-    seg,
-    ~f=
-      fun
-      | Piece.Projector(_) => true
-      | Tile(t) => List.exists(t.children, ~f=has_projector)
-      | Grout(_)
-      | Secondary(_) => false,
-  );
-
 let is_unprobed_gap = (z: Zipper.t, p: Piece.t): bool =>
   Piece.is_gap(p) && !Zipper.has_manual(z, Piece.id(p));
 
+/* Typing `^^fold(...)` before a probed token that joins `^` (e.g. `¦^^probe(a)`)
+   temporarily merges `^^fold` with `a`, stealing `a`'s probe ID when `(` splits
+   them and turning it into a probed hole. */
 let right_probed_joins_trigger = (z: Zipper.t): bool => {
   let z = Zipper.destroy_selection(z);
   let (_, r) = z.relatives.siblings;
@@ -1114,13 +1071,14 @@ let right_probed_joins_trigger = (z: Zipper.t): bool => {
              Token.append("^", Tile.token(t, Tile.l_shard(t))),
            ) =>
     true
-  | _ => false
+  | [Piece.Tile(_) | Grout(_) | Secondary(_) | Projector(_), ..._]
+  | [] => false
   };
 };
 
 /* Whether the caret touches a probed hole (across any unprobed gap on the
-   right): pasting a trigger such as `^^probe(1)` there keeps both the hole's
-   probe and the pasted one via Triggers.expand_projector's restore_pinned_hole. */
+   right): which operand receives the probe depends on the key-by-key typing
+   sequence (e.g. a left unprobed grout, brackets, or a pasted trigger). */
 let has_probed_hole_at_caret = (z: Zipper.t): bool => {
   let z = Zipper.destroy_selection(z);
   let (l, r) = z.relatives.siblings;
@@ -1137,21 +1095,40 @@ let has_probed_hole_at_caret = (z: Zipper.t): bool => {
      );
 };
 
+/* THE CONDITION for putting a text in as one piece, and all of it: the text
+   stands by itself, that is, neither it nor what is around the caret would be
+   read otherwise for being typed next to the other. Then what it reads as by
+   itself can go in at the caret, and settling there gives what typing it
+   does (the law in Test_Paste). Whether a form around the caret is open or
+   closed makes no difference, nor how deep the caret is.
+
+   A text does not stand by itself if
+   - the caret is inside a token, which the text splits. Not so for `[]`, `()`
+     and `{}`: only the brackets are left of those, so they are opened first;
+   - the caret is where no expression goes, as the text is read as one;
+   - it closes a bracket, string or comment that it did not open, or leaves one
+     open that would take in what follows;
+   - it has a word that a form around the caret waits for, or that matches a
+     non-bracket closing delimiter of the parent form, or that glues onto a
+     non-bracket multidelimiter flush at the caret's right;
+   - its first or last token (or a token before a hole) joins with the one
+     beside it;
+   - a concave grout on the left moves past its leading linebreak or comment,
+     or a probed hole or probed token at the caret interacts with typing it;
+   - it has a `|` outside its own `case`s while the caret is in one, or a `;`
+     or loose `in` while the caret is in a module.
+
+   Gives the zipper to put it in, the text read, and its probes. */
 let stands_alone =
-    (
-      ~read=read_apart,
-      text: string,
-      z: Zipper.t,
-      ~root,
-    )
+    (~read=read_apart, text: string, z: Zipper.t, ~root)
     : result((Zipper.t, Segment.t, Zipper.t => Zipper.t), string) => {
-  let z =
-    Option.value(Insert.open_empty_brackets(z, ~root), ~default=z);
+  let z = Option.value(Insert.open_empty_brackets(z, ~root), ~default=z);
+  let place = Insert.place(z, ~root);
   if (String.is_empty(text)) {
     Error("it is empty");
   } else if (z.caret != Outer) {
     Error("the caret is inside a token");
-  } else if (Relatives.sort(~root, z.relatives) != Sort.Exp) {
+  } else if (place.local != Sort.Exp) {
     Error("the caret is not at an expression");
   } else if (!has_balanced_delimiters(text)) {
     Error("its brackets, strings or comments are not balanced");
@@ -1164,29 +1141,15 @@ let stands_alone =
   } else if (has_probed_hole_at_caret(z)) {
     Error("a probed hole at the caret waits to be filled");
   } else {
-    let parent = Ancestors.parent(z.relatives.ancestors);
-    let in_case =
-      Option.exists(parent, ~f=a => Form.has_label_of(a.form, Case))
-      || List.exists(
-           fst(z.relatives.siblings),
-           ~f=
-             fun
-             | Piece.Tile({ shards: [0], _ } as t) => Tile.is_case(t)
-             | _ => false,
-         );
-    let in_module =
-      switch (Ancestors.sort(root, z.relatives.ancestors)) {
-      | Mod
-      | Sig => true
-      | _ => false
-      };
+    let in_case = Lazy.force(place.in_case);
+    let in_module = place.parent == Sort.Mod || place.parent == Sort.Sig;
     /* A non-bracket delimiter that the parent form closes with (e.g. `in` of
        `let`, `end` of `case`) can be matched by a loose or incomplete tile in
-       the pasted text. And a multidelimiter flush at the caret's right is
-       temporarily broken open if any pasted token can glue onto it while
-       typing. */
+       the pasted text. And a non-bracket multidelimiter flush at the caret's
+       right is temporarily broken open if any pasted token can glue onto it
+       while typing. */
     let parent_closers =
-      switch (parent) {
+      switch (Ancestors.parent(z.relatives.ancestors)) {
       | None => []
       | Some(a) =>
         let lbl = Ancestor.label(a);
@@ -1220,8 +1183,27 @@ let stands_alone =
       || in_case
       && Tile.has_label(t, ["|"])
       || in_module
-      && (Tile.has_label(t, [";"]) && t.sort == Exp || Tile.has_label(t, ["in"]));
-    let place = Insert.place(z, ~root);
+      && (
+        Tile.has_label(t, [";"]) && t.sort == Exp || Tile.has_label(t, ["in"])
+      );
+    let has_read_otherwise =
+      Segment.exists_deep(
+        ~f=
+          fun
+          | Piece.Tile(t) => read_otherwise(t)
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => false,
+      );
+    let has_projector =
+      Segment.exists_deep(
+        ~f=
+          fun
+          | Piece.Projector(_) => true
+          | Tile(_)
+          | Grout(_)
+          | Secondary(_) => false,
+      );
     switch (read(~place, text, ~root=Exp)) {
     | None => Error("it cannot be read by itself")
     | Some((seg, _)) when merges_right_at_hole_or_end(seg, z) =>
@@ -1229,7 +1211,7 @@ let stands_alone =
     | Some((seg, _))
         when right_probed_joins_trigger(z) && has_projector(seg) =>
       Error("a trigger interacts with a probe to the right of the caret")
-    | Some((seg, _)) when has_tile(~f=read_otherwise, seg) =>
+    | Some((seg, _)) when has_read_otherwise(seg) =>
       Error("a form at the caret changes how it is read")
     | Some((seg, with_probes)) => Ok((z, seg, with_probes))
     };

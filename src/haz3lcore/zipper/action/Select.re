@@ -1036,6 +1036,7 @@ let all = (z: t): t =>
       ...Zipper.unzip([]),
       selection: Selection.mk(~focus=Right, Segment.reassemble(content)),
       refractors: z.refractors,
+      clamped_comments: z.clamped_comments,
     }
   };
 

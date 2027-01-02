@@ -478,7 +478,7 @@ let open_empty_brackets = (z: t, ~root): option(t) =>
     let (l, r) = Token.split_nth(t, 1);
     split_halves(~auto_indent=false, z, l, r, ~root)
     |> Option.map(~f=remold_regrout(Right, ~root));
-  | _ => None
+  | (Inner(_) | Outer, _, _) => None
   };
 
 /* Place the typed character between the two token fragments. If the
