@@ -891,7 +891,7 @@ let names_test =
       [
         (identity(Some("f")), "<f>"),
         (identity(None), "<function>"),
-        (E.builtin_fun("string_of_int"), "<string_of_int>"),
+        (E.builtin_fun(Convert(StringOfInt)), "<string_of_int>"),
         (E.dynamic_error_hole(E.int(1), DivideByZero), "<DivideByZero>"),
       ],
       ~f=((value, text)) =>

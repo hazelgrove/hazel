@@ -126,6 +126,5 @@ module Color: {
 let create_type_alias: (~params: list(TPat.t)=?, string, Typ.t) => Ctx.entry;
 let builtins: list(BuiltinsUtil.hazel_fn);
 let constructor_entries: list(Ctx.entry);
-let of_atom_compare: ((string, Atom.compare_entry)) => BuiltinsUtil.fn;
+let of_atom_compare: Atom.compare_entry => BuiltinsUtil.fn;
 let invert_ord: BuiltinsUtil.fn;
-let ord_builtins: list(BuiltinsUtil.fn);

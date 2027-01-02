@@ -7,9 +7,9 @@ type const = {
   imp: DHExp.t,
 };
 
+/* A builtin implemented in OCaml; Builtins.fn_of gives each BuiltinFun.t's. */
 [@deriving (show({ with_path: false }), sexp)]
 type fn = {
-  name: Var.t,
   arg: Typ.term,
   ret: Typ.term,
   imp: DHExp.t => option(DHExp.t),
@@ -34,15 +34,11 @@ type hazel_fn = {
 [@deriving (show({ with_path: false }), sexp)]
 type builtin =
   | Const(const)
-  | Fn(fn)
+  | Fn(BuiltinFun.t, fn)
   | HazelFn(hazel_fn);
-
-[@deriving (show({ with_path: false }), sexp)]
-type forms = VarMap.t_(DHExp.t => option(DHExp.t));
 
 module Fresh = IdTagged.FreshGrammar;
 
-let fn_builtin = x => Fn(x);
 let const_builtin = x => Const(x);
 let hazel_fn_builtin = x => HazelFn(x);
 
@@ -61,9 +57,9 @@ let ctx_entry_of_builtin: builtin => Ctx.entry =
       custom_statics: None,
       known: Known.nothing,
     })
-  | Fn({ name, arg, ret, custom_statics, _ }) =>
+  | Fn(name, { arg, ret, custom_statics, _ }) =>
     Ctx.VarEntry({
-      name: TyVar.of_written(name),
+      name: TyVar.of_written(BuiltinFun.to_string(name)),
       typ: Fresh.Typ.arrow(Typ.fresh(arg), Typ.fresh(ret)),
       id: Id.invalid,
       custom_statics,
@@ -77,13 +73,6 @@ let ctx_entry_of_builtin: builtin => Ctx.entry =
       custom_statics: None,
       known: Known.nothing,
     });
-
-let form_of_builtin:
-  builtin => option((string, TermBase.exp_t => option(TermBase.exp_t))) =
-  fun
-  | Const(_) => None
-  | Fn({ name, imp, _ }) => Some((name, imp))
-  | HazelFn(_) => None;
 
 /* Library terms are built once per process by Fresh, so their ids carry
    Id.mk's per-process random bits: a call inside a library function (map
@@ -145,16 +134,16 @@ let imp_of_builtin: builtin => (string, TermBase.exp_t) =
      what the body makes is of the declared type by itself. A cast around it
      would say nothing of either, and take steps at every call. */
   | HazelFn(f) => (f.name, hazel_fn_term(~closure=None, f))
-  | Fn({ name, _ }) => (
-      name,
-      with_stable_ids(name, Fresh.Exp.builtin_fun(name)),
-    );
+  | Fn(f, _) => {
+      let name = BuiltinFun.to_string(f);
+      (name, with_stable_ids(name, Fresh.Exp.builtin_fun(f)));
+    };
 
 let name_of_builtin: builtin => string =
   fun
   | Const({ name, _ })
-  | Fn({ name, _ })
-  | HazelFn({ name, _ }) => name;
+  | HazelFn({ name, _ }) => name
+  | Fn(name, _) => BuiltinFun.to_string(name);
 
 exception BuiltinAlreadyDefined(Var.t);
 
@@ -197,11 +186,9 @@ let float_op = (fn, d) => {
   Some(Fresh.Exp.float(fn(f)));
 };
 
-let of_atom_builtin = ((name: string, b: Atom.builtin)): builtin => {
+let of_atom_builtin = (b: Atom.builtin): fn => {
   switch (b) {
-  | OneFun(k1, k2, f) =>
-    Fn({
-      name,
+  | OneFun(k1, k2, f) => {
       arg: Atom(k1 |> Atom.cls_of_kind),
       ret: Atom(k2 |> Atom.cls_of_kind),
       imp: (d: DHExp.t) => {
@@ -212,10 +199,8 @@ let of_atom_builtin = ((name: string, b: Atom.builtin)): builtin => {
         };
       },
       custom_statics: None,
-    })
-  | TwoFun(k1, k2, k3, f) =>
-    Fn({
-      name,
+    }
+  | TwoFun(k1, k2, k3, f) => {
       arg:
         Prod([
           Unlabeled(Atom(k1 |> Atom.cls_of_kind) |> Typ.fresh),
@@ -236,7 +221,41 @@ let of_atom_builtin = ((name: string, b: Atom.builtin)): builtin => {
           }
         ),
       custom_statics: None,
-    })
+    }
+  };
+};
+
+/* The mod builtin for one class. Its DivideByZero hole holds the whole
+   call. */
+let mod_fn = (cls: Atom.num_cls): fn => {
+  let atom = Atom.cls_of_num_cls(cls);
+  switch (Atom.mod_of_cls(cls)) {
+  | Mod(kind, rem) => {
+      arg:
+        Prod([
+          Unlabeled(Atom(atom) |> Typ.fresh),
+          Unlabeled(Atom(atom) |> Typ.fresh),
+        ]),
+      ret: Atom(atom),
+      imp:
+        binary((d1, d2) => {
+          let-unbox m = (Atom(kind), d1);
+          let-unbox n = (Atom(kind), d2);
+          Some(
+            switch (rem(m, n)) {
+            | Ok(r) => Atom(Atom.repack(kind, r)) |> Exp.fresh
+            | Error(err) =>
+              Fresh.Exp.(
+                dynamic_error_hole(
+                  ap(Forward, builtin_fun(Mod(cls)), tuple([d1, d2])),
+                  err,
+                )
+              )
+            },
+          );
+        }),
+      custom_statics: None,
+    }
   };
 };
 

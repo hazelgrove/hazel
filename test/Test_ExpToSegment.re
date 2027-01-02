@@ -334,7 +334,7 @@ let tests = (
                   Pat.var("s"),
                   Exp.ap(
                     Forward,
-                    Exp.builtin_fun("string_length"),
+                    Exp.builtin_fun(String(Length)),
                     Exp.var("s"),
                   ),
                   None,
@@ -359,7 +359,7 @@ let tests = (
                   Pat.var("s"),
                   Exp.ap(
                     Forward,
-                    Exp.builtin_fun("string_length"),
+                    Exp.builtin_fun(String(Length)),
                     Exp.var("s"),
                   ),
                   None,
@@ -1367,7 +1367,7 @@ let tests = (
         check_rhs(no_label(c), "t. (C)", enclosed(c));
         /* Built-ins read back as variables until evaluation resolves them. */
         check_rhs(
-          no_label(builtin_fun("float_mod")),
+          no_label(builtin_fun(Mod(Float))),
           "t. (float_mod)",
           enclosed(var("float_mod")),
         );

@@ -205,6 +205,24 @@ module Var = {
     gen_name(~first="x", ~second="y", gen_ident(~minimal_idents=false));
 };
 
+/* Names of builtins, as a BuiltinFun of any other name converts to Invalid.
+   Each is picked by a drawn variable name, so that it takes from the random
+   stream what a variable does: which forms the quick samples reach (see
+   Test_Grammar) depends on the stream. */
+module Builtin = {
+  let names =
+    Language.BuiltinFun.(
+      List.filter(all, ~f=in_scope)
+      |> List.map(~f=to_string)
+      |> Array.of_list
+    );
+  let gen =
+    QCheck.Gen.map(
+      x => names[String.hash(x) % Array.length(names)],
+      Var.gen,
+    );
+};
+
 module Constructor = {
   let gen =
     gen_name(
@@ -627,7 +645,7 @@ and exp =
   | [@weight 0] BinHole([@gen not_generated] exp, [@gen not_generated] exp) /* concave grout: an operator hole (the `⧖` marker) */
   | Filter(filter_action, exp, exp)
   /* Prints as a bare name. */
-  | BuiltinFun([@gen Var.gen] string)
+  | BuiltinFun([@gen Builtin.gen] string)
   | Undefined
   | Seq(exp, exp)
   | Test(exp)

@@ -1259,11 +1259,9 @@ let constructor_entries = constructors.entries @ types;
 /* Build an Ord-returning compare builtin from an Atom.compare_entry, the
  * same way of_atom_builtin handles atom-to-atom conversions. */
 let of_atom_compare =
-    ((name, Atom.Cmp(kind, cmp)): (string, Atom.compare_entry))
-    : BuiltinsUtil.fn => {
+    (Atom.Cmp(kind, cmp): Atom.compare_entry): BuiltinsUtil.fn => {
   let ty = Typ.fresh_atom(Atom.cls_of_kind(kind));
   BuiltinsUtil.{
-    name,
     arg: Prod([Unlabeled(ty), Unlabeled(ty)]),
     ret: Ord.named.term,
     imp:
@@ -1286,7 +1284,6 @@ let of_atom_compare =
  * comparator without a second pass to reverse the list. */
 let invert_ord: BuiltinsUtil.fn =
   BuiltinsUtil.{
-    name: "invert_ord",
     arg: Ord.named.term,
     ret: Ord.named.term,
     imp: d =>
@@ -1298,6 +1295,3 @@ let invert_ord: BuiltinsUtil.fn =
       },
     custom_statics: None,
   };
-
-let ord_builtins: list(BuiltinsUtil.fn) =
-  [invert_ord] @ List.map(~f=of_atom_compare, Atom.compare_builtins);

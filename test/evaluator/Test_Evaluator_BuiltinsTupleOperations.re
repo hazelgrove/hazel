@@ -4,11 +4,10 @@ open Test_Evaluator_Prelude;
 
 /* A call with the wrong input shape remains unapplied, including
    when the argument went through ?. */
-let stays_unapplied = (builtin, src) =>
+let stays_unapplied = (builtin: BuiltinFun.t, src) =>
   test_case(src, `Quick, () =>
     switch (parse_and_evaluate(src).term) {
-    | Ap(_, { term: BuiltinFun(name), _ }, _)
-        when String.equal(name, builtin) =>
+    | Ap(_, { term: BuiltinFun(f), _ }, _) when BuiltinFun.equal(f, builtin) =>
       ()
     | _ => fail("the builtin was applied")
     }
@@ -73,19 +72,19 @@ let tests = (
   "Evaluator.BuiltinsTupleOperations",
   [
     stays_unapplied(
-      "project_labels",
+      Labels(ProjectLabels),
       {|let m : ? = {let a = 1; let b = 2} in project_labels(m, `a`)|},
     ),
     stays_unapplied(
-      "select_labels",
+      Labels(SelectLabels),
       {|let m : ? = {let a = 1; let b = 2} in select_labels(m, `a`, `b`)|},
     ),
     stays_unapplied(
-      "omit_labels",
+      Labels(OmitLabels),
       {|let m : ? = {let a = 1; let b = 2} in omit_labels(m, `b`)|},
     ),
     stays_unapplied(
-      "group_by_label",
+      Labels(GroupByLabel),
       {|group_by_label(table=[(a="x", b=1)], key=`a`)|},
     ),
     test_case(
@@ -102,8 +101,8 @@ let tests = (
         parse_and_evaluate_test(expected, program)
       )
     ),
-    stays_unapplied("string_concat", {|string_concat(("a", b="c"))|}),
-    stays_unapplied("from_lvs", {|from_lvs([(label=1, value=3)])|}),
+    stays_unapplied(Op(String(Concat)), {|string_concat(("a", b="c"))|}),
+    stays_unapplied(Labels(FromLvs), {|from_lvs([(label=1, value=3)])|}),
     test_case("Projection from list of labeled tuples", `Quick, () =>
       check(
         dhexp_typ,
@@ -309,7 +308,7 @@ filter@<(label=String, value=Bool)>(fun a,b ->b, lvs).label|};
             Exp.(
               ap(
                 Forward,
-                builtin_fun("from_lvs"),
+                builtin_fun(Labels(FromLvs)),
                 list_lit(
                   ~ty=IdTagged.FreshGrammar.Typ.unknown(Internal),
                   [

@@ -65,22 +65,31 @@ let map_reply = (custom, f, reply) =>
     };
   };
 
-/* Evaluator-only forms, outside the program's namespace. The reply is
-   computed exactly once when the composed handler receives its event. */
-let form = custom => custom ? "$mapResponse" : "$mapMessage";
-let forms =
-  List.map([false, true], ~f=custom =>
-    (
-      form(custom),
-      binary((f, reply) => Some(map_reply(custom, f, reply))),
-    )
-  );
+/* The reply is computed exactly once when the composed handler receives its
+   event. */
+let map_reply_fn = (f: BuiltinFun.map_reply_fn): BuiltinsUtil.fn => {
+  let custom =
+    switch (f) {
+    | MapMessage => false
+    | MapResponse => true
+    };
+  {
+    arg: Fresh.Typ.prod([Fresh.Typ.arrow(unknown, unknown), unknown]).term,
+    ret: unknown.term,
+    imp: binary((f, reply) => Some(map_reply(custom, f, reply))),
+    custom_statics: None,
+  };
+};
 
 let compose = (~custom=false, f, handler) => {
   let event =
     Var.free_name("event", DHExp.free_vars(f) @ DHExp.free_vars(handler));
   let reply = call(handler, E.var(event));
-  let body = call(E.builtin_fun(form(custom)), E.tuple([f, reply]));
+  let body =
+    call(
+      E.builtin_fun(MapReply(custom ? MapResponse : MapMessage)),
+      E.tuple([f, reply]),
+    );
   E.fn(Fresh.Pat.var(event), body, None, None);
 };
 
@@ -127,10 +136,10 @@ let map_list = (ty, map, d) => {
 
 /* A part that cannot be read yet, such as a hole, keeps its own call, so
    that it does not hide the parts around it. */
-let within = (name, map, f, d) =>
+let within = (fn: BuiltinFun.html_fn, map, f, d) =>
   switch (map(f, d)) {
   | Some(mapped) => mapped
-  | None => call(E.builtin_fun(name), E.tuple([d, f]))
+  | None => call(E.builtin_fun(Html(fn)), E.tuple([d, f]))
   };
 
 let rec map_html = (f, d) => {
@@ -140,8 +149,8 @@ let rec map_html = (f, d) => {
   let (ty, constructor) = Lazy.force(html);
   let* ctor = constructor(name);
   let attrs =
-    map_list(fst(Lazy.force(attr)), within("attr_map", map_attr, f));
-  let child = within("html_map", map_html, f);
+    map_list(fst(Lazy.force(attr)), within(AttrMap, map_attr, f));
+  let child = within(HtmlMap, map_html, f);
   let children = map_list(ty, child);
   let node = (children, prefix, a, k) => {
     Some(E.tuple(prefix @ [attrs(a), children(k)]));
@@ -173,14 +182,14 @@ let rec map_html = (f, d) => {
   };
 };
 
-let builtin = (name, ty, map): BuiltinsUtil.fn => {
-  name,
+let mapper = (ty, map): BuiltinsUtil.fn => {
   arg: Fresh.Typ.prod([ty, Fresh.Typ.arrow(unknown, unknown)]).term,
   ret: ty.term,
   imp: binary((d, f) => map(f, d)),
   custom_statics: None,
 };
-let builtins = [
-  builtin("attr_map", applied("Attr"), map_attr),
-  builtin("html_map", applied("Html"), map_html),
-];
+
+let html_fn: BuiltinFun.html_fn => BuiltinsUtil.fn =
+  fun
+  | AttrMap => mapper(applied("Attr"), map_attr)
+  | HtmlMap => mapper(applied("Html"), map_html);

@@ -2750,7 +2750,7 @@ let type_laws =
 let mapping_laws = {
   open IdTagged.FreshGrammar;
   let eval = Test_Evaluator_Prelude.parse_and_evaluate;
-  let case = (name, ty, build, view) => {
+  let case = (builtin: BuiltinFun.html_fn, ty, build, view) => {
     let id = lazy(eval("fun n -> n"));
     let f = lazy(eval("fun n -> n + 3"));
     let g = lazy(eval("fun n -> n * 2"));
@@ -2759,7 +2759,7 @@ let mapping_laws = {
       Test_Evaluator_Prelude.evaluate(
         Exp.ap(
           Forward,
-          Exp.builtin_fun(name),
+          Exp.builtin_fun(Html(builtin)),
           Exp.tuple([d, Lazy.force(fn)]),
         ),
       );
@@ -2771,7 +2771,8 @@ let mapping_laws = {
       ~quick=6,
       ~count=200,
       ~slow_cases=arb_value(~shortest=0, ty),
-      name ++ " preserves identity and composition and maps every message",
+      BuiltinFun.to_string(Html(builtin))
+      ++ " preserves identity and composition and maps every message",
       arb_value(~fuel=1, ~shortest=0, ty),
       value => {
         let d = build(value);
@@ -2861,7 +2862,7 @@ let mapping_laws = {
         let mapped =
           Exp.ap(
             Forward,
-            Exp.builtin_fun("html_map"),
+            Exp.builtin_fun(Html(HtmlMap)),
             Exp.tuple([d, Lazy.force(plus)]),
           )
           |> Test_Evaluator_Prelude.evaluate
@@ -2891,7 +2892,7 @@ let mapping_laws = {
     let mapped =
       Exp.ap(
         Forward,
-        Exp.builtin_fun("html_map"),
+        Exp.builtin_fun(Html(HtmlMap)),
         Exp.tuple([
           html,
           Exp.fn(Pat.var("ignored"), Exp.int(7), None, None),
@@ -2966,8 +2967,8 @@ let mapping_laws = {
     );
   };
   failures
-  @ case("html_map", BuiltinsADT.HTML.t, nested, Fn.id)
-  @ case("attr_map", BuiltinsADT.HTML.attr, Fn.id, span)
+  @ case(HtmlMap, BuiltinsADT.HTML.t, nested, Fn.id)
+  @ case(AttrMap, BuiltinsADT.HTML.attr, Fn.id, span)
   @ around_holes;
 };
 
@@ -3212,10 +3213,7 @@ let map_examples = {
       "html_map reads wrapped tuples as the renderer does",
       `Quick,
       () => {
-        let map =
-          List.find_exn(BuiltinsHtml.builtins, ~f=fn =>
-            String.equal(fn.name, "html_map")
-          );
+        let map = Builtins.fn_of(Html(HtmlMap));
         let id = eval("fun x -> x");
         List.iter(
           [{|Div([], [Text("ok")])|}, {|Node("div", [], [Text("ok")])|}],

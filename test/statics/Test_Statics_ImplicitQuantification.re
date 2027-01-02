@@ -209,7 +209,7 @@ let exp_forms: list((string, bool, Exp.term)) = {
     ("a concatenation", true, ListConcat(e, e, Typ.unsettled)),
     ("a unary operation", true, UnOp(Int(Minus), one)),
     ("a binary operation", true, BinOp(Int(Plus), one, one)),
-    ("a builtin", false, BuiltinFun("string_of_int")),
+    ("a builtin", false, BuiltinFun(Convert(StringOfInt))),
     ("a livelit", false, LivelitName("slider")),
     ("a closure", false, Closure(Environment.empty, e)),
     ("undefined", false, Undefined),

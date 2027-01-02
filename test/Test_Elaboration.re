@@ -2224,30 +2224,35 @@ module RuntimeSafeElaboration = {
     | None => fail("no info for the expression")
     };
 
-  /* Transition implements no BuiltinFun of this name, so it elaborates to
+  /* An evaluator-only form is in no program's scope, so it elaborates to
      Invalid, marked free, and applying it is indeterminate. No surface syntax
      reaches this, so the terms are built by hand. */
-  let unimplemented_builtin = (~kind: string, name: string) =>
-    test_case(
-      "BuiltinFun of " ++ kind ++ " is Invalid",
-      `Quick,
-      () => {
-        let builtin = E.builtin_fun(name);
-        let expected = E.(ap(Forward, invalid(name), empty_hole()));
-        let (info_map, elab) =
-          statics_of(E.(ap(Forward, builtin, empty_hole())));
-        check(dhexp_typ, "elaboration", expected, elab);
-        check_marks([Free(name)], builtin, info_map);
-        check(dhexp_typ, "result", expected, evaluate(elab));
-      },
-    );
+  let evaluator_only_builtins =
+    BuiltinFun.all
+    |> List.filter(~f=f => !BuiltinFun.in_scope(f))
+    |> List.map(~f=f => {
+         let name = BuiltinFun.to_string(f);
+         test_case(
+           "BuiltinFun of the evaluator-only " ++ name ++ " is Invalid",
+           `Quick,
+           () => {
+             let builtin = E.builtin_fun(f);
+             let expected = E.(ap(Forward, invalid(name), empty_hole()));
+             let (info_map, elab) =
+               statics_of(E.(ap(Forward, builtin, empty_hole())));
+             check(dhexp_typ, "elaboration", expected, elab);
+             check_marks([Free(name)], builtin, info_map);
+             check(dhexp_typ, "result", expected, evaluate(elab));
+           },
+         );
+       });
 
   let implemented_builtin =
     test_case(
       "BuiltinFun of an OCaml builtin stays one",
       `Quick,
       () => {
-        let builtin = E.builtin_fun("string_length");
+        let builtin = E.builtin_fun(String(Length));
         let ap = E.(ap(Forward, builtin, string("abc")));
         let (info_map, elab) = statics_of(ap);
         check(dhexp_typ, "elaboration", ap, elab);
@@ -2391,9 +2396,6 @@ module RuntimeSafeElaboration = {
       passed_on,
       stray_deferral_as_argument,
       implemented_builtin,
-      unimplemented_builtin(~kind="an unknown name", "x"),
-      unimplemented_builtin(~kind="a builtin written in Hazel", "length"),
-      unimplemented_builtin(~kind="a constant", "pi"),
       constructor_pattern_keeps_its_type(
         ~name="A constructor pattern keeps its type when checked again",
         Some("+ B"),
@@ -2403,6 +2405,7 @@ module RuntimeSafeElaboration = {
         None,
       ),
     ]
+    @ evaluator_only_builtins
     @ no_alias_in_any_elaboration
     @ alias_tests;
 };

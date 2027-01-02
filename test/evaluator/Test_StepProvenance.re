@@ -33,7 +33,7 @@ let tests = (
           FunAp(["x"]),
           DeferredAp,
           TypFunAp(["a"]),
-          BuiltinAp("string_length"),
+          BuiltinAp(String(Length)),
           LetBind(["x"]),
           TheoremBind(["p"]),
           CaseApply([]),

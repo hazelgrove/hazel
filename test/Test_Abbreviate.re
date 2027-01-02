@@ -1827,7 +1827,7 @@ let colours = (speed, name, widths) =>
             "function without a name",
             fn(Pat.var("x"), var("x"), None, None),
           ),
-          ("builtin function", builtin_fun("string_of_float")),
+          ("builtin function", builtin_fun(Convert(StringOfFloat))),
         ],
         ~f=((name, exp)) =>
         List.iter(widths, ~f=budget =>
@@ -2147,7 +2147,7 @@ let value_hard_cap_tests = {
       ("application under a closure", E.ap(Forward, closed, E.int(1))),
       (
         "application of a builtin",
-        E.ap(Forward, E.builtin_fun("f"), E.int(1)),
+        E.ap(Forward, E.builtin_fun(Print), E.int(1)),
       ),
       ...List.map(
            [
@@ -2188,7 +2188,13 @@ let gen_value = {
           Some("long_function_name"),
         ]),
       ),
-      map(E.builtin_fun, oneof_list(["string_of_float", "int_of_string"])),
+      map(
+        E.builtin_fun,
+        oneof_list([
+          Language.BuiltinFun.Convert(StringOfFloat),
+          Convert(IntOfString),
+        ]),
+      ),
       display_atom,
       map(E.string, oneof_list(["", "abc", "a界bc"])),
       return(E.dynamic_error_hole(E.int(1), DivideByZero)),
@@ -2226,7 +2232,7 @@ let gen_value = {
         map(
           args =>
             E.deferred_ap(
-              E.builtin_fun("string_sub"),
+              E.builtin_fun(String(Sub)),
               [E.deferral(InAp), ...args],
             ),
           list_size(int_range(0, 2), inner),
@@ -2327,7 +2333,12 @@ let runtime_values = {
         E.fn(IdTagged.FreshGrammar.Pat.var("x"), E.int(1), None, Some(s)),
       name,
     );
-  let builtin = map(s => E.builtin_fun(s), name);
+  let builtin =
+    Language.BuiltinFun.(
+      List.filter(all, ~f=f => String.length(to_string(f)) >= 12)
+      |> List.map(~f=f => E.builtin_fun(f))
+      |> oneof_list
+    );
   let raw = oneof([return(error), fn, builtin, display_atom]);
   let wrap =
     oneof_list([

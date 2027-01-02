@@ -363,7 +363,7 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
       | Cons => cons(~ty=Typ.unknown(SynSwitch), empty_hole(), empty_hole())
       | UnOp(op) => un_op(op, empty_hole())
       | BinOp(op) => bin_op(op, empty_hole(), empty_hole())
-      | BuiltinFun => builtin_fun("string_compare")
+      | BuiltinFun => builtin_fun(Compare(String))
       | Match => match(empty_hole(), [])
       | Asc => asc(empty_hole(), Typ.string())
       | ListConcat =>

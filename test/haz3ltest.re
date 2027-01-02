@@ -1,12 +1,3 @@
-Stdlib.Printexc.register_printer(exn => {
-  switch (exn) {
-  | Language.EvaluatorError.Exception(msg) =>
-    Some(Language.EvaluatorError.show(msg))
-  /* Every other exception keeps the printer it has. */
-  | _ => None
-  }
-});
-
 let suites =
   SuiteRunner.prepare(
     [
@@ -36,6 +27,8 @@ let suites =
       Test_OptUtil.tests,
       Test_MapUtil.tests,
       Test_Atom.tests,
+      Test_BuiltinFun.tests,
+      Test_Builtins.tests,
       Test_TupleEntry.tests,
       Test_Token.tests,
       Test_Exp.tests,
@@ -62,6 +55,7 @@ let suites =
       Test_Memo.tests,
       Test_ProjectorEdits.tests,
       Test_Menhir.concave_marker_group,
+      Test_Menhir.builtin_fun_group,
       Test_Menhir.shrink_and_convert_group,
       Test_StringUtil.tests,
       Test_SuiteShard.tests,

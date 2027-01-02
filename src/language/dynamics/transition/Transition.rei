@@ -14,7 +14,7 @@ type step_kind =
   | DeferredAp
   | AscriptionAp
   | BuiltinWrap
-  | BuiltinAp(string)
+  | BuiltinAp(BuiltinFun.t)
   | UnOp(Operators.op_un)
   | BinOp(Operators.op_bin)
   | MarkIncomparable

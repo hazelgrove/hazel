@@ -138,10 +138,6 @@ let evaluate = (v: WorkerServer.Request.value) => {
         drained(evaluation),
         Ok((value, EvaluatorState.clear_transient(state))),
       )
-    | exception (EvaluatorError.Exception(reason)) => (
-        acc,
-        Error(ProgramResult.EvaulatorError(reason)),
-      )
     };
   };
   switch (WorkerServer.start_evaluation(v)) {

@@ -114,7 +114,7 @@ type step_kind =
   | DeferredAp
   | AscriptionAp
   | BuiltinWrap
-  | BuiltinAp(string)
+  | BuiltinAp(BuiltinFun.t)
   | UnOp(Operators.op_un)
   | BinOp(Operators.op_bin)
   | MarkIncomparable
@@ -383,7 +383,7 @@ module Transition = (EV: EV_MODE) => {
     | Fun(_, _, _, name) => name
     | TypFun(_, _, name) => name
     | DeferredAp(d3, _) => get_fn_name_from_expr(d3)
-    | BuiltinFun(name) => Some(name)
+    | BuiltinFun(name) => Some(BuiltinFun.to_string(name))
     | _ => Exp.get_fn_name(d)
     };
 
@@ -1148,12 +1148,16 @@ module Transition = (EV: EV_MODE) => {
             );
           };
         | BuiltinFun(ident) =>
-          if (String.equal(ident, "print")) {
+          if (BuiltinFun.equal(ident, Print)) {
             /* Println for probes study */
             Step({
               expr: tuple([]),
               side_effects: [
-                RecordStackFrame(Some(ident), Some(d2'), None),
+                RecordStackFrame(
+                  Some(BuiltinFun.to_string(ident)),
+                  Some(d2'),
+                  None,
+                ),
                 RecordPrint(d2'),
               ],
               kind: BuiltinAp(ident),
@@ -1161,22 +1165,16 @@ module Transition = (EV: EV_MODE) => {
               at: None,
             });
           } else {
-            let builtin =
-              VarMap.lookup(Builtins.forms_init, ident)
-              |> Option.value_or_thunk(~default=() => {
-                   /* Never raised on an elaborated term: Builtins.env_init
-                      only makes a BuiltinFun of a name in forms_init, and
-                      Statics elaborates one of any other name to Invalid. */
-                   raise(
-                     EvaluatorError.Exception(InvalidBuiltin(ident)),
-                   )
-                 });
-            switch (builtin(d2')) {
+            switch (Builtins.fn_of(ident).imp(d2')) {
             | Some(expr) =>
               Step({
                 expr,
                 side_effects: [
-                  RecordStackFrame(Some(ident), Some(d2'), None),
+                  RecordStackFrame(
+                    Some(BuiltinFun.to_string(ident)),
+                    Some(d2'),
+                    None,
+                  ),
                 ],
                 kind: BuiltinAp(ident),
                 is_value: false,
@@ -2012,7 +2010,7 @@ let stepper_justification: step_kind => justification =
   | FunAp(xs) => naming("apply function", ", substituting ", xs)
   | DeferredAp => plain("deferred application")
   | BuiltinWrap => plain("wrap builtin")
-  | BuiltinAp(s) => plain("evaluate " ++ s)
+  | BuiltinAp(f) => plain("evaluate " ++ BuiltinFun.to_string(f))
   | UnOp(Int(Minus) | Nat(Minus) | Float(Minus) | SInt(Minus))
   | BinOp(SInt(Plus | Minus | Times | Power | Divide))
   | BinOp(Nat(Plus | Minus | Times | Power | Divide))

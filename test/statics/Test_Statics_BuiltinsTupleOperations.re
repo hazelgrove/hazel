@@ -1455,7 +1455,11 @@ module PositionalArguments = {
             messages(
               statics(
                 Language.IdTagged.FreshGrammar.Exp.(
-                  ap(Forward, builtin_fun("project_labels"), tuple(args))
+                  ap(
+                    Forward,
+                    builtin_fun(Labels(ProjectLabels)),
+                    tuple(args),
+                  )
                 ),
               ),
             );
@@ -1483,7 +1487,7 @@ module PositionalArguments = {
                 statics(
                   ap(
                     Forward,
-                    builtin_fun("project_labels"),
+                    builtin_fun(Labels(ProjectLabels)),
                     tuple_entries([
                       labeled(
                         "tup",
@@ -1625,7 +1629,7 @@ module PositionalArguments = {
               statics(
                 Language.IdTagged.fresh(
                   Language.Grammar.DeferredAp(
-                    builtin_fun("project_labels"),
+                    builtin_fun(Labels(ProjectLabels)),
                     [
                       labeled("tup", tuple_entries([labeled("a", int(1))])),
                       Language.Grammar.Unlabeled(deferral(InAp)),

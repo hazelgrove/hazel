@@ -523,7 +523,7 @@ let rec type_of =
   let indet = gradual ? Some(unknown) : None;
   let custom = (fn: Exp.t) =>
     switch (fn.term) {
-    | BuiltinFun(name) when gradual => custom_builtin(name)
+    | BuiltinFun(f) when gradual => custom_builtin(BuiltinFun.to_string(f))
     | Var(name) when gradual =>
       switch (lookup(env, name)) {
       | Some(None) => custom_builtin(name)
@@ -604,8 +604,11 @@ let rec type_of =
     | Forall(p, body) =>
       ignore(type_of(~at, bound(p, Some(unknown)) @ env, body));
       Some(Atom(Bool) |> temp);
-    | BuiltinFun(name) =>
-      Option.first_some(builtin_type(name), Option.map(custom(e), ~f=snd))
+    | BuiltinFun(f) =>
+      Option.first_some(
+        builtin_type(BuiltinFun.to_string(f)),
+        Option.map(custom(e), ~f=snd),
+      )
     | Fun(p, body, None, tag) =>
       let* own = library_function(e, tag);
       /* A cast can specialize a library type such as map's. The evaluator

@@ -16,6 +16,16 @@ type op_bin_bool =
   | And
   | Or;
 [@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
+type op_bin_nat =
+  | Plus
+  | Times
+  | Power
+  | Divide
+  | LessThan
+  | LessThanOrEqual
+  | GreaterThan
+  | GreaterThanOrEqual;
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type op_bin_num =
   | Plus
   | Minus
@@ -46,6 +56,14 @@ type op_bin_string =
 type op_bin_poly =
   | Equals
   | NotEquals;
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
+type op_bin_atom =
+  | Int(op_bin_num)
+  | SInt(op_bin_num)
+  | Nat(op_bin_nat)
+  | Float(op_bin_float)
+  | Bool(op_bin_bool)
+  | String(op_bin_string);
 [@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type op_un =
   | Int(op_un_num)
@@ -98,4 +116,5 @@ type bin_semantics =
   | Undefined(string);
 let just: (('a, 'b) => 'c, 'a, 'b) => Core._result('c, 'd);
 let semantics_of_bin_op: op_bin => bin_semantics;
-let builtins: list((string, Atom.builtin));
+let op_name: op_bin_atom => string;
+let builtin_of_op: op_bin_atom => Atom.builtin;

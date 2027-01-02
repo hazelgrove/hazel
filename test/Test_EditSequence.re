@@ -257,8 +257,6 @@ let evaluate_program =
       state: Language.EvaluatorState.clear_transient(state),
     })
   | StepLimitExceeded => ResultFail(Timeout)
-  | exception (Language.EvaluatorError.Exception(reason)) =>
-    ResultFail(EvaulatorError(reason))
   };
 };
 

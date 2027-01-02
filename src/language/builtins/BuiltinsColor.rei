@@ -5,4 +5,4 @@ let map_oklch:
 let mix: (C.t, C.t, float) => C.t;
 /* Oklch lightness of a color; Transparent (alone or faded) is 0. */
 let lightness: C.t => float;
-let builtins: list(BuiltinsUtil.fn);
+let color_fn: BuiltinFun.color_fn => BuiltinsUtil.fn;

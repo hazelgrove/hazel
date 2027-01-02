@@ -638,10 +638,10 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
     switch (f.term) {
     | Constructor(_) => callable(f) ? why : Option.first_some(why, failed)
     | Fun(p, _, _, _) => patterns(~site=Exp.rep_id(f), [p], v, why)
-    | BuiltinFun(name) =>
-      if (!FinalOps.builtin(name, v)) {
+    | BuiltinFun(f) =>
+      if (!FinalOps.builtin(f, v)) {
         Option.first_some(why, failed);
-      } else if (FinalOps.outside_domain(name, v)) {
+      } else if (FinalOps.outside_domain(f, v)) {
         Some(Undefined_operation);
       } else {
         stuck();

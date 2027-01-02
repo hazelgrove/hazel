@@ -185,7 +185,7 @@ and visible = (cleanup, e: Exp.t): Exp.t =>
   | Closure(_, x) => value(cleanup, x)
   | Fun(_, _, _, name) =>
     Exp.fresh(Var("<" ++ Option.value(name, ~default="function") ++ ">"))
-  | BuiltinFun(name) => Exp.fresh(Var("<" ++ name ++ ">"))
+  | BuiltinFun(f) => Exp.fresh(Var("<" ++ BuiltinFun.to_string(f) ++ ">"))
   | DynamicErrorHole(_, error) =>
     Exp.fresh(Invalid("<" ++ InvalidOperationError.show(error) ++ ">"))
   | DrvQuote(_) => Exp.fresh(Var("<drv term>"))

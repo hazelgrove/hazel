@@ -646,7 +646,6 @@ module View = {
 
   let error_msg = (err: ProgramResult.error) =>
     switch (err) {
-    | EvaulatorError(err) => EvaluatorError.show(err)
     | UnknownException(str) => str
     | Timeout =>
       Printf.sprintf(

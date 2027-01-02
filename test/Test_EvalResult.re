@@ -586,17 +586,6 @@ let tests = (
       check_message_alone(UnknownException("boom"), "boom")
     ),
     test_case(
-      "an evaluator error shows only its message",
-      `Quick,
-      () => {
-        let err = Language.EvaluatorError.InvalidBuiltin("nope");
-        check_message_alone(
-          EvaulatorError(err),
-          Language.EvaluatorError.show(err),
-        );
-      },
-    ),
-    test_case(
       "a successful result keeps the status block and result editor",
       `Quick,
       () =>

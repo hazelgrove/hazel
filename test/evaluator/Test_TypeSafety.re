@@ -1214,7 +1214,7 @@ let arguments = () => {
   let apply = f =>
     Exp.temp(Ap(Forward, Exp.temp(f), Exp.temp(Atom(Bool(true)))));
   let stored = apply(Constructor("A", Some(Some(arrow))));
-  let demand = apply(BuiltinFun("int_of_string"));
+  let demand = apply(BuiltinFun(Convert(IntOfString)));
   let wrong = (msg, expected, reading) =>
     Alcotest.(check(bool))(msg, expected, Option.is_some(reading.misfit));
   wrong("the constructor stores this argument", true, read(stored));
@@ -1288,7 +1288,7 @@ let operations = () => {
     Exp.temp(
       Ap(
         Forward,
-        Exp.temp(BuiltinFun("int_of_string")),
+        Exp.temp(BuiltinFun(Convert(IntOfString))),
         Exp.temp(Atom(String(s))),
       ),
     );
@@ -1679,7 +1679,11 @@ let observations = () => {
       ),
     );
   List.iter(
-    ["project_labels", "select_labels", "omit_labels"],
+    BuiltinFun.[
+      Labels(ProjectLabels),
+      Labels(SelectLabels),
+      Labels(OmitLabels),
+    ],
     ~f=builtin => {
       expect_stop("a tuple supplies a", false, ask(builtin, ab, "a"));
       expect_stop(
@@ -1701,9 +1705,11 @@ let observations = () => {
   expect_stop(
     "equal values with distinct labels still form a tuple",
     false,
-    Exp.temp(Ap(Forward, Exp.temp(BuiltinFun("from_lvs")), distinct)),
+    Exp.temp(
+      Ap(Forward, Exp.temp(BuiltinFun(Labels(FromLvs))), distinct),
+    ),
   );
-  let omit = ask("omit_labels", row, _);
+  let omit = ask(Labels(OmitLabels), row, _);
   expect_stop("the hole could supply b", true, omit("b"));
   expect_stop("the hole cannot supply another a", false, omit("a"));
   let plain =

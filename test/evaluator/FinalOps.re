@@ -44,9 +44,12 @@ let bad_pattern = src => {
   rejected("u") && rejected("");
 };
 
-let outside_domain = (name, arg: Exp.t) =>
-  switch (name, arg.term) {
-  | ("from_lvs", ListLit((pairs, _))) =>
+/* Whether the builtin has no result for this argument, which excuses a call
+   that is stuck. The wildcards give no excuse, so Final.check fails on a
+   builtin that gets stuck and is not listed here, a new one too. */
+let outside_domain = (f: BuiltinFun.t, arg: Exp.t) =>
+  switch (f, arg.term) {
+  | (Labels(FromLvs), ListLit((pairs, _))) =>
     /* The declared input type checks each pair. It cannot say that the
        strings in different pairs must be distinct. */
     let field = (pair: Exp.t) =>
@@ -64,16 +67,16 @@ let outside_domain = (name, arg: Exp.t) =>
         }
       );
     List.contains_dup(labels, ~compare=String.compare);
-  | ("string_unescaped", Atom(String(s))) =>
+  | (String(Unescaped), Atom(String(s))) =>
     /* The whole input must be readable as the contents of a string. */
     Option.is_none(Scanf.sscanf_opt("\"" ++ s ++ "\"", "%S%!", _ => ()))
   | (
-      "string_match" | "string_replace",
+      String(Match) | String(Replace),
       Tuple([Unlabeled({ term: Atom(String(re)), _ }), ..._]),
     ) =>
     bad_pattern(re)
   | (
-      "string_search",
+      String(Search),
       Tuple([
         Unlabeled({ term: Atom(String(re)), _ }),
         _,
@@ -81,24 +84,26 @@ let outside_domain = (name, arg: Exp.t) =>
       ]),
     ) =>
     bad_pattern(re)
-  | ("int_of_string" | "nat_of_string", Atom(String(s))) =>
+  | (Convert(IntOfString), Atom(String(s))) =>
+    Option.is_none(Bigint.of_string_opt(s))
+  | (Convert(NatOfString), Atom(String(s))) =>
     switch (Bigint.of_string_opt(s)) {
     | None => true
-    | Some(n) => String.equal(name, "nat_of_string") && Bigint.(n < zero)
+    | Some(n) => Bigint.(n < zero)
     }
-  | ("sint_of_string", Atom(String(s))) =>
+  | (Convert(SIntOfString), Atom(String(s))) =>
     Option.is_none(int_of_string_opt(s))
-  | ("bool_of_string", Atom(String(s))) =>
+  | (Convert(BoolOfString), Atom(String(s))) =>
     Option.is_none(bool_of_string_opt(s))
-  | ("float_of_string", Atom(String(s))) =>
+  | (Convert(FloatOfString), Atom(String(s))) =>
     Option.is_none(float_of_string_opt(s))
-  | ("nat_of_int", Atom(Int(n))) => Bigint.(n < zero)
-  | ("nat_of_sint", Atom(SInt(n))) => n < 0
-  | ("int_of_float", Atom(Float(n))) => !Float.is_finite(n)
-  | ("nat_of_float", Atom(Float(n))) =>
+  | (Convert(NatOfInt), Atom(Int(n))) => Bigint.(n < zero)
+  | (Convert(NatOfSInt), Atom(SInt(n))) => n < 0
+  | (Convert(IntOfFloat), Atom(Float(n))) => !Float.is_finite(n)
+  | (Convert(NatOfFloat), Atom(Float(n))) =>
     !Float.is_finite(n) || Float.(n < 0.)
-  | ("sint_of_int", Atom(Int(n)))
-  | ("sint_of_nat", Atom(Nat(n))) => Option.is_none(Bigint.to_int(n))
+  | (Convert(SIntOfInt), Atom(Int(n)))
+  | (Convert(SIntOfNat), Atom(Nat(n))) => Option.is_none(Bigint.to_int(n))
   | (
       _,
       Tuple([
@@ -107,21 +112,24 @@ let outside_domain = (name, arg: Exp.t) =>
       ]),
     ) =>
     let undefined = op => Option.is_some(arithmetic(op, x, y));
-    switch (name) {
-    | "int_divide" => undefined(Int(Divide))
-    | "sint_divide" => undefined(SInt(Divide))
-    | "nat_divide" => undefined(Nat(Divide))
-    | "int_power" => undefined(Int(Power))
-    | "nat_power" => undefined(Nat(Power))
-    | "sint_power" => undefined(SInt(Power))
-    /* Other binary calls have no such domain restriction. */
+    switch (f) {
+    | Op(Int(Divide)) => undefined(Int(Divide))
+    | Op(SInt(Divide)) => undefined(SInt(Divide))
+    | Op(Nat(Divide)) => undefined(Nat(Divide))
+    | Op(Int(Power)) => undefined(Int(Power))
+    | Op(Nat(Power)) => undefined(Nat(Power))
+    | Op(SInt(Power)) => undefined(SInt(Power))
+    /* No excuse: see above. */
     | _ => false
     };
-  /* An argument of the wrong shape is an unboxing failure instead. */
+  /* No excuse: see above. An argument of the wrong shape is an unboxing
+     failure instead. */
   | _ => false
   };
 
-/* The call and its arguments must explain this particular error. */
+/* The call and its arguments must explain this particular error. The
+   wildcards say that they do not, so Final.check fails on an error hole
+   around any call not listed here, one of a new builtin too. */
 let domain_error = (op: Exp.t, err: InvalidOperationError.t) =>
   switch (op.term, err) {
   | (BinOp(op, { term: Atom(x), _ }, { term: Atom(y), _ }), _) =>
@@ -129,7 +137,7 @@ let domain_error = (op: Exp.t, err: InvalidOperationError.t) =>
   | (
       Ap(
         _,
-        { term: BuiltinFun(name), _ },
+        { term: BuiltinFun(f), _ },
         {
           term:
             Tuple([
@@ -141,18 +149,18 @@ let domain_error = (op: Exp.t, err: InvalidOperationError.t) =>
       ),
       DivideByZero,
     ) =>
-    switch (name, x, y) {
-    | ("int_mod", Int(_), Int(n))
-    | ("nat_mod", Nat(_), Nat(n)) => Bigint.equal(n, Bigint.zero)
-    | ("sint_mod", SInt(_), SInt(0)) => true
-    | ("float_mod", Float(_), Float(n)) => Float.equal(n, 0.)
-    /* Only modulus by zero makes such a hole around a call. */
+    switch (f, x, y) {
+    | (Mod(Int), Int(_), Int(n))
+    | (Mod(Nat), Nat(_), Nat(n)) => Bigint.equal(n, Bigint.zero)
+    | (Mod(SInt), SInt(_), SInt(0)) => true
+    | (Mod(Float), Float(_), Float(n)) => Float.equal(n, 0.)
+    /* Unexplained: see above. */
     | _ => false
     }
   | (
       Ap(
         _,
-        { term: BuiltinFun("string_sub"), _ },
+        { term: BuiltinFun(String(Sub)), _ },
         {
           term:
             Tuple([
@@ -167,7 +175,7 @@ let domain_error = (op: Exp.t, err: InvalidOperationError.t) =>
     ) =>
     let size = Bigint.of_int(Util.HazelString.length(s));
     Bigint.(start < zero || len < zero || start + len > size);
-  /* No other primitive creates a dynamic error hole. */
+  /* Unexplained: see above. */
   | _ => false
   };
 
@@ -519,8 +527,8 @@ let tuple_input = (kind: Ctx.custom_statics, v: Exp.t) =>
   | _ => false
   };
 
-let builtin = (name, arg) =>
-  switch (Ctx.lookup_var(Builtins.ctx_init(None), name)) {
+let builtin = (f, arg) =>
+  switch (Ctx.lookup_var(Builtins.ctx_init(None), BuiltinFun.to_string(f))) {
   | Some({ custom_statics: Some(kind), _ }) => tuple_input(kind, arg)
   | Some({ typ, _ }) =>
     switch (Types.head(Typ.normalize(Builtins.ctx_init(None), typ))) {

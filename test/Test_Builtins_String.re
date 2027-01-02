@@ -6,16 +6,12 @@ open IdTagged.FreshGrammar;
    down, and in particular that string_search's result is in the same unit
    string_sub consumes. */
 
-let imp_of = (name: string): (DHExp.t => option(DHExp.t)) => {
-  let named = (f: BuiltinsUtil.fn) => String.equal(f.name, name);
-  switch (List.find(~f=named, BuiltinsBase.string_fns)) {
-  | Some(f) => f.imp
-  | None => failwith("unknown string builtin: " ++ name)
-  };
-};
+let imp_of = (f: BuiltinFun.string_fn): (DHExp.t => option(DHExp.t)) =>
+  BuiltinsBase.string_fn(f).imp;
 
-let call1 = (name: string, arg: string) => imp_of(name, Exp.string(arg));
-let call = (name: string, args) => imp_of(name, Exp.tuple(args));
+let call1 = (f: BuiltinFun.string_fn, arg: string) =>
+  imp_of(f, Exp.string(arg));
+let call = (f: BuiltinFun.string_fn, args) => imp_of(f, Exp.tuple(args));
 
 let as_string = (d: option(DHExp.t)): string =>
   switch (d) {
@@ -77,20 +73,15 @@ let length_tests = [
     "string_length counts graphemes, not bytes",
     `Quick,
     () => {
-      check(int, "ascii", 5, as_int(call1("string_length", "hello")));
-      check(int, "emoji", 1, as_int(call1("string_length", grin)));
-      check(
-        int,
-        "combining mark",
-        1,
-        as_int(call1("string_length", e_combining)),
-      );
-      check(int, "zwj family", 1, as_int(call1("string_length", family)));
+      check(int, "ascii", 5, as_int(call1(Length, "hello")));
+      check(int, "emoji", 1, as_int(call1(Length, grin)));
+      check(int, "combining mark", 1, as_int(call1(Length, e_combining)));
+      check(int, "zwj family", 1, as_int(call1(Length, family)));
       check(
         int,
         "mixed",
         5,
-        as_int(call1("string_length", "h" ++ e_acute ++ "llo")),
+        as_int(call1(Length, "h" ++ e_acute ++ "llo")),
       );
     },
   ),
@@ -98,7 +89,7 @@ let length_tests = [
 
 let sub_tests = {
   let sub = (s, i, n) =>
-    call("string_sub", [Exp.string(s), Exp.int(i), Exp.int(n)]);
+    call(Sub, [Exp.string(s), Exp.int(i), Exp.int(n)]);
   [
     test_case(
       "string_sub slices whole clusters",
@@ -157,9 +148,9 @@ let sub_tests = {
 
 let search_tests = {
   let search = (re, s, i) =>
-    call("string_search", [Exp.string(re), Exp.string(s), Exp.int(i)]);
+    call(Search, [Exp.string(re), Exp.string(s), Exp.int(i)]);
   let sub = (s, i, n) =>
-    call("string_sub", [Exp.string(s), Exp.int(i), Exp.int(n)]);
+    call(Sub, [Exp.string(s), Exp.int(i), Exp.int(n)]);
   [
     test_case(
       "string_search returns a grapheme index",
@@ -194,8 +185,7 @@ let search_tests = {
 };
 
 let split_tests = {
-  let split = (sep, s) =>
-    call("string_split", [Exp.string(sep), Exp.string(s)]);
+  let split = (sep, s) => call(Split, [Exp.string(sep), Exp.string(s)]);
   [
     test_case(
       "string_split on a multi-byte separator",
@@ -253,25 +243,25 @@ let case_tests = [
         string,
         "ascii up",
         "HELLO",
-        as_string(call1("string_uppercase", "hello")),
+        as_string(call1(Uppercase, "hello")),
       );
       check(
         string,
         "ascii down",
         "hello",
-        as_string(call1("string_lowercase", "HELLO")),
+        as_string(call1(Lowercase, "HELLO")),
       );
       check(
         string,
         "latin-1 up",
         "H\xC3\x89LLO",
-        as_string(call1("string_uppercase", "h" ++ e_acute ++ "llo")),
+        as_string(call1(Uppercase, "h" ++ e_acute ++ "llo")),
       );
       check(
         string,
         "greek down",
         "\xCE\xB1\xCE\xB2\xCE\xB3",
-        as_string(call1("string_lowercase", "\xCE\x91\xCE\x92\xCE\x93")),
+        as_string(call1(Lowercase, "\xCE\x91\xCE\x92\xCE\x93")),
       );
       check(
         string,
@@ -279,7 +269,7 @@ let case_tests = [
         "\xD0\x9F\xD0\xA0\xD0\x98\xD0\x92\xD0\x95\xD0\xA2",
         as_string(
           call1(
-            "string_uppercase",
+            Uppercase,
             "\xD0\xBF\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82",
           ),
         ),
@@ -294,51 +284,47 @@ let case_tests = [
         string,
         "ascii",
         "Hello",
-        as_string(call1("string_capitalize", "hello")),
+        as_string(call1(Capitalize, "hello")),
       );
       check(
         string,
         "ascii down",
         "hello",
-        as_string(call1("string_uncapitalize", "Hello")),
+        as_string(call1(Uncapitalize, "Hello")),
       );
       check(
         string,
         "precomposed",
         "\xC3\x89tude",
-        as_string(call1("string_capitalize", e_acute ++ "tude")),
+        as_string(call1(Capitalize, e_acute ++ "tude")),
       );
       check(
         string,
         "decomposed cluster stays one cluster",
         "E\xCC\x81tude",
-        as_string(call1("string_capitalize", e_combining ++ "tude")),
+        as_string(call1(Capitalize, e_combining ++ "tude")),
       );
       check(
         string,
         "uncapitalize",
         e_acute ++ "tude",
-        as_string(call1("string_uncapitalize", "\xC3\x89tude")),
+        as_string(call1(Uncapitalize, "\xC3\x89tude")),
       );
-      check(string, "empty", "", as_string(call1("string_capitalize", "")));
+      check(string, "empty", "", as_string(call1(Capitalize, "")));
       check(
         string,
         "leading emoji is untouched",
         grin ++ "ok",
-        as_string(call1("string_capitalize", grin ++ "ok")),
+        as_string(call1(Capitalize, grin ++ "ok")),
       );
     },
   ),
 ];
 
 let regex_tests = {
-  let matches = (re, s) =>
-    call("string_match", [Exp.string(re), Exp.string(s)]);
+  let matches = (re, s) => call(Match, [Exp.string(re), Exp.string(s)]);
   let replace = (re, s, by) =>
-    call(
-      "string_replace",
-      [Exp.string(re), Exp.string(s), Exp.string(by)],
-    );
+    call(Replace, [Exp.string(re), Exp.string(s), Exp.string(by)]);
   [
     test_case(
       "string_match sees code points, not bytes",
@@ -397,31 +383,26 @@ let trim_tests = [
     "string_trim removes unicode whitespace",
     `Quick,
     () => {
-      check(
-        string,
-        "ascii",
-        "hi",
-        as_string(call1("string_trim", "  hi\n")),
-      );
+      check(string, "ascii", "hi", as_string(call1(Trim, "  hi\n")));
       check(
         string,
         "nbsp",
         "hi",
-        as_string(call1("string_trim", nbsp ++ " hi " ++ nbsp)),
+        as_string(call1(Trim, nbsp ++ " hi " ++ nbsp)),
       );
       check(
         string,
         "interior is kept",
         "a b",
-        as_string(call1("string_trim", " a b ")),
+        as_string(call1(Trim, " a b ")),
       );
     },
   ),
 ];
 
 let escape_tests = {
-  let escaped = s => as_string(call1("string_escaped", s));
-  let unescaped = s => as_string(call1("string_unescaped", s));
+  let escaped = s => as_string(call1(Escaped, s));
+  let unescaped = s => as_string(call1(Unescaped, s));
   [
     test_case(
       "string_escaped leaves non-ascii readable",

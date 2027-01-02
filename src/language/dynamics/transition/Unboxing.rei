@@ -4,7 +4,7 @@ type unboxed_tfun =
 type unboxed_fun =
   | Constructor(string)
   | Fun(Pat.t, Exp.t, option(Environment.t(Exp.t)))
-  | BuiltinFun(string)
+  | BuiltinFun(BuiltinFun.t)
   | DeferredAp(DHExp.t, list(TupleEntry.t(DHExp.t)));
 /* What a labeled projection reaches into: a tuple's entries, or the
    elements of a list, each projected in turn, with their type */

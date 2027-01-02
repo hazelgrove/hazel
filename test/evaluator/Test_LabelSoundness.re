@@ -279,12 +279,13 @@ let lacks_what_is_asked = (~if_unknown: bool, d: Exp.t): bool => {
     /* anything else is no tuple */
     | _ => None
     };
-  let is_not_for = (name, arg) =>
-    switch (name, entries(arg)) {
-    | ("fst" | "snd", Some([_, _])) => false
-    | ("fst" | "snd", _) => true
-    | ("omit_all_labels", es) => Option.is_none(es)
-    | ("omit_labels", Some([tup, ..._])) => Option.is_none(entries(tup))
+  let is_not_for = (f: BuiltinFun.t, arg) =>
+    switch (f, entries(arg)) {
+    | (Fst | Snd, Some([_, _])) => false
+    | (Fst | Snd, _) => true
+    | (Labels(OmitAllLabels), es) => Option.is_none(es)
+    | (Labels(OmitLabels), Some([tup, ..._])) =>
+      Option.is_none(entries(tup))
     /* the programs below call no other */
     | _ => false
     };
@@ -295,8 +296,7 @@ let lacks_what_is_asked = (~if_unknown: bool, d: Exp.t): bool => {
         (continue, e) => {
           switch (Exp.term_of(e)) {
           | Dot(_) => found := true
-          | Ap(_, { term: BuiltinFun(name), _ }, arg)
-              when is_not_for(name, arg) =>
+          | Ap(_, { term: BuiltinFun(f), _ }, arg) when is_not_for(f, arg) =>
             found := true
           | Ap(_, { term: DeferredAp(_, args), _ }, arg) =>
             let left =
@@ -3457,7 +3457,10 @@ let to_lvs_undoes_from_lvs = ({ labels, pairs }: label_value_pairs): verdict =>
   if (List.contains_dup(labels, ~compare=String.compare)) {
     switch (result("from_lvs(" ++ pairs ++ ")"), result(pairs)) {
     | (
-        Some({ term: Ap(_, { term: BuiltinFun("from_lvs"), _ }, arg), _ }),
+        Some({
+          term: Ap(_, { term: BuiltinFun(Labels(FromLvs)), _ }, arg),
+          _,
+        }),
         Some(input),
       )
         when

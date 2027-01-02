@@ -14,7 +14,7 @@ let mod_by_zero = (name, m, n) =>
     ap(Forward, builtin_fun(name), tuple([m, n])),
     DivideByZero,
   );
-let int_mod_hole = mod_by_zero("int_mod", int(7), int(0));
+let int_mod_hole = mod_by_zero(Mod(Int), int(7), int(0));
 let div_hole =
   dynamic_error_hole(bin_op(Int(Divide), int(7), int(0)), DivideByZero);
 let (nat7, nat0) = (nat(Bigint.of_int(7)), nat(Bigint.zero));
@@ -31,9 +31,13 @@ let term_evaluates_to = (msg, d, expected) =>
 /* As for int_of_string, a partial primitive leaves the call in place.
    The operator spelling of power reports the error around the operation. */
 let partial_primitives = {
-  let stopped = (name, arg) => {
-    let call = ap(Forward, builtin_fun(name), arg);
-    term_evaluates_to(name ++ " outside its domain", call, call);
+  let stopped = (f, arg) => {
+    let call = ap(Forward, builtin_fun(f), arg);
+    term_evaluates_to(
+      BuiltinFun.to_string(f) ++ " outside its domain",
+      call,
+      call,
+    );
   };
   let large = Bigint.(of_int(Int.max_value) + one);
   let power = (name, kind, one, exponent) => {
@@ -41,23 +45,23 @@ let partial_primitives = {
     term_evaluates_to(name, op, dynamic_error_hole(op, IntegerTooBig));
   };
   [
-    stopped("int_of_float", float(Float.nan)),
-    stopped("nat_of_float", float(Float.infinity)),
-    stopped("string_unescaped", string("\\q")),
-    stopped("string_match", tuple([string("["), string("x")])),
+    stopped(Convert(IntOfFloat), float(Float.nan)),
+    stopped(Convert(NatOfFloat), float(Float.infinity)),
+    stopped(String(Unescaped), string("\\q")),
+    stopped(String(Match), tuple([string("["), string("x")])),
     stopped(
-      "string_replace",
+      String(Replace),
       tuple([string("("), string("x"), string("y")]),
     ),
-    stopped("string_search", tuple([string("["), string("x"), int(0)])),
+    stopped(String(Search), tuple([string("["), string("x"), int(0)])),
     stopped(
-      "string_search",
+      String(Search),
       tuple([string("["), string("x"), big_int(large)]),
     ),
     evaluates_to({|string_match("{", "{")|}, bool(true)),
     evaluates_to({|string_unescaped("\123")|}, string("{")),
-    stopped("int_power", tuple([int(1), big_int(large)])),
-    stopped("nat_power", tuple([nat7, nat(large)])),
+    stopped(Op(Int(Power)), tuple([int(1), big_int(large)])),
+    stopped(Op(Nat(Power)), tuple([nat7, nat(large)])),
     power("Int exponent too large", Int(Power), int(1), big_int(large)),
     power("Nat exponent too large", Nat(Power), nat7, nat(large)),
   ];
@@ -68,24 +72,24 @@ let evaluation_tests = [
   evaluates_to("int_mod(7, 0)", int_mod_hole),
   evaluates_to(
     "float_mod(7., 0.)",
-    mod_by_zero("float_mod", float(7.), float(0.)),
+    mod_by_zero(Mod(Float), float(7.), float(0.)),
   ),
   term_evaluates_to(
     "sint_mod(7, 0)",
-    ap(Forward, builtin_fun("sint_mod"), tuple([sint(7), sint(0)])),
-    mod_by_zero("sint_mod", sint(7), sint(0)),
+    ap(Forward, builtin_fun(Mod(SInt)), tuple([sint(7), sint(0)])),
+    mod_by_zero(Mod(SInt), sint(7), sint(0)),
   ),
   term_evaluates_to(
     "nat_mod(7, 0)",
-    ap(Forward, builtin_fun("nat_mod"), tuple([nat7, nat0])),
-    mod_by_zero("nat_mod", nat7, nat0),
+    ap(Forward, builtin_fun(Mod(Nat)), tuple([nat7, nat0])),
+    mod_by_zero(Mod(Nat), nat7, nat0),
   ),
   evaluates_to(
     {|string_sub("abc", 5, 2)|},
     dynamic_error_hole(
       ap(
         Forward,
-        builtin_fun("string_sub"),
+        builtin_fun(String(Sub)),
         tuple([string("abc"), int(5), int(2)]),
       ),
       IndexOutOfBounds,
@@ -161,7 +165,7 @@ let final_after_one_step = (msg, d, expected) =>
 let stepper_tests = [
   final_after_one_step(
     "int_mod(7, 0)",
-    ap(Forward, builtin_fun("int_mod"), tuple([int(7), int(0)])),
+    ap(Forward, builtin_fun(Mod(Int)), tuple([int(7), int(0)])),
     int_mod_hole,
   ),
   final_after_one_step(

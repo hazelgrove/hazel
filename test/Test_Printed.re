@@ -506,7 +506,11 @@ module Law = {
     }
   and pat = n =>
     if (n <= 0) {
-      one(["x", "a", "_", "1", "A"] @ holes);
+      /* `fst` is a builtin's name, so the laws exercise a builtin under a
+         binder of its own name. */
+      one(
+        ["x", "fst", "a", "_", "1", "A"] @ holes,
+      );
     } else {
       let p = pat(n / 2);
       oneof_weighted([
@@ -666,7 +670,11 @@ module Law = {
           switch (e.term) {
           | _ when !coin() => e
           | Atom(Int(n)) => rewrap(Atom(Nat(n)))
-          | Var(x) => rewrap(BuiltinFun(x))
+          | Var(x) =>
+            switch (BuiltinFun.of_string(x)) {
+            | Some(f) => rewrap(BuiltinFun(f))
+            | None => e
+            }
           | Constructor(c, _) =>
             rewrap(Constructor(c, Some(Some(Typ.int()))))
           | Tuple([Labeled(_, { term: ExplicitNonlabel, _ }, v)]) => {
@@ -1939,7 +1947,7 @@ let tests = (
     ),
     test_case("a builtin equals the variable of its name", `Quick, () =>
       printing_loses("BuiltinFun(sin) ≈ sin", eq =>
-        eq.exp(Exp.builtin_fun("sin"), Exp.var("sin"))
+        eq.exp(Exp.builtin_fun(Num(Sin)), Exp.var("sin"))
       )
     ),
     test_case(
@@ -2538,7 +2546,7 @@ let tests = (
         );
         differ(
           "BuiltinFun(sin) vs Var(cos)",
-          Exp.builtin_fun("sin"),
+          Exp.builtin_fun(Num(Sin)),
           Exp.var("cos"),
         );
         check(
@@ -2570,9 +2578,9 @@ let tests = (
       () => {
         /* The local binder moves only where it would capture the
            builtin. A print may no longer identify the two uses. */
-        let fun_x = body => Exp.fn(Pat.var("x"), body, None, None);
-        let builtin = fun_x(Exp.builtin_fun("x"));
-        let bound = fun_x(Exp.var("x"));
+        let fun_sin = body => Exp.fn(Pat.var("sin"), body, None, None);
+        let builtin = fun_sin(Exp.builtin_fun(Num(Sin)));
+        let bound = fun_sin(Exp.var("sin"));
         printing_keeps("free builtin and bound variable", eq =>
           eq.exp(builtin, bound)
         );
@@ -2582,7 +2590,7 @@ let tests = (
           true,
           Printed.equal.exp(
             builtin,
-            Exp.fn(Pat.var("x'"), Exp.var("x"), None, None),
+            Exp.fn(Pat.var("sin'"), Exp.var("sin"), None, None),
           ),
         );
       },

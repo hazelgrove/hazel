@@ -128,8 +128,8 @@ let custom_statics_of_head =
     | Some(Constructor(_))
     | None => None
     }
-  | BuiltinFun(name) =>
-    Ctx.lookup_var(Builtins.ctx_init(None), name)
+  | BuiltinFun(f) =>
+    Ctx.lookup_var(Builtins.ctx_init(None), BuiltinFun.to_string(f))
     |> Option.bind(_, ~f=(e: Ctx.var_entry) => e.custom_statics)
   | Invalid(_)
   | EmptyHole
@@ -3369,30 +3369,24 @@ and uexp_to_info_map_core =
         ~co_ctx=CoCtx.empty,
         m,
       )
-    | BuiltinFun(string) =>
-      /* Only the names in Builtins.forms_init have an OCaml implementation
-         that Transition can apply. Builtins.ctx_init also types the builtins
-         written in Hazel and the constants, which are no BuiltinFun. */
-      let fn_entry =
-        VarMap.contains(Builtins.forms_init, string)
-          ? Ctx.lookup_var(Builtins.ctx_init(None), string) : None;
-      switch (fn_entry) {
+    | BuiltinFun(f) =>
+      let name = BuiltinFun.to_string(f);
+      switch (Ctx.lookup_var(Builtins.ctx_init(None), name)) {
       | Some(var) =>
         add(
-          ~elab_term=BuiltinFun(string) |> rewrap,
+          ~elab_term=BuiltinFun(f) |> rewrap,
           ~elab_syn_ty=var.typ,
           ~marks=[],
           ~co_ctx=CoCtx.empty,
           m,
         )
       | None =>
-        /* Transition raises InvalidBuiltin on any other name. Invalid is
-           Indet there and synthesizes the same Unknown(Internal). Not Var,
-           which would resolve against an enclosing binding of that name. */
+        /* An evaluator-only form, which no program can name. Not Var, which
+           would resolve against an enclosing binding of that name. */
         add(
-          ~elab_term=Invalid(string) |> rewrap,
+          ~elab_term=Invalid(name) |> rewrap,
           ~elab_syn_ty=SynTy.unknown_internal(),
-          ~marks=[Mark.Free(string)],
+          ~marks=[Mark.Free(name)],
           ~co_ctx=CoCtx.empty,
           m,
         )

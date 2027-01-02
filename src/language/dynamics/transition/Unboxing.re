@@ -29,7 +29,7 @@ type unboxed_fun =
   | Constructor(string)
   /* With the environment of the closure it came in, if any. */
   | Fun(Pat.t, Exp.t, [@show.opaque] option(Environment.t(Exp.t)))
-  | BuiltinFun(string)
+  | BuiltinFun(BuiltinFun.t)
   | DeferredAp(DHExp.t, list(TupleEntry.t(DHExp.t)));
 
 /* What a labeled projection reaches into: a tuple's entries, or the
