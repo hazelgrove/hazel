@@ -167,13 +167,13 @@ let count_compared = (): compared => {
   };
 };
 
-/* With the casts that are left, once those in what is not evaluated are run. */
+/* With the casts that are left, as they are. */
 let check_same_result = (~parts=Fn.id, stepped, evaluated) =>
   check(
     testable_core_exp,
     "Small step reduction and big step reduction are equal",
-    parts(with_casts_run(stepped)),
-    parts(with_casts_run(evaluated)),
+    parts(stepped),
+    parts(evaluated),
   );
 
 /* The result without the parts that are not evaluated: the bodies of functions
@@ -348,11 +348,7 @@ let known_faults = {
   let steps_to_its_value = src =>
     switch (evaluated_and_stepped(~max_steps=100, parse_exp(src))) {
     | { evaluated: Some(evaluated), stepped: Some(stepped), _ } =>
-      Alcotest.equal(
-        testable_core_exp,
-        with_casts_run(stepped),
-        with_casts_run(evaluated),
-      )
+      Alcotest.equal(testable_core_exp, stepped, evaluated)
     | { evaluated: None, _ }
     | { stepped: None, _ } => false
     };
