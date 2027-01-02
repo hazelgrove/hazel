@@ -91,3 +91,7 @@ let incremental:
     Exp.t
   ) =>
   answer;
+
+/* Entries into the let binding rule, including module containers and
+   trials. Scaling measures the difference across one check. */
+let binding_checks: ref(int);

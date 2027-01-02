@@ -28,16 +28,7 @@ let middle_lit = (n: int): string => lit(n / 2);
 
 /* let f0 : Int -> Int = fun x -> x + 1000 in
    let f1 : Int -> Int = fun x -> f0(x) + 1001 in ... f{n-1}(1) */
-let function_chain = (n: int): string =>
-  repeat(n, i =>
-    Printf.sprintf(
-      "let f%d : Int -> Int = fun x -> %s + %s in\n",
-      i,
-      i == 0 ? "x" : Printf.sprintf("f%d(x)", i - 1),
-      lit(i),
-    )
-  )
-  ++ Printf.sprintf("f%d(1)", n - 1);
+let function_chain = EditorWork.function_chain(~all_calls=true, Written);
 
 /* type T0 = Int in let v0 : T0 = 1000 in
    type T1 = T0 in let v1 : T1 = 1001 in ... v{n-1} */

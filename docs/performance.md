@@ -345,11 +345,22 @@ node bench/scaling/run.js _build/default/bench/scaling/scaling.bc.js \
 ### Checking one edited definition
 
 Each key must cost at most 105% of a whole check in V8 blocks. The
-`--keys` cases insert `2`, insert `3` and delete `3` after the literal in
-the first or last definition of `EditorWork.let_chain(500)` and a module
-of 400 independent integer bindings ending in `M.x399`. Each key in a last
-definition must save work. The same goes for the first definition of
-`Families.function_chain(500)`. Run just those cases with
+`--keys` cases insert `2`, insert `3` and delete `3` in the first and last
+definitions of `EditorWork.let_chain(500)`, a module of 400 integer
+bindings ending in `M.x399`, and four chains of 500 functions. In those
+chains every fifth function calls the preceding one. The chains use
+inferred or written types, or are members of a module with or without
+a signature. One more case makes a parameter use into a free name in
+the first body. The original all-call chain is also checked at the start.
+
+The binding count measures entries into Statics’ let binding rule.
+The two insertions in a function body or final definition must each
+check one binding and save work. In modules the outer binding of M
+counts once more. The deletion must find the completed answer in the
+bounded memo and check zero bindings. The two insertions in the first
+integer binding may still change every following scope.
+
+Run just those cases with
 
 ```sh
 dune build ./bench/scaling/scaling.bc.js

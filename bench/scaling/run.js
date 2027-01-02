@@ -38,31 +38,47 @@ const edits = [
   ["module", 400, "first"],
   ["module", 400, "last"],
   ["function", 500, "first"],
+  ...["inferred", "written", "members", "signed"].flatMap((shape) =>
+    ["first", "last"].map((side) => [shape, 500, side])),
+  ["name", 500, "first"],
 ];
 
 function checkEdit(edit, whole, reuse) {
-  const counts = (r) => r.output.trim().split("\n").map(Number);
-  const [baseCold, ...base] = counts(whole);
-  const [cold, ...work] = counts(reuse);
+  const counts = (r) =>
+    r.output.trim().split("\n").map((line) => line.split(" ").map(Number));
+  const [[baseCold, baseline], ...base] = counts(whole);
+  const [[cold, initial], ...work] = counts(reuse);
   const name = edit.join(" ");
   const keys = ["insert 2", "insert 3", "delete 3"];
   if (
     !whole.ok || !reuse.ok ||
     base.length !== keys.length || work.length !== keys.length ||
-    [baseCold, cold, ...base, ...work].some((n) => !Number.isFinite(n) || n <= 0)
+    [baseCold, cold, baseline, initial].some((n) => !Number.isSafeInteger(n) || n <= 0) ||
+    [...base, ...work].some(([blocks, calls, ...rest]) =>
+      rest.length || !Number.isSafeInteger(blocks) || blocks <= 0 ||
+      !Number.isSafeInteger(calls) || calls < 0)
   ) {
     return { ok: false, output: name + "\n" + whole.output + reuse.output };
   }
   // A permanently disabled cache would satisfy the upper bound alone.
-  const saving = edit[2] === "last" || edit[0] === "function";
-  const budget = (n, i) =>
-    100 * n <= 105 * base[i] && (!saving || n < base[i]);
+  const [shape, size, side] = edit;
+  const container = ["members", "signed", "module"].includes(shape) ? 1 : 0;
+  // Only changing the first integer binding invalidates its whole suffix.
+  const one = side === "last" || (shape !== "let" && shape !== "module");
+  const budget = ([blocks, calls], i) => {
+    const [fresh, all] = base[i];
+    return baseline === size + container && all === baseline && initial === all &&
+      100 * blocks <= 105 * fresh &&
+      (!one || blocks < fresh) &&
+      (i === 2 ? calls === 0 : one ? calls === 1 + container : calls > 0);
+  };
   return {
     ok: work.every(budget),
     output:
       name + ` (cold ${cold} vs ${baseCold})\n` +
       work.map((n, i) =>
-        `  ${budget(n, i) ? "OK" : "FAILED"} ${keys[i]}: ${n} blocks vs ${base[i]} whole\n`
+        `  ${budget(n, i) ? "OK" : "FAILED"} ${keys[i]}: ${n[0]} blocks vs ${base[i][0]} whole, ` +
+        `${n[1]} bindings vs ${base[i][1]} whole\n`
       ).join(""),
   };
 }

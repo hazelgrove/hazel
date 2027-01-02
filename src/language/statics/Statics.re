@@ -63,6 +63,7 @@ let under_names = (names, seen: typ_infos) => {
 let under_type_binder = tp => under_names(TPat.tyvars_of(tp));
 include StaticsBase;
 open DefinitionWalk;
+let binding_checks = ref(0);
 let add_info = Map.add_info;
 let add_missing_info = Map.add_missing_info;
 
@@ -1580,6 +1581,7 @@ and uexp_to_info_map_core =
   let let_binding =
       (~pass, ~ctx, ~ancestors, ~settling, ~signature, source: binding, m)
       : walk((let_binding, Map.t)) => {
+    incr(binding_checks);
     let { p, def, expectation, guide, at_binder, user_pat: _ } = source;
     let (ana_pat, declared) =
       switch (expectation) {

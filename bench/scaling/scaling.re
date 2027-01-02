@@ -1153,6 +1153,11 @@ let check_text = (shape, n, i) => {
       name ++ " = 1",
     );
   | "function" => (Families.function_chain(n), Families.lit(i))
+  | "inferred" => (EditorWork.function_chain(Inferred, n), Families.lit(i))
+  | "written" => (EditorWork.function_chain(Written, n), Families.lit(i))
+  | "members" => (EditorWork.function_chain(Members, n), Families.lit(i))
+  | "signed" => (EditorWork.function_chain(Signed, n), Families.lit(i))
+  | "name" => (EditorWork.function_chain(Inferred, n), "let f0 = fun x -> x")
   | _ => invalid_arg(shape)
   };
 };
@@ -1167,8 +1172,9 @@ let check_key = (engine, shape, n, side) => {
       z,
     );
   let ctx = Builtins.ctx_init(Some(Int));
-  let check = (previous, z) => {
+  let check = (~digits="", previous, z) => {
     let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+    let before = Statics.binding_checks^;
     skip_uncounted();
     let ((m, _, cache), work) =
       count(() =>
@@ -1188,10 +1194,26 @@ let check_key = (engine, shape, n, side) => {
         | _ => invalid_arg(engine)
         }
       );
-    if (!Id.Map.is_empty(m) && Statics.Map.error_ids(m) == []) {
-      Printf.printf("%.0f\n%!", work);
+    let bindings = Statics.binding_checks^ - before;
+    let errors = Statics.Map.error_ids(m);
+    let expected =
+      if (shape == "name" && digits != "") {
+        List.exists(
+          id =>
+            switch (Statics.Map.lookup_exp(id, m)) {
+            | Some({ marks, _ }) =>
+              List.mem(Mark.Free("x" ++ digits), marks)
+            | None => false
+            },
+          errors,
+        );
+      } else {
+        errors == [];
+      };
+    if (!Id.Map.is_empty(m) && expected) {
+      Printf.printf("%.0f %d\n%!", work, bindings);
     } else {
-      failwith("expected a well typed program");
+      failwith("unexpected diagnostics in " ++ shape);
     };
     cache;
   };
@@ -1209,7 +1231,7 @@ let check_key = (engine, shape, n, side) => {
       failwith("unexpected edit length");
     };
     ignore(point_after(~sub=sub ++ digits, edited));
-    (after, check(previous, after));
+    (after, check(~digits, previous, after));
   };
   /* A cut on one key must not charge the next key for rebuilding the
      discarded suffix. Measure each successor against its own whole check. */
