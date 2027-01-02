@@ -4542,6 +4542,15 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       | _ => seg
       };
     let+ inner_seg = go(e);
+    /* Elaboration can promote an integer literal to a float. Print the
+       slider for the value being shown. Both sliders have a unit model. */
+    let kind =
+      switch (kind, e.term) {
+      | (Slider, Atom(Float(_))) => ProjectorKind.SliderF
+      /* Any other projector must keep the kind that owns its serialized
+         model. Only the promoted slider has a compatible replacement. */
+      | _ => kind
+      };
     let syntax = Segment.parenthesize(unprojected(inner_seg));
     wrap(
       exp,

@@ -61,7 +61,7 @@ let without_selection = (z: Zipper.t) => {
 
 let deletions = [
   Action.Cut,
-  ...Test_RoundtripFuzz.(deletions(Left) @ deletions(Right)),
+  ...EditorKeys.(local_deletes(Left) @ local_deletes(Right)),
 ];
 /* With something selected, Cut and every deletion delete just that. */
 let selection_deletions = [Action.Destruct(Line(Left)), ...deletions];
@@ -130,7 +130,7 @@ let restores_block_indent = (before, splice, after) => {
 /* A deletion that completes a `case` (the last `d` of
    `endd`) indents the lines in it, as typing its `end` does. */
 let indents_the_completed_case = (before, expected, after) => {
-  let flush = Util.StringUtil.(replace(regexp("\n *"), _, "\n"));
+  let flush = EditingPrelude.unindent;
   complete_cases(after) > complete_cases(before)
   && String.equal(flush(text(after)), flush(expected));
 };
@@ -148,11 +148,7 @@ let preceding_projector = (z: Zipper.t, a) =>
       when
         !Selection.is_empty(z.selection)
         || Option.is_some(inner_caret(z))
-        || List.mem(
-             Test_RoundtripFuzz.deletions(Right),
-             a,
-             ~equal=Poly.equal,
-           ) =>
+        || List.mem(EditorKeys.local_deletes(Right), a, ~equal=Poly.equal) =>
     Some(id)
   | _ => None
   };
@@ -197,11 +193,8 @@ let faults = (z: Zipper.t) => {
 };
 
 /* Check carets, deletion and projectors before and after extending the selection. */
-let selection_edits = (((start, _, _) as case, last)) => {
-  let (actions, z) =
-    Test_RoundtripFuzz.(
-      edited(programs, ~edit=n => [wide_action_of(n)], case)
-    );
+let selection_edits = (((start, _, _) as case, select)) => {
+  let (actions, z) = Test_RoundtripFuzz.edited(programs, case);
   let check = (actions, z) =>
     switch (faults(z)) {
     | [] => true
@@ -214,7 +207,6 @@ let selection_edits = (((start, _, _) as case, last)) => {
         text(z),
       )
     };
-  let select = Test_RoundtripFuzz.select_of(last);
   check(actions, z)
   && check(actions @ [select], Test_RoundtripFuzz.apply(z, select));
 };
@@ -228,7 +220,7 @@ let law =
     "inner carets stay in tokens and deletions remove the selection, keeping literal delimiters",
     QCheck.pair(
       Test_RoundtripFuzz.edits_of(programs),
-      QCheck.int_bound(1000),
+      QCheck.make(~print=Action.show, EditorKeys.selection),
     ),
     selection_edits,
   );
@@ -704,7 +696,7 @@ let replacements = {
   let* (source, l, r, backwards) = literal_span;
   let delim = String.prefix(source, 1);
   let* paste = bool;
-  let key = oneof_array(Test_RoundtripFuzz.chars);
+  let key = oneof_list(EditorKeys.characters);
   /* A clipboard that exposes the suffix as code can reformat it.
      paste_in_order below checks that case against the parser. */
   let gen =

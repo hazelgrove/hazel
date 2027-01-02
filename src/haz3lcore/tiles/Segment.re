@@ -3028,7 +3028,7 @@ let rec map_deep = (f: t => t, seg: t): t => {
 };
 
 /* The segment, its holes owing no spaces (see Grout.t) */
-let without_owed_spaces: t => t =
+let rec without_owed_spaces = (seg: t): t =>
   map_deep(
     List.map(~f=(p: Piece.t) =>
       switch (p) {
@@ -3037,12 +3037,23 @@ let without_owed_spaces: t => t =
           ...g,
           spaces: 0,
         })
+      | Projector(pr) =>
+        /* map_deep leaves projectors alone. Their syntax is read as a
+           term too, so its holes owe no spaces in virtual completion.
+           This transform preserves the number of pieces. */
+        let syntax = List.hd_exn(without_owed_spaces([pr.syntax]));
+        phys_equal(syntax, pr.syntax)
+          ? p
+          : Piece.Projector({
+              ...pr,
+              syntax,
+            });
       | Grout(_)
       | Tile(_)
-      | Projector(_)
       | Secondary(_) => p
       }
     ),
+    seg,
   );
 
 /* Replaces the run of spaces after each linebreak, in the tiles' children too.
