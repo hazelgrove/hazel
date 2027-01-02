@@ -187,9 +187,14 @@ module Update = {
     switch (model.editors) {
     | Scratch(m) => scratchpad_editors(m)
     | Documentation(m) => scratchpad_editors(m)
-    | Tutorial(m) => [
-        (None, [TutorialsMode.Model.get_current(m).cells.user_impl.editor]),
-      ]
+    | Tutorial(m) =>
+      let lesson = TutorialsMode.Model.get_current(m);
+      Tutorial.shown_in(
+        lesson.editors,
+        YourImpl,
+        ~instructor_mode=model.globals.settings.instructor_mode,
+      )
+        ? [(None, [lesson.cells.user_impl.editor])] : [];
     | Exercises(m) =>
       ExercisesMode.Model.get_problem_editors(
         ~instructor_mode=model.globals.settings.instructor_mode,
@@ -332,6 +337,24 @@ module Update = {
       |> Updated.return(~scroll=Never);
     | JumpToTile(id) => jump_to_tile(id)
     | JumpToTileInActiveEditor(id) =>
+      /* A text slide can still have the default implementation selection. */
+      let visible =
+        switch (model.editors, model.selection) {
+        | (Tutorial(lessons), Tutorial(Cell(pos, _))) =>
+          Tutorial.shown_in(
+            TutorialsMode.Model.get_current(lessons).editors,
+            pos,
+            ~instructor_mode=model.globals.settings.instructor_mode,
+          )
+        | (Tutorial(_), Tutorial(TextBox))
+        | (
+            Tutorial(_),
+            Scratch(_) | Exercises(_) | Configuration(_) | Assistant,
+          )
+        /* No selection in another mode can address a tutorial cell. */
+        | (Scratch(_) | Documentation(_) | Exercises(_) | Config(_), _) =>
+          true
+        };
       let cursor_info =
         Editors.Selection.get_cursor_info(
           ~inject=_ => Ui_effect.Ignore,
@@ -342,9 +365,10 @@ module Update = {
         switch (cursor_info.editor) {
         | Some(editor)
             when
-              Option.is_some(
-                Haz3lcore.TermData.root_piece(id, editor.syntax.term_data),
-              ) =>
+              visible
+              && Option.is_some(
+                   Haz3lcore.TermData.root_piece(id, editor.syntax.term_data),
+                 ) =>
           cursor_info.editor_action(Move(Goal(TileId(id))))
         | _ => None
         };
@@ -397,7 +421,7 @@ module Update = {
         Export.import_all(
           ~import_log,
           data,
-          ~exercise_specs=ExerciseSettings.exercises,
+          ~exercise_specs=ExerciseSettings.exercises(),
           ~tutorial_lessons=TutorialSettings.lessons,
         )
       ) {
@@ -419,65 +443,56 @@ module Update = {
         |> return;
       };
     | ExportForInit =>
-      let (filename, contents) =
-        switch (model.editors) {
-        | Config(model) =>
-          let (config_type, cell) =
-            List.nth_exn(model.configs, model.current);
-          let name = ConfigurationMode.Model.config_name_of_type(config_type);
-          /* Config slides are text-backed like the doc slides: export the
-             committed-.hz form, matching the scratch export below. */
-          let persisted =
-            Haz3lcore.PersistentZipper.persist(
-              cell.editor.editor.state.zipper,
-            );
-          (
-            (name |> StringUtil.sanitize_filename) ++ ".hz",
-            persisted.backup_text,
-          );
-        | Scratch(model)
-        | Documentation(model) =>
-          let current = List.nth_exn(model.scratchpads, model.current);
-          let (ext, contents) =
-            switch (current.kind) {
-            | Code({ editor, _ }) =>
-              /* Slides are text-backed: export the committed-.hz form
-                 (marker-printed content + one final newline). */
-              (
-                ".hz",
-                Haz3lcore.PersistentZipper.persist(
-                  editor.editor.editor.state.zipper,
-                ).
-                  backup_text,
-              )
-            | Drv(m) => (
-                ".ml",
-                DerivationExercise.export_doc_slide_module(m.editors),
-              )
-            };
-          let filename = (current.name |> StringUtil.sanitize_filename) ++ ext;
-          (filename, contents);
-        | Tutorial(model) =>
-          let current = TutorialsMode.Model.get_current(model);
-          let filename = current.editors.module_name ++ ".ml";
-          let contents =
-            Tutorial.export_module(
-              current.editors.module_name,
-              { eds: current.editors },
-            );
-          (filename, contents);
-        | Exercises(model) =>
-          let current = List.nth_exn(model.exercises, model.current);
-          let filename =
-            ExercisesMode.Model.get_exercise_module_name(current) ++ ".ml";
-          let contents = ExercisesMode.Model.export_exercise_module(current);
-          (filename, contents);
-        };
-      JsUtil.download_string_file(
-        ~filename,
-        ~content_type="text/plain",
-        ~contents,
-      );
+      let download = ((filename, contents)) =>
+        JsUtil.download_string_file(
+          ~filename,
+          ~content_type="text/plain",
+          ~contents,
+        );
+      switch (model.editors) {
+      | Config(model) =>
+        let (config_type, cell) = List.nth_exn(model.configs, model.current);
+        let name = ConfigurationMode.Model.config_name_of_type(config_type);
+        /* Config slides are text-backed like the doc slides: export the
+           committed-.hz form, matching the scratch export below. */
+        let persisted =
+          Haz3lcore.PersistentZipper.persist(cell.editor.editor.state.zipper);
+        download((
+          (name |> StringUtil.sanitize_filename) ++ ".hz",
+          persisted.backup_text,
+        ));
+      | Scratch(model)
+      | Documentation(model) =>
+        let current = List.nth_exn(model.scratchpads, model.current);
+        let (ext, contents) =
+          switch (current.kind) {
+          | Code({ editor, _ }) =>
+            /* Slides are text-backed: export the committed-.hz form
+               (marker-printed content + one final newline). */
+            (
+              ".hz",
+              Haz3lcore.PersistentZipper.persist(
+                editor.editor.editor.state.zipper,
+              ).
+                backup_text,
+            )
+          | Drv(m) => (
+              ".ml",
+              DerivationExercise.export_doc_slide_module(m.editors),
+            )
+          };
+        let filename = (current.name |> StringUtil.sanitize_filename) ++ ext;
+        download((filename, contents));
+      | Tutorial(model) =>
+        let current = TutorialsMode.Model.get_current(model);
+        let name = current.editors.module_name;
+        download((
+          name ++ ".ml",
+          Tutorial.export_module(name, { eds: current.editors }),
+        ));
+      | Exercises(model) =>
+        ExercisesMode.Update.export_exercise_module(model)
+      };
       model |> return_quiet;
     | ActiveEditor(action) =>
       let cursor_info =

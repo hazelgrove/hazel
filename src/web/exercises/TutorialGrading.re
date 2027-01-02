@@ -66,15 +66,11 @@ module ImplGradingReport = {
       Poly.equal(status, TestStatus.Pass)
     );
 
-  let percentage = (report: t): float => {
-    let passed = float_of_int(num_passed(report));
-    let total = float_of_int(total(report));
-    if (Float.equal(total, 0.0)) {
-      0.0; // Avoid division by zero
-    } else {
-      passed /. total; // Return percentage as a float
-    };
-  };
+  let percentage = (report: t): float =>
+    implementation_percentage(
+      ~passed=num_passed(report),
+      ~total=total(report),
+    );
 
   let test_summary_str = (test_results: TestResults.t) => {
     TestResults.result_summary_str(
@@ -100,12 +96,9 @@ module ImplGradingReport = {
     };
   };
 
-  let individual_report = (i, ~signal_jump, ~hint: string, ~status, (id, _)) =>
+  let individual_report = (i, ~jump_attr, ~hint: string, ~status, (id, _)) =>
     div(
-      ~attrs=[
-        Attr.classes(["test-report"]),
-        Attr.on_click_js_of_ocaml(_ => signal_jump(id)),
-      ],
+      ~attrs=[Attr.class_("test-report"), jump_attr(id)],
       [
         div(
           ~attrs=[
@@ -132,7 +125,7 @@ module ImplGradingReport = {
       ],
     );
 
-  let individual_reports = (~signal_jump, ~report) => {
+  let individual_reports = (~jump_attr, ~report) => {
     switch (report.test_results) {
     | Some(test_results)
         when
@@ -145,7 +138,7 @@ module ImplGradingReport = {
         |> List.mapi(~f=(i, (status, hint)) =>
              individual_report(
                i,
-               ~signal_jump,
+               ~jump_attr,
                ~hint,
                ~status,
                List.nth_exn(test_results.test_map, i),
@@ -157,12 +150,12 @@ module ImplGradingReport = {
   };
 
   // HiddenTests
-  let view = (~signal_jump, ~report: t, ~max_points: int) => {
+  let view = (~jump_attr, ~report: t, ~max_points: int) => {
     CellCommon.panel(
       ~classes=["cell-item", "panel", "test-panel"],
       [
         CellCommon.caption("Hidden Tests"),
-        individual_reports(~signal_jump, ~report),
+        individual_reports(~jump_attr, ~report),
       ],
       ~footer=
         Some(
@@ -183,10 +176,7 @@ module ImplGradingReport = {
               @ Option.to_list(
                   report.test_results
                   |> Option.map(~f=test_results =>
-                       TestView.test_bar(
-                         ~inject_jump=signal_jump,
-                         ~test_results,
-                       )
+                       TestView.test_bar_with_links(~jump_attr, ~test_results)
                      ),
                 ),
             ),

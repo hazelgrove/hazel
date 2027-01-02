@@ -16,6 +16,11 @@ type points = float;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type score = (points, points);
 
+/* With no test results there is no implementation credit. A zero
+   denominator would make the whole grade NaN even for a zero-point cell. */
+let implementation_percentage = (~passed, ~total): percentage =>
+  total == 0 ? 0.0 : float_of_int(passed) /. float_of_int(total);
+
 let score_of_percent = (percent, max_points) => {
   let max_points = float_of_int(max_points);
   (percent *. max_points, max_points);

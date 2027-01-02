@@ -59,16 +59,8 @@ module Selection: {
 module View: {
   type event =
     | MakeActive(Selection.t);
-  type vis_marked('a) =
-    | InstructorOnly(unit => 'a)
-    | Always('a);
-  let render_cells:
-    (Settings.t, list(vis_marked(Virtual_dom.Vdom.Node.t))) =>
-    list(Virtual_dom.Vdom.Node.t);
-  let no_editor_marker: string;
   let video_open: string;
   let video_close: string;
-  let has_marker: (string, string) => bool;
   let remove_all: (string, string) => string;
   type prompt_seg =
     | Text(string)

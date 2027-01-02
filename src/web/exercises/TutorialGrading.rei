@@ -29,21 +29,9 @@ module ImplGradingReport: {
   let percentage: t => float;
   let test_summary_str: Language.TestResults.t => string;
   let textual_summary: t => list(Virtual_dom.Vdom.Node.t);
-  let individual_report:
-    (
-      int,
-      ~signal_jump: 'a => Virtual_dom__.Effect.t(unit),
-      ~hint: string,
-      ~status: Language.TestStatus.t,
-      ('a, 'b)
-    ) =>
-    Virtual_dom.Vdom.Node.t;
-  let individual_reports:
-    (~signal_jump: Util.Id.t => Virtual_dom__.Effect.t(unit), ~report: t) =>
-    Virtual_dom.Vdom.Node.t;
   let view:
     (
-      ~signal_jump: Util.Id.t => Virtual_dom__.Effect.t(unit),
+      ~jump_attr: Util.Id.t => Virtual_dom.Vdom.Attr.t,
       ~report: t,
       ~max_points: int
     ) =>

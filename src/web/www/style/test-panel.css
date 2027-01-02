@@ -33,6 +33,9 @@
   align-items: baseline;
   gap: 1em;
   padding: 0.3em;
+}
+
+.test-report:not(.no-jump) {
   cursor: pointer;
 }
 
@@ -40,7 +43,7 @@
   border-top: 1px dotted var(--border-default);
 }
 
-.test-report:hover {
+.test-report:not(.no-jump):hover {
   background-color: var(--surface-code);
 }
 
@@ -162,6 +165,11 @@
   flex-grow: 1;
   height: 0.5em;
   cursor: pointer;
+}
+
+.test-bar .segment.no-jump {
+  cursor: default;
+  pointer-events: none;
 }
 
 .test-bar .segment.Pass {
