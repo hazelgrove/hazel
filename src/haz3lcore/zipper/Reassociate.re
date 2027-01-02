@@ -885,10 +885,12 @@ let recut_caret = (caret: place, start, stop, run, news) =>
 let cut_runs = (~is_probed, ~caret: place, tokens: Segment.t): joined => {
   let free =
     fun
-    | Piece.Tile({ shards: [i], _ } as t) =>
-      !Token.is_string_or_comment(Tile.token(t, i))
-      && !Token.is_fraction(Tile.token(t, i))
-      && !(Tile.has_end(Left, t) && is_probed(t.id))
+    | Piece.Tile({ shards: [i], _ } as t) => {
+        let token = Tile.token(t, i);
+        !Token.is_string_or_comment(token)
+        && !Token.is_fraction(token)
+        && !(Tile.has_end(Left, t) && is_probed(t.id));
+      }
     | Grout(g) => g.spaces == 0 && !is_probed(g.id)
     | Tile(_)
     | Secondary(_)

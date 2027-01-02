@@ -420,8 +420,10 @@ let is_float = str =>
   && Option.is_some(float_of_string_opt(str));
 
 /* An existing number can start with a point after its leading digit
-   was deleted. A dot typed on its own still starts a field access. */
-let is_fraction = t => String.is_prefix(t, ~prefix=".") && is_float(t);
+   was deleted. A dot typed on its own still starts a field access.
+   Asked of every token when code is read again: check the first byte first. */
+let is_fraction = t =>
+  String.length(t) > 1 && Char.equal(t.[0], '.') && is_float(t);
 
 /* CASE. Hazel tells constructors from variables by capitalization, but most
  * of Unicode has no case at all. Caseless characters count as NON-uppercase,
