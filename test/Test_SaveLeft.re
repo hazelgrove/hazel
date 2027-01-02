@@ -630,6 +630,139 @@ let saved_log_version =
     check(bool, "before saving", true, phys_equal(stored, HazelDB.cache^));
   });
 
+/* Upgrading from a pre-versioned database starts a fresh local action log
+   while keeping saved work intact, so a later edit and export succeed. */
+let upgraded_log_allows_export =
+  with_clean_store(() => {
+    module Js = Js_of_ocaml.Js;
+    /* Seed an old version-1 database with saved work and one legacy log row. */
+    let seed_key = "upgrade-marker";
+    let seed_val = "saved-work";
+    let fake_idb =
+      Js.Unsafe.eval_string(
+        {|(() => {
+          const dbs = new Map();
+          const queue = [];
+          const enqueue = fn => queue.push(fn);
+          const dbFor = name => {
+            if (!dbs.has(name)) {
+              const stores = new Map([["kv", new Map([["upgrade-marker", "saved-work"]])], ["log", new Map([["1234", "(1234 Start)"]])]]);
+              const names = () => { const a = [...stores.keys()]; return { get length() { return a.length; }, item: i => a[i], contains: k => stores.has(k) }; };
+              dbs.set(name, {
+                version: 1,
+                stores,
+                get objectStoreNames() { return names(); },
+                createObjectStore(n) { stores.set(n, new Map()); return {}; },
+                deleteObjectStore(n) { stores.delete(n); },
+                transaction([n]) {
+                  const tx = {};
+                  const st = stores.get(n);
+                  const finish = (req, res) => { enqueue(() => { req.result = res; req.onsuccess?.({}); tx.oncomplete?.({}); }); return req; };
+                  return { objectStore: () => ({
+                    transaction: tx,
+                    add: (v, k) => { st.set(k, v); return finish({}, k); },
+                    put: (v, k) => { st.set(k, v); return finish({}, v); },
+                    clear: () => { st.clear(); return finish({}, undefined); },
+                    getAll: () => finish({}, [...st.values()]),
+                    openCursor: () => {
+                      const req = {}; const entries = [...st.entries()]; let i = 0;
+                      const step = () => enqueue(() => {
+                        if (i < entries.length) { const [key, value] = entries[i++]; req.result = { key, value, continue: step }; }
+                        else req.result = null;
+                        req.onsuccess?.({});
+                      });
+                      step(); return req;
+                    },
+                  })};
+                },
+              });
+            }
+            return dbs.get(name);
+          };
+          return {
+            open(name, ver) {
+              const db = dbFor(name);
+              const req = { result: db };
+              enqueue(() => {
+                if (ver && ver > db.version) {
+                  const oldVersion = db.version; db.version = ver;
+                  req.onupgradeneeded?.({ oldVersion, newVersion: ver });
+                }
+                req.onsuccess?.({});
+              });
+              return req;
+            },
+            flush() { while (queue.length) queue.shift()(); },
+          };
+        })()|},
+      );
+    let flush = () => ignore(Js.Unsafe.meth_call(fake_idb, "flush", [||]));
+    let downloaded = ref(None);
+    let link =
+      Js.Unsafe.fun_call(
+        Js.Unsafe.eval_string(
+          {|(done => () => ({
+        setAttribute() {},
+        click() { URL.revokeObjectURL(this.href); done(); }
+      }))|},
+        ),
+        [|
+          Js.Unsafe.inject(Js.wrap_callback(() => downloaded := Some(true))),
+        |],
+      );
+    let alert = ref("");
+    let record_alert = Js.wrap_callback(msg => alert := Js.to_string(msg));
+    Test_ExportAll.leave_out_lessons();
+    FakePage.with_props(
+      FakePage.window,
+      [("indexedDB", fake_idb), ("alert", Js.Unsafe.inject(record_alert))],
+      () =>
+      FakePage.with_props(
+        FakePage.document(),
+        [("createElement", link)],
+        () => {
+          let loaded = ref(false);
+          HazelDB.kv_load_all(_ => loaded := true);
+          flush();
+          check(bool, "kv loaded", true, loaded^);
+          check(
+            option(string),
+            "saved work preserved",
+            Some(seed_val),
+            HazelDB.kv_get(seed_key),
+          );
+          let edited = run(open_in(Scratch), paste);
+          Log.update(paste, Updated.return(edited));
+          flush();
+          let exported_log = ref("");
+          Page.Store.export_submission(
+            ~get_log_and=
+              f =>
+                Log.get_and(log => {
+                  exported_log := log;
+                  f(log, edited.current);
+                }),
+            ~filename="after-upgrade.json",
+          );
+          flush();
+          let actions =
+            exported_log^
+            |> Sexplib.Sexp.of_string
+            |> Log.Entry.s_of_sexp
+            |> List.map(~f=snd);
+          check(
+            bool,
+            "fresh log has only the new edit",
+            true,
+            Poly.equal([paste], actions),
+          );
+        },
+      )
+    );
+    check(string, "no export refusal alert", "", alert^);
+    check(option(bool), "submission downloaded", Some(true), downloaded^);
+  });
+
 let with_undo_and_redo = () => {
   let m = run_all(open_in(Documentation), [paste, slide(1), paste, undo]);
   check(bool, "something to undo", false, List.is_empty(m.undo_stack));
@@ -1509,6 +1642,10 @@ let tests = (
       incompatible_import,
     ),
     quick("check stored actions before exporting", saved_log_version),
+    quick(
+      "upgrading drops old local log entries while preserving saved work",
+      upgraded_log_allows_export,
+    ),
     quick("leaving a code exercise", leaving_an_exercise(`Code)),
     quick("leaving a derivation exercise", leaving_an_exercise(`Derivation)),
     quick("leaving a theorem exercise", leaving_an_exercise(`Theorem)),

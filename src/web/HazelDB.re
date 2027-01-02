@@ -1,6 +1,6 @@
 /* Single shared IndexedDB database for all Hazel persistence.
    Two object stores:
-   - "log": append-only action log (used by Log.re)
+   - "log_v<N>": append-only action log for ExportFormat.version N (used by Log.re)
    - "kv": key-value store for all app state (settings, editors, agents, etc.)
 
    All modules that need persistence go through this single database
@@ -33,7 +33,8 @@ let db_name_for_branch = (branch: string): string =>
   };
 
 let db_name = db_name_for_branch(BuildInfo.branch);
-let log_table = "log";
+let db_version = ExportFormat.version;
+let log_table = "log_v" ++ Int.to_string(ExportFormat.version);
 let kv_table = "kv";
 
 let log_store = (db: db): IDBStore.store =>
@@ -42,14 +43,36 @@ let log_store = (db: db): IDBStore.store =>
 let kv_store = (db: db): IDBStore.store =>
   IDBStore.store(~mode=READWRITE, db, kv_table);
 
+let has_store = (db: db, name: string): bool =>
+  Js_of_ocaml.Js.to_bool(
+    db##.objectStoreNames##contains(Js_of_ocaml.Js.string(name)),
+  );
+
+let store_names = (db: db): list(string) => {
+  let names = db##.objectStoreNames;
+  List.init(names##.length, ~f=i =>
+    Js_of_ocaml.Js.to_string(names##item(i))
+  );
+};
+
 let with_db = (f): unit => {
   let error = _: unit => print_endline("ERROR: HazelDB.open");
-  let upgrade = (db: db, e: db_upgrade): unit =>
-    if (e.new_version >= 1 && e.old_version == 0) {
-      ignore(IDBStore.create(db, log_table));
+  /* Bump the database version with ExportFormat.version so upgrading starts
+     a fresh action log store while preserving the kv store of saved work. */
+  let upgrade = (db: db, _e: db_upgrade): unit => {
+    List.iter(store_names(db), ~f=name =>
+      if (!String.equal(name, kv_table) && !String.equal(name, log_table)) {
+        db##deleteObjectStore(Js_of_ocaml.Js.string(name));
+      }
+    );
+    if (!has_store(db, kv_table)) {
       ignore(IDBStore.create(db, kv_table));
     };
-  openDB(~upgrade, ~error, ~version=1, db_name, db => f(db));
+    if (!has_store(db, log_table)) {
+      ignore(IDBStore.create(db, log_table));
+    };
+  };
+  openDB(~upgrade, ~error, ~version=db_version, db_name, db => f(db));
 };
 
 /* === In-memory cache (private) === */
