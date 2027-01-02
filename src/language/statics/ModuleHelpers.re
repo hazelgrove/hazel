@@ -15,6 +15,7 @@ let is_module_dot = (m, id) =>
     | Some({ ctx, elab_syn_ty, _ }) =>
       switch (MatchedTyp.head(ctx, elab_syn_ty).term) {
       | List(_) => false
+      /* Any non-list receiver projects a field rather than a list column. */
       | _ => true
       }
     | None => true

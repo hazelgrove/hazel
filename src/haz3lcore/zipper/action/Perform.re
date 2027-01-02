@@ -457,7 +457,7 @@ let paste_text =
 /* Wrapping in the literal's own delimiter exposes the selection as code.
    Read it and the remaining literal just as a paste would. */
 let split_literal = (char, z: Zipper.t, ~root) => {
-  let middle = Insert.selected_text(char, z);
+  let middle = Insert.selected_text(z);
   let replacement = char ++ middle ++ char;
   let (z, parts) =
     Zipper.normalize_and_destroy_selection(z, ~replacement, ~root);
