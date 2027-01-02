@@ -106,7 +106,6 @@ let incr_eval:
     ~pending_eval_ids: Language.EvalWorklist.t=?,
     ~visible: Globals.VisibleRows.t=?,
     ~show_active_eval: bool=?,
-    ~show_frozen: bool=?,
-    Language.EvaluatorState.incr_eval
+    list(Haz3lcore.Id.t)
   ) =>
   Util.WebUtil.Node.t;

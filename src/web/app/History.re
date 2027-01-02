@@ -37,10 +37,123 @@ module Model = {
 module Update = {
   open Updated;
 
+  /* The same lazy outline follows a slide through edits and renames.
+     Compare corresponding positions on the ordinary undo path. If a
+     slide moved, index by identity once without opening dormant slides.
+     A replacement with the same name cannot inherit the old view. */
+  let stack_lookup = (slides: list(ScratchMode.Scratchpad.t)) => {
+    let displaced =
+      lazy({
+        let index = PhysMemo.create();
+        let lookup = (outline, default) =>
+          PhysMemo.find_or_add(index, outline, ~compute=() => default);
+        List.iter(slides, ~f=slide =>
+          switch (slide.kind) {
+          | Drv(_) => ()
+          | Code(c) => ignore(lookup(c.outline, Some(c.stack)))
+          }
+        );
+        outline => lookup(outline, None);
+      });
+    (remaining: list(ScratchMode.Scratchpad.t), outline) =>
+      switch (remaining) {
+      | [{ kind: Code(c), _ }, ..._] when phys_equal(c.outline, outline) =>
+        Some(c.stack)
+      | _ => Lazy.force(displaced, outline)
+      };
+  };
+
+  let keep_cells = (from: Editors.Model.t, saved: Editors.Model.t) => {
+    let merge = (live: ScratchMode.Model.t, prior: ScratchMode.Model.t, pack) => {
+      let changed = ref(false);
+      let stack_for = stack_lookup(live.scratchpads);
+      let (_, scratchpads) =
+        List.fold_mapi(
+          prior.scratchpads, ~init=live.scratchpads, ~f=(i, remaining, old) =>
+          (
+            List.drop(remaining, 1),
+            switch (old.kind) {
+            | Drv(_) => old
+            | Code(code) =>
+              switch (stack_for(remaining, code.outline)) {
+              | Some(stack)
+                  when
+                    !phys_equal(stack, code.stack)
+                    && !(
+                         List.is_empty(stack.ids)
+                         && List.is_empty(code.stack.ids)
+                       ) =>
+                changed := true;
+                let stack =
+                  i == prior.current
+                    ? CellStack.restore_focus(~saved=code.stack, stack)
+                    : stack;
+                {
+                  ...old,
+                  kind:
+                    Code({
+                      ...code,
+                      stack,
+                      editor: CellStack.keep_zoom(stack, code.editor),
+                    }),
+                };
+              | _ => old
+              }
+            },
+          )
+        );
+      changed^
+        ? pack({
+            ...prior,
+            scratchpads,
+          })
+        : saved;
+    };
+    switch (from, saved) {
+    | (Scratch(live), Scratch(prior)) =>
+      merge(live, prior, m => Scratch(m))
+    | (Documentation(live), Documentation(prior)) =>
+      merge(live, prior, m => Documentation(m))
+    /* Only these two decks own pane stacks. Across modes the live deck
+       cannot identify a slide in the saved mode. */
+    | _ => saved
+    };
+  };
+
   /* Undo and redo replace the page without Editors.Update.update. */
   let restore = (~from: Model.state, state: Model.state): Model.state => {
     SampleAnchor.restore_focus();
+    let editors = keep_cells(from.editors, state.editors);
+    let state =
+      phys_equal(editors, state.editors)
+        ? state
+        : {
+          ...state,
+          editors,
+        };
     Editors.Store.save_left(~from=from.editors, state.editors);
+    /* Both panel widths and visibility are view preferences. Restoring
+       an edit must leave them as the user set them. */
+    let { sidebar_width, outline_width, outline_visible, _ }: Settings.Model.t =
+      from.globals.settings;
+    let prior = state.globals.settings;
+    let state =
+      Int.equal(prior.sidebar_width, sidebar_width)
+      && Int.equal(prior.outline_width, outline_width)
+      && Option.equal(Bool.equal, prior.outline_visible, outline_visible)
+        ? state
+        : {
+          ...state,
+          globals: {
+            ...state.globals,
+            settings: {
+              ...prior,
+              sidebar_width,
+              outline_width,
+              outline_visible,
+            },
+          },
+        };
     Page.Model.keep_environment(~from, state);
   };
 

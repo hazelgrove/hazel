@@ -675,6 +675,7 @@ module Breadcrumbs = {
       },
       ~info_map=Haz3lcore.Id.Map.empty,
       ~indicated_id=None,
+      ~scoped=false,
     );
   };
 

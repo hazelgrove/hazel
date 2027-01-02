@@ -60,6 +60,14 @@ type completion_snapshot = {
   completed: Segment.t,
 };
 let semantic_source: Zipper.t => Segment.t;
+/* The same parse together with which delimiters are actually written.
+   Unlike the snapshot, the masks stay local to the editor. */
+let from_segment_for_sem:
+  Segment.t =>
+  (
+    (t, completion_snapshot),
+    Language.Id.Map.t(Language.IdTagged.IdTag.incomplete_mask),
+  );
 let from_zip_for_sem_with_completion:
   (Zipper.t, ~root: Language.Sort.t) => (t, completion_snapshot);
 let from_zip_for_sem: (Zipper.t, ~root: Language.Sort.t) => t;

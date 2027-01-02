@@ -2433,11 +2433,9 @@ and tpat = unsorted => {
         TPat(_),
         ([(_, (F(Compound(Ap | Parens)), [TPat(params)]))], []),
       ) =>
-      switch (params.term) {
-      | MultiHole(_) => IdTagged.ids(params)
-      /* Only a comma list has `,` ids to carry over to the `Param`. */
-      | _ => []
-      }
+      /* A single parameter can hold a let or a test. Only the
+         comma list that params_of_tpat flattened loses its own node. */
+      is_comma_tpat_list(params) ? IdTagged.ids(params) : []
     /* Without a parameter list there are no `,` ids to carry over. */
     | _ => []
     };
@@ -3176,15 +3174,20 @@ let of_semantic_source =
       (
         is_large_seg(seg),
         (
-          parsed,
-          {
-            source: seg,
-            completed,
-          },
+          (
+            parsed,
+            {
+              source: seg,
+              completed,
+            },
+          ),
+          masks,
         ),
       );
     },
   );
+
+let from_segment_for_sem = seg => snd(of_semantic_source(seg));
 
 /* Give each neighbor its own hash budget so both ids are reached.
    The left neighbor takes a walk along the list, but distinguishes edits
@@ -3219,7 +3222,7 @@ let from_zip_for_sem_with_completion = {
       ~is_large=(_, (is_large, _)) => is_large,
       z => of_semantic_source(semantic_source(z)),
     );
-  (z: Zipper.t, ~root as _: Sort.t) => snd(of_zipper(z));
+  (z: Zipper.t, ~root as _: Sort.t) => fst(snd(of_zipper(z)));
 };
 
 let from_zip_for_sem = (z, ~root) =>

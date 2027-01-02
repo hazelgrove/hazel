@@ -29,6 +29,32 @@ module Model = {
     | Tutorial(_) => "Tutorial"
     | Exercises(_) => "Exercises";
 
+  /* Only a code slide owns an outline and a stack of open panes. */
+  let code_slide = (model: t) =>
+    switch (model) {
+    | Scratch(m)
+    | Documentation(m) =>
+      Option.bind(List.nth(m.scratchpads, m.current), ~f=sp =>
+        switch (sp.kind) {
+        | Code(code) => Some(code)
+        | Drv(_) => None
+        }
+      )
+    | Tutorial(_)
+    | Config(_)
+    | Exercises(_) => None
+    };
+  /* RefractorShift and viewport culling measure the active copy's
+     container. Only the open editors can change its position on screen. */
+  let open_editors = model =>
+    Option.bind(code_slide(model), ~f=({ stack, _ }) =>
+      Option.map(
+        List.find(stack.panes, ~f=((id, _)) => CellStack.active(stack, id)),
+        ~f=((id, editor)) =>
+        (id, editor, List.map(stack.panes, ~f=snd))
+      )
+    );
+  /* Only one editor on the page may opt into viewport culling. */
   /* Whether the page keeps the range of visible rows (globals.live.visible_rows):
      while automatic probes are on or code waits for evaluation, both of which
      draw much for each row. The range is measured on ONE code container (the
@@ -45,14 +71,9 @@ module Model = {
         )
       || !Id.Map.is_empty(EvalResult.Model.pending_eval_ids(cell.result));
     switch (model) {
-    | Scratch(m)
-    | Documentation(m) =>
-      Option.exists(List.nth(m.scratchpads, m.current), ~f=sp =>
-        switch (sp.kind) {
-        | Code({ editor, _ }) => tracks(editor)
-        | Drv(_) => false
-        }
-      )
+    | Scratch(_)
+    | Documentation(_) =>
+      Option.exists(code_slide(model), ~f=c => tracks(c.editor))
     | Tutorial(m) =>
       tracks(TutorialsMode.Model.get_current(m).cells.user_impl)
     | Config(_)
@@ -60,16 +81,27 @@ module Model = {
     };
   };
 
-  /* Identity of the editor Page.Update.get_editor returns: stable across
+  /* Identity of the editor that owns the viewport: stable across
      frames of the same editor, distinct across slides/exercises/modes. For
      after-display caches (RefractorShift) and culling-range resets. */
-  let editor_key: t => string =
+  let slide_key: t => string =
     fun
     | Scratch(m) => "scratch:" ++ string_of_int(m.current)
     | Documentation(m) => "documentation:" ++ string_of_int(m.current)
     | Tutorial(m) => "tutorial:" ++ string_of_int(m.current)
     | Config(m) => "config:" ++ string_of_int(m.current)
     | Exercises(m) => "exercises:" ++ string_of_int(m.current);
+
+  let active_cell = model =>
+    Option.bind(code_slide(model), ~f=c => List.hd(c.stack.ids));
+  let editor_key = model => {
+    let key = slide_key(model);
+    /* The requested copy may still be waiting for refresh. */
+    switch (active_cell(model)) {
+    | None => key
+    | Some(id) => key ++ "/" ++ Util.Id.to_string(id)
+    };
+  };
 
   /* Auxiliary classes on the main div, so CSS can target derivation-kind
      scratchpads inside the unified Scratch/Documentation modes. */
@@ -332,7 +364,9 @@ module Update = {
         AddSlide |
         AddDrvSlide |
         RenameSlide |
-        DeleteSlide,
+        DeleteSlide |
+        Stack(_) |
+        FoldOutline(_),
       )
     | Configuration(SwitchConfig(_) | ResetCurrent | RefreshStatics)
     | Tutorial(

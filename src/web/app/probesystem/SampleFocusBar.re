@@ -316,6 +316,7 @@ let needs_reflow = () =>
 let view =
     (
       ~globals: Globals.t,
+      ~scoped,
       ~refractors: Zipper.Refractor.t,
       ~info_map: Statics.Map.t,
       ~indicated_id as _: option(Id.t),
@@ -557,23 +558,34 @@ let view =
       | None => []
       };
 
-    let clear_all_button =
+    /* Automatic mode belongs to the whole slide. Clearing this editor
+       may remove only the probes the user put in it. */
+    let clear_all_button = {
+      let (label, title) =
+        scoped
+          ? (
+            "Clear placed probes here",
+            "Keep automatic probes and probes in other definitions",
+          )
+          : ("Clear all", "Remove all probes");
+      let clear = _ => {
+        let remove = globals.inject_global(ActiveEditor(Probe(RemoveAll)));
+        scoped
+          ? remove
+          : Effect.Many([
+              globals.inject_global(Set(SetAutoprobe(AutoProbe.Off))),
+              remove,
+            ]);
+      };
       span(
         ~attrs=[
           Attr.classes(["clear-all"]),
-          Attr.title("Remove all probes"),
-          Attr.on_pointerdown_js_of_ocaml(_
-            /* also switch auto-probe off, else the auto system repopulates
-               the probes we just cleared */
-            =>
-              Effect.Many([
-                globals.inject_global(Set(SetAutoprobe(AutoProbe.Off))),
-                globals.inject_global(ActiveEditor(Probe(RemoveAll))),
-              ])
-            ),
+          Attr.title(title),
+          Attr.on_pointerdown_js_of_ocaml(clear),
         ],
-        [text("Clear all")],
+        [text(label)],
       );
+    };
 
     div(
       ~attrs=[

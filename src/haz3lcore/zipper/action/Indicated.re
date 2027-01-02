@@ -174,9 +174,10 @@ let for_decoration = (z: ZipperBase.t): option(piece) =>
 
 /* For identity/direction queries that always need an answer, even in
    whitespace. Ignores secondary but returns them as fallback. */
-let for_index = (z: ZipperBase.t): option(piece) =>
-  indicated(~no_ws=false, ~ign=Piece.is_secondary, z)
-  |> Option.map(~f=label_to_dot(z));
+let at_caret = (z: ZipperBase.t): option(piece) =>
+  indicated(~no_ws=false, ~ign=Piece.is_secondary, z);
+
+let for_index = z => at_caret(z) |> Option.map(~f=label_to_dot(z));
 
 let direction = (z: ZipperBase.t): option(Direction.t) =>
   Option.map(for_index(z), ~f=({ side, _ }) => side);

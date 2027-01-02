@@ -125,19 +125,14 @@ module View: {
       Haz3lcore.Measured.Shards.t
     ) =>
     option(Virtual_dom.Vdom.Node.t);
-  let test_result_layer:
-    (
-      ~font_metrics: FontMetrics.t,
-      ~measured: Haz3lcore.Measured.t,
-      Language.TestResults.t
-    ) =>
-    Util.WebUtil.Node.t;
+  let report_visits: ref(int);
   let view:
     (
       ~globals: Globals.t,
       ~signal: event => Ui_effect.t(unit),
       ~inject: Update.t => Ui_effect.t(unit),
       ~selected: option(Selection.t),
+      ~test_reports: list(Language.TestMap.report)=?,
       ~result_kind:
         [
           | `Custom(Virtual_dom.Vdom.Node.t)

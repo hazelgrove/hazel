@@ -71,6 +71,30 @@ let check_caret = (z: Zipper.t) => {
   };
 };
 
+/* A strict step leaves a refused action visible to its caller. */
+let update = (m: History.Model.t, action: Page.Update.t) =>
+  History.Update.update(
+    ~import_log=_ => (),
+    ~get_log_and=_ => (),
+    ~schedule_action=_ => (),
+    action,
+    m,
+  );
+
+let finish = (~evaluate=?, u: Updated.t(History.Model.t)) =>
+  if (u.recalculate) {
+    CodeWithStatics.StaticsDebounce.force_on_next := true;
+    History.Update.calculate(
+      ~schedule_action=_ => (),
+      ~is_edited=u.is_edit,
+      ~dynamics=false,
+      u.model,
+    )
+    |> Option.value(evaluate, ~default=Fn.id);
+  } else {
+    u.model;
+  };
+
 /* Every stored probe target still occurs in the code, including under folds. */
 let check_probe_targets = (seen, r: Refractors.t) => {
   let live = (kind, id) =>
@@ -343,27 +367,10 @@ let action = (clipboard, m: History.Model.t, key): Page.Update.t => {
 let step = (~evaluate=?, clipboard, m: History.Model.t, key) => {
   let action = action(clipboard, m, key);
   let after =
-    switch (
-      History.Update.update(
-        ~import_log=_ => (),
-        ~get_log_and=_ => (),
-        ~schedule_action=_ => (),
-        action,
-        m,
-      )
-    ) {
+    switch (update(m, action)) {
     /* The UI's two ways of declining an action (e.g. no undo left). */
     | exception (Action.Failure.Exception(_) | Updated.InvalidAction) => m
-    | u when u.recalculate =>
-      CodeWithStatics.StaticsDebounce.force_on_next := true;
-      History.Update.calculate(
-        ~schedule_action=_ => (),
-        ~is_edited=u.is_edit,
-        ~dynamics=false,
-        u.model,
-      )
-      |> Option.value(evaluate, ~default=Fn.id);
-    | u => u.model
+    | u => finish(~evaluate?, u)
     };
   check_caret(zipper(after));
   check_ids(zipper(after));

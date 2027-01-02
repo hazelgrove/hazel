@@ -50,25 +50,33 @@ let restart_caret_animation = {
    rebaselines. */
 let shift_editor = (page: Page.Model.t) => {
   let key = Editors.Model.editor_key(page.editors);
-  let (key, editor) =
-    switch (
-      Editors.Selection.get_cursor_info(
-        ~inject=_ => Ui_effect.Ignore,
-        ~selection=page.selection,
-        page.editors,
-      ).
-        editor
-    ) {
-    | Some(e) => (key ++ "/" ++ Editors.Selection.show(page.selection), e)
-    | None => (key, Page.Update.get_editor(page).editor)
-    };
-  let cells =
-    Page.Update.get_problem_editors(page)
-    |> List.concat_map(~f=snd)
-    |> List.map(~f=(cell: CodeEditable.Model.t) =>
-         cell.editor.syntax.refractor_rows
-       );
-  (key, editor, cells);
+  let rows = (cell: CodeEditable.Model.t) =>
+    cell.editor.syntax.refractor_rows;
+  switch (Editors.Model.open_editors(page.editors)) {
+  | Some((_, current, panes)) => (
+      key,
+      current.editor,
+      List.map(panes, ~f=rows),
+    )
+  | None =>
+    let (key, editor) =
+      switch (
+        Editors.Selection.get_cursor_info(
+          ~inject=_ => Ui_effect.Ignore,
+          ~selection=page.selection,
+          page.editors,
+        ).
+          editor
+      ) {
+      | Some(e) => (key ++ "/" ++ Editors.Selection.show(page.selection), e)
+      | None => (key, Page.Update.get_editor(page).editor)
+      };
+    let cells =
+      Page.Update.get_problem_editors(page)
+      |> List.concat_map(~f=snd)
+      |> List.map(~f=rows);
+    (key, editor, cells);
+  };
 };
 
 let apply =
@@ -335,8 +343,19 @@ let start = default_model => {
   let%sub () = Bonsai.Edge.after_display(after_display);
 
   // View function
+  let%sub latest = Bonsai.yoink(app_model);
   let%arr app_model = app_model
+  and latest = latest
   and app_inject = app_inject;
+  let current =
+    Bonsai.Effect.map(
+      latest,
+      ~f=
+        fun
+        | Bonsai.Computation_status.Active(m) => Some(m.model.current.current)
+        | Inactive => None,
+    );
+  let app_inject = Page.View.dispatch(~current, ~inject=app_inject);
   try(
     CrashHandling.View.view(
       ~get_log_and=Log.get_and,

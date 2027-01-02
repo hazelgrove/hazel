@@ -9,6 +9,9 @@ module Scratchpad = {
   type code = {
     editor: CellEditor.Model.t,
     agent: Agent.Model.t,
+    stack: CellStack.t,
+    outline:
+      [@opaque] [@sexp.opaque] [@yojson.opaque] Lazy.t(OutlineControl.t),
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -45,13 +48,17 @@ module Scratchpad = {
     kind: kind_persistent,
   };
 
+  let new_code = (~folded=[], ~opened=[], ~zoom=?, editor, agent) =>
+    Code({
+      editor,
+      agent,
+      stack: CellStack.restore(~zoom?, opened),
+      outline: lazy(OutlineControl.create(~folded, ())),
+    });
+
   let mk_code = (~name, ~editor, ()): t => {
     name,
-    kind:
-      Code({
-        editor,
-        agent: Agent.Utils.init(),
-      }),
+    kind: new_code(editor, Agent.Utils.init()),
     dormant: false,
   };
 
@@ -111,7 +118,10 @@ module Model = {
    Key layout:
      <prefix>:_meta         → slide_meta (current_index, names)
      <prefix>:<name>        → CellEditor.Model.persistent
-     <prefix>:<name>:agent  → Agent.Persistent.t */
+     <prefix>:<name>:agent  → Agent.Persistent.t
+     outline:<prefix>:<name> → ids of folded rows
+     cells:<prefix>:<name> → open cells, most recent first
+     zoom:<prefix>:<name> → implementation brace, if any */
 module Persist = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type slide_meta = {
@@ -124,6 +134,29 @@ module Persist = {
     prefix ++ ":" ++ name;
   let agent_key = (prefix: string, name: string): string =>
     prefix ++ ":" ++ name ++ ":agent";
+
+  /* Keep the view preference out of exports and independent of the
+     format used to save programs. A slide saved here keeps its tile ids. */
+  [@deriving sexp]
+  type ids = list(Id.t);
+  let fold_key = (prefix, name) => "outline:" ++ slide_key(prefix, name);
+  let zoom_key = (prefix, name) => "zoom:" ++ slide_key(prefix, name);
+  let cells_key = (prefix, name) => "cells:" ++ slide_key(prefix, name);
+  let save_ids = (key, ids) =>
+    /* Hiding the tab may have saved the first value only in the journal. */
+    if (!List.is_empty(ids)
+        || Option.is_some(HazelDB.kv_get(key))
+        || Maps.StringMap.mem(HazelDB.journaled^, key)) {
+      HazelDB.kv_save(key, sexp_of_ids(ids) |> Sexplib.Sexp.to_string);
+    };
+  let load_ids = key =>
+    switch (HazelDB.kv_get(key)) {
+    | None => []
+    | Some(s) =>
+      try(ids_of_sexp(Sexplib.Sexp.of_string(s))) {
+      | _ => []
+      }
+    };
 
   /* Whether a slide newly called `name` would write over nothing of the slides
      `names`. Distinct names are not enough: "_meta" is the roster's key, and
@@ -214,7 +247,14 @@ module Persist = {
   let save_slide = (~autosave: bool, prefix: string, sp: Scratchpad.t): unit =>
     switch (sp.dormant, sp.kind) {
     | (true, _) => () /* never write a placeholder over the stored slide */
-    | (false, Code({ editor, agent })) =>
+    | (false, Code({ editor, agent, outline, stack })) =>
+      /* Also when the outline is hidden: the slide may have a new name. */
+      save_ids(
+        fold_key(prefix, sp.name),
+        OutlineControl.folded(Lazy.force(outline)),
+      );
+      save_ids(cells_key(prefix, sp.name), stack.ids);
+      save_ids(zoom_key(prefix, sp.name), Option.to_list(stack.zoom));
       switch (CellEditor.Model.persist(editor)) {
       | e =>
         /* The slide blob carries the editor only; the conversation
@@ -320,20 +360,24 @@ module Persist = {
     switch (load_slide_kind(prefix, name)) {
     | Some(CodePersist({ editor: e, agent })) =>
       let agent = Option.value(load_agent(prefix, name), ~default=agent);
+      let editor =
+        (
+          switch (e) {
+          | Some(e) => e
+          | None => Init.default_documentation_slide_name(name)
+          }
+        )
+        |> CellEditor.Model.unpersist(~settings);
       Scratchpad.{
         name,
         kind:
-          Code({
-            editor:
-              (
-                switch (e) {
-                | Some(e) => e
-                | None => Init.default_documentation_slide_name(name)
-                }
-              )
-              |> CellEditor.Model.unpersist(~settings),
-            agent: Agent.Persistent.unpersist(agent),
-          }),
+          new_code(
+            ~folded=load_ids(fold_key(prefix, name)),
+            ~opened=load_ids(cells_key(prefix, name)),
+            ~zoom=?List.hd(load_ids(zoom_key(prefix, name))),
+            editor,
+            Agent.Persistent.unpersist(agent),
+          ),
         dormant: false,
       };
     | Some(DrvPersist(p)) =>
@@ -363,15 +407,12 @@ module Persist = {
           | Some(p) => Agent.Persistent.unpersist(p)
           | None => Agent.Utils.init()
           };
+        let editor =
+          Init.default_documentation_slide_name(name)
+          |> CellEditor.Model.unpersist(~settings);
         Scratchpad.{
           name,
-          kind:
-            Code({
-              editor:
-                Init.default_documentation_slide_name(name)
-                |> CellEditor.Model.unpersist(~settings),
-              agent,
-            }),
+          kind: new_code(editor, agent),
           dormant: false,
         };
       }
@@ -491,7 +532,10 @@ module Persist = {
       );
       List.iter(
         ~f=
-          (sp: Scratchpad.persistent) =>
+          (sp: Scratchpad.persistent) => {
+            save_ids(cells_key(prefix, sp.name), []);
+            save_ids(zoom_key(prefix, sp.name), []);
+            save_ids(fold_key(prefix, sp.name), []);
             switch (sp.kind) {
             | CodePersist({ editor, agent }) =>
               switch (editor) {
@@ -508,7 +552,8 @@ module Persist = {
               };
               save_agent(prefix, sp.name, agent);
             | DrvPersist(_) as k => save_slide_kind(prefix, sp.name, k)
-            },
+            };
+          },
         scratchpads,
       );
     }) {
@@ -598,10 +643,12 @@ module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | CellAction(CellEditor.Update.t)
+    | Stack(CellStack.action)
     | RefreshStatics
     | AgentAction(Agent.Update.Action.t)
     | DrvAction(DerivationExerciseMode.Update.t)
     | SwitchSlide(int)
+    | FoldOutline(Util.Id.t)
     | ResetCurrent
     | InitImportScratchpad([@opaque] Js_of_ocaml.Js.t(Js_of_ocaml.File.file))
     | FinishImportScratchpad(option(string))
@@ -747,60 +794,65 @@ module Update = {
         action: t,
         model: Model.t,
       ) => {
-    switch (action) {
-    | AgentAction(a) =>
+    let on_code = (apply: Scratchpad.code => Updated.t(Scratchpad.code)) => {
       let scratchpad = List.nth_exn(model.scratchpads, model.current);
       switch (scratchpad.kind) {
-      | Code({ editor, agent }) =>
-        let schedule_agent = (a: Agent.Update.Action.t) =>
-          schedule_action(AgentAction(a));
-        let (new_agent, updated_editor) =
-          Agent.Update.update(a, agent, editor, settings, schedule_agent);
-        let* new_ed = updated_editor;
-        let new_sp =
-          ListUtil.put_nth(
-            model.current,
-            {
-              ...scratchpad,
-              kind:
-                Code({
-                  editor: new_ed,
-                  agent: new_agent,
-                }),
-            },
-            model.scratchpads,
-          );
+      | Drv(_) => model |> return_quiet
+      | Code(code) =>
+        let* code = apply(code);
         {
           ...model,
-          scratchpads: new_sp,
+          scratchpads:
+            ListUtil.put_nth(
+              model.current,
+              {
+                ...scratchpad,
+                kind: Code(code),
+              },
+              model.scratchpads,
+            ),
         };
-      | Drv(_) => model |> return_quiet
       };
-    | CellAction(a) =>
-      let scratchpad = List.nth_exn(model.scratchpads, model.current);
-      switch (scratchpad.kind) {
-      | Code({ editor, agent }) =>
-        let* new_ed = CellEditor.Update.update(~settings, a, editor);
-        let new_sp =
-          ListUtil.put_nth(
-            model.current,
-            {
-              ...scratchpad,
-              kind:
-                Code({
-                  editor: new_ed,
-                  agent,
-                }),
-            },
-            model.scratchpads,
+    };
+    let stack_action = a =>
+      on_code(code => {
+        let* (stack, editor) =
+          CellStack.update(~settings, a, code.stack, code.editor);
+        {
+          ...code,
+          stack,
+          editor,
+        };
+      });
+    switch (action) {
+    | AgentAction(a) =>
+      on_code(code => {
+        let schedule_agent = a => schedule_action(AgentAction(a));
+        let (agent, updated) =
+          Agent.Update.update(
+            a,
+            code.agent,
+            code.editor,
+            settings,
+            schedule_agent,
           );
-        let new_model = {
-          ...model,
-          scratchpads: new_sp,
+        let* editor = updated;
+        {
+          ...code,
+          editor,
+          agent,
         };
-        new_model;
-      | Drv(_) => model |> return_quiet
-      };
+      })
+    | CellAction(MainEditor(a)) => stack_action(Here(a))
+    | CellAction(ResultAction(_) as a) =>
+      on_code(code => {
+        let* editor = CellEditor.Update.update(~settings, a, code.editor);
+        {
+          ...code,
+          editor,
+        };
+      })
+    | Stack(a) => stack_action(a)
     | DrvAction(a) =>
       let scratchpad = List.nth_exn(model.scratchpads, model.current);
       switch (scratchpad.kind) {
@@ -828,6 +880,14 @@ module Update = {
         };
       | Code(_) => model |> return_quiet
       };
+    | FoldOutline(id) =>
+      switch (List.nth_exn(model.scratchpads, model.current).kind) {
+      | Code({ outline, _ }) =>
+        OutlineControl.toggle(Lazy.force(outline), id);
+        /* Autosave this slide without checking it or taking an undo step. */
+        model |> Updated.return_quiet(~is_edit=true);
+      | Drv(_) => model |> return_quiet
+      }
     | RefreshStatics =>
       CodeWithStatics.StaticsDebounce.force_on_next := true;
       model |> Updated.return_quiet(~recalculate=true);
@@ -934,7 +994,7 @@ module Update = {
       WorkerClient.cancel();
       let scratchpad = List.nth_exn(model.scratchpads, model.current);
       switch (scratchpad.kind) {
-      | Code({ agent, _ }) =>
+      | Code(code) =>
         let source =
           switch (is_documentation) {
           | false =>
@@ -950,11 +1010,7 @@ module Update = {
               model.current,
               {
                 ...scratchpad,
-                kind:
-                  Code({
-                    editor: data,
-                    agent,
-                  }),
+                kind: Scratchpad.new_code(data, code.agent),
               },
               model.scratchpads,
             ),
@@ -990,7 +1046,7 @@ module Update = {
       | Some(data) =>
         let scratchpad = List.nth_exn(model.scratchpads, model.current);
         switch (scratchpad.kind) {
-        | Code({ agent, _ }) =>
+        | Code(code) =>
           let new_data =
             data
             |> Sexplib.Sexp.of_string
@@ -1003,11 +1059,7 @@ module Update = {
               model.current,
               {
                 ...scratchpad,
-                kind:
-                  Code({
-                    editor: new_data,
-                    agent,
-                  }),
+                kind: Scratchpad.new_code(new_data, code.agent),
               },
               model.scratchpads,
             );
@@ -1039,7 +1091,7 @@ module Update = {
       : Model.t => {
     let scratchpad = List.nth_exn(model.scratchpads, model.current);
     switch (scratchpad.kind) {
-    | Code({ editor, agent }) =>
+    | Code({ editor, _ } as code) =>
       /* Consumed per-kind: Drv slides delegate to
          DerivationExerciseMode.Update.calculate, which consumes the shared
          debounce itself; consuming it here too would swallow force_on_next
@@ -1075,8 +1127,9 @@ module Update = {
             ...scratchpad,
             kind:
               Code({
+                ...code,
                 editor: new_ed,
-                agent,
+                stack: CellStack.refresh(code.stack, new_ed),
               }),
           },
           model.scratchpads,
@@ -1138,7 +1191,15 @@ module Selection = {
     let scratchpad = List.nth_exn(model.scratchpads, model.current);
     let cursor =
       switch (selection, scratchpad.kind) {
-      | (Cell(selection), Code({ editor, _ })) =>
+      | (Cell(selection), Code({ editor, stack, _ })) =>
+        let editor =
+          switch (CellStack.current(stack)) {
+          | None => editor
+          | Some(local) => {
+              ...editor,
+              editor: local,
+            }
+          };
         let+ a =
           CellEditor.Selection.get_cursor_info(
             ~inject=a => inject(CellAction(a)),
@@ -1225,25 +1286,23 @@ module View = {
       ) => {
     let current = List.nth_exn(model.scratchpads, model.current);
     switch (current.kind) {
-    | Code({ editor, _ }) =>
+    | Code({ editor, stack, _ }) =>
       (SlideContent.get_content(current.name) |> Option.to_list)
-      @ [
-        CellEditor.View.view(
+      @ CellStack.View.view(
           ~globals,
           ~signal=
             fun
             | MakeActive(selection) => signal(MakeActive(Cell(selection))),
           ~inject=a => inject(CellAction(a)),
+          ~stack_action=a => inject(Stack(a)),
           ~selected=
             switch (selected) {
             | Some(Selection.Cell(s)) => Some(s)
             | _ => None
             },
-          ~locked=false,
-          ~lines=true,
+          stack,
           editor,
-        ),
-      ]
+        )
     | Drv(m) =>
       DerivationExerciseMode.View.view(
         ~globals,

@@ -216,7 +216,7 @@ let introduce_data =
  * Code for the Web) leave Paste enabled for the same reason and only
  * find out at click time. */
 let clipboard_data = (z: Zipper.t): list(Menu.item(command)) => {
-  let has_selection = !Selection.is_empty(z.selection);
+  let has_selection = !Selection.nothing_selected(z.selection);
   [
     action_item(
       ~shortcut=Shortcuts.cut(),

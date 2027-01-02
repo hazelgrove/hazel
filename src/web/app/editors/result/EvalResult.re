@@ -810,23 +810,27 @@ module View = {
     | _ => None
     };
 
+  let report_visits = ref(0);
+
   let test_result_layer =
       (
         ~font_metrics,
         ~measured: Haz3lcore.Measured.t,
-        test_results: TestResults.t,
+        reports: list(TestMap.report),
       )
       : WebUtil.Node.t =>
     WebUtil.div_c(
       "test-decos",
       List.filter_map(
         ~f=
-          ((id, insts)) =>
+          ((id, insts)) => {
+            incr(report_visits);
             Id.Map.find(measured.tiles, id)
             |> Option.bind(~f=ms =>
                  test_status_icon_view(~font_metrics, insts, ms)
-               ),
-        test_results.test_map,
+               );
+          },
+        reports,
       ),
     );
 
@@ -836,6 +840,7 @@ module View = {
         ~signal: event => Ui_effect.t(unit),
         ~inject: Update.t => Ui_effect.t(unit),
         ~selected: option(Selection.t),
+        ~test_reports=?,
         ~result_kind: [
            | `NoResults
            | `TestSigilsOnly
@@ -847,7 +852,18 @@ module View = {
          ]=`EvalResults,
         ~locked: bool,
         model: Model.t,
-      ) =>
+      ) => {
+    let test_overlay = (editor: Haz3lcore.Editor.t) =>
+      switch (Model.test_results(model)) {
+      | Some(result) => [
+          test_result_layer(
+            ~font_metrics=globals.live.font_metrics,
+            ~measured=editor.syntax.measured,
+            Option.value(test_reports, ~default=result.test_map),
+          ),
+        ]
+      | None => []
+      };
     switch (result_kind) {
     // Normal case:
     | `EvalResults
@@ -856,17 +872,6 @@ module View = {
       let result =
         result_kind == `JustTheorems
           ? [] : footer(~globals, ~signal, ~inject, ~selected, ~locked, model);
-      let test_overlay = (editor: Haz3lcore.Editor.t) =>
-        switch (Model.test_results(model)) {
-        | Some(result) => [
-            test_result_layer(
-              ~font_metrics=globals.live.font_metrics,
-              ~measured=editor.syntax.measured,
-              result,
-            ),
-          ]
-        | None => []
-        };
       let theorems =
         result_kind == `NoTheorems
           ? []
@@ -909,19 +914,10 @@ module View = {
       (result, (_ => []));
 
     // test forms keep pass/fail sigils but no result footer (tutorial mode)
-    | `TestSigilsOnly when globals.settings.core.dynamics =>
-      let test_overlay = (editor: Haz3lcore.Editor.t) =>
-        switch (Model.test_results(model)) {
-        | Some(result) => [
-            test_result_layer(
-              ~font_metrics=globals.live.font_metrics,
-              ~measured=editor.syntax.measured,
-              result,
-            ),
-          ]
-        | None => []
-        };
-      ([], test_overlay);
+    | `TestSigilsOnly when globals.settings.core.dynamics => (
+        [],
+        test_overlay,
+      )
 
     // Not showing any results:
     | `EvalResults
@@ -930,37 +926,11 @@ module View = {
     | `TestSigilsOnly
     | `NoResults => ([], (_ => []))
 
-    | `Custom(node) => (
-        [node],
-        (
-          (editor: Haz3lcore.Editor.t) =>
-            switch (Model.test_results(model)) {
-            | Some(result) => [
-                test_result_layer(
-                  ~font_metrics=globals.live.font_metrics,
-                  ~measured=editor.syntax.measured,
-                  result,
-                ),
-              ]
-            | None => []
-            }
-        ),
-      )
+    | `Custom(node) => ([node], test_overlay)
 
     // Just showing test results (school mode)
     | `TestResults =>
       let test_results = Model.test_results(model);
-      let test_overlay = (editor: Haz3lcore.Editor.t) =>
-        switch (Model.test_results(model)) {
-        | Some(result) => [
-            test_result_layer(
-              ~font_metrics=globals.live.font_metrics,
-              ~measured=editor.syntax.measured,
-              result,
-            ),
-          ]
-        | None => []
-        };
       (
         [
           CellCommon.report_footer_view([
@@ -973,4 +943,5 @@ module View = {
         test_overlay,
       );
     };
+  };
 };

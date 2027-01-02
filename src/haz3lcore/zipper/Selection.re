@@ -78,6 +78,8 @@ let toggle_focus = selection => {
 
 let is_empty = (selection: t) => selection.content == Segment.empty;
 
+let nothing_selected = (sel: t): bool => is_empty(sel) || is_buffer(sel);
+
 /* The focus-side boundary piece of the selection content */
 let focus_piece = (sel: t): option(Piece.t) =>
   switch (sel.focus, sel.content) {

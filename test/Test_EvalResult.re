@@ -496,6 +496,107 @@ let test_superseded_evaluation = () => {
   check(bool, "all marks at the end", true, reused(model) >= 2);
 };
 
+/* Validation runs against the correct implementation. Once it finishes,
+   changing the learner's implementation cannot invalidate that result. */
+let exercise_timeout = () => {
+  open Web;
+  module Mode = CodeExerciseMode;
+  let settings = Settings.Model.init;
+  let base =
+    CodeExercise.blank_spec(
+      ~title="Timeout",
+      ~module_name="M",
+      ~point_distribution={
+        test_validation: 10,
+        mutation_testing: 40,
+        impl_grading: 50,
+      },
+      ~required_tests=1,
+      ~provided_tests=0,
+      ~num_wrong_impls=0,
+    );
+  let spec = {
+    ...base,
+    your_tests: {
+      ...base.your_tests,
+      tests: AtOnce.zipper("test true end"),
+    },
+  };
+  let actions = ref([]);
+  let schedule_action = a => actions := [a, ...actions^];
+  let calculate = (~is_edited, m) => {
+    CodeWithStatics.StaticsDebounce.force_on_next := true;
+    Mode.Update.calculate(
+      ~settings=Language.CoreSettings.on,
+      ~autoprobe_mode=Off,
+      ~is_edited,
+      ~schedule_action,
+      m,
+    );
+  };
+  let apply = (m, action) =>
+    Mode.Update.update(~settings, ~schedule_action, action, m).model;
+  let answer = (m, send) => {
+    let latest = Option.value_exn(WorkerClient.latest_request^);
+    WorkerClient.cancel();
+    actions := [];
+    send(latest.callbacks, latest.request.batch);
+    List.fold(List.rev(actions^), ~init=m, ~f=apply)
+    |> calculate(~is_edited=false);
+  };
+  WorkerClient.cancel();
+  let m =
+    Mode.Model.of_spec(~settings, ~instructor_mode=false, spec)
+    |> calculate(~is_edited=true);
+  let m =
+    answer(m, (callbacks, batch) =>
+      callbacks.on_result(
+        List.map(batch, ~f=((key, value)) =>
+          (key, WorkerServer.evaluate_sync(value))
+        ),
+      )
+    );
+  let passing = (m: Mode.Model.t) =>
+    Option.map(
+      EvalResult.Model.test_results(m.cells.test_validation.result), ~f=r =>
+      r.passing
+    );
+  check(option(int), "finished validation", Some(1), passing(m));
+  let edited =
+    apply(m, Editor(YourImpl, MainEditor(Perform(Insert("1")))))
+    |> calculate(~is_edited=true);
+  let after =
+    answer(
+      edited,
+      (callbacks, batch) => {
+        let queued = pos =>
+          List.Assoc.mem(
+            batch,
+            CodeExercise.key_for_statics(pos),
+            ~equal=String.equal,
+          );
+        check(bool, "implementation queued", true, queued(YourImpl));
+        check(
+          bool,
+          "validation unchanged",
+          false,
+          queued(YourTestsValidation),
+        );
+        callbacks.on_timeout(batch);
+      },
+    );
+  check(option(int), "kept validation", Some(1), passing(after));
+  check(
+    bool,
+    "implementation timed out",
+    true,
+    Poly.equal(
+      Util.Calc.get_value(after.cells.user_impl.result.result),
+      Language.ProgramResult.ResultFail(Timeout),
+    ),
+  );
+};
+
 module IncrementalSetting = {
   open Language;
   module Model = Web.EvalResult.Model;
@@ -572,6 +673,11 @@ module IncrementalSetting = {
 let tests = (
   "EvalResult",
   [
+    test_case(
+      "timeouts only affect the requested exercise cells",
+      `Quick,
+      exercise_timeout,
+    ),
     test_case(
       "a timeout shows only its message, with the time limit", `Quick, () =>
       check_message_alone(

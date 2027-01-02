@@ -56,6 +56,8 @@ module CodeScroll: {
   let scroll_by:
     (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), float) => unit;
 };
+let scroll_vertically_into_view_ancestors:
+  Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) => unit;
 type reveal =
   | Minimal
   | WithMargin;

@@ -53,6 +53,7 @@ let historic = (before, key) =>
   | Edit(Copy | Move(_) | Select(_) | Unselect)
   | Undo
   | Redo => false
+  | Edit(Cut) => !Selection.nothing_selected(zipper(before).selection)
   | Tab =>
     let z = zipper(before);
     Selection.is_buffer(z.selection)

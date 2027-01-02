@@ -733,6 +733,13 @@ module Selection = {
       (~inject: Update.t => Ui_effect.t(unit), ~selection: t, model: Model.t)
       : cursor(Editors.Update.t) => {
     let of_shortcut = ContextualAction.of_shortcut;
+    let outline =
+      switch (Editors.Model.code_slide(model.editors)) {
+      | None => []
+      | Some(_) =>
+        let show = inject(Globals(Set(ShowOutline(true))));
+        [of_shortcut(~action=OutlineFollow.enter(~show), FocusOutline)];
+      };
     Editors.Selection.get_cursor_info(
       ~inject=a => inject(Editors(a)),
       ~selection,
@@ -827,11 +834,39 @@ module Selection = {
          /* Export / Diagnostics */
          of_shortcut(~action=inject(Globals(ExportForInit)), ExportForInit),
          of_shortcut(~action=inject(Benchmark(Start)), RunBenchmark),
+         ...outline,
        ]);
   };
 };
 
 module View = {
+  /* Copy is a view effect, never replayed. The page query runs in the
+     same queue as the moves and selections preceding the shortcut. */
+  let dispatch =
+      (~current: Ui_effect.t(option(Model.t)), ~inject, action: Update.t) =>
+    switch (action) {
+    | Editors(Scratch(Stack(Here(Perform(Copy))))) =>
+      Effect.bind(
+        current,
+        ~f=
+          fun
+          | None => Effect.Ignore
+          | Some(page: Model.t) => {
+              let live =
+                switch (Editors.Model.open_editors(page.editors)) {
+                | Some((_, editor, _)) => editor
+                | None => Update.get_editor(page)
+                };
+              CodeEditable.View.copy_selection(
+                ~shown=false,
+                live.editor.state.zipper,
+              );
+            },
+      )
+    /* Only a clipboard read needs a snapshot without updating the model.
+       Forward every other action unchanged to the page update. */
+    | _ => inject(action)
+    };
   let handlers = (~inject: Update.t => Ui_effect.t(unit), model: Model.t) => {
     let handle_key_event = (key: Key.t): Effect.t(unit) => {
       let meta_down = key.meta == Down;
@@ -1115,6 +1150,48 @@ module View = {
         failwith("get_log_count is deprecated, use Log.get_count_sync"),
     };
     let bottom_bar = CursorInspector.view(~globals, cursor);
+    /* Both panels use the same collection for the current slide. */
+    let problem_collection =
+      Haz3lcore.ProblemCollection.make(
+        ~display_warnings=globals.settings.core.display_warnings,
+        List.map(
+          ~f=
+            ((label, editors: list(CodeWithStatics.Model.t))) =>
+              Haz3lcore.ProblemCollection.{
+                label,
+                sources:
+                  List.map(
+                    ~f=
+                      (e: CodeWithStatics.Model.t) =>
+                        Haz3lcore.ProblemCollection.{
+                          statics: e.statics,
+                          syntax: e.editor.syntax,
+                        },
+                    editors,
+                  ),
+              },
+          Update.get_problem_editors(model),
+        ),
+      );
+    let outline =
+      switch (Editors.Model.code_slide(editors)) {
+      | None => Node.none
+      | Some({ editor, outline, _ }) =>
+        let enter = action =>
+          Effect.Many([
+            inject(MakeActive(Scratch(Cell(MainEditor)))),
+            inject(Editors(Scratch(Stack(action)))),
+          ]);
+        OutlineControl.view(
+          ~globals,
+          ~problems=problem_collection,
+          ~zoom=id => enter(Zoom(id)),
+          ~open_cell=id => enter(Open(id)),
+          ~toggle=id => inject(Editors(Scratch(FoldOutline(id)))),
+          editor,
+          outline,
+        );
+      };
     let tutorial_reference = Model.tutorial_reference_of(editors);
     let sidebar =
       Sidebar.view(
@@ -1126,7 +1203,7 @@ module View = {
         ~editors,
         ~selection=model.selection,
         ~editor=Update.get_editor(model),
-        ~problem_editors=Update.get_problem_editors(model),
+        ~problem_collection,
         ~signal=
           fun
           | MakeActive(s: Selection.t) => inject(MakeActive(s)),
@@ -1154,6 +1231,7 @@ module View = {
     let closure_cursor_bar =
       SampleFocusBar.view(
         ~globals,
+        ~scoped=Option.is_some(Editors.Model.active_cell(editors)),
         ~refractors=current_editor.editor.state.zipper.refractors,
         ~info_map=current_editor.statics.info_map,
         ~indicated_id,
@@ -1180,6 +1258,7 @@ module View = {
         ],
         editors_view,
       ),
+      outline,
       sidebar,
       bottom_bar,
       ContextInspector.view(~globals, cursor.info),

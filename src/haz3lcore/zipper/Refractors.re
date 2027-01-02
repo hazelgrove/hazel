@@ -84,6 +84,14 @@ let init = {
   pending_probe_cursor: None,
 };
 
+let entries = (r: t) =>
+  Id.Map.merge_skewed(
+    Id.Map.of_list(r.manuals),
+    r.multis.ephemerals,
+    ~combine=(~key as _, _, b) =>
+    b
+  );
+
 let kind_at = (id: Id.t, refractors: t): option(ProjectorCore.Kind.t) =>
   Option.first_some(
     List.Assoc.find(refractors.manuals, id, ~equal=Id.equal),

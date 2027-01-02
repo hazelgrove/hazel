@@ -114,12 +114,14 @@ module Update = {
   };
 
   let update =
-      (~settings: Settings.t, action: t, model: Model.t): Updated.t(Model.t) => {
+      (~scope=?, ~settings: Settings.t, action: t, model: Model.t)
+      : Updated.t(Model.t) => {
     let perform = (action: Action.t, model: Model.t) => {
       let model =
         reads_term_info(action) ? with_current_statics(model) : model;
       PerfMetrics.time_perform(~action, () =>
         Editor.Update.update(
+          ~scope?,
           ~settings=settings.core,
           action,
           model.statics,
@@ -203,6 +205,19 @@ module Update = {
       |> model_step(action, model);
     };
     switch (action) {
+    /* Without a selection the core would delete backward. Decide here
+       rather than at the key: a pane's keys are queued, and an earlier
+       one can change the selection. */
+    | Perform(Cut)
+        when
+          Haz3lcore.Selection.nothing_selected(
+            model.editor.state.zipper.selection,
+          ) =>
+      {
+        ...model,
+        context_menu: None,
+      }
+      |> Updated.return_quiet
     | Perform(action) =>
       /* Rapid input snaps instead of gliding: every qualifying action
          starts a fresh 125ms caret translate, so under key repeat the
@@ -723,14 +738,12 @@ module View = {
    * navigation handoffs, clipboard shortcuts, then normal editor handling.
    * Extracted from the Vdom listener so arrow-key behavior is directly
    * testable. */
-  let dispatch_key = (model: Model.t, key: Key.t): key_dispatch => {
-    let sel = model.editor.state.zipper.selection;
-    let nothing_selected =
-      Haz3lcore.Selection.is_empty(sel) || Haz3lcore.Selection.is_buffer(sel);
+  let dispatch =
+      (~handoff, ~nothing_selected, model: Model.t, key: Key.t): key_dispatch =>
     /* 1. Check bare-caret navigation handoffs FIRST.
      *    Keyboard.handle_key_event always returns Some for arrows and End,
      *    so handoffs must be checked before delegation. */
-    switch (bare_caret_handoff(model, key)) {
+    switch (handoff(model, key)) {
     | Some(result) => result
     | None =>
       /* 2. Cmd/Ctrl + C/X/V, via the clipboard helpers below. */
@@ -804,7 +817,63 @@ module View = {
         }
       }
     };
+
+  let nothing_selected = (model: Model.t) =>
+    Haz3lcore.Selection.nothing_selected(model.editor.state.zipper.selection);
+  let dispatch_key = (model: Model.t) =>
+    dispatch(
+      ~handoff=bare_caret_handoff,
+      ~nothing_selected=nothing_selected(model),
+      model,
+    );
+  /* Editor-level clipboard helpers: Firefox won't dispatch native
+     clipboard events to a focused non-editable element (the editor
+     div has tabindex(0) but is not contenteditable). Shared by the
+     keyboard shortcuts and the context menu. */
+  let selection_has_refractors =
+      (refractors: Haz3lcore.Zipper.Refractor.t, selection) =>
+    if (List.is_empty(refractors.manuals)) {
+      false;
+    } else {
+      let ids = Haz3lcore.Segment.ids(selection);
+      List.exists(
+        ~f=
+          id =>
+            List.exists(
+              ~f=((id2, _)) => Id.equal(id, id2),
+              refractors.manuals,
+            ),
+        ids,
+      );
+    };
+  let copy_selection = (~shown, z: Zipper.t) =>
+    if (Haz3lcore.Selection.nothing_selected(z.selection)) {
+      Effect.Ignore;
+    } else {
+      let Printer.{ segment, text, is_whole } = Printer.copied(~shown, z);
+      /* Cache for paste reuse only when nothing was trimmed: a trimmed
+         sub-token string must re-parse on paste, not round-trip to the
+         full segment. */
+      let cache_for_paste =
+        is_whole && !selection_has_refractors(z.refractors, segment)
+          ? Effect.of_sync_fun(
+              () => Haz3lcore.Parser.set_segment_cache(Some(segment), text),
+              (),
+            )
+          : Effect.Ignore;
+      Effect.Many([cache_for_paste, JsUtil.write_clipboard(text)]);
+    };
+
+  /* Candidates for one pane, with the slide-wide order used for focus. */
+  type decorations = {
+    probes: Haz3lcore.Refractors.Map.t,
+    probe_ids: list(Util.Id.t),
+    frozen: list(Util.Id.t),
   };
+
+  let frozen_ids = (~globals: Globals.t, incr_eval) =>
+    globals.settings.show_incremental_deco
+      ? Language.IncrEval.frozen_ids(incr_eval) : [];
 
   let view =
       (
@@ -817,6 +886,8 @@ module View = {
            An inline editor, e.g. a case pattern, has its own padding. */
         ~gutter: bool=false,
         ~cull: bool=false,
+        ~decorations=?,
+        ~stack_key=?,
         /* for a caller whose `inject` drops edits. Not the class read-only, which
            turns on the browser's text selection beside Hazel's own */
         ~read_only: bool=false,
@@ -839,47 +910,22 @@ module View = {
       | ReadOnly => (_ => Ui_effect.Ignore)
       | Editable({ escape, _ }) => escape
       };
-    /* Editor-level clipboard helpers: Firefox won't dispatch native
-       clipboard events to a focused non-editable element (the editor
-       div has tabindex(0) but is not contenteditable). Shared by the
-       keyboard shortcuts and the context menu. */
-    let selection_has_refractors =
-        (refractors: Haz3lcore.Zipper.Refractor.t, selection) =>
-      if (List.is_empty(refractors.manuals)) {
-        false;
-      } else {
-        let ids = Haz3lcore.Segment.ids(selection);
-        List.exists(
-          ~f=
-            id =>
-              List.exists(
-                ~f=((id2, _)) => Id.equal(id, id2),
-                refractors.manuals,
-              ),
-          ids,
-        );
+    /* A pane's copy is queued: it must read the caret after the keys
+       before it, just like the deletion that follows a cut. */
+    let copy_selection = () =>
+      switch (stack_key) {
+      | Some(send) => send(Update.Perform(Copy))
+      | None => copy_selection(~shown, model.editor.state.zipper)
       };
-    let copy_selection = () => {
-      let z = model.editor.state.zipper;
-      let Printer.{ segment, text, is_whole } = Printer.copied(~shown, z);
-      /* Cache for paste reuse only when nothing was trimmed: a trimmed
-         sub-token string must re-parse on paste, not round-trip to the
-         full segment. */
-      let cache_for_paste =
-        is_whole && !selection_has_refractors(z.refractors, segment)
-          ? Effect.of_sync_fun(
-              () => Haz3lcore.Parser.set_segment_cache(Some(segment), text),
-              (),
-            )
-          : Effect.Ignore;
-      Effect.Many([cache_for_paste, JsUtil.write_clipboard(text)]);
-    };
-    let paste_from_clipboard = () =>
+    let paste_from_clipboard =
+        (~in_stack=false, inject: Update.t => Ui_effect.t(unit)) =>
       Effect.bind(JsUtil.read_clipboard(), ~f=text =>
         inject(
           Perform(
             Haz3lcore.Action.Paste(
-              Parser.prepare_clipboard(model.editor.state.zipper, text),
+              in_stack
+                ? text
+                : Parser.prepare_clipboard(model.editor.state.zipper, text),
             ),
           ),
         )
@@ -890,19 +936,30 @@ module View = {
        result is dispatched as the real Paste, closing the menu
        immediately. Both are Effects, so the clipboard is touched when the
        row fires rather than when its Effect is built. */
-    let perform_from_menu = (c: ContextMenu.command): Ui_effect.t(unit) =>
+    let perform_from_menu = (c: ContextMenu.command): Ui_effect.t(unit) => {
+      let in_stack = Option.is_some(stack_key);
+      let send = Option.value(stack_key, ~default=inject);
       switch (c) {
       | Perform(Copy) =>
-        Effect.Many([copy_selection(), inject(Perform(Copy))])
+        /* Copy reads the live pane; closing the menu must not jump back
+           to the pane that drew it. */
+        Effect.Many([
+          copy_selection(),
+          in_stack
+            ? send(ContextMenu(ContextMenu.Model.Close))
+            : inject(Perform(Copy)),
+        ])
       | Perform(Cut) =>
-        Effect.Many([copy_selection(), inject(Perform(Cut))])
+        /* Copy and deletion must take the same pane's selection. */
+        Effect.Many([copy_selection(), send(Perform(Cut))])
       | PasteFromClipboard =>
         Effect.Many([
-          paste_from_clipboard(),
-          inject(ContextMenu(ContextMenu.Model.Close)),
+          paste_from_clipboard(~in_stack, send),
+          send(ContextMenu(ContextMenu.Model.Close)),
         ])
       | Perform(a) => inject(Perform(a))
       };
+    };
     /* Sync document-level listeners (click-outside + keyboard) for the
      * context menu. Keys are dispatched at capture phase so the editor's
      * window-level handler doesn't see them while the menu is open. Only the
@@ -967,15 +1024,17 @@ module View = {
     /* never cull a cell that opted out: the range is measured on another
        cell */
     let visible = cull ? globals.live.visible_rows : None;
+    let (refractors, probe_ids) =
+      switch (decorations) {
+      | Some(d) => (d.probes, d.probe_ids)
+      | None => (
+          Refractors.entries(zipper.refractors),
+          ProjectorPerform.refractor_list(zipper),
+        )
+      };
     let refractor_data =
       RefractorView.mk_data(
-        ~refractors=
-          Id.Map.merge_skewed(
-            zipper.refractors.manuals |> Id.Map.of_list,
-            zipper.refractors.multis.ephemerals,
-            ~combine=(~key as _, _, b) =>
-            b
-          ),
+        ~refractors,
         ~syntax=model.editor.syntax,
         ~indicated=Indicated.for_decoration(zipper),
         ~statics=model.statics.info_map,
@@ -994,11 +1053,7 @@ module View = {
         ~visible?,
         ~refractor_rows=model.editor.syntax.refractor_rows,
         refractor_data,
-        List.map(~f=fst, zipper.refractors.manuals)
-        @ List.map(
-            ~f=fst,
-            Id.Map.to_alist(zipper.refractors.multis.ephemerals),
-          ),
+        probe_ids,
       );
     let projectors =
       ProjectorView.all(
@@ -1035,8 +1090,10 @@ module View = {
           ~pending_eval_ids,
           ~visible?,
           ~show_active_eval,
-          ~show_frozen=globals.settings.show_incremental_deco,
-          incr_eval,
+          switch (decorations) {
+          | Some(d) => d.frozen
+          | None => frozen_ids(~globals, incr_eval)
+          },
         )
       );
     let overlays =
@@ -1253,50 +1310,75 @@ module View = {
 
     let display_line_numbers: bool = lines && globals.settings.line_numbers;
 
-    let key_handler_attr =
-      if (!selected) {
-        /* not selected: ignore keys (they bubble to Page); focusable via the tabindex below */
+    let key_handler_attr = {
+      let in_stack = Option.is_some(stack_key);
+      /* An inactive sibling gets DOM focus as soon as it is clicked.
+         Its first key can arrive before its first selected frame. */
+      if (!selected && !in_stack) {
         Attr.empty;
       } else {
-        /* This div already has a tabindex. A second one makes vdom warn
-           on every render. */
-        Key.listener(~f=key =>
-          switch (dispatch_key(model, key)) {
-          | Escape(dir) => Effect.Many([Effect.Prevent_default, escape(dir)])
-          | NothingSelected =>
-            Effect.Many([Effect.Prevent_default, Effect.Stop_propagation])
-          | Copy =>
-            Effect.Many([
-              copy_selection(),
-              Effect.Prevent_default,
-              Effect.Stop_propagation,
-            ])
-          | Cut =>
-            Effect.Many([
-              copy_selection(),
-              Effect.Prevent_default,
-              Effect.Stop_propagation,
-              inject(Perform(Destruct(Local(Right, ByChar)))),
-            ])
-          | Paste =>
-            Effect.Many([
-              paste_from_clipboard(),
-              Effect.Prevent_default,
-              Effect.Stop_propagation,
-            ])
-          /* CodeSelectable drops TAB. Let it reach the next control,
-           * including an abbreviated step label. */
-          | Action(TAB) when read_only => Effect.Ignore
-          | Action(action) =>
-            Effect.Many([
-              Effect.Prevent_default,
-              Effect.Stop_propagation,
-              inject(action),
-            ])
-          | Ignore => Effect.Ignore
-          }
-        );
+        /* A click belongs to the pane under the pointer. A key
+           belongs to the live caret, even after crossing a border
+           within the same frame. */
+        let inject = Option.value(stack_key, ~default=inject);
+        let handoff = (model, key) =>
+          !selected
+            ? None
+            : (
+              switch (bare_caret_handoff(model, key)) {
+              | Some(Escape(_)) when in_stack => None
+              | result => result
+              }
+            );
+        Key.listener(~f=key
+          /* In a stack the drawn selection can be older than the keys still
+             queued. There the copy and the cut decide when they run. */
+          =>
+            switch (
+              dispatch(
+                ~handoff,
+                ~nothing_selected=!in_stack && nothing_selected(model),
+                model,
+                key,
+              )
+            ) {
+            | Escape(dir) =>
+              Effect.Many([Effect.Prevent_default, escape(dir)])
+            | NothingSelected =>
+              Effect.Many([Effect.Prevent_default, Effect.Stop_propagation])
+            | Copy =>
+              Effect.Many([
+                copy_selection(),
+                Effect.Prevent_default,
+                Effect.Stop_propagation,
+              ])
+            | Cut =>
+              Effect.Many([
+                copy_selection(),
+                Effect.Prevent_default,
+                Effect.Stop_propagation,
+                inject(Perform(Cut)),
+              ])
+            | Paste =>
+              Effect.Many([
+                paste_from_clipboard(~in_stack, inject),
+                Effect.Prevent_default,
+                Effect.Stop_propagation,
+              ])
+            /* CodeSelectable drops TAB. Let it reach the next control,
+             * including an abbreviated step label. */
+            | Action(TAB) when read_only => Effect.Ignore
+            | Action(action) =>
+              Effect.Many([
+                Effect.Prevent_default,
+                Effect.Stop_propagation,
+                inject(action),
+              ])
+            | Ignore => Effect.Ignore
+            }
+          );
       };
+    };
     Node.div(
       ~attrs=[
         Attr.classes(

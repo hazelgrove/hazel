@@ -86,6 +86,13 @@ module Selection: {
     Cursor.cursor(Editors.Update.t);
 };
 module View: {
+  let dispatch:
+    (
+      ~current: Ui_effect.t(option(Model.t)),
+      ~inject: Update.t => Ui_effect.t(unit),
+      Update.t
+    ) =>
+    Ui_effect.t(unit);
   let handlers:
     (~inject: Update.t => Ui_effect.t(unit), Model.t) =>
     list(Virtual_dom.Vdom.Attr.t);

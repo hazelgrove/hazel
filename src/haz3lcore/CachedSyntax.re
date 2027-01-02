@@ -80,13 +80,7 @@ let mk_refractor_rows =
       ~elaborated: option(Language.Exp.t),
     )
     : Id.Map.t(int) => {
-  let entries =
-    Id.Map.merge_skewed(
-      z.refractors.manuals |> Id.Map.of_list,
-      z.refractors.multis.ephemerals,
-      ~combine=(~key as _, _, b) =>
-      b
-    );
+  let entries = Refractors.entries(z.refractors);
   Id.Map.filter_mapi(
     entries,
     ~f=(~key as id, ~data as entry: Refractors.entry) => {
@@ -175,6 +169,11 @@ let mark_old: t => t = old => {
   old: true,
 };
 
+/* RefractorShift uses physical equality as its signal, in the slide
+   and in each of its open panes. */
+let keep_rows = (old, rows) =>
+  Id.Map.equal((==), rows, old.refractor_rows) ? old.refractor_rows : rows;
+
 /* statics or refractor model changed but the segment didn't: reuse
  * segment/term_data, recompute only the shape-derived fields. */
 let refresh_shapes =
@@ -204,9 +203,7 @@ let refresh_shapes =
       dyn_map,
       ~elaborated,
     );
-  let refractor_rows =
-    Id.Map.equal((==), refractor_rows, old.refractor_rows)
-      ? old.refractor_rows : refractor_rows;
+  let refractor_rows = keep_rows(old, refractor_rows);
   let measured =
     Measured.of_program_segment(old.segment, shape_map, refractor_rows);
   {

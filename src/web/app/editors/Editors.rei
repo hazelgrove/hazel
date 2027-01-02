@@ -11,7 +11,12 @@ module Model: {
     | Tutorial(TutorialsMode.Model.t);
   let mode_of: t => mode;
   let mode_string: t => string;
+  let code_slide: t => option(ScratchMode.Scratchpad.code);
+  let open_editors:
+    t =>
+    option((Util.Id.t, CodeEditable.Model.t, list(CodeEditable.Model.t)));
   let tracks_visible_rows: (~settings: Settings.t, t) => bool;
+  let active_cell: t => option(Util.Id.t);
   let editor_key: t => string;
   let extra_main_classes: t => list(string);
 };
