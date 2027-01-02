@@ -2024,6 +2024,8 @@ module TwoTabLifecycle = {
     | Hide
     | Close
     | Open
+    | Start_recover
+    | Finish_recover
     | Autosave
     | Commit_one
     | Refuse_save;
@@ -2208,6 +2210,7 @@ module TwoTabLifecycle = {
       let own_edit_seq = [|0, 0|];
       let inflight_own_seq = [|Queue.create(), Queue.create()|];
       let journal_own_seq = [|None, None|];
+      let inflight_replay = ref(None);
 
       let current_own = i => List.hd_exn(pages[i].own_hist);
       let current_shared = i => List.hd_exn(pages[i].shared_hist);
@@ -2241,44 +2244,100 @@ module TwoTabLifecycle = {
         save_slide_in(idx, [a_s, b_s, sh_s]);
       };
 
+      let check_shared_after_replay = (~before_shared, ~snap_shared, actual) =>
+        switch (before_shared) {
+        | Initial => ()
+        | Owned_by(owner, expected_idx) =>
+          let allowed_from = j =>
+            switch (snap_shared[j]) {
+            | Some((gen, idx))
+                when
+                  (j == owner || gen == shared_gen^)
+                  && same(make_shared_slide(idx), actual) =>
+              Some((j, idx))
+            | Some(_)
+            | None => None
+            };
+          switch (allowed_from(0), allowed_from(1)) {
+          | (Some((w, idx)), None | Some(_))
+          | (None, Some((w, idx))) =>
+            if (idx != expected_idx || w != owner) {
+              shared_gen := shared_gen^ + 1;
+              shared_on_disk := Owned_by(w, idx);
+            }
+          | (None, None) =>
+            if (!same(make_shared_slide(expected_idx), actual)) {
+              other_page_edit_not_overwritten(
+                ~expected_shared=make_shared_slide(expected_idx),
+                ~actual_shared=actual,
+              );
+            }
+          };
+        };
+
+      let finish_inflight_replay = () =>
+        switch (inflight_replay^) {
+        | None => ()
+        | Some((reader_tab, before_shared, snap_shared, snap_own)) =>
+          inflight_replay := None;
+          DB.hold(-1);
+          DB.drain();
+          let actual =
+            Ref.set_temporarily(HazelDB.tab, reader_tab, ~f=() =>
+              SlideStore.load_slide(~settings, Scratch, "shared")
+            );
+          check_shared_after_replay(~before_shared, ~snap_shared, actual);
+          for (j in 0 to 1) {
+            if (Poly.equal(journal_shared[j], snap_shared[j])) {
+              journal_shared[j] = None;
+            };
+            switch (snap_own[j]) {
+            | Some(seq) =>
+              if (seq > disk_own_seq[j]) {
+                disk_own_seq[j] = seq;
+              };
+              if (Poly.equal(journal_own_seq[j], Some(seq))) {
+                journal_own_seq[j] = None;
+              };
+            | None => ()
+            };
+          };
+        };
+
+      let start_inflight_replay = () =>
+        if (Option.is_none(inflight_replay^) && DB.entries() > 0) {
+          DB.hold(-1);
+          let before_shared = shared_on_disk^;
+          let snap_shared = Array.copy(journal_shared);
+          let snap_own = Array.copy(journal_own_seq);
+          let reader_tab = HazelDB.new_tab();
+          Ref.set_temporarily(HazelDB.tab, reader_tab, ~f=() => DB.load());
+          if (DB.pending() > 0) {
+            inflight_replay :=
+              Some((reader_tab, before_shared, snap_shared, snap_own));
+          } else {
+            let actual =
+              Ref.set_temporarily(HazelDB.tab, reader_tab, ~f=() =>
+                SlideStore.load_slide(~settings, Scratch, "shared")
+              );
+            check_shared_after_replay(~before_shared, ~snap_shared, actual);
+          };
+        };
+
       let open_and_recover = (~reopen_for=?, ()) => {
+        finish_inflight_replay();
         DB.hold(-1);
         let before_shared = shared_on_disk^;
         let fresh_tab =
           another_tab(() => {
             /* If another tab's journal was replayed onto shared, check that a
                committed edit by the other page was not silently overwritten. */
-            switch (before_shared) {
-            | Initial => ()
-            | Owned_by(owner, expected_idx) =>
-              let actual =
-                SlideStore.load_slide(~settings, Scratch, "shared");
-              let allowed_from = j =>
-                switch (journal_shared[j]) {
-                | Some((gen, idx))
-                    when
-                      (j == owner || gen == shared_gen^)
-                      && same(make_shared_slide(idx), actual) =>
-                  Some((j, idx))
-                | Some(_)
-                | None => None
-                };
-              switch (allowed_from(0), allowed_from(1)) {
-              | (Some((w, idx)), None | Some(_))
-              | (None, Some((w, idx))) =>
-                if (idx != expected_idx || w != owner) {
-                  shared_gen := shared_gen^ + 1;
-                  shared_on_disk := Owned_by(w, idx);
-                }
-              | (None, None) =>
-                if (!same(make_shared_slide(expected_idx), actual)) {
-                  other_page_edit_not_overwritten(
-                    ~expected_shared=make_shared_slide(expected_idx),
-                    ~actual_shared=actual,
-                  );
-                }
-              };
-            };
+            let actual = SlideStore.load_slide(~settings, Scratch, "shared");
+            check_shared_after_replay(
+              ~before_shared,
+              ~snap_shared=journal_shared,
+              actual,
+            );
             for (j in 0 to 1) {
               journal_shared[j] = None;
               switch (journal_own_seq[j]) {
@@ -2330,7 +2389,10 @@ module TwoTabLifecycle = {
       let step = (i, action) => {
         let p = pages[i];
         let opens = "opens[" ++ Int.to_string(i) ++ "]";
-        if (!p.is_open && !Poly.equal(action, Open)) {
+        if (!p.is_open
+            && !Poly.equal(action, Open)
+            && !Poly.equal(action, Start_recover)
+            && !Poly.equal(action, Finish_recover)) {
           ();
         } else {
           switch (action) {
@@ -2400,6 +2462,8 @@ module TwoTabLifecycle = {
               /* Open a second reader tab that recovers journals and closes. */
               open_and_recover();
             }
+          | Start_recover => start_inflight_replay()
+          | Finish_recover => finish_inflight_replay()
           | Autosave =>
             DB.hold(i);
             let before_opens = DB.count(opens ++ ".length");
@@ -2420,6 +2484,7 @@ module TwoTabLifecycle = {
               );
             };
           | Commit_one =>
+            finish_inflight_replay();
             DB.hold(i);
             HazelDB.tab := p.tab;
             if (DB.count(opens ++ ".length") > 0) {
@@ -2456,6 +2521,7 @@ module TwoTabLifecycle = {
               };
             };
           | Refuse_save =>
+            finish_inflight_replay();
             DB.hold(i);
             HazelDB.tab := p.tab;
             if (DB.count(opens ++ ".length") > 0) {
@@ -2468,6 +2534,7 @@ module TwoTabLifecycle = {
       };
 
       List.iter(steps, ~f=((i, a)) => step(i, a));
+      finish_inflight_replay();
 
       /* First check what is already in the store (recovering any journals from
          closed or hidden tabs, without saving still-open tabs' un-journaled
@@ -2526,6 +2593,8 @@ module TwoTabLifecycle = {
     Hide,
     Close,
     Open,
+    Start_recover,
+    Finish_recover,
     Autosave,
     Commit_one,
     Refuse_save,
