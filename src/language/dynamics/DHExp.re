@@ -97,17 +97,9 @@ let rec ty_subst = (~into_closures: bool, s: Typ.t, tpat: TPat.t, exp: t): t => 
     /* Many casts and lists hold one type object, and go on holding one. */
     let subst =
       TypWalk.once_in_term((_, typ) => Typ.subst(s, tpat, typ), Fn.id);
-    let envs = ref(Id.Map.empty);
-    let once = (id, rebuild) =>
-      switch (Id.Map.find(envs^, id)) {
-      | Some(env) => env
-      | None =>
-        let env = rebuild();
-        envs := Id.Map.set(envs^, ~key=id, ~data=env);
-        env;
-      };
+    let memo = Environment.memo(~same=Environment.id_equal);
     let rec in_env = env =>
-      into_closures ? Environment.map(~once, go, env) : env
+      into_closures ? Environment.map(~memo, go, env) : env
     and go = exp =>
       Exp.map_term(
         ~f_typ=(_, typ) => subst(typ),

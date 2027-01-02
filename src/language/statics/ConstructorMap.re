@@ -52,6 +52,15 @@ type ordered('a) = t('a);
 
 let equal_ordered = eq => List.equal(equal_constructor(eq));
 
+let ids = entries =>
+  List.concat_map(
+    entries,
+    ~f=
+      fun
+      | Variant(_, ann, _) => ann.ids
+      | BadEntry(_) => [],
+  );
+
 /* Whether a sum type was written with a leading plus. Only the number of its
    ids says so: that parse has one for each variant, a bare `A + B` one for each
    separator, and an evaluated sum a single one. One variant alone always has

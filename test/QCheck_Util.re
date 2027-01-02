@@ -518,6 +518,11 @@ module Terms = {
           () => Projector(projector, e()),
           () => Dot(e(), label()),
           () => Closure(Environment.of_list([("x", e())]), e()),
+          () =>
+            Closure(
+              Environment.extend_fact(Environment.empty, (Id.mk(), e())),
+              e(),
+            ),
           () => FixF(p(), e(), Some(Environment.of_list([("x", e())]))),
           () =>
             DeferredAp(e(), [entry(Exp.fresh(Deferral(InApNth(1))))]),
@@ -762,6 +767,43 @@ let gen_program_with_fuel = (~stuck: bool, fuel): Gen.t(string) => {
     exp([], fuel(rs));
   };
 };
+
+/* Surface generators finish every tile. Add an unfinished annotation
+   with several tiles, each missing a different part. */
+let incomplete_terms = {
+  let gen = {
+    open Gen;
+    let+ n = int_range(2, 5);
+    let ids = List.init(n, ~f=_ => Id.mk());
+    let incomplete =
+      List.mapi(ids, ~f=(i, id) =>
+        (
+          id,
+          {
+            IdTagged.IdTag.present: [i],
+            prefixes: [],
+          },
+        )
+      );
+    let space = Haz3lcore.Secondary.mk_space(Id.mk());
+    let ann = IdTagged.IdTag.mk(~incomplete, ids, ([space], []));
+    IdTagged.FreshGrammar.Exp.multi_hole(
+      ~ann,
+      [Exp(Exp.fresh(EmptyHole))],
+    );
+  };
+  make(~print=Exp.show, gen);
+};
+
+/* The term with every id replaced by a fresh Id.mk one, as another process
+   building it would mint. */
+let with_fresh_ids = (e: Exp.t): Exp.t =>
+  TermTags.exp(
+    ~types=Core.Fn.id,
+    (tag: IdTagged.IdTag.t) =>
+      IdTagged.IdTag.with_ids(tag, List.map(tag.ids, ~f=_ => Id.mk())),
+    e,
+  );
 
 let gen_program = (~stuck) =>
   gen_program_with_fuel(~stuck, Gen.int_range(4, 12));

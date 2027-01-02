@@ -194,6 +194,7 @@ let form = (any: Any.t): Any.t => {
     | UnOp(op, x) => continue(rewrap(UnOp(un_op(op), x)))
     | BinOp(op, l, r) => continue(rewrap(BinOp(bin_op(op), l, r)))
     | EmptyHole => continue(e)
+    | Tuple([]) when IdTagged.IdTag.is_nullary_ap(e.annotation) => e
     | MultiHole(written) =>
       let formed = continue(e);
       switch (formed.term) {
@@ -246,6 +247,7 @@ let form = (any: Any.t): Any.t => {
     | Constructor(c, _) => rewrap(Constructor(c, None))
     | Atom(a) => rewrap(Atom(atom(a)))
     | EmptyHole => continue(p)
+    | Tuple([]) when IdTagged.IdTag.is_nullary_ap(p.annotation) => p
     | MultiHole(written) =>
       let formed = continue(p);
       switch (formed.term) {
@@ -490,28 +492,22 @@ let form = (any: Any.t): Any.t => {
    correct print has all the digits it takes to read the same one back. Of the
    annotations, a hole's token counts, as part of what the hole is: `??` and
    `?a`, which are not `?`, and what joins its pieces, an operator
-   (`1 === 2`), or a keyword or the start of one (`1 then 2`, `1 th 2`), and
-   the `(` of a postfix `(…)` in it. A plain `?` has a token or none. */
-let annotation_key = (ann: IdTagged.IdTag.t) => {
-  let hole_token =
-    Option.filter(ann.lexeme, ~f=lexeme =>
-      IdTagged.IdTag.is_hole_parens(ann)
-      || Token.is_potential_operator(lexeme)
-      || Token.is_keyword(lexeme)
-      || Token.is_var(lexeme)
-      || Token.is_llm_hole(lexeme)
-    );
-  /* A nullary call and a call with the unit argument both carry
-     an empty tuple. Its flag is the spelling the printer keeps. */
-  (hole_token, Id.is_nullary_ap_flag(ann.ids));
-};
+   (`1 === 2`), or a keyword or the start of one (`1 then 2`, `1 th 2`), the
+   `(` of a postfix `(…)` in it, and the `()` of an empty call (`f()` vs
+   `f(())`). A plain `?` has a token or none. */
+let annotation_key = (ann: IdTagged.IdTag.t) =>
+  Option.filter(ann.lexeme, ~f=lexeme =>
+    IdTagged.IdTag.is_hole_parens(ann)
+    || IdTagged.IdTag.is_nullary_ap(ann)
+    || Token.is_potential_operator(lexeme)
+    || Token.is_keyword(lexeme)
+    || Token.is_var(lexeme)
+    || Token.is_llm_hole(lexeme)
+  );
 
 let equal: Equality.equality = {
-  let same_annotation = (a, b) => {
-    let (x, nullary_x) = annotation_key(a);
-    let (y, nullary_y) = annotation_key(b);
-    Option.equal(String.equal, x, y) && Bool.equal(nullary_x, nullary_y);
-  };
+  let same_annotation = (a, b) =>
+    Option.equal(String.equal, annotation_key(a), annotation_key(b));
   let any = (a, b) =>
     Grammar.equal_any_t(same_annotation, form(a), form(b));
   {

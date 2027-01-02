@@ -2577,12 +2577,79 @@ let exp_to_segment_roundtrip_settings: ExpToSegment.Settings.t = {
   project_tables: false,
 };
 
-let exp_to_segment_roundtrip =
+/* The tag owns its mask tiles. Sums also hold the masks of their
+   constructors, which have no separate place to store them. */
+let check_mask_owners = term => {
+  let owners =
+    lazy({
+      let owners = ref(Id.Map.empty);
+      let f_typ = (continue, ty: Typ.t) => {
+        switch (ty.term) {
+        | Sum(entries) =>
+          List.iter(
+            entries,
+            ~f=
+              fun
+              | Variant(_, { ids: [_, ap, ..._], _ }, Some(_)) =>
+                owners := Id.Map.set(owners^, ~key=ap, ~data=ty.annotation)
+              /* Only applied variants carry an application tile whose mask
+                 lives on the enclosing sum. */
+              | Variant(_, { ids: [] | [_], _ }, Some(_))
+              | Variant(_, _, None)
+              | BadEntry(_) => (),
+          )
+        /* Listed so a new type form that owns child masks updates this check. */
+        | Unknown(_)
+        | Atom(_)
+        | DrvQuoteTy(_)
+        | Var(_)
+        | List(_)
+        | Arrow(_)
+        | TypAbs(_)
+        | TypParamAp(_)
+        | TypTuple(_)
+        | Deferral
+        | Prod(_)
+        | Label(_)
+        | Parens(_)
+        | Projector(_)
+        | Rec(_)
+        | Poly(_)
+        | ProdProjection(_)
+        | ProdExtension(_)
+        | Sig(_)
+        | TypeMember(_)
+        | Path(_) => ()
+        };
+        continue(ty);
+      };
+      ignore(Exp.map_term(~f_typ, term));
+      owners^;
+    });
+  Exp.each_tag(
+    (tag: IdTagged.IdTag.t) =>
+      List.iter(tag.incomplete, ~f=((id, _)) =>
+        if (!List.mem(tag.ids, id, ~equal=Id.equal)
+            && !
+                 Option.exists(
+                   Id.Map.find(Lazy.force(owners), id),
+                   ~f=phys_equal(tag),
+                 )) {
+          failf("Mask for %s is on the wrong tag", Id.to_string(id));
+        }
+      ),
+    term,
+  );
+};
+
+let exp_to_segment_roundtrip = term => {
+  check_mask_owners(term);
   ExpToSegment.exp_to_segment(
     ~ctx=ExpToSegment.in_scope_everywhere,
     ~settings=exp_to_segment_roundtrip_settings,
+    term,
   );
-
+};
 /* Text-only roundtrip: for forms with known segment-level infidelities
    (drv printers hardcode child sorts, e.g. Truth printed at Drv Prop where
    the parser molded it Drv Exp) where secondary preservation is still
@@ -2909,7 +2976,7 @@ else 2|}),
     /* Application */
     roundtrip_test({|Application: standard|}, {|f(x)|}),
     /* Nullary ap is a distinct single-token postfix form, flagged by
-       Id.nullary_ap_flag on the Tuple([]) arg — must not print as f(()) */
+       IdTagged.IdTag.nullary_ap on the Tuple([]) arg — must not print as f(()) */
     roundtrip_test({|Application: nullary|}, {|f()|}),
     roundtrip_test({|Application: nullary in pattern|}, {|fun C() -> 1|}),
     roundtrip_test({|Application: literal unit arg|}, {|f(())|}),
@@ -3692,6 +3759,10 @@ let roundtrip_incomplete_tests = (
   "Round-Trip: Incomplete (completion provenance)",
   [
     result_display_test,
+    roundtrip_incomplete_test(
+      "Unclosed parentheses in a quotation",
+      "of_alfa_exp (1 end",
+    ),
     roundtrip_incomplete_test("type parameters missing closer", "let id@<"),
     roundtrip_incomplete_test(
       "module parameter missing closer",
@@ -3710,6 +3781,10 @@ let roundtrip_incomplete_tests = (
     roundtrip_incomplete_test(
       {|Sum constructor missing its closing paren|},
       {|type T = + A(Int|},
+    ),
+    roundtrip_incomplete_test(
+      {|Sum constructor around closed parentheses|},
+      {|type T = + A((Int)|},
     ),
     roundtrip_incomplete_test({|Case missing end|}, {|case x | A => 1 |}),
     roundtrip_incomplete_test(
