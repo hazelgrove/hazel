@@ -581,50 +581,36 @@ module Update = {
     };
   };
 
-  /* A refused import unwinds before saving the page, cancelling the worker,
-     clamping selection or running slide hooks, and returns the live model
-     unchanged so History keeps undo and redo. */
-  let update = (~prepare_log, ~get_log_and, ~schedule_action, action, model) =>
-    try(
-      {
-        let* model =
-          update_model(
-            ~prepare_log,
-            ~get_log_and,
-            ~schedule_action,
-            action,
-            model,
-          );
-        /* The selection is held apart from the editors it points into, so any
-           edit or slide switch may strand it. */
-        let model = {
-          ...model,
-          selection:
-            Editors.Selection.clamp(
-              ~selection=model.selection,
-              model.editors,
-            ),
-        };
-        /* Synchronize after every update, including startup and mode changes.
-           Only Probes lessons apply overrides; leaving restores user settings. */
-        let lesson =
-          switch (model.editors) {
-          | Tutorial(t) => Some(TutorialsMode.Model.get_current(t).editors)
-          | _ => None
-          };
-        TutorialSlideInit.maybe_apply_on_change(
-          ~autoprobe=model.globals.settings.autoprobe_mode,
-          ~set_autoprobe=
-            m => schedule_action(Globals(Set(SetAutoprobe(m)))),
-          lesson,
-        );
-        model;
-      }
-    ) {
-    | ExportFormat.Refused =>
-      Dom_html.window##alert(Js.string(ExportFormat.message));
-      return_quiet(model);
+  let update = (~prepare_log, ~get_log_and, ~schedule_action, action, model) => {
+    let* model =
+      update_model(
+        ~prepare_log,
+        ~get_log_and,
+        ~schedule_action,
+        action,
+        model,
+      );
+    /* The selection is held apart from the editors it points into, so any
+       edit or slide switch may strand it. */
+    let model = {
+      ...model,
+      selection:
+        Editors.Selection.clamp(~selection=model.selection, model.editors),
     };
+    /* Synchronize after every update, including startup and mode changes.
+       Only Probes lessons apply overrides; leaving restores user settings. */
+    let lesson =
+      switch (model.editors) {
+      | Tutorial(t) => Some(TutorialsMode.Model.get_current(t).editors)
+      | _ => None
+      };
+    TutorialSlideInit.maybe_apply_on_change(
+      ~autoprobe=model.globals.settings.autoprobe_mode,
+      ~set_autoprobe=m => schedule_action(Globals(Set(SetAutoprobe(m)))),
+      lesson,
+    );
+    model;
+  };
 
   let calculate =
       (~schedule_action, ~is_edited, ~dynamics: bool, model: Model.t) => {

@@ -523,12 +523,27 @@ let rejected_import_keeps_history =
       |> Export.to_json
       |> Yojson.Safe.to_string;
     let before = with_undo_and_redo();
+    let logged: Logged.Model.t = {
+      current: before,
+      future_log: [],
+      past_log: [],
+      replay_messages: [],
+      replay_toggle: false,
+    };
     let alerted = ref(false);
     let alert = Js.wrap_callback(_ => alerted := true);
     let after =
       FakePage.with_props(
         FakePage.window, [("alert", Js.Unsafe.inject(alert))], () =>
-        run(before, Globals(FinishImportAll(Some(file))))
+        Logged.Update.update(
+          ~prepare_log=(_, ()) => (),
+          ~get_log_and=_ => (),
+          ~schedule_action=_ => (),
+          Globals(FinishImportAll(Some(file))),
+          logged,
+        ).
+          model.
+          current
       );
     check(bool, "rejection alert", true, alerted^);
     check(

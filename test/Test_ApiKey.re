@@ -1094,6 +1094,30 @@ let tests = (
       check(int, "entries", 3, LogCount.get());
       check(string, "log reads", "0", ask_browser("log_reads"));
     }),
+    browser("replaying a refused scratchpad stops replay without an alert", () => {
+      let model = apply(reload(), Editors(SwitchMode(Scratch)));
+      let bad =
+        Page.Update.Editors(Scratch(FinishImportScratchpad(Some("("))));
+      let replaying = {
+        ...model,
+        future_log: [(1., bad)],
+        replay_toggle: true,
+      };
+      let after = apply(replaying, Globals(Log(NextLog)));
+      check(string, "no alert", "", ask_browser("alert"));
+      check(bool, "replay stopped", false, after.replay_toggle);
+      check(int, "entry kept", 1, List.length(after.future_log));
+      check(int, "not applied", 0, List.length(after.past_log));
+      check(
+        bool,
+        "error recorded",
+        true,
+        List.exists(
+          after.replay_messages,
+          ~f=String.is_prefix(~prefix="Error applying log action"),
+        ),
+      );
+    }),
     quick("what can be a key", () => {
       let read = text =>
         switch (ApiKey.read_input(text)) {
