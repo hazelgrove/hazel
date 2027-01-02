@@ -2419,8 +2419,12 @@ let member_type = c =>
          switch (p.term, Id.Map.find(c.infos, Pat.rep_id(p))) {
          | (Var("x"), Some(InfoPat({ ctx, ty, _ }))) =>
            Some(inspect(ctx, ty))
+         /* Skip other patterns, other variable names, and non-pattern entries;
+            only the checked InfoPat of x supplies the inspected type. */
          | _ => None
          };
+       /* Scan every Info.t in c.infos; only a ModLet introduces the module
+          body binding under test, never signature items or other nodes. */
        | _ => None
        }
      )
@@ -2458,9 +2462,12 @@ let annotation_program = (d: draw) => {
   let (def, ty) = leaf(d);
   let declaration =
     switch (d.head) {
-    | Simple when d.other_first => "type T"
-    | Apply when d.other_first => "type T(b)"
-    | _ => def
+    | Simple => d.other_first ? "type T" : def
+    | Apply => d.other_first ? "type T(b)" : def
+    | Field
+    | Family
+    | Member
+    | Both => def
     };
   let sig_ = wrap(d, ~declared=true, fmt("{%s; let x:%s}", declaration, ty));
   let local = d.shadow ? "type T=" ++ opposite(d) ++ "; " : "";
