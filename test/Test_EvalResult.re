@@ -652,8 +652,9 @@ module IncrementalSetting = {
    same_sum_when_put_back: putting a shadowed constructor's print back in
    place of the last expression preserves both its value and its sum type.
 
-   Programs come from Programs.gen (without quotations or shadowing, size 3);
-   we skip programs whose evaluation exceeds 20,000 steps. */
+   Programs come from Programs.gen (without quotations, implicit quantifiers,
+   or shadowing, size 2); we skip programs whose evaluation exceeds 20,000
+   steps. */
 module ConstructorPrinting = {
   open Haz3lcore;
   open Language;
