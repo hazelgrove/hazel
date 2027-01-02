@@ -465,11 +465,20 @@ let handle_tuple_operation =
                Option.is_none(TupleEntry.find(name, entries))
              )
            );
+      let elab_syn_ty =
+        compute_result_type(labeled_tup_info, labels, ~labs, ~open_field);
+      /* So would closing the one slot that omitting the rest leaves: alone,
+         an editable slot has type `?`, a closed one is a tuple. */
+      let keep_open =
+        open_field
+        || Option.is_none(expected_labels)
+        && Option.is_some(labeled_tup_info)
+        && Typ.is_unknown(elab_syn_ty);
       let receiver = d =>
         switch (Exp.strip_wrappers(d).term) {
         | Asc(_) => d
         /* Only an ascription already records the receiver type. */
-        | _ when open_field =>
+        | _ when keep_open =>
           IdTagged.elab_ascription(
             d,
             Asc(
@@ -488,8 +497,7 @@ let handle_tuple_operation =
         ~annotation,
         ~fn_info,
         ~arg_info,
-        ~elab_syn_ty=
-          compute_result_type(labeled_tup_info, labels, ~labs, ~open_field),
+        ~elab_syn_ty,
         ~marks=[],
         m,
       );

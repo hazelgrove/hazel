@@ -1235,6 +1235,8 @@ f|},
           "select_labels((?, 1), `x`)",
           "select_labels(((), ?), `y`, `x`)",
           "omit_labels(((), ?), `x`)",
+          "omit_labels((?, a=1), `a`)",
+          "omit_labels(omit_labels((?, b=2), `b`), `x`)",
         ],
         ~f=src => {
           let exp = parse_exp(src);
