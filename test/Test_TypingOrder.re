@@ -5831,6 +5831,22 @@ let tests = [
         )
       ),
       Alcotest.test_case(
+        "probed tuple after a pinned hole keeps its parentheses", `Quick, () =>
+        List.iter(
+          [
+            enter(Typed, Zipper.init(), "^^probe()^^probe(1, 2)"),
+            enter(Pasted, Zipper.init(), "^^probe()^^probe(1, 2)"),
+            Parser.to_zipper(
+              ~root=Exp,
+              ~loading=true,
+              "^^probe()^^probe(1, 2)",
+            )
+            |> Option.value_exn,
+          ],
+          ~f=check_saved_pins(2, "^^probe(¿)⧖^^probe((1, 2))"),
+        )
+      ),
+      Alcotest.test_case(
         "an empty fold after other code still expands",
         `Quick,
         () => {
