@@ -3,10 +3,10 @@ open Language;
 open Haz3lcore;
 
 /* Incremental evaluation against evaluation from scratch, over every
-   program in the slide corpus: after each of a few random edits (ProgramEdits),
-   the edited program evaluated both ways must agree. Programs that do not
-   evaluate to a value within the step limit are skipped, and edits that
-   change nothing; enough must be compared for the test to mean something.
+   program in the slide corpus: after random edits and after incrementing
+   each of the last three integers, both runs must agree. Programs that do not
+   finish from scratch within the step limit are skipped, as are edits
+   that change nothing. Each kind of edit has its own minimum count.
 
    The required checks run `perf_incr --compare` (docs/performance.md, "Stale
    results"): the same comparison (SameResults) after one edit, of the last
@@ -23,18 +23,65 @@ let read_slide = src =>
        MakeTerm.from_zip_for_sem(Zipper.unzip(seg), ~root=Exp).term
      );
 
+let compare_edit =
+    (
+      compared,
+      path,
+      exp,
+      ~probes=Test_Evaluator_Prelude.no_probes,
+      name,
+      edited,
+    ) =>
+  Test_Evaluator_Properties.check_incremental_against_fresh(
+    ~probes_before=probes,
+    ~probes_after=probes,
+    ~same=Alcotest.equal(Test_Evaluator_IncrTypes.testable_as_shown),
+    ~step_limit=200000,
+    ~compared,
+    ~msg=
+      Printf.sprintf(
+        "%s, %s: incremental and fresh agree",
+        Filename.basename(path),
+        name,
+      ),
+    ~require_comparison=false,
+    exp,
+    edited,
+  );
+
+let check_count = (kind, files, compared) => {
+  Printf.eprintf(
+    "compared %d %s edits across %d programs\n%!",
+    compared^,
+    kind,
+    List.length(files),
+  );
+  check(
+    bool,
+    Printf.sprintf(
+      "at least %d %s edits compared (got %d)",
+      min_compared,
+      kind,
+      compared^,
+    ),
+    true,
+    compared^ >= min_compared,
+  );
+};
+
 let tests = (
   "Evaluator.IncrCorpus",
   [
     test_case(
-      "incremental eval agrees with fresh eval after random edits, over the slide corpus",
+      "incremental eval agrees with fresh eval after random and integer edits, over the slide corpus",
       `Slow,
       () => {
         let files =
           ["hazel-programs", "../hazel-programs"]
           |> List.concat_map(~f=ParsedCorpus.find_hz)
           |> List.dedup_and_sort(~compare=String.compare);
-        let compared = ref(0);
+        let random = ref(0);
+        let integers = ref(0);
         /* As QCheck_alcotest does: run_node.sh sets it. */
         let seed =
           Sys.getenv("QCHECK_SEED")
@@ -50,7 +97,7 @@ let tests = (
             switch (read_slide(src)) {
             | None => ()
             | Some(exp) =>
-              for (_ in 1 to edits_per_program) {
+              for (i in 1 to edits_per_program) {
                 let edit = ProgramEdits.gen(st);
                 let edited = ProgramEdits.apply(edit, exp);
                 /* Many programs have no place for some edits. */
@@ -62,44 +109,49 @@ let tests = (
                     ...ProgramEdits.probes_of(exp, probing),
                     all: false,
                   };
-                  Test_Evaluator_Properties.check_incremental_against_fresh(
-                    ~probes_before=few,
-                    ~probes_after=few,
-                    ~same=
-                      Alcotest.equal(
-                        Test_Evaluator_IncrTypes.testable_as_shown,
-                      ),
-                    ~step_limit=200000,
-                    ~compared,
-                    ~msg=
-                      Printf.sprintf(
-                        "%s, %s: incremental and fresh agree",
-                        Filename.basename(path),
-                        ProgramEdits.show(edit),
-                      ),
-                    ~require_comparison=false,
+                  compare_edit(
+                    random,
+                    path,
                     exp,
+                    ~probes=few,
+                    ProgramEdits.show(edit),
                     edited,
                   );
                 };
+                /* Start each edit at the original slide. Count from the
+                   last integer and wrap on shorter slides. */
+                Option.iter(
+                  ProgramEdits.increment_integer(- i, exp), ~f=edited =>
+                  compare_edit(
+                    integers,
+                    path,
+                    exp,
+                    Printf.sprintf("integer %d from the end", i),
+                    edited,
+                  )
+                );
               }
             };
           },
         );
-        Printf.eprintf(
-          "compared %d edits across %d programs\n%!",
-          compared^,
-          List.length(files),
-        );
+        check_count("random", files, random);
+        check_count("integer", files, integers);
+      },
+    ),
+    test_case(
+      "Integer edits distinguish repeated values and wrap",
+      `Quick,
+      () => {
+        let exp = Option.value_exn(read_slide("(0, 0)"));
+        let edits =
+          List.init(3, ~f=i =>
+            ProgramEdits.increment_integer((-1) - i, exp) |> Option.value_exn
+          );
         check(
-          bool,
-          Printf.sprintf(
-            "at least %d edits compared (got %d)",
-            min_compared,
-            compared^,
-          ),
-          true,
-          compared^ >= min_compared,
+          list(Test_Evaluator_Prelude.testable_core_exp),
+          "last, previous, last",
+          List.map(["(0, 1)", "(1, 0)", "(0, 1)"], ~f=AtOnce.exp),
+          edits,
         );
       },
     ),

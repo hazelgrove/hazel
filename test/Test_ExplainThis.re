@@ -21,33 +21,29 @@ let statics = term =>
     ),
   );
 
+/* Every node with static information has an explanation that renders. */
+let explains_every_node = exp => {
+  let map = statics(exp);
+  Id.Map.iter(map, ~f=(info: Info.t) =>
+    ignore(
+      ET.color_map_of(
+        ~globals,
+        ET.decide(~docs, ~indicated=None, Some(info)),
+      ),
+    )
+  );
+  Id.Map.mem(map, Exp.rep_id(exp));
+};
+
 let qcheck_explainthis_does_not_crash =
-  QCheck.Test.make(
-    ~name="ExplainThis.decide does not crash",
+  QuickAndSlow.law(
+    ~quick=10,
     ~count=1000,
-    QCheck_Util.arb_exp(~minimal_idents=true, 12),
-    exp => {
-    /* Statics failures are out of scope; we only assert that ExplainThis
-       itself does not raise for any sub-term it is asked to document. The
-       color map is harvested too, since that is where the explanation's
-       markdown is parsed. */
-    switch (statics(exp)) {
-    | exception _ => true
-    | info_map =>
-      Id.Map.iter(
-        info_map,
-        ~f=(info: Info.t) => {
-          let _ =
-            ET.color_map_of(
-              ~globals,
-              ET.decide(~docs, ~indicated=None, Some(info)),
-            );
-          ();
-        },
-      );
-      true;
-    }
-  });
+    ~slow_cases=QCheck_Util.arb_exp_full(),
+    "ExplainThis.decide does not crash",
+    QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
+    explains_every_node,
+  );
 
 /* The ExplainThis section title and the cursor inspector label both come
    from Info.cls_label, which must reflect the statics-re-kinded negation
@@ -195,8 +191,7 @@ let doc_fingerprint = (src: string): string => {
 };
 
 /* Each entry is chosen so that its root, plus the sub-terms it contains,
-   exercise a doc form the refactor touches. Hand-written because
-   AST.gen_exp_sized cannot produce Asc, SInt/Nat, module forms or pipelines. */
+   exercise a doc form the refactor touches. */
 let corpus = [
   ("fun-var", "fun x -> x"),
   ("fun-parens-var", "fun (x) -> x"),
@@ -2021,7 +2016,9 @@ let tests = (
         )
       )
     ),
-    QCheck_alcotest.to_alcotest(qcheck_explainthis_does_not_crash),
+  ]
+  @ qcheck_explainthis_does_not_crash
+  @ [
     Alcotest.test_case(
       "a parenthesized binder is explained as what it holds",
       `Quick,

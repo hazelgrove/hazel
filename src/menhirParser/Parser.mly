@@ -636,12 +636,23 @@ typ_no_hole:
     | t1 = typ_inner; TUPLE_EXTENSION; t2 = typ_no_hole { ProdExtension(left_typ t1, t2) }
     | t = typ_inner { t } %prec TYP_END
 
+(* Triggers.expand_projector needs the trigger next to its parentheses.
+   MakeTerm.for_projection also rejects padding on either side of the
+   argument. Check before dropping the wrapper, while we still know which
+   parentheses belong to it. Gaps inside the argument are fine. *)
+%inline triggered(X):
+    | _trigger = PROJECTOR_INVOKE; _l = OPEN_PAREN; x = X; _r = CLOSE_PAREN
+        { if $endofs(_trigger) <> $startofs(_l)
+             || $endofs(_l) <> $startofs(x)
+             || $endofs(x) <> $startofs(_r) then give_up ();
+          x }
+
 (* A type with no infix operator, sum or binder at its top. *)
 %inline typ_operand:
     | t = typAtom { t }
     | c = CONSTRUCTOR_IDENT { TypVar(c) }
     | c = IDENT { TypVar(c) }
-    | PROJECTOR_INVOKE; OPEN_PAREN; t = typ; CLOSE_PAREN; { t }
+    | t = triggered(typ) { t }
     | t = tupleType { t }
     | OPEN_TRIPLE_CURLY; t = typ; CLOSE_TRIPLE_CURLY { IndicationTyp(t) }
     | OPEN_CURLY; items = separated_list(MOD_SEMI, sigItem); CLOSE_CURLY { Sig(items) }
@@ -758,7 +769,7 @@ nonAscriptingPat:
     | OPEN_TRIPLE_CURLY; p = pat; CLOSE_TRIPLE_CURLY { IndicationPat(p) }
     (* Trigger unwrap lives HERE (single home): every pat route,
        including fun params and ap heads/args, passes through. *)
-    | PROJECTOR_INVOKE; OPEN_PAREN; p = pat; CLOSE_PAREN; { p }
+    | p = triggered(pat) { p }
     | OPEN_PAREN; p = pat; CLOSE_PAREN { ParenPat(p) }
     | OPEN_PAREN; l = expLabel; SINGLE_EQUAL; p = pat; CLOSE_PAREN { ParenPat(TuplePat([TupLabelPat(pat_label(l), p)])) }
     | OPEN_PAREN; p = tupPatEntry; COMMA; pats = separated_nonempty_list(COMMA, tupPatEntry); CLOSE_PAREN { ParenPat(TuplePat(p :: pats)) }
@@ -940,7 +951,7 @@ tupExpEntry:
 
 exp:
     | b = binExp { b }
-    | PROJECTOR_INVOKE; OPEN_PAREN; e = exp; CLOSE_PAREN { e }
+    | e = triggered(exp) { e }
     | e1 = exp; CONCAVE_HOLE; e2 = exp { hole_exp e1 e2 }
     | i = INT { Atom (Int i) }
     | f = FLOAT { Atom (Float f) }

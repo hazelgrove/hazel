@@ -48,6 +48,10 @@ type edit =
      the body of a function or an entry without a label */
   | Misplace(int);
 
+/* Increment one integer expression in place. Negative positions count
+   from the end, wrapping around. None if there is no integer. */
+let increment_integer: (int, Exp.t) => option(Exp.t);
+
 let gen: QCheck.Gen.t(edit);
 let show: edit => string;
 
