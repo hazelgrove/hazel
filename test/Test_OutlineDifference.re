@@ -1561,6 +1561,7 @@ let tests = (
       `Quick,
       cursor_inspector_expanded_view,
     ),
+    test_case("type_member_heading", `Quick, type_member_heading),
   ]
   @ QuickAndSlow.law(~quick=2, ~count=40, "mismatch", examples, mismatch)
   @ QuickAndSlow.law(
