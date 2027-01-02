@@ -77,9 +77,13 @@ let mk =
     };
     globals.inject_global(Redraw);
   };
-  let rec draw = (state, ctx, ty) => {
+  let rec draw = (~close=?, state, ctx, ty) => {
     let change = (key, choice) => {
-      state.folds = ValueOutline.change(state.folds, key, choice);
+      switch (close, key, choice) {
+      | (Some(close), "", ValueOutline.Open(false)) => close()
+      | (Some(_) | None, _, _) =>
+        state.folds = ValueOutline.change(state.folds, key, choice)
+      };
       redraw();
     };
     let activate = (ctx, name) => {
@@ -145,7 +149,7 @@ let mk =
     | Some((ctx, name, below)) =>
       Node.div(
         ~attrs=[Attr.class_("with-definition")],
-        [main, draw(below, ctx, name)],
+        [main, draw(~close=() => state.selected = None, below, ctx, name)],
       )
     };
   };

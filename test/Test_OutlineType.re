@@ -255,6 +255,26 @@ let name_in_a_row = () => {
     true,
     present(draw(entry.id, ty), ".with-definition"),
   );
+  Test_ProbeDrawer.click_fold(draw(entry.id, ty), "");
+  check(
+    bool,
+    "collapsing definition closes it",
+    false,
+    present(draw(entry.id, ty), ".with-definition"),
+  );
+  H.User_actions.click_on(
+    H.select_first_exn(draw(entry.id, ty), ~selector=".definition-name"),
+    ~extra_event_fields=[
+      ("stopPropagation", nothing),
+      ("preventDefault", nothing),
+    ],
+  );
+  check(
+    bool,
+    "definition reopened",
+    true,
+    present(draw(entry.id, ty), ".with-definition"),
+  );
   check(
     bool,
     "another binding",
