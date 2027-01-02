@@ -473,6 +473,45 @@ let test_supersede_drops_unowned_keys = () =>
     },
   );
 
+let test_retain_empty_keeps_unrelated_owners = () =>
+  test_case(
+    "dropping all keys in retain abandons only that batch's owners",
+    `Quick,
+    () => {
+      module Client = Web.WorkerClient;
+      Client.cancel();
+      let other_id = Client.new_request_id();
+      let dropped_id = Client.new_request_id();
+      let log = ref([]);
+      Client.latest_request :=
+        Some(latest_of(dropped_id, ["drv"], logging_callbacks(log, "drv")));
+      Exn.protect(
+        ~finally=Client.cancel,
+        ~f=() => {
+          Client.retain(_ => false);
+          check(
+            bool,
+            "batch cleared",
+            true,
+            Option.is_none(Client.latest_request^),
+          );
+          check(
+            bool,
+            "dropped batch owner is abandoned",
+            true,
+            Client.is_abandoned(dropped_id),
+          );
+          check(
+            bool,
+            "unrelated live owner stays un-abandoned",
+            false,
+            Client.is_abandoned(other_id),
+          );
+        },
+      );
+    },
+  );
+
 let test_cancel_drops_in_flight = () =>
   test_case(
     "cancel is idempotent when idle and stops supersede from carrying old keys",
@@ -738,6 +777,7 @@ let tests = [
       test_supersede_nothing_to_carry(),
       test_supersede_twice(),
       test_supersede_drops_unowned_keys(),
+      test_retain_empty_keeps_unrelated_owners(),
       test_cancel_drops_in_flight(),
     ]
     @ retain_law,

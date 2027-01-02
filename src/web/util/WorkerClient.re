@@ -47,6 +47,10 @@ let new_request_id = (): int => {
 let is_abandoned = (request_id: int): bool =>
   request_id <= last_abandoned^
   || List.mem(abandoned_requests^, request_id, ~equal=Int.equal);
+let abandon = (request_id: int): unit =>
+  if (!is_abandoned(request_id)) {
+    abandoned_requests := [request_id, ...abandoned_requests^];
+  };
 let latest_request: ref(option(latest)) = ref(None);
 let ack_timeout_id = ref(None);
 let eval_timeout_id = ref(None);
@@ -393,20 +397,19 @@ let retain = keep =>
   | Some({ request: { batch, _ }, callbacks, owners, _ }) =>
     let retained = List.filter(batch, ~f=((key, _)) => keep(key));
     if (List.length(retained) != List.length(batch)) {
+      clear_timeouts();
+      latest_request := None;
+      let (retained_owners, dropped_owners) =
+        List.partition_tf(owners, ~f=((key, _)) => keep(key));
+      let live_owner_ids = List.map(retained_owners, ~f=snd);
+      List.iter(dropped_owners, ~f=((_, id)) =>
+        if (!List.mem(live_owner_ids, id, ~equal=Int.equal)) {
+          abandon(id);
+        }
+      );
       switch (retained) {
-      | [] => cancel()
+      | [] => ()
       | [_, ..._] =>
-        clear_timeouts();
-        latest_request := None;
-        let (retained_owners, dropped_owners) =
-          List.partition_tf(owners, ~f=((key, _)) => keep(key));
-        let live_owner_ids = List.map(retained_owners, ~f=snd);
-        List.iter(dropped_owners, ~f=((_, id)) =>
-          if (!List.mem(live_owner_ids, id, ~equal=Int.equal)
-              && !is_abandoned(id)) {
-            abandoned_requests := [id, ...abandoned_requests^];
-          }
-        );
         let request: Request.t = {
           request_id: new_request_id(),
           batch: retained,

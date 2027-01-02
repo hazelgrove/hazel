@@ -35,8 +35,10 @@ let check_deadline: (~late_ms: float, ~postponed: int) => deadline_check;
 let cancel: unit => unit;
 /* A number for a new request. */
 let new_request_id: unit => int;
-/* Whether the page has cancelled since this request. */
+/* Whether the page has cancelled or abandoned this request. */
 let is_abandoned: int => bool;
+/* Mark one request id abandoned without cancelling other live slides. */
+let abandon: int => unit;
 let get_worker:
   unit =>
   WorkerServer.Js.t(
