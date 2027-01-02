@@ -156,6 +156,65 @@ let tests = (
         ),
       )
     }),
+    run("a backslash does not keep a string open", () => {
+      check(
+        string,
+        "a comment after it keeps its own indentation",
+        "\"\\\" # a\n  b #",
+        Token.trim_leading_code_whitespace("  \"\\\" # a\n    b #"),
+      )
+    }),
+    run("unclosed_at_end tracks ASCII, non-ASCII, and CRLF delimiters", () => {
+      let opt = option(pair(string, char));
+      check(
+        opt,
+        "backslash does not escape closing quote",
+        Some(("let s = \"\\\" in ", '#')),
+        Token.unclosed_at_end("let s = \"\\\" in # open"),
+      );
+      check(
+        opt,
+        "UTF-8 byte offset preserved before unclosed comment",
+        Some(("let s = \"é\" in ", '#')),
+        Token.unclosed_at_end("let s = \"é\" in # open"),
+      );
+      check(
+        opt,
+        "wide emoji byte offset preserved before unclosed comment",
+        Some(("let s = \"😀\" in ", '#')),
+        Token.unclosed_at_end("let s = \"😀\" in # open"),
+      );
+      check(
+        opt,
+        "wide hash keycap does not open a comment",
+        None,
+        Token.unclosed_at_end("test true end; #️⃣"),
+      );
+      check(
+        opt,
+        "wide hash keycap ignored before a real unclosed comment",
+        Some(("#️⃣ ", '#')),
+        Token.unclosed_at_end("#️⃣ # open"),
+      );
+      check(
+        opt,
+        "unclosed string containing wide hash keycap",
+        Some(("let s = ", '"')),
+        Token.unclosed_at_end("let s = \"#️⃣; test false end"),
+      );
+      check(
+        opt,
+        "non-wide combining mark after hash still opens a comment",
+        Some(("", '#')),
+        Token.unclosed_at_end("#\u{0301} open"),
+      );
+      check(
+        opt,
+        "CRLF keeps exact byte prefix before unclosed comment",
+        Some(("test true end\r\n", '#')),
+        Token.unclosed_at_end("test true end\r\n# open"),
+      );
+    }),
     run("segment cache distinguishes comment indentation", () => {
       let original = "# a\n  b # 1";
       let changed = "# a\n    b # 1";

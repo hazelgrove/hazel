@@ -206,7 +206,7 @@
   (alias ../scripts/test_check_test_linkage)))
 
 (cram
- (applies_to test_slow_parse test_cli_lines)
+ (applies_to test_slow_parse test_cli_lines test_hazel_cli)
  (deps
   ../src/CLI/cli.bc.js
   ../src/CLI/polyfill.js
@@ -223,11 +223,14 @@
   (alias test-run-node)
   (alias test_slow_parse)))
 
+; The CLI transcript starts a new process for every exit status it checks.
+
 (alias
  (name test-support)
  (deps
   (alias test-support-quick)
-  (alias test_cli_lines)))
+  (alias test_cli_lines)
+  (alias test_hazel_cli)))
 
 (alias
  (name test-quick)
