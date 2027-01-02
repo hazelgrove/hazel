@@ -86,6 +86,7 @@ let caret_token: t => option(string);
 let within_string_or_label: t => bool;
 /* Token-wise Home/End remains cheap on code; within multiline tokens
    the caller steps by grapheme so internal line boundaries are reachable. */
+let text_linebreak_on: (Util.Direction.t, t) => bool;
 let do_until_text_linebreak:
   ((Util.Direction.t, t) => option(t), Util.Direction.t, t) => option(t);
 let multiline_step: (Util.Direction.t, t) => bool;

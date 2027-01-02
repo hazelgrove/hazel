@@ -108,10 +108,13 @@ module Field = {
     | Local(d, ByToken) => go_to(word(s, d, from(d)))
     | Line(d) =>
       let end_ = edge(s, d, f.focus);
-      /* Home and End skip padding. Shift selects through it. */
-      let inner = scan(s, Direction.toggle(d), end_, c => c == ' ');
+      /* Home skips padding. End and Shift go to the line boundary. */
+      let inner = scan(s, Direction.Right, end_, c => c == ' ');
       go_to(
-        extend || inner == edge(s, Direction.toggle(d), end_) ? end_ : inner,
+        extend
+        || d == Direction.Right
+        || inner == edge(s, Direction.Right, end_)
+          ? end_ : inner,
       );
     | Vertical(d, ByChar) =>
       let i = from(d == Up ? Left : Right);
@@ -160,14 +163,19 @@ module Field = {
         : (
           switch (a) {
           | Local(d, ByChar | BySmart) => to_(chars(s, d, i))
-          | Line(d) => to_(edge(s, d, i))
+          | Line(Left) => to_(edge(s, Left, i))
+          | Line(Right) =>
+            to_(
+              i < String.length(s) && s.[i] == '\n'
+                ? i + 1 : edge(s, Right, i),
+            )
           | Local(d, ByToken) =>
             let l = scan(s, Left, i, Char.is_alphanum);
             let r = scan(s, Right, i, Char.is_alphanum);
-            /* Today word deletion inside a token takes the whole token,
-               and backward deletion consumes spaces and at most one newline. */
+            /* Word deletion inside a token stops at its edge; backward
+               deletion from outside consumes spaces and at most one newline. */
             if (l < i && i < r) {
-              range(s, l, r);
+              to_(d == Left ? l : r);
             } else {
               let spaces = j => scan(s, Left, j, c => c == ' ');
               let j = spaces(i);

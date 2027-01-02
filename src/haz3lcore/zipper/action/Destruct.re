@@ -150,6 +150,44 @@ let rec hungry_delete = (z: t, seen_linebreak: bool): option(t) =>
   | _ => Some(z)
   };
 
+/* An Inner caret belongs to the token on the right. Replace it from
+   the side where the caret should end up; Settle then re-lexes split
+   operators and reconnects exposed keywords. Inside quotes keep both
+   delimiters. */
+let delete_token = (d: Direction.t, z: t, ~root) =>
+  switch (z.caret) {
+  | Outer when d == Left && left_neighbor_is_whitespace(z) =>
+    hungry_delete(z, false) |> Option.map(~f=without_id)
+  | Outer => remove_neighbor(d, z, ~root)
+  | Inner(idx) =>
+    let* token = Zipper.caret_token(z);
+    let pos = idx + 1;
+    if (Token.is_string_or_comment(token)) {
+      let edge = Move.text_word_edge(d, token, pos);
+      if (edge == pos) {
+        None;
+      } else {
+        let lo = min(pos, edge);
+        let (before, _) = Token.split_nth(token, lo);
+        let (_, after) = Token.split_nth(token, max(pos, edge));
+        Insert.replace_shard_inplace(Right, before ++ after, z, ~root)
+        |> Option.map(~f=z => without_id(Caret.set(Inner(lo - 1), z)));
+      };
+    } else {
+      let (before, after) = Token.split_nth(token, pos);
+      let z = Caret.set(Outer, z);
+      switch (d) {
+      | Left =>
+        Insert.replace_shard(Right, after, z, ~root)
+        |> Option.map(~f=without_id)
+      | Right =>
+        let* z = move(Right, z);
+        Insert.replace_shard(Left, before, z, ~root)
+        |> Option.map(~f=without_id);
+      };
+    };
+  };
+
 let is_multiline_comment: option(Piece.t) => bool =
   fun
   | Some(Secondary(w))
@@ -207,6 +245,15 @@ let delete_to_line_start = (z: t, ~root) => {
   Option.first_some(removed_in_comment, removed);
 };
 
+/* Delete from caret to end of line (Ctrl+K). At the end of the line,
+   take the newline itself. */
+let delete_to_line_end = (z: t, ~root) => {
+  let* selected =
+    Zipper.text_linebreak_on(Right, z)
+      ? Select.local_by_char(Right, z) : Select.to_linebreak(Right, z);
+  delete_selection(selected, ~root);
+};
+
 let go_local = (d: Direction.t, chunk: Action.chunkiness, z: t, ~root) => {
   /* a projector is taken away by backspace right after it, not by deleting
      what comes next */
@@ -229,15 +276,7 @@ let go_local = (d: Direction.t, chunk: Action.chunkiness, z: t, ~root) => {
         |> Option.map(~f=without_id);
       | (Left | Right, None | Some(_)) => destruct(d, z, ~root)
       }
-    | Action.ByToken =>
-      switch (z.caret) {
-      /* The token under an inner caret is always on the right. */
-      | Inner(_) => remove_neighbor(Right, Caret.set(Outer, z), ~root)
-      | Outer =>
-        d == Left && left_neighbor_is_whitespace(z)
-          ? hungry_delete(z, false) |> Option.map(~f=without_id)
-          : remove_neighbor(d, z, ~root)
-      }
+    | Action.ByToken => delete_token(d, z, ~root)
     }
   };
 };
@@ -249,5 +288,5 @@ let go = (action: Action.destruct, z: t, ~root) =>
   | Line(d) when !Selection.is_empty(z.selection) => destruct(d, z, ~root)
   | Local(d, chunk) => go_local(d, chunk, z, ~root)
   | Line(Left) => delete_to_line_start(z, ~root)
-  | Line(Right) => None /* Not yet implemented */
+  | Line(Right) => delete_to_line_end(z, ~root)
   };

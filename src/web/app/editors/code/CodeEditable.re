@@ -733,7 +733,6 @@ module View = {
     switch (bare_caret_handoff(model, key)) {
     | Some(result) => result
     | None =>
-      /* 2. Cmd/Ctrl + C/X/V, via the clipboard helpers below. */
       switch (key) {
       | {
           key: D("c" | "C"),
@@ -1276,7 +1275,7 @@ module View = {
               copy_selection(),
               Effect.Prevent_default,
               Effect.Stop_propagation,
-              inject(Perform(Destruct(Local(Right, ByChar)))),
+              inject(Perform(Cut)),
             ])
           | Paste =>
             Effect.Many([
