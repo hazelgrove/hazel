@@ -68,17 +68,15 @@ let rec equal = (a: t('a), b: t('a)): bool =>
     }
   );
 
-let is_empty = t =>
+let rec fold_tree = (~remember, ~empty, ~leaf, ~branch, t) =>
   switch (t.node) {
-  | Empty => true
-  | Leaf(_)
-  | Branch(_) => false
-  };
-
-let rec exists = (~remember, t, ~f) =>
-  switch (t.node) {
-  | Empty => false
-  | Leaf(x) => f(x)
+  | Empty => empty
+  | Leaf(x) => remember(t, () => leaf(x))
   | Branch(l, r) =>
-    remember(t, () => exists(~remember, l, ~f) || exists(~remember, r, ~f))
+    remember(t, () =>
+      branch(
+        fold_tree(~remember, ~empty, ~leaf, ~branch, l),
+        fold_tree(~remember, ~empty, ~leaf, ~branch, r),
+      )
+    )
   };

@@ -496,12 +496,9 @@ type selections = {
       list(CoCtx.entry),
       (string, Exp.t, option(Id.Map.t(unit))),
     ),
-  /* For a name, whether a set of probes captures it. */
-  captures:
-    Stdlib.Hashtbl.t(
-      string,
-      ObjectTable.t(MerkleSet.t((Id.t, Binding.s)), bool),
-    ),
+  /* Names captured by any probe in a subtree, shared across dirty names
+     and enclosing expressions during one evaluation. */
+  captures: ObjectTable.t(MerkleSet.t((Id.t, Binding.s)), String.Set.t),
 };
 
 let selections = (): selections => {
@@ -539,7 +536,7 @@ let selections = (): selections => {
   {
     lookup,
     suffixes: ObjectTable.create(),
-    captures: Stdlib.Hashtbl.create(8),
+    captures: ObjectTable.create(),
   };
 };
 
@@ -620,18 +617,33 @@ let unchanged_reads = (~select: selections, ~prev, ~env, dirty) => {
   );
 };
 
-let captures = (~select: selections, probes, name) => {
-  let known =
-    switch (Stdlib.Hashtbl.find_opt(select.captures, name)) {
-    | Some(known) => known
-    | None =>
-      let known = ObjectTable.create();
-      Stdlib.Hashtbl.add(select.captures, name, known);
-      known;
-    };
-  let remember = ObjectTable.find_or_add(known);
-  MerkleSet.exists(~remember, probes, ~f=((_, bindings)) =>
-    List.exists(bindings, ~f=(b: Binding.t) => String.equal(b.name, name))
+let union_small_to_large = (a: String.Set.t, b: String.Set.t): String.Set.t =>
+  if (Set.is_empty(a)) {
+    b;
+  } else if (Set.is_empty(b) || phys_equal(a, b)) {
+    a;
+  } else {
+    let (small, large) = Set.length(a) <= Set.length(b) ? (a, b) : (b, a);
+    Set.fold(small, ~init=large, ~f=Set.add);
+  };
+
+let captured_names = (~select: selections, probes) => {
+  let remember = ObjectTable.find_or_add(select.captures);
+  MerkleSet.fold_tree(
+    ~remember,
+    ~empty=String.Set.empty,
+    ~leaf=
+      ((_, bindings)) =>
+        switch (bindings) {
+        | [] => String.Set.empty
+        | [b] => String.Set.singleton(b.name)
+        | [_, _, ..._] =>
+          List.fold(bindings, ~init=String.Set.empty, ~f=(acc, b: Binding.t) =>
+            Set.add(acc, b.name)
+          )
+        },
+    ~branch=union_small_to_large,
+    probes,
   );
 };
 
@@ -640,10 +652,9 @@ let observes = (~select, dirty, probes: EvalInfo.probe_targets) =>
   switch (probes) {
   | ProbeAll(_) => true
   | ProbeTargets({ probe_ids }) =>
-    !MerkleSet.is_empty(probe_ids)
-    && List.exists(dirty, ~f=((name, _)) =>
-         captures(~select, probe_ids, name)
-       )
+    let captured = captured_names(~select, probe_ids);
+    !Set.is_empty(captured)
+    && List.exists(dirty, ~f=((name, _)) => Set.mem(captured, name));
   };
 
 /* Equal programs can have different ids. Require the checked dots to
@@ -665,15 +676,16 @@ let checked_descendants = (~dirty, ~dots, ~prev, ~root_id, ~root, cache) =>
       | _ => continue(e) // Any other node can have a dot inside.
       };
     let rest = Exp.map_term(~f_exp=without_dots, root);
+    let is_dirty_name =
+      switch (dirty) {
+      | [(name, _)] => String.equal(name)
+      | []
+      | [_, _, ..._] =>
+        let names = String.Set.of_list(List.map(dirty, ~f=fst));
+        Set.mem(names);
+      };
     if (Id.Map.is_empty(waiting^)
-        && !
-             CoCtx.has_any(
-               {
-                 uses: dirty,
-                 has_hole: false,
-               },
-               Exp.free_vars(rest),
-             )) {
+        && !List.exists(Exp.free_vars(rest), ~f=is_dirty_name)) {
       let selected = e => Id.Map.mem(dots, Exp.rep_id(e));
       Some(
         copy_descendant_entries(~selected, ~root_id, ~root, ~prev, cache),
@@ -711,15 +723,15 @@ let reuse_check =
   open OptUtil.Syntax;
 
   let* () = Option.some_if(!is_empty(prev), ());
+  let* entry = Id.Map.find(prev.entries, id);
   let dirty = projected.dirty;
+  let* dots = unchanged_reads(~select, ~prev, ~env, dirty);
   let* () =
     Option.some_if(
       !is_dirty(projected)
       || !observes(~select, dirty, program.probe_targets),
       (),
     );
-  let* dots = unchanged_reads(~select, ~prev, ~env, dirty);
-  let* entry = Id.Map.find(prev.entries, id);
 
   let* () =
     Option.some_if(
