@@ -63,14 +63,16 @@ text form yet.
    field in the file matches your exercise module name (without the
    extension).
 
-2. Add your exercise to `exercises_lazy` in
-   `src/web/exercises/settings/ExerciseSettings_base.re`, e.g.
+2. Add your exercise to the derivation list inside `load` in
+   `src/web/exercises/settings/ExerciseSettings_base.re`, leaving
+   `exercises_lazy` as `lazy(load(sources))`, e.g.
    ```reason
-   let exercises_lazy: Lazy.t(list(Exercise.t)) =
-     lazy(
-       ...
-       @ [Ex_EvaluationDerivation.exercise, Ex_MyNewExercise.exercise]
-     );
+   let load = sources => {
+     let exercises =
+       List.map(sources, ~f=((rel, text)) => ExerciseText.of_text(~rel, text))
+       @ [Ex_EvaluationDerivation.exercise, Ex_MyNewExercise.exercise];
+     ...
+   };
    ```
 
 3. Run `make dev`, then `make serve`. Select your exercise and turn on
