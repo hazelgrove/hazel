@@ -264,6 +264,47 @@ let prelude_pages = () => {
   Web.ContextInspector.in_editor("prelude-pages-done");
 };
 
+/* An empty module renders `{}` inline without a fold caret, even at budget 1. */
+let empty_module_inline = () => {
+  let infos =
+    Test_CursorInspector.infos("module Empty = {} in let z = 1 in z");
+  let ctx =
+    Test_CursorInspector.find(
+      infos,
+      ~f=
+        fun
+        | InfoExp({ user_term: { term: Var("z"), _ }, _ }) => true
+        | _ => false,
+    )
+    |> Info.ctx_of;
+  let crowded =
+    List.init(15, ~f=string_of_int)
+    |> List.fold(~init=ctx, ~f=(ctx, n) => bind(ctx, "y" ++ n, int));
+  List.iter(
+    [("open", ctx), ("crowded", crowded)],
+    ~f=((label, ctx)) => {
+      let mod_sec =
+        H.select(draw(~rows=10, ctx), ~selector=".context-section")
+        |> List.nth_exn(_, 1);
+      let shown = Test_ContextInspector.text(mod_sec);
+      check(
+        bool,
+        label ++ " shows {}: " ++ shown,
+        true,
+        String.is_substring(shown, ~substring="{}"),
+      );
+      check(
+        Alcotest.int,
+        label ++ " has no fold caret on empty signature",
+        0,
+        List.length(
+          H.select(mod_sec, ~selector=".context-entry .disclosure"),
+        ),
+      );
+    },
+  );
+};
+
 let tests = (
   "ScopeOutline",
   [
@@ -271,6 +312,7 @@ let tests = (
     test_case("matching_path", `Quick, matching_path),
     test_case("sibling_type_in_search", `Quick, sibling_type_in_search),
     test_case("prelude_pages", `Quick, prelude_pages),
+    test_case("empty_module_inline", `Quick, empty_module_inline),
   ]
   @ QuickAndSlow.law(
       ~quick=4,

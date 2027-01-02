@@ -69,9 +69,7 @@ let rec make =
     make(~compare, ~modules, ~reveal, ~already_paren, ~settings, ~ctx, t);
   let visible = Id.Set.mem(reveal, Typ.rep_id(ty));
   let inline = limit =>
-    !((compare || modules) && Typ.is_sig(ty))
-    && Abbreviate.small_type(~limit, ty)
-      ? Some(text(print(ty))) : None;
+    Abbreviate.small_type(~limit, ty) ? Some(text(print(ty))) : None;
   let atom = () =>
     leaf(~reveal=visible, ~inline, width =>
       print(ty) |> PrettySegment.prettify(~width)
@@ -149,7 +147,7 @@ let rec make =
     | Sig(s) when !List.is_empty(Sig.items(s)) =>
       group_by(
         ~reveal=visible,
-        ~inline,
+        ~inline=compare || modules ? _ => None : inline,
         ~opener="{",
         ~closer="}",
         ~separator=";",
