@@ -1202,12 +1202,467 @@ let warnings_switched_off = () => {
   );
 };
 
+/* Every editor has a name, but only the page owns a live region. */
+let screen_reader = (_, _, _, m) => {
+  let page = Test_EditSequence.render_page(m) |> H.unsafe_convert_exn;
+  let count = selector => H.select(page, ~selector) |> List.length;
+  let editors = count(".code-editor");
+  check(bool, "program and result", true, editors >= 2);
+  check(
+    int,
+    "all editors are named multiline textboxes",
+    editors,
+    count(".code-editor[role=textbox][aria-multiline=true][aria-label]"),
+  );
+  check(
+    int,
+    "result is read-only",
+    1,
+    count(".cell-result .code-editor[aria-readonly=true]"),
+  );
+  check(
+    int,
+    "program is editable",
+    0,
+    count(".code-scroll > .code-editor[aria-readonly=true]"),
+  );
+  check(int, "no empty names", 0, count(".code-editor[aria-label='']"));
+  check(int, "one live region", 1, count("[aria-live]"));
+  check(
+    int,
+    "polite, atomic status outside the editors",
+    1,
+    count("#page > [role=status][aria-live=polite][aria-atomic=true]"),
+  );
+};
+
+let press = (node, key) => {
+  module Js = Js_of_ocaml.Js;
+  let ignore_event = Js.Unsafe.inject(Js.wrap_callback(() => ()));
+  H.trigger(
+    node,
+    ~event_name="onkeydown",
+    ~extra_fields=[
+      ("key", Js.Unsafe.inject(Js.string(key))),
+      ("code", Js.Unsafe.inject(Js.string(""))),
+      ("preventDefault", ignore_event),
+      ("stopPropagation", ignore_event),
+      ...List.map(["ctrlKey", "metaKey", "shiftKey", "altKey"], ~f=k =>
+           (k, Js.Unsafe.inject(Js._false))
+         ),
+    ],
+  );
+};
+
+let caret_point = (cursor: Web.Cursor.cursor(_)) => {
+  let editor = Option.value_exn(cursor.editor);
+  Haz3lcore.Zipper.Caret.point(editor.syntax.measured, editor.state.zipper);
+};
+
+/* Tabbing out of the student prelude must give Test Validation its caret. */
+let exercise_focus = () => {
+  let m = ref(Test_SaveLeft.open_in(Exercises));
+  let apply = action => m := Test_Undo.apply(m^, action);
+  apply(MakeActive(Exercises(Code(Cell(Prelude, MainEditor)))));
+  let inject = action => Ui_effect.of_sync_fun(apply, action);
+  let render = (~refresh=false, ()) => {
+    if (refresh) {
+      apply(Editors(Exercises(Exercise(RefreshStatics))));
+    };
+    m :=
+      Web.History.Update.calculate(
+        ~schedule_action=_ => (),
+        ~is_edited=false,
+        ~dynamics=false,
+        m^,
+      );
+    Test_EditSequence.render_page(~inject, m^) |> H.unsafe_convert_exn;
+  };
+  let before = render(~refresh=true, ());
+  let target = ".code-editor[aria-label='Test Validation']";
+  let has = (page, selector) =>
+    Option.is_some(H.select_first(page, ~selector));
+  check(
+    bool,
+    "student prelude is read-only",
+    true,
+    has(
+      before,
+      "#active-code-editor[aria-label=Prelude][aria-readonly=true]",
+    ),
+  );
+  check(
+    bool,
+    "tests are editable",
+    false,
+    has(before, target ++ "[aria-readonly]"),
+  );
+  H.trigger(
+    H.select_first_exn(before, ~selector=target),
+    ~event_name="onfocus",
+  );
+  let active = render();
+  let cell = page => H.select_first_exn(page, ~selector=target);
+  check(
+    bool,
+    "focused cell owns the caret",
+    true,
+    has(active, target ++ "#active-code-editor #caret"),
+  );
+  let point = () => {
+    let (_, cursor) = Web.EditorLayout.selected_cursor(m^.current);
+    caret_point(cursor);
+  };
+  let start = point();
+  press(cell(active), "ArrowRight");
+  let moved = render();
+  check(
+    bool,
+    "Right moves the focused caret",
+    false,
+    Util.Point.equals(start, point()),
+  );
+  press(cell(moved), "x");
+  let edited = render(~refresh=true, ());
+  let inspector = page =>
+    H.inner_text(H.select_first_exn(page, ~selector="#cursor-inspector"));
+  check(
+    bool,
+    "x edits Test Validation",
+    true,
+    String.is_substring(H.inner_text(cell(edited)), ~substring="x"),
+  );
+  check(
+    bool,
+    "inspector follows the changed term",
+    true,
+    String.is_substring(inspector(edited), ~substring="x not found"),
+  );
+};
+
+/* Count reads as well as writes. Rebuilding the same message on every
+   frame would look quiet if we only checked the final text. */
+let with_status = f => {
+  module Js = Js_of_ocaml.Js;
+  let nodes =
+    Js.Unsafe.eval_string(
+      {|(() => {
+        const page = {reads: 0, writes: 0, message: ""};
+        const bar = {get innerText(){page.reads++; return page.summary}};
+        const live = {
+          set textContent(s){page.writes++; page.message = s}
+        };
+        page.find = id => id === "cursor-status" ? live :
+          id === "cursor-inspector" ? bar : null;
+        return page;
+      })()|},
+    );
+  let observed = () => (
+    Js.Unsafe.get(nodes, "reads"),
+    Js.Unsafe.get(nodes, "writes"),
+    Js.to_string(Js.Unsafe.get(nodes, "message")),
+  );
+  FakePage.with_props(
+    FakePage.document(),
+    [("getElementById", Js.Unsafe.get(nodes, "find"))],
+    () =>
+    f(
+      ~set_summary=text => Js.Unsafe.set(nodes, "summary", Js.string(text)),
+      observed,
+    )
+  );
+};
+
+/* Use the actual selected cursor, inspector and statics timer. The test
+   chooses which actions share a display and when the refresh runs. */
+let cursor_page = set_summary => {
+  let (on_edit, display) = Web.EditorLayout.track_cursor();
+  let m = ref(Test_Undo.mk_model());
+  let clipboard = ref("");
+  let send = (~defer=false, key) =>
+    m := Test_EditSequence.step(~defer, ~on_edit, clipboard, m^, key);
+  let draw = (~editor_key=?, ~at=?, ()) => {
+    let page = m^.current;
+    let (key, cursor) = Web.EditorLayout.selected_cursor(page);
+    Option.iter(at, ~f=expected =>
+      check(
+        testable(Util.Point.pp, Util.Point.equals),
+        "caret position",
+        expected,
+        caret_point(cursor),
+      )
+    );
+    let summary =
+      Web.CursorInspector.view(~globals=page.globals, cursor)
+      |> H.unsafe_convert_exn
+      |> H.inner_text;
+    set_summary(summary);
+    display(
+      page,
+      ~editor_key=Option.value(editor_key, ~default=key),
+      cursor,
+    );
+    FakePage.layout();
+    summary;
+  };
+  let refresh = () =>
+    m :=
+      Test_Undo.apply(m^, Editors(Scratch(RefreshStatics)))
+      |> Web.History.Update.calculate(
+           ~schedule_action=_ => (),
+           ~is_edited=false,
+           ~dynamics=false,
+         );
+  (send, draw, refresh);
+};
+
+/* Two errors with identical text still need separate announcements. */
+let same_error = (~set_summary, observed) => {
+  let (send, draw, _) = cursor_page(set_summary);
+  send(Edit(Paste("true + true")));
+  ignore(draw());
+  send(Edit(Move(Start)));
+  let summary = draw();
+  check(
+    triple(int, int, string),
+    "first error",
+    (1, 1, "true, " ++ summary),
+    observed(),
+  );
+  send(Edit(Move(Local(Right, ByChar))));
+  ignore(draw());
+  let writes = () => {
+    let (_, count, _) = observed();
+    count;
+  };
+  check(int, "same token", 1, writes());
+  send(Edit(Move(End)));
+  check(string, "same inspector text", summary, draw());
+  check(int, "different token", 2, writes());
+  ignore(draw(~editor_key="result", ()));
+  check(int, "different editor", 3, writes());
+};
+
+/* Shift+End selects the if. Right collapses it at the same point,
+   where Quiver can now show the expected type of the condition. */
+let collapse_selection = (~set_summary, observed) => {
+  let (send, draw, _) = cursor_page(set_summary);
+  send(Edit(Paste("if\nlet y = 2 in y")));
+  ignore(draw());
+  send(Edit(Move(Start)));
+  ignore(draw());
+  send(Edit(Select(Resize(Line(Right)))));
+  let selected = draw();
+  let (_, writes, _) = observed();
+  send(Edit(Move(Local(Right, ByChar))));
+  let hole = draw();
+  check(bool, "inspector changed", false, String.equal(selected, hole));
+  check(
+    bool,
+    "condition",
+    true,
+    String.is_substring(hole, ~substring="Bool"),
+  );
+  let (_, count, text) = observed();
+  check(
+    pair(int, string),
+    "new hole",
+    (writes + 1, "if, " ++ hole),
+    (count, text),
+  );
+  send(Edit(Select(All)));
+  ignore(draw());
+  let (reads, writes, _) = observed();
+  send(Edit(Insert("x")));
+  ignore(draw());
+  check(
+    triple(int, int, string),
+    "typing over the selection only clears",
+    (reads, writes + 1, ""),
+    observed(),
+  );
+};
+
+let select_at_end = (~at=?, code, ~set_summary, observed) => {
+  let (send, draw, _) = cursor_page(set_summary);
+  List.iter(Test_EditSequence.type_keys(code), ~f=k => send(k));
+  let before = draw(~at?, ());
+  send(Edit(Select(All)));
+  let selected = draw(~at?, ());
+  let (reads, writes, text) = observed();
+  check(pair(int, int), "one announcement", (1, 1), (reads, writes));
+  check(
+    bool,
+    "selected inspector",
+    true,
+    !String.is_empty(selected) && String.is_suffix(text, ~suffix=selected),
+  );
+  before;
+};
+
+let select_conditional = () => {
+  let hole = with_status(select_at_end("let x : Int = if true then"));
+  check(
+    bool,
+    "fillable",
+    true,
+    String.is_substring(hole, ~substring="Fillable"),
+  );
+  check(
+    bool,
+    "expected type",
+    true,
+    String.is_substring(hole, ~substring="Int"),
+  );
+};
+
+let delimiters = (~set_summary, observed) => {
+  let (send, draw, _) = cursor_page(set_summary);
+  send(Edit(Paste("(1, 2)")));
+  ignore(draw());
+  let expect = (move, token, count) => {
+    send(Edit(Move(move)));
+    let summary = draw();
+    check(
+      triple(int, int, string),
+      token,
+      (count, count, token ++ ", " ++ summary),
+      observed(),
+    );
+  };
+  expect(Start, "(", 1);
+  expect(End, ")", 2);
+};
+
+/* Every gap between keys can be a display boundary. Always display the last key. */
+let rec displays = keys =>
+  switch (keys) {
+  | [] => [[]]
+  | [key] => [[(key, true)]]
+  | [key, ...rest] =>
+    List.concat_map(displays(rest), ~f=tail =>
+      [[(key, false), ...tail], [(key, true), ...tail]]
+    )
+  };
+
+/* Moving after the last edit publishes the refreshed inspector exactly once.
+   Ending on an edit cancels earlier movement, for every display schedule. */
+let final_move = (keys, token, ~set_summary, observed) => {
+  let (send, draw, refresh) = cursor_page(set_summary);
+  ignore(draw());
+  let before =
+    Exn.protect(
+      ~finally=refresh,
+      ~f=() => {
+        List.iter(
+          keys,
+          ~f=((key, display)) => {
+            send(~defer=true, key);
+            if (display) {
+              ignore(draw());
+            };
+          },
+        );
+        check(
+          bool,
+          "refresh pending",
+          true,
+          Web.CodeWithStatics.StaticsDebounce.pending(),
+        );
+        observed();
+      },
+    );
+  check(triple(int, int, string), "stale inspector", (0, 0, ""), before);
+  let summary = draw();
+  let expected =
+    switch (token) {
+    | None => (0, 0, "")
+    | Some(word) =>
+      check(
+        bool,
+        "fresh error",
+        true,
+        String.is_substring(summary, ~substring=word ++ " not found"),
+      );
+      (1, 1, word ++ ", " ++ summary);
+    };
+  check(triple(int, int, string), "after refresh", expected, observed());
+};
+
+let display_boundaries = () => {
+  open Test_EditSequence;
+  let x = [Edit(Insert("x")), left];
+  let y = x @ [Edit(Insert("y"))];
+  List.iter(
+    [(x, Some("x")), (y, None), (y @ [left], Some("yx"))],
+    ~f=((keys, token)) =>
+    List.iter(displays(keys), ~f=frames =>
+      with_status(final_move(frames, token))
+    )
+  );
+};
+
+/* One navigation reads the displayed inspector. Redraws and typing don't. */
+let navigation = (~set_summary, observed) => {
+  let (send, draw, _) = cursor_page(set_summary);
+  let expect = (name, expected) =>
+    check(triple(int, int, string), name, expected, observed());
+  send(Edit(Paste("1 + true")));
+  ignore(draw());
+  send(Test_EditSequence.left);
+  let summary = draw();
+  expect("term and inspector", (1, 1, "true, " ++ summary));
+  ignore(draw());
+  expect("redraw", (1, 1, "true, " ++ summary));
+  send(Edit(Insert("x")));
+  ignore(draw());
+  send(Edit(Insert("y")));
+  ignore(draw());
+  expect("typing only clears the old message", (1, 2, ""));
+};
+
 let called_int = ": Int inconsistent with expected type ->";
 
 let tests = (
   "CursorInspector",
   warning_law
   @ [
+    test_case("keyboard focus activates Test Validation", `Quick, () =>
+      TestStore.with_clean_store(exercise_focus, ())
+    ),
+    /* A projector edit left by another test would force immediate statics
+       on our first keystroke. */
+    test_case("the last move survives every display boundary", `Quick, () =>
+      Ref.set_temporarily(
+        Util.AgentPulse.projector_commit,
+        false,
+        ~f=display_boundaries,
+      )
+    ),
+    test_case("collapsing a selection reveals a hole", `Quick, () =>
+      with_status(collapse_selection)
+    ),
+    test_case("select all after then", `Quick, select_conditional),
+    test_case("select all keeps the caret at EOF", `Quick, () =>
+      ignore(
+        with_status(select_at_end(~at=Test_EditSequence.at(4), "true")),
+      )
+    ),
+    test_case("both ends of one tile", `Quick, () => with_status(delimiters)),
+    test_case("equal errors on different terms", `Quick, () =>
+      with_status(same_error)
+    ),
+    test_case("only movement reads the inspector", `Quick, () =>
+      with_status(navigation)
+    ),
+    test_case("one page status for named editors", `Quick, () =>
+      Test_EditSequence.run(
+        ~evaluate=Test_EditSequence.evaluate_scratch,
+        ~attempt=_ => (),
+        ~observe=screen_reader,
+        [Edit(Paste("1 + 2"))],
+      )
+    ),
     theorem_name(~wrong=true, "3", "Invalid theorem name", 1),
     theorem_name(~wrong=true, "(a, b)", "Invalid theorem name", 4),
     theorem_name(~wrong=true, "Foo", "Invalid theorem name", 1),

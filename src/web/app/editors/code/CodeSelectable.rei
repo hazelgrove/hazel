@@ -43,6 +43,7 @@ module View: {
       ~edit_mode: EditMode.t(Update.t, unit),
       ~globals: Globals.t,
       ~signal: CodeEditable.View.event => Ui_effect.t(unit),
+      ~label: string,
       ~overlays: list(Virtual_dom.Vdom.Node.t)=?,
       ~lines: bool,
       ~cull: bool=?,

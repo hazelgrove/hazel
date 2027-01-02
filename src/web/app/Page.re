@@ -1182,6 +1182,7 @@ module View = {
       ),
       sidebar,
       bottom_bar,
+      CursorInspector.status,
       ContextInspector.view(~globals, cursor.info),
       HoverRuleSpec.view(~globals),
     ];

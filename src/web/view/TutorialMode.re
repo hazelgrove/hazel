@@ -527,6 +527,7 @@ module View = {
         ) => {
       CellEditor.View.view(
         ~globals,
+        ~label=?caption,
         ~signal=
           fun
           | MakeActive(a) => signal(MakeActive(Cell(this_pos, a))),

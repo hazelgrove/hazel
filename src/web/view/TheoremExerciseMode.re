@@ -566,9 +566,12 @@ module View = {
         ~update_prompt=p => inject(Instructor(UpdatePrompt(p))),
       );
 
+    let prelude_label = "Prelude";
     let prelude_view =
       CellEditor.View.view(
         ~globals,
+        ~label=prelude_label,
+        ~read_only=!globals.settings.instructor_mode,
         ~signal=
           fun
           | MakeActive(a) => take_focus(Prelude(a)),
@@ -579,15 +582,17 @@ module View = {
           },
         ~inject=a => inject(Prelude(a)),
         ~result_kind=`NoResults,
-        ~caption=CellCommon.caption("Prelude (Read-Only)"),
+        ~caption=CellCommon.caption(prelude_label ++ " (Read-Only)"),
         ~lines=true,
         model.cells.prelude,
       );
 
     let redefinitions = Model.redefinitions(model);
+    let lemmas_label = "Lemmas / Scratch Space";
     let lemmas_view =
       CellEditor.View.view(
         ~globals,
+        ~label=lemmas_label,
         ~signal=
           fun
           | MakeActive(a) => take_focus(Lemmas(a)),
@@ -600,7 +605,7 @@ module View = {
         ~result_kind=`NoTheorems,
         ~caption=
           Virtual_dom.Vdom.Node.div([
-            CellCommon.caption("Lemmas / Scratch Space"),
+            CellCommon.caption(lemmas_label),
             ...Option.to_list(redefinitions)
                |> List.map(~f=message =>
                     WebUtil.div_c(
@@ -625,9 +630,12 @@ module View = {
         model.cells.lemmas,
       );
 
+    let theorem_label = "Theorem";
     let theorem_view =
       CellEditor.View.view(
         ~globals,
+        ~label=theorem_label,
+        ~read_only=!globals.settings.instructor_mode,
         ~signal=
           fun
           | MakeActive(a) => take_focus(Theorem(a)),
@@ -640,7 +648,7 @@ module View = {
         /* The proof is kept, and shown again for the goal as it was. */
         ~result_kind=
           Option.is_some(redefinitions) ? `NoResults : `JustTheorems,
-        ~caption=CellCommon.caption("Theorem (Prove-Only)"),
+        ~caption=CellCommon.caption(theorem_label ++ " (Prove-Only)"),
         ~lines=true,
         model.cells.theorem,
       );
