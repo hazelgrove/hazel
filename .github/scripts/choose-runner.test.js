@@ -77,21 +77,40 @@ test('only a first push can query or use a self-hosted pool', () => {
 
 test('full tests use our runners only on a first run started for code of ours', () => {
   const step = chooseRunnerStep('pre-land-full-tests.yml');
+  const checks = workflowJob('pre-land-full-tests.yml', 'checks');
   const full = workflowJob('checks.yml', 'FullPart');
-  const runsOn = (event_name, run_attempt, branch) => {
-    const github = { event_name, run_attempt, ref: `refs/heads/${branch}` };
+  const select = new Function(
+    'github',
+    'inputs',
+    'fromJSON',
+    `return (${full.match(/^    runs-on: >-\s+\$\{\{([^}]+)\}\}/m)[1].replace('inputs.full-runs-on', "inputs['full-runs-on']")})`
+  );
+  // Check the workflow's query guard and its fallback output wiring.
+  for (const [run_attempt, branch, eligible] of [
+    ['1', 'feature', true],
+    ['1', 'mm/queue/own-4120-ff18b28b', true],
+    ['2', 'feature', false],
+    ['1', 'mm/queue/4120-ff18b28b', false],
+  ]) {
+    const github = { event_name: 'workflow_dispatch', run_attempt, ref: `refs/heads/${branch}` };
     const asks = workflowValue(step, 'if', github);
-    const inputs = { 'full-runs-on': JSON.stringify(asks ? IPHITO_FULL : HOSTED) };
-    const expression = full.match(/^    runs-on: >-\s+\$\{\{([^}]+)\}\}/m)[1]
-      .replace('inputs.full-runs-on', "inputs['full-runs-on']");
-    return [new Function('github', 'inputs', 'fromJSON', `return (${expression})`)(github, inputs, JSON.parse)].flat();
-  };
-  assert.deepEqual(runsOn('workflow_dispatch', '1', 'feature'), IPHITO_FULL);
-  assert.deepEqual(runsOn('workflow_dispatch', '1', 'mm/queue/own-4120-ff18b28b'), IPHITO_FULL);
-  assert.deepEqual(runsOn('workflow_dispatch', '2', 'feature'), HOSTED);
-  assert.deepEqual(runsOn('workflow_dispatch', '1', 'mm/queue/4120-ff18b28b'), HOSTED);
-  for (const event of ['push', 'merge_group', 'pull_request']) {
-    assert.deepEqual(runsOn(event, '1', 'feature'), HOSTED);
+    assert.equal(asks, eligible);
+    const plan = { outputs: { 'runs-on': asks ? JSON.stringify(IPHITO_FULL) : '' } };
+    const passed = workflowValue(checks, 'full-runs-on', github, plan);
+    assert.deepEqual(JSON.parse(passed), eligible ? IPHITO_FULL : HOSTED);
+  }
+  // Check FullPart's own guard with the original self-hosted labels still
+  // supplied, as when only a failed part is re-run.
+  for (const [event_name, run_attempt, eligible] of [
+    ['workflow_dispatch', '1', true],
+    ['workflow_dispatch', '2', false],
+    ['push', '1', false],
+    ['merge_group', '1', false],
+    ['pull_request', '1', false],
+  ]) {
+    const github = { event_name, run_attempt, ref: 'refs/heads/feature' };
+    const inputs = { 'full-runs-on': JSON.stringify(IPHITO_FULL) };
+    assert.deepEqual([select(github, inputs, JSON.parse)].flat(), eligible ? IPHITO_FULL : HOSTED);
   }
 });
 
