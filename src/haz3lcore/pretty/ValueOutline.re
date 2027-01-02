@@ -135,7 +135,7 @@ and block('source) = {
 let rec rows = (o: out('source)): int =>
   switch (o) {
   | Row(_, Pretty(_, _, r), _) => max(1, r)
-  | Row(_) => 1
+  | Row(_, Text(_) | Summary(_) | Reference(_) | More(_), _) => 1
   | Block(b) =>
     List.fold_left(~f=(acc, k) => acc + rows(k), ~init=2, b.kids)
   };
