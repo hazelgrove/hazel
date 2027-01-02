@@ -834,7 +834,10 @@ module Selection = {
 module View = {
   let handlers = (~inject: Update.t => Ui_effect.t(unit), model: Model.t) => {
     let handle_key_event = (key: Key.t): Effect.t(unit) => {
-      let meta_down = key.meta == Down;
+      let meta_down =
+        key.shift == Up
+        && Keyboard.primary_modifier(key.sys, ~meta=key.meta, ~ctrl=key.ctrl)
+        == Down;
       let meta_effects =
         Bool.equal(model.globals.live.meta_down, meta_down)
           ? [] : [inject(Globals(SetMetaDown(meta_down)))];
@@ -929,15 +932,22 @@ module View = {
     };
     [
       Key.listener(~f=handle_key_event),
-      /* A press on plain text leaves focus on #page itself. Don't move it
-         on from here: that would cancel the text selection being started. */
-      /* Focus can also leave for the command palette, which is outside #page:
-         the window then has no blur, and #page doesn't hear the release. */
-      Attr.on_blur_js_of_ocaml(_ =>
-        model.globals.live.meta_down
-          ? Effect.Many([inject(Globals(SetMetaDown(false)))])
-          : Effect.Ignore
-      ),
+      /* The first jump can move focus from #page to its editor. Keep the
+         modifier until focus leaves the page, for example for the command
+         palette, where the page won't hear the key release. */
+      Attr.on_focusout_js_of_ocaml(evt => {
+        let stays_on_page =
+          Option.exists(
+            Option.both(
+              Js.Opt.to_option(evt##.currentTarget),
+              Js.Opt.to_option(evt##.relatedTarget),
+            ),
+            ~f=((page, next)) =>
+            Js.to_bool(page##contains((next :> Js.t(Dom.node))))
+          );
+        model.globals.live.meta_down && !stays_on_page
+          ? inject(Globals(SetMetaDown(false))) : Effect.Ignore;
+      }),
     ];
   };
 

@@ -113,6 +113,29 @@ module Update = {
       CachedStatics.up_to_date(model.editor.state.zipper, model.statics),
   };
 
+  /* The jump for a name token hit by the browser, if its definition can
+     be reached in this editor. Shared by hover and modifier-click so they
+     cannot disagree. */
+  let definition_target = (model: Model.t, cell: Point.t): option(Action.t) => {
+    open OptUtil.Syntax;
+    let* tile = Measured.tile_at(cell, model.editor.syntax.measured);
+    let* () =
+      switch (tile.form) {
+      | Form.Tok(_) => Some()
+      | Form.Compound(_)
+      | Form.TokInfix(_) => None
+      };
+    let model = with_current_statics(model);
+    let* info = Id.Map.find(model.statics.info_map, tile.id);
+    let* binding_id =
+      Language.Statics.Map.own_binding_site_of(model.statics.info_map, info);
+    let z = Buffer.buffer_clear(model.editor.state.zipper);
+    Option.some_if(
+      Option.is_some(Move.jump_to_tile(z, binding_id)),
+      Action.Move(Goal(TileId(binding_id))),
+    );
+  };
+
   let update =
       (~settings: Settings.t, action: t, model: Model.t): Updated.t(Model.t) => {
     let perform = (action: Action.t, model: Model.t) => {
@@ -505,6 +528,140 @@ module View = {
     |> OptUtil.get_or_raise(
          Invalid_argument("CodeEditable.View.container_target"),
        );
+
+  /* The mouse can be resting on a word when Command goes down or the
+     code changes. Keep only its viewport coordinates between renders. */
+  module DefinitionHover = {
+    type element = Js.t(Dom_html.element);
+    let mouse = ref(None);
+
+    /* Chromium rounds mousemove coordinates but preserves pointermove's
+       fractional pixels. Only a later render needs to hit-test again. */
+    let remember = (evt: Js.t(Dom_html.pointerEvent)) =>
+      mouse := Some((evt##.clientX, evt##.clientY));
+
+    let hit_token = (editor: element, target: Js.opt(element)) => {
+      open OptUtil.Syntax;
+      let* hit = Js.Opt.to_option(target);
+      /* The container already has :hover on keydown. A result token
+         only becomes a pointer target with the key down, so the browser
+         may not give it :hover until the mouse moves again. */
+      let* token =
+        Js.Opt.to_option(
+          hit##closest(Js.string(".code-container:hover .token")),
+        );
+      /* A projector can contain another editor or a display-only snippet. */
+      let* code = Js.Opt.to_option(token##closest(Js.string(".code")));
+      let container = container_target(Js.some(editor));
+      let* parent = Js.Opt.to_option(code##.parentElement);
+      Option.some_if(
+        phys_equal(parent, (container :> Js.t(Dom.element))),
+        (container, token),
+      );
+    };
+
+    /* A pixel on a token edge can round into its neighbour. The first
+       fragment gives the start even for a multiline label. */
+    let token_at = (~font_metrics, editor, target) => {
+      open OptUtil.Syntax;
+      let* (container, token) = hit_token(editor, target);
+      let* rect = Js.Opt.to_option(token##getClientRects##item(0));
+      let start =
+        FontMetrics.get_goal(
+          ~font_metrics,
+          container,
+          {
+            col: Float.to_int(Float.round(Js.to_float(rect##.left))),
+            row:
+              Float.to_int(
+                (Js.to_float(rect##.top) +. Js.to_float(rect##.bottom)) /. 2.,
+              ),
+          },
+        );
+      Some((token, start));
+    };
+
+    type preview = {
+      refresh: (element, Js.opt(element)) => unit,
+      clear: unit => unit,
+    };
+
+    let preview = (~font_metrics, can_jump) => {
+      let marked = ref(None);
+      let name = Js.string("ref");
+      let mark = next =>
+        if (!Option.equal(phys_equal, marked^, next)) {
+          Option.iter(marked^, ~f=(token: element) =>
+            token##.classList##remove(name)
+          );
+          Option.iter(next, ~f=(token: element) =>
+            token##.classList##add(name)
+          );
+          marked := next;
+        };
+      /* Many mousemoves land in the same token. This answer lives
+         only for this rendering of this editor. */
+      let resolves =
+        Memo.general(
+          ~hashable=Hashtbl.Hashable.poly,
+          ~cache_size_bound=1,
+          can_jump,
+        );
+      let refresh = (editor, target) =>
+        mark(
+          Option.bind(
+            token_at(~font_metrics, editor, target), ~f=((token, start)) =>
+            Option.some_if(resolves(start), token)
+          ),
+        );
+      {
+        refresh,
+        clear: () => mark(None),
+      };
+    };
+
+    /* Read the hit target after the patch, including on keydown. Cancel
+       the pending read on replacement, keyup, blur or unmount. */
+    module Hook =
+      Attr.Hooks.Make_js_of_ocaml({
+        module Input = {
+          type t = preview;
+          let sexp_of_t = _ => Sexplib0.Sexp.Atom("definition");
+          let combine = (_, latest) => latest;
+        };
+        module State = {
+          type t = ref(Dom_html.animation_frame_request_id);
+        };
+        let schedule = (input, editor) =>
+          Dom_html.window##requestAnimationFrame(
+            Js.wrap_callback(_ =>
+              Option.iter(mouse^, ~f=((x, y)) =>
+                input.refresh(
+                  editor,
+                  Dom_html.document##elementFromPoint(x, y),
+                )
+              )
+            ),
+          );
+        let init = (input, editor) => ref(schedule(input, editor));
+        let on_mount = `Do_nothing;
+        let destroy = (input, frame, _) => {
+          Dom_html.window##cancelAnimationFrame(frame^);
+          input.clear();
+        };
+        let update = (~old_input, ~new_input, frame, editor) => {
+          destroy(old_input, frame, editor);
+          frame := schedule(new_input, editor);
+        };
+      });
+
+    let show = (preview, evt: Js.t(Dom_html.mouseEvent)) =>
+      Option.iter(preview, ~f=p =>
+        Js.Opt.iter(evt##.currentTarget, editor =>
+          p.refresh(editor, evt##.target)
+        )
+      );
+  };
 
   module PointerCapture = {
     /* This uses the Pointer Capture API to keep mouse movement data flowing
@@ -1055,6 +1212,17 @@ module View = {
         e.loc,
       );
     let loc = e => fst(loc_and_side(e));
+    let definition_at = (e: Pointer.Event.t, target) => {
+      open OptUtil.Syntax;
+      let* editor = Js.Opt.to_option(e.current_target);
+      let* (_, start) =
+        DefinitionHover.token_at(
+          ~font_metrics=globals.live.font_metrics,
+          editor,
+          target,
+        );
+      Update.definition_target(model, start);
+    };
 
     /* Pointer modifier → optional chunkiness override for
      * Select(Resize(Point(...))). Alt on Mac / Ctrl on PC swaps to the
@@ -1099,7 +1267,7 @@ module View = {
       };
     };
 
-    let move_or_select = (mouse: Pointer.Event.t, pointer_id: int) =>
+    let move_or_select = (mouse: Pointer.Event.t, pointer_id: int, target) =>
       switch (mouse) {
       | { button: Left, shift: Down, _ } =>
         /* Shift+click extends (or starts) a selection and arms a
@@ -1118,13 +1286,15 @@ module View = {
             ),
           ),
         ]);
-      | { button: Left, sys: PC, ctrl: Down, _ }
-      | { button: Left, sys: Mac, meta: Down, _ } =>
-        Effect.Many([
-          signal(MakeActive),
-          inject(Perform(Move(Point(loc(mouse), None)))),
-          inject(Perform(Move(Goal(BindingSiteOfIndicatedVar)))),
-        ])
+      | { button: Left, sys, ctrl, meta, _ }
+          when
+            Keyboard.primary_modifier(sys, ~meta, ~ctrl) == Pointer.Event.Down =>
+        let action =
+          switch (definition_at(mouse, target)) {
+          | Some(jump) => jump
+          | None => Move(Point(loc(mouse), None))
+          };
+        Effect.Many([signal(MakeActive), inject(Perform(action))]);
       | { button: Right, ctrl, _ } when ctrl != Down =>
         /* Right-click inside the selection keeps it (so the menu's
            Cut/Copy apply to it); outside, move the caret to the click
@@ -1190,6 +1360,18 @@ module View = {
       Effect.Ignore;
     };
 
+    let preview =
+      switch (edit_mode) {
+      | Editable(_) when globals.live.meta_down =>
+        Some(
+          DefinitionHover.preview(
+            ~font_metrics=globals.live.font_metrics, cell =>
+            Option.is_some(Update.definition_target(model, cell))
+          ),
+        )
+      | Editable(_)
+      | ReadOnly => None
+      };
     let drag_select_or_hover = (pointer: Pointer.Event.t) => {
       let left_button_held = pointer.buttons land 1 != 0;
       if (!left_button_held && MouseState.is_button_down()) {
@@ -1323,15 +1505,43 @@ module View = {
           | _ => Effect.Ignore
           }
         ),
-        Attr.on_pointerdown_js_of_ocaml(evt =>
-          move_or_select(Pointer.Event.mk(evt), Pointer.Event.id_of(evt))
-        ),
+        Attr.on_pointerdown_js_of_ocaml(evt => {
+          DefinitionHover.remember(evt);
+          move_or_select(
+            Pointer.Event.mk(evt),
+            Pointer.Event.id_of(evt),
+            evt##.target,
+          );
+        }),
         Attr.on_pointerup_js_of_ocaml(evt =>
           toggle_button(Pointer.Event.mk(evt), Pointer.Event.id_of(evt))
         ),
-        Attr.on_mousemove_js_of_ocaml(evt =>
-          drag_select_or_hover(Pointer.Event.mk(evt))
-        ),
+        switch (preview) {
+        | None => Attr.empty
+        | Some(p) =>
+          Attr.many([
+            Attr.create_hook(
+              "definition-hover",
+              DefinitionHover.Hook.create(p),
+            ),
+            Attr.on_mouseleave_js_of_ocaml(_ => {
+              p.clear();
+              Effect.Ignore;
+            }),
+            Attr.on_mouseover_js_of_ocaml(evt => {
+              DefinitionHover.show(preview, evt);
+              Effect.Ignore;
+            }),
+          ])
+        },
+        Attr.on_pointermove_js_of_ocaml(evt => {
+          DefinitionHover.remember(evt);
+          Effect.Ignore;
+        }),
+        Attr.on_mousemove_js_of_ocaml(evt => {
+          DefinitionHover.show(preview, evt);
+          drag_select_or_hover(Pointer.Event.mk(evt));
+        }),
       ],
       display_line_numbers
         ? LineNumbers.View.view(

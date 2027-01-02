@@ -631,3 +631,49 @@ let start_row_width = (measurement: measurement, measured: t): int =>
   | None => 0
   | Some(row) => row.max_col
   };
+
+let in_measurement = (measured: t, m: measurement, cell: Point.t): bool =>
+  if (m.origin.row == m.last.row) {
+    cell.row == m.origin.row
+    && cell.col >= m.origin.col
+    && cell.col < m.last.col;
+  } else {
+    let start_col = cell.row == m.origin.row ? m.origin.col : 0;
+    let end_col =
+      cell.row == m.last.row
+        ? m.last.col
+        : (
+          switch (IntMap.find_opt(cell.row, measured.rows)) {
+          | Some(row) => row.max_col
+          | None => 0
+          }
+        );
+    cell.row >= m.origin.row
+    && cell.row <= m.last.row
+    && cell.col >= start_col
+    && cell.col < end_col;
+  };
+
+/* The single-shard tile occupying grid cell [cell], if any. */
+let tile_at = (cell: Point.t, measured: t): option(Tile.t) => {
+  let idx = total_rows(measured) - 1 - cell.row;
+  if (cell.row < 0 || cell.col < 0 || idx < 0) {
+    None;
+  } else {
+    Option.bind(
+      List.nth(measured.piece_rows, idx),
+      ~f=
+        List.find_map(~f=piece =>
+          switch (piece) {
+          | Piece.Tile(t)
+              when in_measurement(measured, find_t(t, measured), cell) =>
+            Some(t)
+          | Piece.Tile(_)
+          | Piece.Grout(_)
+          | Piece.Secondary(_)
+          | Piece.Projector(_) => None
+          }
+        ),
+    );
+  };
+};

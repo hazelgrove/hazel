@@ -7,16 +7,6 @@ open Poly;
 
 /* Helpers for rendering code text with holes and syntax highlighting */
 
-/* Labels have no definition to go to; #3184 brings `ref` back for the members
-   of a module, whose names it can find. */
-let is_ref = (token: string, sort: Sort.t) =>
-  !Poly.equal(sort, Pat)
-  && !Poly.equal(sort, TPat)
-  && !Poly.equal(sort, Label)
-  && !Token.is_keyword_for_sort(sort, token)
-  && !Token.is_base_typ(token)
-  && Token.is_typ_var(token);
-
 /* One tuple argument, so the memo is keyed on all of it: memoizing the
    curried version cached only its partial application on the token. */
 let of_delim' =
@@ -51,16 +41,12 @@ let of_delim' =
         };
       let plurality = plurality == 1 ? "mono" : "poly";
       let in_buffer = is_in_buffer ? ["in-parsed-buffer"] : [];
-      let var_class = is_ref(token, sort) ? ["ref"] : [];
       let keyword_class =
         Token.is_keyword_for_sort(sort, token) ? ["keyword"] : [];
       span(
         ~attrs=[
           Attr.classes(
-            ["token", base_cls, plurality]
-            @ in_buffer
-            @ var_class
-            @ keyword_class,
+            ["token", base_cls, plurality] @ in_buffer @ keyword_class,
           ),
         ],
         /* Wide clusters (emoji, CJK) need an explicit cell so the glyph

@@ -3679,56 +3679,33 @@ and uexp_to_info_map_core =
             ~labels=[],
             unknown,
           );
-        switch (MatchedTyp.head(ctx, info_e1.elab_syn_ty).term) {
-        | Prod(ts) =>
+        switch (MatchedTyp.projection(ctx, info_e1.elab_syn_ty)) {
+        | Field(Entries(ts)) =>
           project(
             ts,
             ~projected=Fun.id,
             ~known=Path.entry(ctx, info_e1.elab_syn_ty, info_e1.known),
             ~unplaced,
           )
-        | List(elem) =>
-          switch (MatchedTyp.head(ctx, elem).term) {
-          | Prod(ts) =>
-            project(
-              ts,
-              ~projected=typ => List(typ) |> Typ.fresh,
-              ~known=
-                i =>
-                  Known.elements(
-                    Known.entry(Known.element_of(info_e1.known), i),
-                  ),
-            )
-          | Unknown(_) =>
-            dot(
-              ~cls=TupleProjection,
-              ~label_marks=[],
-              ~labels=[],
-              List(unknown) |> Typ.temp,
-            )
-          | Parens(_)
-          | Projector(_)
-          | Atom(_)
-          | DrvQuoteTy(_)
-          | Var(_)
-          | List(_)
-          | Arrow(_)
-          | Sum(_)
-          | TypAbs(_)
-          | TypParamAp(_)
-          | TypTuple(_)
-          | Deferral
-          | Label(_)
-          | Rec(_)
-          | Poly(_)
-          | Path(_)
-          | ProdProjection(_)
-          | ProdExtension(_)
-          | TypeMember(_)
-          | Sig(_) => not_a_tuple()
-          }
+        | Column(Entries(ts)) =>
+          project(
+            ts,
+            ~projected=typ => List(typ) |> Typ.fresh,
+            ~known=
+              i =>
+                Known.elements(
+                  Known.entry(Known.element_of(info_e1.known), i),
+                ),
+          )
+        | Column(MayBeTuple) =>
+          dot(
+            ~cls=TupleProjection,
+            ~label_marks=[],
+            ~labels=[],
+            List(unknown) |> Typ.temp,
+          )
         /* a hole may be filled with a tuple, or with a module: `•.m = •` */
-        | Unknown(_) =>
+        | Field(MayBeTuple) =>
           let known =
             switch (l.term) {
             | Label(name) => unplaced(name)
@@ -3744,25 +3721,8 @@ and uexp_to_info_map_core =
             ~known,
             unknown,
           );
-        | Parens(_)
-        | Projector(_)
-        | Atom(_)
-        | DrvQuoteTy(_)
-        | Var(_)
-        | Arrow(_)
-        | Sum(_)
-        | TypAbs(_)
-        | TypParamAp(_)
-        | TypTuple(_)
-        | Deferral
-        | Label(_)
-        | Rec(_)
-        | Poly(_)
-        | Path(_)
-        | ProdProjection(_)
-        | ProdExtension(_)
-        | TypeMember(_)
-        | Sig(_) => not_a_tuple()
+        | Field(NoTuple)
+        | Column(NoTuple) => not_a_tuple()
         };
       };
     | Test(e) =>
