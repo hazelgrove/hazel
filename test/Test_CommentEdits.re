@@ -145,6 +145,9 @@ let cases = [
         ("", "\"s\"", "\"t\""),
         ("\"s\"", "\"t\"", ""),
         ("x + `a`", "`b` + 1", ""),
+        ("\"a", "\"\"\xcc\x81\"\"", "b\""),
+        ("`a", "``\xcc\x81``", "b`"),
+        ("\"a", "\" + \"\xcc\x81c\"\"", "b\""),
       ],
       ~f=((before, pasted, after)) =>
       same(before ++ pasted ++ after, paste_between(before, pasted, after))

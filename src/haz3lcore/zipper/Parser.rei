@@ -10,10 +10,11 @@ let keys_at: (Zipper.t, string) => (Zipper.t, list(string));
    code is typed whole, as is more of a string or a quoted label. */
 let next_keys: (Zipper.t, list(string)) => (list(string), list(string));
 /* Insert a closed literal whole, or an unpaired quote as it stands, and resume
-   in code. None if the key opens no literal here. */
+   in code, returning the inserted delimiter as the last key. None if the key
+   opens no literal here. */
 let literal:
   (~following: string=?, ~root: Sort.t, Zipper.t, string, list(string)) =>
-  option((Zipper.t, list(string)));
+  option((Zipper.t, string, list(string)));
 /* Whether the next of these keys is to be typed apart from what is before it. It
    is after the end of an operand that it would go on with: a quote after a closed
    string opens the next one. And in a file, so is a trigger after a name. */

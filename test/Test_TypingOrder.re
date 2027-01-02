@@ -492,7 +492,7 @@ let typed_zipper =
         };
       let text = String.concat(run);
       switch (Parser.literal(~root, z, text, rest)) {
-      | Some((next, rest)) => type_keys(~last=text, next, rest)
+      | Some((next, last, rest)) => type_keys(~last, next, rest)
       | None =>
         Settle.type_text(
           ~loading,

@@ -293,7 +293,7 @@ let literal = (~following="", ~root, z: Zipper.t, key, rest) => {
           Zipper.insert_segment(at, Zipper.exposed(text, at, ~root)),
           ~root,
         );
-      (next, rest);
+      (next, q_str, rest);
     | Some(_)
     | None => None
     }
@@ -317,7 +317,7 @@ let type_keys =
   let key = String.concat(keys);
   try(
     switch (literal(~following, ~root, z, key, rest)) {
-    | Some((next, rest)) => Some((next, keys, rest))
+    | Some((next, last, rest)) => Some((next, [last], rest))
     | None =>
       Settle.type_text(
         ~loading,
