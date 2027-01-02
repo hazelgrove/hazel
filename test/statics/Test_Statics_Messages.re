@@ -569,12 +569,13 @@ let laws =
 
 /* When elements have no common type under a compatible expectation, print and
    cursor identify both conflicting types. */
-let names_both_types = source => {
+let names_both_types = ((source, (ty1, ty2))) => {
   let both = text =>
-    String.is_substring(text, ~substring="Int")
-    && String.is_substring(text, ~substring="Bool");
+    String.is_substring(text, ~substring=ty1)
+    && String.is_substring(text, ~substring=ty2);
   let at_cursor = node =>
-    H.has_class(node, ~cls="error") && both(H.inner_text(node));
+    H.has_class(node, ~cls="error")
+    && both(Test_CursorInspector.text_content(node));
   List.exists(
     marked(of_text(source).map),
     ~f=info => {
@@ -595,20 +596,26 @@ let mixed_lists = {
   let* context = oneof_list(contexts);
   let* n = int_range(0, 99);
   let* b = bool;
-  let+ expr =
+  let+ (expr, expected) =
     oneof_list([
-      Printf.sprintf("let v = [%d, %b] in v", n, b),
-      Printf.sprintf("(case 1 | 0 => %d | _ => %b end : ?)", n, b),
-      Printf.sprintf(
-        "let (x, y) = if %b then (%d, %b) else (%b, %d) in (x, y)",
-        b,
-        n,
-        b,
-        b,
-        n,
+      (Printf.sprintf("let v = [%d, %b] in v", n, b), ("Int", "Bool")),
+      (
+        Printf.sprintf("(case 1 | 0 => %d | _ => %b end : ?)", n, b),
+        ("Int", "Bool"),
+      ),
+      (
+        Printf.sprintf(
+          "let (x, y) = if %b then (%d, %b) else (%b, %d) in (x, y)",
+          b,
+          n,
+          b,
+          b,
+          n,
+        ),
+        ("(Int, Bool)", "(Bool, Int)"),
       ),
     ]);
-  context(expr);
+  (context(expr), expected);
 };
 
 let tests = (
@@ -620,7 +627,7 @@ let tests = (
       ~quick=6,
       ~count=100,
       "names_both_types",
-      QCheck.make(~print=Fn.id, mixed_lists),
+      QCheck.make(~print=fst, mixed_lists),
       names_both_types,
     ),
 );
