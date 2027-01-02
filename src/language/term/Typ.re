@@ -776,15 +776,6 @@ let is_nameless = (ty: t): bool =>
   | Disagree(_) => false
   };
 
-let has_label_hole: t => bool =
-  somewhere(ty =>
-    switch (term_of(ty)) {
-    | Prod(entries) => List.exists(entries, ~f=TupleEntry.label_unknown)
-    /* No other form has labels of its own. */
-    | _ => false
-    }
-  );
-
 /* Whether [ty] or a part of it was written by a name. */
 let has_names: t => bool = somewhere(ty => !is_nameless(ty));
 
@@ -825,16 +816,48 @@ let has_unknown =
     }
   );
 
-let has_hole_item =
-  somewhere(ty =>
-    switch (term_of(ty)) {
-    | Sig(s) => Sig.has_hole_item(Sig.items(s))
-    /* Any other form has one only in its parts. */
-    | _ => false
-    }
+/* Whether [ty] or a part of it carries a signature hole item or a label
+   hole, found in one walk per type object so cast hashing and checks do
+   not traverse the same type twice. */
+let (has_hole_item, has_label_hole, has_cast_hole) = {
+  /* VALID for good: depends on the type object alone. */
+  let table = ObjectTable.create();
+  let hole_item = 1;
+  let label_hole = 2;
+  let both = hole_item lor label_hole;
+  let rec go = (ty: t) =>
+    ObjectTable.find_or_add(
+      table,
+      ty,
+      () => {
+        let here =
+          switch (term_of(ty)) {
+          | Prod(entries) =>
+            List.exists(entries, ~f=TupleEntry.label_unknown) ? label_hole : 0
+          | Sig(s) => Sig.has_hole_item(Sig.items(s)) ? hole_item : 0
+          /* Only products have labels of their own and only signatures have
+             items of their own; any other form can have them only in its
+             parts. */
+          | _ => 0
+          };
+        let rec in_parts = (flags, rest) =>
+          if (flags == both) {
+            flags;
+          } else {
+            switch (rest) {
+            | [] => flags
+            | [ty, ...rest] => in_parts(flags lor go(ty), rest)
+            };
+          };
+        in_parts(here, TypWalk.parts(ty));
+      },
+    );
+  (
+    (ty: t) => go(ty) land hole_item != 0,
+    (ty: t) => go(ty) land label_hole != 0,
+    (ty: t) => go(ty) != 0,
   );
-
-let has_cast_hole = ty => has_hole_item(ty) || has_label_hole(ty);
+};
 
 /* Two occurrences of one label or signature hole have the same possible
    fillings. Two separately written holes can be filled independently.
