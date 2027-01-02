@@ -10253,6 +10253,7 @@ let check_program = (~pass, (ana, ctx, e, probe_ids)) => {
   /* Some syntax nodes carry multiple equivalent ids (e.g. shard ids).
      Ensure they all resolve to the same info entry for cursor features. */
   let m_ref = ref(m);
+  let shards = ref(Map.empty);
   Exp.each_tag(
     ({ ids, _ }) =>
       switch (ids) {
@@ -10261,27 +10262,34 @@ let check_program = (~pass, (ana, ctx, e, probe_ids)) => {
       | [_, _, ..._] =>
         List.find_map(ids, ~f=Id.Map.find(m_ref^))
         |> Option.iter(~f=info =>
-             m_ref := add_missing_info(ids, info, m_ref^)
+             m_ref := add_missing_info(~added=id =>
+               shards := Id.Map.set(shards^,~key=id,~data=info),
+               ids, info, m_ref^)
            )
       },
     e,
   );
-  (m_ref^, elab, cache);
+  (m_ref^, elab, cache, shards^);
 };
 let mk_uncached = key => {
-  let (m, elab, _) = check_program(~pass=None, key);
+  let (m, elab, _, _) = check_program(~pass=None, key);
   (m, elab);
 };
 
+type changes =
+  | Replace(Map.t)
+  | Patch(list(DefinitionWalk.change));
 type cache = DefinitionWalk.cache;
 let incremental = (~ana=syn, ~probe_ids=Id.Map.empty, ~previous, ctx, e) => {
   let pass = DefinitionWalk.start(~previous, ~probe_ids);
   let key = (ana, ctx, e, probe_ids);
   switch (check_program(~pass=Some(pass), key)) {
-  | (m, elab, cache) => (m, elab, Option.value_exn(cache))
+  | (m, elab, cache, shards) =>
+    let (cache, edits) = DefinitionWalk.changes(pass,Option.value_exn(cache),shards);
+    (m, elab, cache, Option.is_none(previous) ? Replace(m) : Patch(edits));
   | exception DefinitionWalk.Overlap =>
     let (m, elab) = mk_uncached(key);
-    (m, elab, DefinitionWalk.empty(probe_ids));
+    (m, elab, DefinitionWalk.empty(~surrounding=m, probe_ids), Replace(m));
   };
 };
 

@@ -60,6 +60,9 @@ let whole:
   (Map.t, Exp.t);
 
 /* The immediately preceding completed walk is the sole candidate for reuse. */
+type changes =
+  | Replace(Map.t)
+  | Patch(list(DefinitionWalk.change));
 type cache;
 let incremental:
   (
@@ -69,4 +72,4 @@ let incremental:
     Ctx.t,
     Exp.t
   ) =>
-  (Map.t, Exp.t, cache);
+  (Map.t, Exp.t, cache, changes);

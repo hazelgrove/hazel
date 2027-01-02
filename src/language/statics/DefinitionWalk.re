@@ -90,7 +90,18 @@ type saved = {
   finished: let_finished,
   local: Map.t,
 };
+/* A fragment belongs to the binder, type declaration or statement at
+   definition. None covers enclosing syntax, extra shard ids and the
+   ordinary suffix after a changed scope. Remove every before first,
+   then install every after. A site can move between fragments. */
+type change = {
+  definition: option(Id.t),
+  before: Map.t,
+  after: Map.t,
+};
 type cache = {
+  surrounding: Map.t,
+  other: Id.Map.t(Map.t),
   containers: Id.Map.t((Ctx.t, Ctx.t)),
   bindings: Id.Map.t(saved),
   statements: Id.Map.t(down(statement, (Info.exp, Exp.t))),
@@ -106,7 +117,7 @@ type pass = {
   mutable bindings: Id.Map.t(saved),
   visited: ObjectTable.t(saved, unit),
   mutable remaining: int,
-  mutable changed: list(Id.t),
+  mutable changes: list(change),
   mutable completed: list((Id.t, saved)),
   mutable stopped: bool,
   mutable statements: Id.Map.t(down(statement, (Info.exp, Exp.t))),
@@ -175,56 +186,36 @@ let join = (a, b) => {
    when the binding finishes. Only if a definition disappeared do we
    have to look for it. Retire ids before inserting any (an id may have
    moved into a different definition). */
-let assemble = (pass, rest) =>
-  if (pass.stopped) {
-    /* Do not scan (or retain) the discarded suffix to find its ids. */
-    pass.bindings = Id.Map.empty;
-    let merged =
-      List.fold(
-        pass.completed,
-        ~init=Map.empty,
-        ~f=(m, (key, saved)) => {
-          pass.bindings = Id.Map.set(pass.bindings, ~key, ~data=saved);
-          merge_infos(m, saved.local);
-        },
-      );
-    (merged, join(merged, rest));
-  } else {
-    let retire = (local, m) =>
-      Id.Map.fold(local, ~init=m, ~f=(~key, ~data as _, m) =>
-        Id.Map.remove(m, key)
-      );
-    let merged = pass.previous.merged;
-    let merged =
-      if (pass.remaining == 0) {
-        merged;
-      } else {
-        Id.Map.fold(pass.previous.bindings, ~init=merged, ~f=(~key, ~data, m) =>
-          if (Option.is_some(ObjectTable.find(pass.visited, data))) {
-            m;
-          } else {
-            pass.bindings = Id.Map.remove(pass.bindings, key);
-            retire(data.local, m);
-          }
-        );
-      };
-    let merged =
-      List.fold(pass.changed, ~init=merged, ~f=(m, key) =>
-        switch (Id.Map.find(pass.previous.bindings, key)) {
-        | None => m
-        | Some(old) =>
-          let s = Id.Map.find_exn(pass.bindings, key);
-          Id.Map.fold(old.local, ~init=m, ~f=(~key, ~data as _, m) =>
-            Id.Map.mem(s.local, key) ? m : Id.Map.remove(m, key)
-          );
-        }
-      );
-    let merged =
-      List.fold(pass.changed, ~init=merged, ~f=(m, key) =>
-        merge_infos(m, Id.Map.find_exn(pass.bindings, key).local)
-      );
-    (merged, join(merged, rest));
+let assemble = (pass, rest) => {
+  if (pass.remaining != 0) {
+    Id.Map.iteri(pass.previous.bindings, ~f=(~key, ~data) =>
+      if (Option.is_none(ObjectTable.find(pass.visited, data))) {
+        if (!pass.stopped) {
+          pass.bindings = Id.Map.remove(pass.bindings, key);
+        };
+        pass.changes = [{definition:Some(key),before:data.local,after:Map.empty}, ...pass.changes];
+      }
+    );
   };
+  let merged = if (pass.stopped) {
+    /* Rebuild only the retained prefix. No walk over discarded sites. */
+    pass.bindings = Id.Map.empty;
+    List.fold(pass.completed, ~init=Map.empty, ~f=(m, (key, saved)) => {
+      pass.bindings = Id.Map.set(pass.bindings, ~key, ~data=saved);
+      merge_infos(m, saved.local);
+    });
+  } else {
+    let merged = List.fold(pass.changes, ~init=pass.previous.merged, ~f=(m, edit) =>
+      Id.Map.fold(edit.before, ~init=m, ~f=(~key, ~data as _, m) =>
+        Id.Map.mem(edit.after, key) ? m : Id.Map.remove(m, key)
+      )
+    );
+    List.fold(pass.changes, ~init=merged, ~f=(m, edit) =>
+      merge_infos(m, edit.after)
+    );
+  };
+  (merged, join(merged, rest));
+};
 
 type reuse =
   | Fresh
@@ -564,7 +555,8 @@ let prepare =
       | _ => false
       };
     if (!kept) {
-      pass.changed = [key, ...pass.changed];
+      let before = Option.value_map(old, ~default=Map.empty, ~f=s => s.local);
+      pass.changes = [{definition:Some(key), before, after:saved.local}, ...pass.changes];
       pass.bindings = Id.Map.set(pass.bindings, ~key, ~data=saved);
     };
     (saved.finished, m);
@@ -572,7 +564,9 @@ let prepare =
   (down.binding, m, complete);
 };
 
-let empty = probe_ids => {
+let empty = (~surrounding=Map.empty, probe_ids) => {
+  surrounding,
+  other: Id.Map.empty,
   bindings: Id.Map.empty,
   statements: Id.Map.empty,
   declarations: Id.Map.empty,
@@ -608,7 +602,7 @@ let start = (~previous, ~probe_ids) => {
     bindings: previous.bindings,
     visited: ObjectTable.create(),
     remaining: Id.Map.length(previous.bindings),
-    changed: [],
+    changes: [],
     stopped: false,
     completed: [],
     statements: Id.Map.empty,
@@ -618,14 +612,30 @@ let start = (~previous, ~probe_ids) => {
   pass;
 };
 
-let finish = (~probe_ids, pass, m) => {
-  let (merged, m) = assemble(pass, m);
+/* Statements and type declarations, unlike let fragments, are present
+   during the enclosing rule. Keep its final writes at those sites. */
+let separate = (units, (rest, other)) =>
+  Id.Map.fold(units, ~init=(rest,other), ~f=(~key, ~data, (rest,other)) => {
+    let (rest, infos) = Id.Map.fold(data.infos, ~init=(rest,data.infos),
+      ~f=(~key, ~data, (rest,infos)) => {
+        let actual = switch(Id.Map.find(rest,key)){ | Some(i) => i | None => raise(Overlap) };
+        (Id.Map.remove(rest,key), phys_equal(actual,data) ? infos : Id.Map.set(infos,~key,~data=actual));
+      });
+    if (Id.Map.mem(other,key)) {raise(Overlap);};
+    (rest, Id.Map.set(other,~key,~data=infos));
+  });
+
+let finish = (~probe_ids, pass, rest) => {
+  let (merged, m) = assemble(pass, rest);
+  let (surrounding, other) = separate(pass.declarations, separate(pass.statements,(rest,Id.Map.empty)));
   if (Id.Map.length(merged) != pass.local_size || Id.Map.mem(m, Id.invalid)) {
     raise(Overlap);
   };
   (
     m,
     {
+      surrounding,
+      other,
       containers: pass.containers,
       bindings: pass.bindings,
       statements: pass.statements,
@@ -634,4 +644,24 @@ let finish = (~probe_ids, pass, m) => {
       probes: probe_ids,
     },
   );
+};
+
+/* The let changes came from the very decisions used by assemble.
+   For the remaining units compare only identities of local maps. */
+let changes = (pass, cache: cache, shards) => {
+  let previous = pass.previous;
+  let surrounding = join(cache.surrounding, shards);
+  let edits = ref(pass.changes);
+  let note = (key, before, after) =>
+    if (!phys_equal(before,after)) {
+      edits := [{definition:Some(key),before,after}, ...edits^];
+    };
+  Id.Map.iteri(previous.other, ~f=(~key, ~data) =>
+    if (!Id.Map.mem(cache.other,key)) {note(key,data,Map.empty);}
+  );
+  Id.Map.iteri(cache.other, ~f=(~key, ~data) =>
+    note(key, Option.value(Id.Map.find(previous.other,key),~default=Map.empty), data)
+  );
+  let shell = {definition:None, before:previous.surrounding, after:surrounding};
+  ({...cache,surrounding}, [shell, ...edits^]);
 };

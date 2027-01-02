@@ -212,3 +212,30 @@ let check = (~ana=?, actual: CachedStatics.t) => {
   sites_agree(r, expected, actual.info_map);
   whole;
 };
+
+/* An independent reader removes all the old sites before installing
+   any replacements. A moved id can occur on both sides. */
+let apply = (previous, changes) =>
+  switch (changes) {
+  | Statics.Replace(m) => m
+  | Patch(edits) =>
+    let kept = List.fold(edits, ~init=previous, ~f=(m, edit) =>
+      Id.Map.fold(edit.before, ~init=m, ~f=(~key, ~data as _, m) =>
+        Id.Map.remove(m, key)
+      )
+    );
+    List.fold(edits, ~init=kept, ~f=(m, edit) =>
+      Id.Map.merge_skewed(m,edit.after,~combine=(~key as _,_,info) => info)
+    );
+  };
+
+/* Applying the reported changes to the previous answer gives exactly
+   the sites of this check, and agrees with a fresh check. */
+let changes_agree = (previous, before, actual: CachedStatics.t, fresh) => {
+  let (m, _, cache, changes) =
+    Statics.incremental(~previous, ~probe_ids=actual.probe_ids, ctx, actual.term);
+  let rebuilt = apply(before, changes);
+  require("changes_agree: all and only current sites", Id.Map.equal(phys_equal,m,rebuilt));
+  sites_agree(relation(actual.term),fresh,rebuilt);
+  (Some(cache),rebuilt);
+};

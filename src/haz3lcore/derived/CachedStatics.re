@@ -420,7 +420,7 @@ let from_term =
           && Option.is_none(ana)
           && settings.CoreSettings.statics =>
       let previous = Walks.previous(~root, before);
-      let (m, elab, cache) =
+      let (m, elab, cache, _) =
         Statics.incremental(~previous, ~probe_ids, ctx_init, term);
       Walks.forget(before);
       Walks.publish(~root, m, cache);

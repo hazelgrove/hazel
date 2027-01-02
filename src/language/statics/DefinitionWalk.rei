@@ -82,10 +82,20 @@ type walk('a) =
 let run: walk('a) => 'a;
 let after_step: (walk('a), 'a => 'a) => walk('a);
 
+/* A fragment belongs to the binder, type declaration or statement at
+   definition. None covers enclosing syntax, extra shard ids and the
+   ordinary suffix after a changed scope. Remove every before first,
+   then install every after. A site can move between fragments. */
+type change = {
+  definition: option(Id.t),
+  before: Map.t,
+  after: Map.t,
+};
 type cache;
 type pass;
 exception Overlap;
-let empty: Id.Map.t(unit) => cache;
+let empty: (~surrounding: Map.t=?, Id.Map.t(unit)) => cache;
+let changes: (pass, cache, Map.t) => (cache,list(change));
 let container: (~pass: pass, ~ctx: Ctx.t, Pat.t, let_binding) => let_binding;
 let active: option(pass) => option(pass);
 let start: (~previous: option(cache), ~probe_ids: Id.Map.t(unit)) => pass;

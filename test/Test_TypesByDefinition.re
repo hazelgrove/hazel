@@ -9,6 +9,7 @@ let settings = CoreSettings.on;
 
 let step = (~root, previous, z) => {
   Edit.after_key(~root, z);
+  let cache = CachedStatics.Walks.previous(~root, previous);
   let current =
     CachedStatics.init(
       ~previous,
@@ -18,11 +19,13 @@ let step = (~root, previous, z) => {
       ~is_dynamic_term=false,
       z,
     );
-  ignore(WholeCheck.check(current));
+  let (fresh, _) = WholeCheck.check(current);
+  ignore(WholeCheck.changes_agree(cache,previous.info_map,current,fresh));
   current;
 };
 
 let term_step = (~probes=Eval.no_probes, previous, term) => {
+  let cache = CachedStatics.Walks.previous(~root=Exp, previous);
   let current =
     CachedStatics.init_from_term(
       ~previous,
@@ -34,7 +37,8 @@ let term_step = (~probes=Eval.no_probes, previous, term) => {
       ~is_dynamic_term=false,
       term,
     );
-  ignore(WholeCheck.check(current));
+  let (fresh, _) = WholeCheck.check(current);
+  ignore(WholeCheck.changes_agree(cache,previous.info_map,current,fresh));
   current;
 };
 
@@ -383,6 +387,7 @@ let neighbors = root =>
 
 /* Replay adjacent states even through undo, redo, probe and fold changes. */
 let history_agrees = keys => {
+  let prior = ref((None,Statics.Map.empty));
   Test_EditSequence.run(
     ~evaluate=Fn.id,
     ~attempt=_ => (),
@@ -402,7 +407,9 @@ let history_agrees = keys => {
           true,
           FloatLitBits.same_exp(st.term, current),
         );
-        ignore(WholeCheck.check(st));
+        let (fresh,_) = WholeCheck.check(st);
+        let (cache, before) = prior^;
+        prior := WholeCheck.changes_agree(cache,before,st,fresh);
       },
     keys,
   );
@@ -918,9 +925,9 @@ let probe_only = () => {
 
 let warm_entries = () => {
   let analyze = (~probe_ids, ctx, term) => {
-    let (_, _, cached) =
+    let (_, _, cached, _) =
       Statics.incremental(~previous=None, ~probe_ids, ctx, term);
-    let (m, e, _) =
+    let (m, e, _, _) =
       Statics.incremental(~previous=Some(cached), ~probe_ids, ctx, term);
     (m, e);
   };
@@ -1087,7 +1094,7 @@ let expected = () => {
   let term = Programs.parse("1");
   let check = (previous, atom) => {
     let ana = Typ.temp(Atom(atom));
-    let (info_map, elaborated, cache) =
+    let (info_map, elaborated, cache, _) =
       Statics.incremental(~previous, ~ana, WholeCheck.ctx, term);
     let st = {
       ...CachedStatics.empty,
@@ -1567,6 +1574,24 @@ let binder_spelling = () => {
   ignore(List.fold(spellings, ~init=None,~f=check));
 };
 
+/* A reader gets the changed binding and can keep the unaffected one. */
+let changed_binding = () => {
+  let a = Programs.parse("let x = 1 in let y = 2 in 0");
+  let b = token(~keep_id=true, "2", "3", a);
+  let (_, _, cache, _) = Statics.incremental(~previous=None,WholeCheck.ctx,a);
+  let (_, _, _, changes) = Statics.incremental(~previous=Some(cache),WholeCheck.ctx,b);
+  switch (a.term, changes) {
+  | (Let(p,_,{term:Let(q,_,_),_}), Patch(edits)) =>
+    let present = pat =>
+      List.exists(edits, ~f=edit =>
+        Option.equal(Id.equal,edit.definition,Some(Pat.rep_id(pat)))
+      );
+    check(bool,"unchanged definition",false,present(p));
+    check(bool,"edited definition",true,present(q));
+  | _ => fail("expected a patch for the two bindings")
+  };
+};
+
 let tests = (
   "Types by definition",
   literal_edits
@@ -1583,6 +1608,7 @@ let tests = (
     test_case("4000 members", `Slow, () => long(true)),
     test_case("A changed finish", `Quick, uses),
     test_case("A new spelling at the binder", `Quick, binder_spelling),
+    test_case("Only the changed binding", `Quick, changed_binding),
     test_case("Signed zero", `Quick, zero),
     test_case("Probe-only changes", `Quick, probe_only),
     test_case("Program entries after reuse", `Quick, warm_entries),

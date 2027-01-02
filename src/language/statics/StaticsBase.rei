@@ -15,7 +15,7 @@ module Map: {
       t
     ) =>
     option(t);
-  let add_missing_info: (list(Id.t), Info.t, t) => t;
+  let add_missing_info: (~added: Id.t => unit=?, list(Id.t), Info.t, t) => t;
   /* Changes what is recorded of the expression with this id, at all of its ids.
      What is recorded is of the expression as written, also where a rule has put
      something around it. Without an entry, as in a pass for the type only,

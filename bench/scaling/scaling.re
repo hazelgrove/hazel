@@ -1052,7 +1052,7 @@ let probe_refresh_work = n => {
     EditorWork.zipper_of(String.concat("", List.init(n, line)) ++ "0");
   let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
   let ctx = Builtins.ctx_init(Some(Int));
-  let (info_map, _, previous) =
+  let (info_map, _, previous, _) =
     Statics.incremental(~previous=None, ctx, term);
   let z =
     AutoProbePerform.update_autoprobe(
@@ -1113,7 +1113,7 @@ let check_key = (engine, shape, n, side) => {
       count(() =>
         switch (engine) {
         | "reuse" =>
-          let (m, elab, cache) = Statics.incremental(~previous, ctx, term);
+          let (m, elab, cache, _) = Statics.incremental(~previous, ctx, term);
           (m, elab, Some(cache));
         | "whole" =>
           let (m, elab) = Statics.whole(ctx, term);
