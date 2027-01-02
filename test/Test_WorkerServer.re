@@ -176,10 +176,12 @@ let test_supersede_keeps_other_keys = () =>
         },
         callbacks: callbacks("old"),
         ack_retries: 0,
+        owners: [("hidden", 1), ("impl", 1)],
       };
-      let (batch, merged) =
+      let (batch, merged, _) =
         Web.WorkerClient.supersede(
           Some(prev),
+          ~request_id=2,
           [("impl", value)],
           callbacks("new"),
         );
@@ -228,6 +230,7 @@ let latest_of = (id, keys, callbacks): Web.WorkerClient.latest => {
   },
   callbacks,
   ack_retries: 0,
+  owners: List.map(keys, ~f=key => (key, id)),
 };
 
 /* Fire every callback for [keys], in a fixed order. */
@@ -247,9 +250,10 @@ let test_supersede_routes_all_callbacks = () =>
       let log = ref([]);
       let prev =
         latest_of(1, ["hidden", "impl"], logging_callbacks(log, "old"));
-      let (_, merged) =
+      let (_, merged, _) =
         Web.WorkerClient.supersede(
           Some(prev),
+          ~request_id=2,
           [("impl", supersede_value())],
           logging_callbacks(log, "new"),
         );
@@ -282,12 +286,14 @@ let test_supersede_nothing_to_carry = () =>
       let batch = [("a", supersede_value()), ("b", supersede_value())];
       let keys = b => List.map(b, ~f=fst);
       /* no request in flight */
-      let (b0, c0) = Web.WorkerClient.supersede(None, batch, fresh);
+      let (b0, c0, _) =
+        Web.WorkerClient.supersede(None, ~request_id=2, batch, fresh);
       check(list(string), "no prev: batch", ["a", "b"], keys(b0));
       fire_all(c0, ["a"]);
       /* the new batch covers every old key: old callbacks are dropped */
       let prev = latest_of(1, ["a"], logging_callbacks(log, "old"));
-      let (b1, c1) = Web.WorkerClient.supersede(Some(prev), batch, fresh);
+      let (b1, c1, _) =
+        Web.WorkerClient.supersede(Some(prev), ~request_id=2, batch, fresh);
       check(list(string), "covered: batch", ["a", "b"], keys(b1));
       fire_all(c1, ["a"]);
       check(
@@ -307,9 +313,10 @@ let test_supersede_twice = () =>
     () => {
       let log = ref([]);
       let a = latest_of(1, ["x", "y", "z"], logging_callbacks(log, "A"));
-      let (batch_b, cb_b) =
+      let (batch_b, cb_b, owners_b) =
         Web.WorkerClient.supersede(
           Some(a),
+          ~request_id=2,
           [("y", supersede_value())],
           logging_callbacks(log, "B"),
         );
@@ -320,13 +327,21 @@ let test_supersede_twice = () =>
         },
         callbacks: cb_b,
         ack_retries: 0,
+        owners: owners_b,
       };
-      let (batch_c, cb_c) =
+      let (batch_c, cb_c, owners_c) =
         Web.WorkerClient.supersede(
           Some(b),
+          ~request_id=3,
           [("z", supersede_value())],
           logging_callbacks(log, "C"),
         );
+      check(
+        list(pair(string, int)),
+        "owners follow each key's original request",
+        [("z", 3), ("y", 2), ("x", 1)],
+        owners_c,
+      );
       check(
         list(string),
         "keys: C's first, then B's y, then A's x",
@@ -340,6 +355,42 @@ let test_supersede_twice = () =>
         "x to A, y to B, z to C",
         [("A", "result", "x"), ("B", "result", "y"), ("C", "result", "z")],
         log^,
+      );
+    },
+  );
+
+let test_supersede_drops_unowned_keys = () =>
+  test_case(
+    "supersede carries only keys whose cells still own their request",
+    `Quick,
+    () => {
+      let log = ref([]);
+      let a =
+        latest_of(
+          1,
+          ["prelude", "lemmas", "theorem"],
+          logging_callbacks(log, "A"),
+        );
+      let (batch_b, _, owners_b) =
+        Web.WorkerClient.supersede(
+          ~keep=
+            (key, owner_id) => String.equal(key, "prelude") && owner_id == 1,
+          Some(a),
+          ~request_id=2,
+          [("lemmas", supersede_value())],
+          logging_callbacks(log, "B"),
+        );
+      check(
+        list(string),
+        "only owned keys ride along",
+        ["lemmas", "prelude"],
+        List.map(batch_b, ~f=fst),
+      );
+      check(
+        list(pair(string, int)),
+        "carried prelude keeps original owner",
+        [("lemmas", 2), ("prelude", 1)],
+        owners_b,
       );
     },
   );
@@ -370,9 +421,10 @@ let test_cancel_drops_in_flight = () =>
         true,
         Option.is_none(Web.WorkerClient.latest_request^),
       );
-      let (batch, cb) =
+      let (batch, cb, _) =
         Web.WorkerClient.supersede(
           Web.WorkerClient.latest_request^,
+          ~request_id=2,
           [("new_cell", supersede_value())],
           logging_callbacks(log, "new"),
         );
@@ -412,8 +464,7 @@ let request =
 };
 
 /* The cache that the worker's evaluation of a request leaves. */
-let run = (~prev=?, exp: Exp.t) => {
-  let (_, value) = request(~prev?, exp);
+let run_request = value => {
   switch (WorkerServer.start_evaluation(value)) {
   | CompletedImmediately(_) => fail("evaluation failed")
   | Yielding(evaluation) =>
@@ -425,6 +476,8 @@ let run = (~prev=?, exp: Exp.t) => {
     }
   };
 };
+
+let run = (~prev=?, exp) => run_request(snd(request(~prev?, exp)));
 
 /* Id-preserving edit of the program's top-level `_ + n`: only the addend
  * literal's payload changes, every id stays (the zipper keeps the ids of
@@ -484,10 +537,12 @@ let fib_17_id = (elab: Exp.t): Id.t => {
    threshold. */
 let fib_src = "let fib = fun x -> if x < 1 then 1 else fib(x-1) + fib(x-2) in\nfib(17) + 1";
 
+/* Crossing 100,000 steps for real takes over half a second. The quick test
+   below gives the same edit costs on both sides of that boundary. */
 let test_expensive_small_program_reuses = (): test_case(_) =>
   test_case(
     "an expensive small program reuses its last evaluation",
-    `Quick,
+    `Slow,
     () => {
       let exp1 = Test_Evaluator_Prelude.parse_exp(fib_src);
       let (_, req1) = request(exp1);
@@ -498,7 +553,7 @@ let test_expensive_small_program_reuses = (): test_case(_) =>
         Id.Map.length(req1.eval_info_map.statics)
         < WorkerServer.incremental_min_statics,
       );
-      let incr1 = run(exp1);
+      let incr1 = run_request(req1);
       check(
         bool,
         "cold run has nothing to reuse",
@@ -520,7 +575,7 @@ let test_expensive_small_program_reuses = (): test_case(_) =>
       let exp2 = set_addend(2, exp1);
       let (_, req2) = request(~prev=incr1, exp2);
       let fib_id = fib_17_id(req2.expr);
-      let incr2 = run(~prev=incr1, exp2);
+      let incr2 = run_request(req2);
       check(
         bool,
         "the edit reuses fib(17)",
@@ -566,13 +621,33 @@ let test_cheap_small_program_skips_reuse = (): test_case(_) =>
           Test_Evaluator_Incremental.rerun(~prev=incr1, exp2),
         ),
       );
-      let incr2 = run(~prev=incr1, exp2);
+      let run_at = steps =>
+        run(
+          ~prev={
+            ...incr1,
+            steps,
+          },
+          exp2,
+        );
+      let reused = steps => !Id.Map.is_empty(run_at(steps).reused);
       check(
         bool,
         "the worker evaluates it all anyway",
-        true,
-        Id.Map.is_empty(incr2.reused),
+        false,
+        reused(incr1.steps),
       );
+      let threshold = WorkerServer.incremental_min_prev_steps;
+      check(bool, "just below the threshold", false, reused(threshold - 1));
+      let incr_at = run_at(threshold);
+      check(
+        bool,
+        "at the threshold",
+        true,
+        !Id.Map.is_empty(incr_at.reused),
+      );
+      check(bool, "cold run recorded steps", true, incr1.steps > 0);
+      /* Replayed entries carry their steps, so the gate stays on. */
+      check(int, "cost survives reuse", incr1.steps, incr_at.steps);
     },
   );
 
@@ -584,6 +659,7 @@ let tests = [
       test_supersede_routes_all_callbacks(),
       test_supersede_nothing_to_carry(),
       test_supersede_twice(),
+      test_supersede_drops_unowned_keys(),
       test_cancel_drops_in_flight(),
     ],
   ),

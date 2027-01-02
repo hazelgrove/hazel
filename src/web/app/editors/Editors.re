@@ -157,8 +157,7 @@ module Store = {
       ~settings,
       ~default_names,
       ~default_current,
-    )
-    |> ScratchMode.integrate_share(~settings);
+    );
   };
 
   let load_documentation = (~settings) => {
@@ -175,14 +174,23 @@ module Store = {
     ConfigurationMode.StoreConfig.load()
     |> ConfigurationMode.Model.unpersist(~settings);
 
-  let load = (~settings, ~instructor_mode) => {
-    let has_share_params =
-      Option.is_some(JsUtil.QueryParams.get_param("name"))
-      && Option.is_some(JsUtil.QueryParams.get_param("share"));
+  let has_share = () =>
+    Option.is_some(JsUtil.QueryParams.get_param("share"));
+  let clear_share = () => JsUtil.QueryParams.remove_params(["name", "share"]);
 
-    if (has_share_params) {
-      Model.Scratch(load_scratch(~settings));
-    } else {
+  let load = (~settings, ~instructor_mode) => {
+    /* A link that can be read stays in the address: Main takes it out once
+       the scratchpad it opened is saved. */
+    switch (ScratchMode.read_share()) {
+    | Some((name, text)) =>
+      Model.Scratch(
+        load_scratch(~settings)
+        |> ScratchMode.add_shared(~settings, ~name, ~text),
+      )
+    | None =>
+      if (has_share()) {
+        clear_share();
+      };
       let mode = StoreMode.load();
       switch (mode) {
       | Scratch => Model.Scratch(load_scratch(~settings))
@@ -221,6 +229,14 @@ module Store = {
       ConfigurationMode.StoreConfig.save(ConfigurationMode.Model.persist(m));
     };
   };
+
+  /* Save before removing the link, so even an immediate reload finds
+     the scratchpad it opened. */
+  let link_followed = model =>
+    if (has_share()) {
+      save(model);
+      clear_share();
+    };
 
   /* What leaves the screen is saved. Autosave covers only what is on screen,
      so this runs wherever `to_` replaces `from` there: after each update
@@ -272,15 +288,81 @@ module Update = {
     // Exercises
     | Exercises(ExercisesMode.Update.t);
 
+  /* The path to the cell can disappear before its answer is applied.
+     Classify every route before lookup so adding one requires a decision. */
+  let cancelled_cell = (action: CellEditor.Update.t) =>
+    switch (action) {
+    | ResultAction(Answer(id, _)) => WorkerClient.is_abandoned(id)
+    | MainEditor(_)
+    | ResultAction(
+        ToggleStepper | StepperAction(_) | EvalEditorAction(_) |
+        UpdateResult(_) |
+        StartStreamingEval |
+        MergeStreamingEval(_) |
+        TheoremsAction(_),
+      ) =>
+      false
+    };
+
+  let cancelled = (action: t) =>
+    switch (action) {
+    | Scratch(CellAction(a))
+    | Configuration(CellAction(a))
+    | Tutorial(Tutorial(Editor(_, a)))
+    | Exercises(Exercise(Editor(_, a)))
+    | Exercises(TheoremExercise(Prelude(a) | Lemmas(a) | Theorem(a))) =>
+      cancelled_cell(a)
+    | Scratch(DrvAction(d))
+    | Exercises(Derivation(d)) =>
+      switch (d) {
+      | Editor(_, a) => cancelled_cell(a)
+      | MapEditor(_)
+      | Instructor(_)
+      | Refresh
+      | RefreshStatics => false
+      }
+    | SwitchMode(_)
+    | ShowConfig(_)
+    | Scratch(
+        RefreshStatics | AgentAction(_) | SwitchSlide(_) | ResetCurrent |
+        InitImportScratchpad(_) |
+        FinishImportScratchpad(_) |
+        Export |
+        Encode |
+        AddSlide |
+        AddDrvSlide |
+        RenameSlide |
+        DeleteSlide,
+      )
+    | Configuration(SwitchConfig(_) | ResetCurrent | RefreshStatics)
+    | Tutorial(
+        SwitchExercise(_) | ExportModule | ExportSubmission |
+        ExportTransitionary |
+        Tutorial(
+          RefreshStatics | ResetEditor(_) | ResetTutorial | MoveToNextExercise |
+          MoveToPrevExercise |
+          Change_report_view,
+        ),
+      )
+    | Exercises(
+        SwitchExercise(_) | ResetExercise | ExportModule | ExportSubmission |
+        ExportTransitionary |
+        Exercise(RefreshStatics | ResetEditor(_) | Instructor(_)) |
+        TheoremExercise(Instructor(_) | RefreshStatics),
+      ) =>
+      false
+    };
+
   let update_model =
       (
         ~globals: Globals.t,
         ~schedule_action: t => unit,
-        ~schedule_global: Globals.Update.t => unit,
+        ~apply_settings: Settings.Update.t => unit,
         action: t,
         model: Model.t,
       ) => {
     switch (action, model) {
+    | _ when cancelled(action) => return_quiet(model)
     | (Scratch(action), Scratch(m)) =>
       let* scratch =
         ScratchMode.Update.update(
@@ -295,7 +377,7 @@ module Update = {
       let* config =
         ConfigurationMode.Update.update(
           ~schedule_action=a => schedule_action(Configuration(a)),
-          ~schedule_global,
+          ~apply_settings,
           ~settings=globals.settings,
           action,
           m,
@@ -397,12 +479,12 @@ module Update = {
   };
 
   let update =
-      (~globals: Globals.t, ~schedule_action, ~schedule_global, action, model) => {
+      (~globals: Globals.t, ~schedule_action, ~apply_settings, action, model) => {
     let updated =
       update_model(
         ~globals,
         ~schedule_action,
-        ~schedule_global,
+        ~apply_settings,
         action,
         model,
       );

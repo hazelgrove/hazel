@@ -15,7 +15,6 @@ module Rows: {
   };
   type t = Util.IntMap.t(shape);
   let min_content_start: (list(Util.Point.row), t) => int;
-  let max_content_end: (list(Util.Point.row), t) => int;
 };
 module Shards: {
   [@deriving (show({ with_path: false }), sexp, yojson)]

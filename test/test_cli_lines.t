@@ -1,0 +1,91 @@
+A lone carriage return starts a new line in both the parser and the
+diagnostic. Check the source displayed under the reported location.
+
+  $ printf '\rx' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep -E ' --> |^2 \|' errors
+    --> -:2:1
+  2 | x
+
+Verbose tests read their excerpts from the same lines.
+
+  $ printf '\rtest true end' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js test -v - >results
+  $ grep '^PASS' results
+  PASS [line 2]: test true end
+
+A fold hides a line in the editor. All three file endings put x on line 3.
+
+  $ after_fold() {
+  >   printf 'let a = ^^fold(1 +%b2) in%bx' "$1" "$1" | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  >   grep -E ' --> |^3 \||\^$' errors
+  > }
+  $ after_fold '\n'
+    --> -:3:1
+  3 | x
+    | ^
+  $ after_fold '\r\n'
+    --> -:3:1
+  3 | x
+    | ^
+  $ after_fold '\r'
+    --> -:3:1
+  3 | x
+    | ^
+
+A table also occupies different rows on screen and in the file.
+
+  $ printf 'let a = ^^table([(a=1),\n(a=2)]) in\n  missing' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep -E ' --> |^3 \||\^$' errors
+    --> -:3:3
+  3 |   missing
+    |   ^^^^^^^
+
+Verbose test results use the same file positions.
+
+  $ printf 'let a = ^^fold(1 +\n2) in\ntest true end' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js test -v - >results
+  $ grep '^PASS' results
+  PASS [line 3]: test true end
+
+Each printed line is the indicated file line and the carets pick out
+the unbound variable named in the diagnostic.
+
+  $ node -e '
+  > const forms = ["^^fold(1)", "^^probe(1)", "^^table([(a=1)])", "^^fold(1 +\n2)"];
+  > let n = 0;
+  > for (const form of forms)
+  >   for (const gap of [" ", "\n  ", "\n\n"])
+  >     console.log("let a = " + form + " in" + gap + "missing" + n++ + ";");
+  > console.log("0");' >program
+  $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - <program 2>errors
+  [124]
+  $ node -e '
+  > const read = file => require("fs").readFileSync(file, "utf8");
+  > const lines = read("program").split("\n");
+  > const errors = read("errors");
+  > for (const name of read("program").match(/missing\d+/g)) {
+  >   const line = lines.findIndex(s => s.includes(name + ";"));
+  >   const col = lines[line].indexOf(name);
+  >   const n = line + 1;
+  >   const pad = " ".repeat(String(n).length);
+  >   const expected = ["error: Variable " + name + " is not bound",
+  >     pad + " --> -:" + n + ":" + (col + 1), pad + " |",
+  >     n + " | " + lines[line], pad + " | " + " ".repeat(col) + "^".repeat(name.length)];
+  >   if (!errors.includes(expected.join("\n"))) console.log("wrong file position for " + name);
+  > }'
+
+The opening parenthesis and the newline can be on either side of each
+other. The caret belongs under x in both files.
+
+  $ printf '^^probe(\nx)' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep -E ' --> |^2 \||\^$' errors
+    --> -:2:1
+  2 | x)
+    | ^
+  $ printf '\n^^probe(x)' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep -E ' --> |^2 \||\^$' errors
+    --> -:2:9
+  2 | ^^probe(x)
+    |         ^

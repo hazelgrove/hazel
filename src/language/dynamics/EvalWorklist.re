@@ -46,7 +46,6 @@ let shape_of = (exp: Exp.t): shape =>
   | Dot(_)
   | LivelitName(_)
   | Var(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | Ap(_)
@@ -145,6 +144,7 @@ let is_top_level_leaf =
   | InfoTPat(_)
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_)
   | InfoLabel(_)
   | Secondary(_) => false

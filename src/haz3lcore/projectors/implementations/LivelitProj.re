@@ -47,7 +47,6 @@ module Shape = {
     | Var(_)
     | Let(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | FixF(_)
     | TyAlias(_)
@@ -106,6 +105,7 @@ module Shape = {
     | Sig(_)
     | MPat(_)
     | Label(_)
+    | Hyp(_)
     | Drv(_)
     | Any () =>
       print_endline("Warning - LivelitProj.replace_model_term: not an Exp");
@@ -132,6 +132,7 @@ module M: Projector = {
     | Some(InfoSig(_))
     | Some(InfoMPat(_))
     | Some(InfoLabel(_))
+    | Some(InfoHyp(_))
     | Some(Secondary(_))
     | None => None
     };
@@ -157,6 +158,7 @@ module M: Projector = {
     | Sig(_)
     | MPat(_)
     | Label(_)
+    | Hyp(_)
     | Drv(_)
     | Any () => None
     };
@@ -225,13 +227,18 @@ module M: Projector = {
             };
           };
 
-          let list_contents = ll.view(model, action_callback);
+          let list_contents =
+            switch (ll.view(model, action_callback)) {
+            | LivelitCtx.Vdom(node) => node
+            /* An HTML value's handlers make actions. */
+            | LivelitCtx.Html(html) =>
+              HazelDOM.render({ HazelDOM.inject: action_callback }, html)
+            };
           Node.div(
             ~attrs=[
               Attr.class_(ll_name),
               Attr.id(Id.cls(info.id)),
-              /* keep keys typed into the livelit's own controls out of the editor */
-              Attr.on_keydown(_ => Effect.Stop_propagation),
+              HazelDOM.keep_keys,
             ],
             [list_contents],
           );

@@ -31,11 +31,7 @@ let parse = (ctrs): Exp.t => {
 let small = lazy(parse(5));
 let large = lazy(parse(60));
 
-let nodes_built = (walk: unit => unit): int => {
-  let before = IdTagged.built^;
-  walk();
-  IdTagged.built^ - before;
-};
+let nodes_built = walk => snd(WorkCount.nodes_built(walk));
 
 let elab = exp => snd(StandaloneProgram.statics_and_elab(exp));
 
@@ -127,6 +123,7 @@ let prints_lists = (name, with_: Exp.t => Exp.t) =>
           ignore(
             Haz3lcore.(
               ExpToSegment.exp_to_segment(
+                ~ctx=ExpToSegment.in_scope_everywhere,
                 ~settings=
                   ExpToSegment.Settings.of_core(
                     ~inline=true,
@@ -185,17 +182,20 @@ let tests = (
       },
     ),
     takes_each_once(
-      "Exp.annotation_trace",
+      "Exp.fast_equal_with_annotations",
       ~objects=3,
       exp => {
         let elab = elab(exp);
-        () => ignore(Exp.annotation_trace(elab): IdTagged.annotation_trace);
+        let other = Exp.replace_all_ids(elab);
+        () => ignore(Exp.fast_equal_with_annotations(elab, other): bool);
       },
     ),
-    /* The value is the only thing that has its types built again. */
+    /* The value is the only thing that has its types built again, and what a
+       closure in it held once more, as each expansion of a closure has its own
+       ids (Substitution.in_exp). */
     takes_each_once(
       "Evaluation",
-      ~objects=3,
+      ~objects=4,
       exp => {
         let evaluation = evaluation(exp);
         () => ignore(evaluation());
@@ -231,6 +231,7 @@ let tests = (
     keeps_objects("Exp.replace_all_ids", Exp.replace_all_ids),
     keeps_objects("DHExp.ty_subst", exp =>
       DHExp.ty_subst(
+        ~into_closures=true,
         Typ.fresh(Atom(Int)),
         TPat.fresh(Var(TyVar.of_written("a"))),
         exp,

@@ -32,6 +32,28 @@ type t =
   | Bool(bool)
   | String(string);
 
+/* `show` is no such text: it rounds a float to 12 digits. */
+let key = (a: t): string =>
+  switch (a) {
+  | Int(n) => "i" ++ Bigint.to_string(n)
+  | SInt(n) => "s" ++ Int.to_string(n)
+  | Nat(n) => "n" ++ Bigint.to_string(n)
+  | Float(x) => "f" ++ Int64.to_string(FloatUtil.bits(x))
+  | Bool(b) => "b" ++ Bool.to_string(b)
+  | String(s) => "t" ++ s
+  };
+
+/* The minus in the literal's spelling, including that of negative zero. */
+let is_negative = (a: t) =>
+  switch (a) {
+  | Int(n) => Bigint.(n < zero)
+  | SInt(n) => n < 0
+  | Float(f) => Float.ieee_negative(f)
+  | Nat(_)
+  | String(_)
+  | Bool(_) => false
+  };
+
 let cls_of_kind = (type a, kind: kind(a)): cls =>
   switch (kind) {
   | Int => Int
@@ -164,6 +186,12 @@ let string_of_float = (f: float): string =>
     );
   };
 
+/* Conversion to a big integer truncates a finite float. On either infinity
+   or NaN it would raise instead of reporting a failed conversion. */
+let bigint_of_float = f =>
+  Float.is_finite(f)
+    ? Ok(Bigint.of_float(f)) : Error(InvalidOperationError.IntegerTooBig);
+
 let convert =
     (type a, type b, from: kind(a), to_: kind(b), v: a)
     : result(b, InvalidOperationError.t) => {
@@ -201,10 +229,10 @@ let convert =
 
   | (Float, Float) => Ok(v)
   | (Float, SInt) => Ok(int_of_float(v))
-  | (Float, Int) => Ok(Bigint.of_float(v))
+  | (Float, Int) => bigint_of_float(v)
   | (Float, Nat) =>
     Float.(v < 0.0)
-      ? Error(InvalidOperationError.NegativeNat) : Ok(Bigint.of_float(v))
+      ? Error(InvalidOperationError.NegativeNat) : bigint_of_float(v)
   | (Float, Bool) => Ok(!Float.equal(v, 0.0))
   | (Float, String) => Ok(string_of_float(v))
 

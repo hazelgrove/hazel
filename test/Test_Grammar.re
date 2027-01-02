@@ -45,15 +45,15 @@ let typ_constructors = {
       "ParenTyp SumTyp UnknownType UnknownType(Internal) "
       ++ "UnknownType(EmptyHole) TupleType ArrayType ArrowType TypVar "
       ++ "InvalidTyp PolyType TypAbsType TypParamAp TypTuple RecType LabelType TupLabelType IndicationTyp "
-      ++ "ProdProjection ProdExtension Sig Variant BadEntry InvalidTPat "
-      ++ "VarTPat ParamTPat TupleTPat ParenTPat SigItemLet SigItemType SigItemModule ParenPat AscPat AtomPat VarPat "
-      ++ "ConstructorPat TuplePat ConsPat ListPat ApPat InvalidPat "
+      ++ "ModuleProjection ProdProjection ProdExtension Sig Variant BadEntry InvalidTPat "
+      ++ "VarTPat ParamTPat TupleTPat ParenTPat SigItemLet SigItemType SigItemTypeAbstract SigItemModule ParenPat AscPat AtomPat VarPat "
+      ++ "ConstructorPat TuplePat ConsPat ListPat ApPat TypeParamsPat ArgumentsMPat TypeParamsMPat InvalidPat "
       ++ "TupLabelPat LabelPat IndicationPat InvalidMPat VarMPat AscMPat",
     ),
   nullary:
     words(
       "IntType SIntType StringType FloatType BoolType NatType VoidType "
-      ++ "EmptyHoleMPat "
+      ++ "EmptyHoleMPat SigItemHole "
       ++ "ExplicitNonlabelType EmptyHoleTPat EmptyHolePat WildPat "
       ++ "ExplicitNonlabelPat",
     ),
@@ -83,10 +83,7 @@ let exp_constructors = {
 };
 
 let switched_off = {
-  applied:
-    words(
-      "ProofObject ProofOfType BinHole BinHolePat BinHoleTyp BinHoleTPat",
-    ),
+  applied: words("BinHole BinHolePat BinHoleTyp BinHoleTPat"),
   nullary: [],
 };
 
@@ -112,21 +109,49 @@ let is_nullary_constructor = (atom: string): bool => {
   );
 };
 
-/* [gen] reaches every constructor of [reached], none of [unreached], none of
+let sample = (~until_reached, sexp_of, gen, walk, missing) => {
+  let draws = 3000;
+  let rand = Stdlib.Random.State.make([|42|]);
+  let rec draw = left =>
+    if (left > 0 && (!until_reached || missing())) {
+      QCheck.Gen.generate1(~rand, gen) |> sexp_of |> walk;
+      draw(left - 1);
+    } else {
+      Printf.printf("%d draws\n", draws - left);
+    };
+  draw(draws);
+};
+
+/* Replay the Menhir and the two Printed quick laws at the CI seed.
+   Draw the seeds for shadowing too, to keep the same random streams. */
+let quick_sample = (walk, _missing) => {
+  open MenhirParser.AST;
+  let replay = (count, cases, visit) => {
+    let rand = Stdlib.Random.State.make([|42|]);
+    for (_i in 1 to count) {
+      visit(QCheck.Gen.generate1(~rand, cases.QCheck.gen));
+    };
+  };
+  let exp = e => walk(sexp_of_exp(e));
+  Test_Menhir.(replay(quick_count, quick_cases, exp));
+  Test_Printed.(
+    replay(normal_form_count, quick_exp(Fn.id), ((e, _)) => exp(e));
+    replay(
+      normal_form_count,
+      quick_pat_typ(Fn.id),
+      ((p, t, _)) => {
+        walk(sexp_of_pat(p));
+        walk(sexp_of_typ(t));
+      },
+    );
+  );
+};
+
+/* The sample reaches every constructor of [reached], none of [unreached], none of
    those switched off with [@weight 0], and none that is in no list; it fills
    in no constructor's type and no `fun`'s name; and each draw leaves the
    shared list budget as it found it. */
-/* Of [draws] terms, or only until all of [reached] were drawn: then the checks
-   for what should not be drawn see fewer. */
-let check_generator_coverage =
-    (
-      ~until_reached,
-      ~draws=3000,
-      ~reached,
-      ~unreached,
-      sexp_of: 'a => Sexplib.Sexp.t,
-      gen,
-    ) => {
+let check_generator_coverage = (~reached, ~unreached, draw) => {
   let applied = Hash_set.create((module String));
   let atoms = Hash_set.create((module String));
   let filled_in = Hash_set.create((module String));
@@ -171,21 +196,13 @@ let check_generator_coverage =
         List.iter(~f=walk, [arg, ...args]);
       }
     | List(l) => List.iter(~f=walk, l);
-  let rand = Stdlib.Random.State.make([|42|]);
   let budget = MenhirParser.AST.ppx_size_budget^;
   let missing = () =>
     List.exists(reached, ~f=({ applied: a, nullary: n }) =>
       List.exists(a, ~f=c => !Hash_set.mem(applied, c))
       || List.exists(n, ~f=c => !Hash_set.mem(atoms, c))
     );
-  let rec draw = left =>
-    if (left > 0 && (!until_reached || missing())) {
-      QCheck.Gen.generate1(~rand, gen) |> sexp_of |> walk;
-      draw(left - 1);
-    } else {
-      Printf.printf("%d draws\n", draws - left);
-    };
-  draw(draws);
+  draw(walk, missing);
   check(int, "shared list budget", budget, MenhirParser.AST.ppx_size_budget^);
   check(
     list(string),
@@ -230,25 +247,28 @@ let check_generator_coverage =
   );
 };
 
-let full_exp_coverage = (~until_reached, ()) =>
+let full_exp_coverage = (~quick, ()) =>
   check_generator_coverage(
-    ~until_reached,
-    /* A quick run ends once all are reached, mostly after some 3000 draws. */
-    ~draws=until_reached ? 20000 : 3000,
     ~reached=[exp_constructors, typ_constructors],
     ~unreached=[],
-    MenhirParser.AST.sexp_of_exp,
-    MenhirParser.AST.gen_exp_full(~fuel=?until_reached ? Some(2) : None, ()),
+    quick
+      ? quick_sample
+      : sample(
+          ~until_reached=false,
+          MenhirParser.AST.sexp_of_exp,
+          MenhirParser.AST.gen_exp_full(),
+        ),
   );
 
-/* A type holds expressions only in `ProofOfType`, which is switched off. */
 let full_typ_coverage = (~until_reached, ()) =>
   check_generator_coverage(
-    ~until_reached,
     ~reached=[typ_constructors],
     ~unreached=[exp_constructors],
-    MenhirParser.AST.sexp_of_typ,
-    MenhirParser.AST.gen_typ_full(),
+    sample(
+      ~until_reached,
+      MenhirParser.AST.sexp_of_typ,
+      MenhirParser.AST.gen_typ_full(),
+    ),
   );
 
 /* A draw builds only what it can use. The ppx builds a generator for every
@@ -311,13 +331,15 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
       | LabelLit => label_lit("label")
       | Tuple => tuple([])
       | TupleExtension => tuple_extension(empty_hole(), empty_hole())
-      | Dot => dot(empty_hole(), Label.empty_hole())
+      | Dot
+      | ModuleProjection
+      | TupleProjection => dot(empty_hole(), Label.empty_hole())
+      | ModuleMember => label_lit("label")
       | LivelitName => livelit_name("^slider")
       | LivelitAp => livelit_ap(Forward, livelit_name("^slider"), int(1))
       | Var => var("x")
       | Let => let_(Pat.empty_hole(), empty_hole(), empty_hole())
-      | Theorem => theorem(Pat.empty_hole(), empty_hole(), empty_hole())
-      | ProofObject => proof_object(Exp.empty_hole())
+      | Theorem => theorem(Hyp.empty_hole(), empty_hole(), empty_hole())
       | Forall => forall(Pat.empty_hole(), empty_hole())
       | FixF => fix_f(Pat.empty_hole(), empty_hole(), None)
       | TyAlias =>
@@ -421,7 +443,6 @@ let sample_type = (cls_typ: Typ.cls): Grammar.UnitGrammar.typ => {
       | Parens => parens(unknown(Hole(EmptyHole)))
       | Rec => rec_(TPat.var("x"), unknown(Hole(EmptyHole)))
       | Poly => poly(TPat.var("x"), unknown(Hole(EmptyHole)))
-      | ProofOf => proof_of(Exp.var("x"))
       | EmptyHole => unknown(Hole(EmptyHole))
       | SynSwitch => unknown(SynSwitch)
       | Internal => unknown(Internal)
@@ -434,6 +455,12 @@ let sample_type = (cls_typ: Typ.cls): Grammar.UnitGrammar.typ => {
         prod_extension(unknown(Hole(EmptyHole)), unknown(Hole(EmptyHole)))
       | Constructor => assert(false) // Excluded because there is no Typ constructor
       | Deferral => deferral()
+      | ModuleRef => var("M")
+      | ModuleProjection => {
+          term: Path(Select(var("M"), TypeStep, Label.label("T"))),
+          annotation: (),
+        }
+      | ModuleMember => label("T")
       | Projector =>
         projector(
           {
@@ -443,6 +470,7 @@ let sample_type = (cls_typ: Typ.cls): Grammar.UnitGrammar.typ => {
           unknown(Hole(EmptyHole)),
         )
       | Sig => assert(false) /* Excluded: Sig is surface syntax only */
+      | TypeMember => type_member(TypeRoot("T"))
       }
     )
   );
@@ -492,18 +520,52 @@ module SavedLists = {
   ];
 };
 
+/* Each expression operand of an infix or postfix form gets half the fuel. */
+let rec operands_fit = (fuel, e: MenhirParser.AST.exp) =>
+  switch (e) {
+  | Dot(left, right)
+  | TupleExtension(left, right)
+  | BinExp(left, _, right)
+  | ApExp(left, right)
+  | PipelineExp(left, right) =>
+    fuel > 0 && operands_fit(fuel / 2, left) && operands_fit(fuel / 2, right)
+  | TypAp(left, _)
+  | Asc(left, _) => fuel > 0 && operands_fit(fuel / 2, left)
+  | _ => true
+  };
+
+let check_exp_fuel = () => {
+  List.iter(
+    [0, 1, 2, 3],
+    ~f=fuel => {
+      let rand = Stdlib.Random.State.make([|42|]);
+      let gen = MenhirParser.AST.gen_exp_full(~size=0, ~fuel, ());
+      for (_i in 1 to 500) {
+        let e = QCheck.Gen.generate1(~rand, gen);
+        if (!operands_fit(fuel, e)) {
+          failf(
+            "Expression operand exceeds fuel %d: %s",
+            fuel,
+            Sexplib.Sexp.to_string_hum(MenhirParser.AST.sexp_of_exp(e)),
+          );
+        };
+      };
+    },
+  );
+};
+
 let tests = (
   "Grammar",
   [
     test_case(
-      "The full expression generator reaches every constructor",
+      "The quick Menhir and Printed samples at seed 42 reach every enabled constructor",
       `Quick,
-      full_exp_coverage(~until_reached=true),
+      full_exp_coverage(~quick=true),
     ),
     test_case(
       "The full expression generator reaches every constructor, and no other",
       `Slow,
-      full_exp_coverage(~until_reached=false),
+      full_exp_coverage(~quick=false),
     ),
     test_case(
       "The full type generator reaches every constructor of types",
@@ -514,6 +576,11 @@ let tests = (
       "The full type generator reaches every constructor of types, and no other",
       `Slow,
       full_typ_coverage(~until_reached=false),
+    ),
+    test_case(
+      "Generated expression operands fit the fuel",
+      `Quick,
+      check_exp_fuel,
     ),
     test_case(
       "Drawing a type builds no dead generators",
@@ -533,6 +600,9 @@ let tests = (
               switch (cls) {
               | Projector // Excluding projectors from cls
               | Parens => () // Parens and projectors are transparent (return inner cls)
+              | ModuleProjection
+              | TupleProjection
+              | ModuleMember => () // Given by statics from the left side's type, not by the term
               | _ =>
                 check(
                   cls_testable,
@@ -578,6 +648,9 @@ let tests = (
               switch (cls) {
               | Constructor
               | Deferral
+              | ModuleRef
+              | ModuleProjection
+              | ModuleMember // Given by statics from where the term sits in a path
               | Sig => ()
               | _ =>
                 check(

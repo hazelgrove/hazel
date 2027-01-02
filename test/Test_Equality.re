@@ -16,6 +16,68 @@ let tests = (
   "Equality",
   [
     test_case(
+      "Alpha renaming uses the value namespace at both ends of a call",
+      `Quick,
+      () => {
+        /* In the type position f(m).T, the application appears
+           as TypParamAp until resolution turns it into Path(Call). */
+        let resolve =
+          Language.Exp.map_term(~f_typ=(_, t) =>
+            Language.Typ.resolve_vars(Builtins.ctx_init(None), t)
+          );
+        let compare = (expected, a, b) => {
+          let check_both = (label, read) =>
+            check(
+              bool,
+              label ++ a ++ " and " ++ b,
+              expected,
+              Equality.semantic.exp(read(a), read(b)),
+            );
+          check_both("written ", parse);
+          check_both("resolved ", text => resolve(parse(text)));
+        };
+        compare(true, "fun m -> (x:f(m).T)", "fun n -> (x:f(n).T)");
+        compare(
+          true,
+          "module F(M)= (x:f(g(M)).T) in F",
+          "module F(N)= (x:f(g(N)).T) in F",
+        );
+        compare(true, "fun m -> (x:(f((m))).T)", "fun n -> (x:f(n).T)");
+        compare(
+          true,
+          "fun m -> (x:f((a=m, b=m)).T)",
+          "fun n -> (x:f((a=n, b=n)).T)",
+        );
+        compare(
+          false,
+          "fun m -> (x:f((a=m, b=m)).T)",
+          "fun n -> (x:f((a=m, b=m)).T)",
+        );
+        check(
+          bool,
+          "resolved parenthesized vs bare tuple call",
+          true,
+          Equality.semantic.exp(
+            resolve(parse("fun m -> (x:f((a=m, b=m)).T)")),
+            resolve(parse("fun n -> (x:f(a=n, b=n).T)")),
+          ),
+        );
+        compare(false, "fun m -> (x:f(m).T)", "fun n -> (x:f(m).T)");
+        compare(false, "typfun m -> (x:f(m).T)", "typfun n -> (x:f(n).T)");
+        compare(
+          true,
+          "typfun m -> (x:f@<m>(M).T)",
+          "typfun n -> (x:f@<n>(M).T)",
+        );
+        compare(false, "fun m -> (x:f@<m>(M).T)", "fun n -> (x:f@<n>(M).T)");
+        compare(
+          true,
+          "typfun a -> (x:f((M:S(a))).T)",
+          "typfun b -> (x:f((M:S(b))).T)",
+        );
+      },
+    ),
+    test_case(
       "Semantic: a pattern's `_=` field equals the bare pattern",
       `Quick,
       () => {
@@ -202,6 +264,103 @@ let tests = (
       },
     ),
     test_case(
+      "Semantic: the holes that name a fact are all equal",
+      `Quick,
+      () => {
+        let hole: Language.Hyp.term = MultiHole([Pat(Pat.var("x"))]);
+        let holes: list(Language.Hyp.term) = [
+          EmptyHole,
+          Invalid("1x"),
+          Invalid("2y"),
+          hole,
+          MultiHole([Pat(Pat.var("x")), Pat(Pat.var("y"))]),
+        ];
+        let theorem = h =>
+          Language.Exp.fresh(
+            Theorem(Language.Hyp.fresh(h), Exp.bool(true), Exp.int(0)),
+          );
+        List.iteri(holes, ~f=(i, h1) =>
+          List.iteri(
+            holes,
+            ~f=(j, h2) => {
+              let equal = (eq, h1, h2) => eq(theorem(h1), theorem(h2));
+              check(
+                bool,
+                "semantic",
+                true,
+                equal(Equality.semantic.exp, h1, h2),
+              );
+              check(
+                bool,
+                "syntactic",
+                i == j,
+                equal(Equality.syntactic.exp, h1, h2),
+              );
+            },
+          )
+        );
+        check(
+          bool,
+          "a hole and a name",
+          false,
+          Equality.semantic.exp(theorem(EmptyHole), theorem(Var("x"))),
+        );
+      },
+    ),
+    test_case(
+      "The provenance of a module hole matters only to syntactic equality",
+      `Quick,
+      () => {
+        let pieces: list(TermBase.Any.t) = [
+          Hyp(Language.Hyp.fresh(Var("t"))),
+        ];
+        let item = (x): TermBase.Any.t => Mod(Language.Mod.fresh(x));
+        let member = (x): TermBase.Any.t => Sig(Language.Sig.fresh(x));
+        let name = (x): TermBase.Any.t => MPat(Language.MPat.fresh(x));
+        let check_holes = (full, holes) =>
+          List.iteri(
+            holes,
+            ~f=(i, a) => {
+              check(
+                bool,
+                "not a hole",
+                false,
+                Equality.semantic.any(a, full),
+              );
+              List.iteri(
+                holes,
+                ~f=(j, b) => {
+                  check(bool, "semantic", true, Equality.semantic.any(a, b));
+                  check(
+                    bool,
+                    "syntactic",
+                    i == j,
+                    Equality.syntactic.any(a, b),
+                  );
+                },
+              );
+            },
+          );
+        check_holes(
+          item(ModExp(Exp.int(1))),
+          [item(EmptyHole), item(Invalid("!")), item(MultiHole(pieces))],
+        );
+        check_holes(
+          member(SigLet(Pat.var("x"))),
+          [
+            member(EmptyHole),
+            member(Invalid("!")),
+            member(MultiHole(pieces)),
+            member(SigHole(pieces, Typ.int())),
+          ],
+        );
+        check_holes(
+          name(Var("M")),
+          [name(EmptyHole), name(Invalid("!")), name(MultiHole(pieces))],
+        );
+      },
+    ),
+    test_case(
       "A module let binder's projectors",
       `Quick,
       () => {
@@ -274,7 +433,7 @@ let tests = (
       `Quick,
       () => {
         let sig_ty = p =>
-          Language.Typ.temp(Sig([Language.Sig.temp(SigLet(p))]));
+          Language.Typ.temp(Sig(Open([Language.Sig.temp(SigLet(p))])));
         let eq = (settings: Equality.equality, p1, p2) =>
           settings.typ(sig_ty(p1), sig_ty(p2));
         check(
@@ -336,6 +495,48 @@ let tests = (
             mod_with(c(Typ.int)),
             mod_with(c(Typ.string)),
           ),
+        );
+      },
+    ),
+    test_case(
+      "Paths in annotations follow the same binders as values",
+      `Quick,
+      () => {
+        let term = (x, y, root, by_type) => {
+          let use = by_type ? "([] : [(" ++ root ++ ").I.T])" : root ++ ".x";
+          parse("fun " ++ x ++ " -> fun " ++ y ++ " -> " ++ use);
+        };
+        let reuse = Equality.syntactic_with_annotations_remembering();
+        let pairs = [("a", "b"), ("b", "a"), ("b", "c"), ("a", "a")];
+        let names = ["a", "b", "c"];
+        /* Parse once on each side so the two terms have independent
+           annotations, even when their spellings are identical. */
+        let examples = () =>
+          List.concat_map(pairs, ~f=((x, y)) =>
+            List.map(names, ~f=p =>
+              ((x, y, p), term(x, y, p, false), term(x, y, p, true))
+            )
+          );
+        let left = examples();
+        let right = examples();
+        List.iter(left, ~f=((names, value, ty)) =>
+          List.iter(
+            right,
+            ~f=((other, value', ty')) => {
+              check(
+                bool,
+                "same correspondence",
+                Equality.semantic.exp(value, value'),
+                Equality.semantic.exp(ty, ty'),
+              );
+              check(
+                bool,
+                "evaluation reuse compares the written roots",
+                Poly.equal(names, other),
+                reuse.exp(ty, ty'),
+              );
+            },
+          )
         );
       },
     ),
@@ -618,6 +819,157 @@ let tests = (
       },
     ),
     test_case(
+      "an evaluated member compares with its written binder through ignored wrappers",
+      `Quick,
+      () => {
+        let value = Language.Mod.fresh(ModVal("x", Exp.int(1)));
+        let both = (eq: Equality.equality, expected, literal) => {
+          check(bool, "value first", expected, eq.mod_(value, literal));
+          check(bool, "value last", expected, eq.mod_(literal, value));
+        };
+        let bind = p => Mod.mod_let(p, Exp.int(1));
+        let x = Pat.var("x");
+        let folded =
+          Pat.projector(
+            {
+              kind: ProjectorKind.Fold,
+              model: "",
+            },
+            x,
+          );
+        List.iter(
+          [Pat.parens(x), folded],
+          ~f=p => {
+            both(Equality.semantic, true, bind(p));
+            both(Equality.syntactic, false, bind(p));
+          },
+        );
+        List.iter(
+          [
+            bind(Pat.asc(x, Typ.int())),
+            bind(Pat.parens(Pat.asc(folded, Typ.int()))),
+            Mod.module_mod(MPat.asc(MPat.var("x"), Typ.int()), Exp.int(1)),
+          ],
+          ~f=item => {
+            both(Equality.ignoring_ascriptions, true, item);
+            both(Equality.semantic, false, item);
+          },
+        );
+        both(Equality.semantic, false, bind(Pat.parens(Pat.var("y"))));
+      },
+    ),
+    test_case(
+      "A module function's name is a label and only its arguments can be renamed",
+      `Quick,
+      () => {
+        let short = parse("{ let f(x) = x + 1 }");
+        let long = parse("{ let f = fun y -> y + 1 }");
+        check(
+          bool,
+          "binder",
+          true,
+          Equality.semantic.exp(short, parse("{ let f(y) = y + 1 }")),
+        );
+        check(bool, "function", true, Equality.semantic.exp(short, long));
+        check(bool, "syntax", false, Equality.syntactic.exp(short, long));
+        let value =
+          Exp.module_([
+            {
+              ...Mod.mod_exp(Exp.var("f")),
+              term: ModVal("f", parse("fun y -> y + 1")),
+            },
+          ]);
+        check(
+          bool,
+          "evaluated",
+          true,
+          Equality.ignoring_ascriptions.exp(short, value),
+        );
+        check(
+          bool,
+          "written",
+          true,
+          Equality.ignoring_ascriptions.exp(value, short),
+        );
+        check(
+          bool,
+          "label",
+          false,
+          Equality.semantic.exp(short, parse("{ let g(x) = x + 1 }")),
+        );
+        check(
+          list(string),
+          "argument bound",
+          [],
+          Language.Exp.free_vars(short),
+        );
+        check(
+          list(string),
+          "argument free later",
+          ["x"],
+          Language.Exp.free_vars(
+            parse("{ let f(x)(y) = x + y; let t = f(x) }"),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "an evaluated module binding is alpha-equivalent to its literal binding, either side",
+      `Quick,
+      () => {
+        let literal =
+          Exp.fn(
+            Pat.var("y"),
+            Exp.module_([Mod.mod_let(Pat.var("x"), Exp.var("y"))]),
+            None,
+            None,
+          );
+        let evaluated =
+          Exp.fn(
+            Pat.var("z"),
+            Exp.module_([
+              {
+                ...Mod.mod_exp(Exp.var("z")),
+                term: ModVal("x", Exp.var("z")),
+              },
+            ]),
+            None,
+            None,
+          );
+        check(
+          bool,
+          "fun y -> {let x = y} === fun z -> {x = z}",
+          true,
+          Equality.semantic.exp(literal, evaluated),
+        );
+        check(
+          bool,
+          "fun z -> {x = z} === fun y -> {let x = y}",
+          true,
+          Equality.semantic.exp(evaluated, literal),
+        );
+      },
+    ),
+    test_case(
+      "module let with a labeled pattern equals itself",
+      `Quick,
+      () => {
+        let labeled =
+          Exp.module_([
+            Mod.mod_let(
+              Pat.tuple_entries([Pat.labeled("a", Pat.var("x"))]),
+              Exp.tuple_entries([Exp.labeled("a", Exp.int(1))]),
+            ),
+          ]);
+        check(
+          bool,
+          "{let (a=x) = (a=1)} === {let (a=x) = (a=1)}",
+          true,
+          Language.Exp.fast_equal(labeled, labeled),
+        );
+      },
+    ),
+    test_case(
       "annotation-aware equality across sorts (Exp, Pat, Typ, Mod, Sig, Any, Drv)",
       `Quick,
       () => {
@@ -874,8 +1226,8 @@ let tests = (
           );
         check_completion_gate(
           ~label="Sig (let x : [Int -> let x : [Int])",
-          ~blind_eq=Language.Sig.fast_equal,
-          ~aware_eq=Language.Sig.fast_equal_with_annotations,
+          ~blind_eq=Language.Equality.syntactic.sig_,
+          ~aware_eq=Language.Equality.syntactic_with_annotations.sig_,
           ~to_any=s => Sig(s),
           ~incomplete_1=sig_inc1,
           ~incomplete_2=sig_inc2,
@@ -941,52 +1293,17 @@ let tests = (
       },
     ),
     test_case(
-      "TPat.map_term forwards ~f_mod, ~f_sig, ~f_mpat through Param, Tuple, and Parens",
+      "Changing a theorem name hole changes its spelling",
       `Quick,
       () => {
-        let mod_node = Mod.empty_hole();
-        let sig_node = Sig.empty_hole();
-        let mpat_node = MPat.empty_hole();
-        let hole_with_all =
-          TPat.multi_hole([Mod(mod_node), Sig(sig_node), MPat(mpat_node)]);
-        let check_callbacks = (label: string, tp: Language.TPat.t) => {
-          let saw_mod = ref(0);
-          let saw_sig = ref(0);
-          let saw_mpat = ref(0);
-          let _ =
-            Language.TPat.map_term(
-              ~f_mod=
-                (cont, m) => {
-                  incr(saw_mod);
-                  cont(m);
-                },
-              ~f_sig=
-                (cont, s) => {
-                  incr(saw_sig);
-                  cont(s);
-                },
-              ~f_mpat=
-                (cont, mp) => {
-                  incr(saw_mpat);
-                  cont(mp);
-                },
-              tp,
-            );
-          check(int, label ++ ": f_mod called", 1, saw_mod^);
-          check(int, label ++ ": f_sig called", 1, saw_sig^);
-          check(int, label ++ ": f_mpat called", 1, saw_mpat^);
-        };
-        check_callbacks(
-          "Param",
-          Language.TPat.fresh(Param(TPat.var("T"), [hole_with_all])),
-        );
-        check_callbacks(
-          "Tuple",
-          Language.TPat.fresh(Tuple([TPat.var("a"), hole_with_all])),
-        );
-        check_callbacks(
-          "Parens",
-          Language.TPat.fresh(Parens(hole_with_all)),
+        let a = parse("theorem ? = true in 1");
+        let b = parse("theorem ?? = true in 1");
+        check(bool, "same terms", true, Equality.syntactic.exp(a, b));
+        check(
+          bool,
+          "different annotations",
+          false,
+          Equality.syntactic_with_annotations_remembering().exp(a, b),
         );
       },
     ),
@@ -1128,8 +1445,8 @@ let tests = (
           [
             ("typfun A B -> 1", "typfun A C -> 1"),
             (
-              "fun x : (rec A B -> Int) -> 1",
-              "fun x : (rec A C -> Int) -> 1",
+              "fun x : (poly A B -> Int) -> 1",
+              "fun x : (poly A C -> Int) -> 1",
             ),
           ],
         );
@@ -1501,5 +1818,289 @@ let tests = (
         );
       },
     ),
-  ],
+    test_case(
+      "Abstract type parameters in signatures are bound locally and alpha-equivalent",
+      `Quick,
+      () => {
+        let parse_typ = Test_Statics_Prelude.parse_typ;
+        let close = ty => TypeDecl.close(Ctx.empty, ty);
+        let check_both = (label, expected, a, b) => {
+          check(
+            bool,
+            label ++ " (raw)",
+            expected,
+            Equality.semantic.typ(parse_typ(a), parse_typ(b)),
+          );
+          check(
+            bool,
+            label ++ " (closed)",
+            expected,
+            Equality.semantic.typ(
+              close(parse_typ(a)),
+              close(parse_typ(b)),
+            ),
+          );
+        };
+        check_both(
+          "{ type T(a) } == { type T(b) }",
+          true,
+          "{ type T(a) }",
+          "{ type T(b) }",
+        );
+        check_both(
+          "two copies of { type T(a) }",
+          true,
+          "{ type T(a) }",
+          "{ type T(a) }",
+        );
+        check_both(
+          "{ type T(a, b) } == { type T(c, d) }",
+          true,
+          "{ type T(a, b) }",
+          "{ type T(c, d) }",
+        );
+        check_both(
+          "{ type T(a) } != { type T(a, b) }",
+          false,
+          "{ type T(a) }",
+          "{ type T(a, b) }",
+        );
+        check_both(
+          "{ type T(a) } != { type U(a) }",
+          false,
+          "{ type T(a) }",
+          "{ type U(a) }",
+        );
+        check_both(
+          "poly a -> { type T(a); let x : a } == poly b -> { type T(a); let x : b }",
+          true,
+          "poly a -> { type T(a); let x : a }",
+          "poly b -> { type T(a); let x : b }",
+        );
+        check_both(
+          "poly a -> poly b -> { type T(a); let x : a } != poly b -> poly a -> { type T(a); let x : a }",
+          false,
+          "poly a -> poly b -> { type T(a); let x : a }",
+          "poly b -> poly a -> { type T(a); let x : a }",
+        );
+        check(
+          bool,
+          "syntactic equality still distinguishes { type T(a) } and { type T(b) }",
+          false,
+          Equality.syntactic.typ(
+            parse_typ("{ type T(a) }"),
+            parse_typ("{ type T(b) }"),
+          ),
+        );
+      },
+    ),
+  ]
+  /* Property law for Equality.semantic.typ vs Compare.types on closed
+     hole-free types with parameterized abstract type declarations. */
+  @ {
+    let compare_equal = (t1, t2) =>
+      switch (Compare.types(Equal, Ctx.empty, t1, t2)) {
+      | Yes(_) => true
+      | No => false
+      | Stopped => fail("comparison stopped on a closed signature")
+      };
+    /* Renaming abstract type parameters leaves a closed hole-free type equal
+       to itself under both Equality.semantic.typ and Compare.types. */
+    let abstract_param_renaming_preserves_equality = (t, t') =>
+      compare_equal(t, t') && Equality.semantic.typ(t, t');
+    /* On closed hole-free types with matching signature order and no manifest
+       aliases, Equality.semantic.typ agrees with Compare.types(Equal). */
+    let semantic_agrees_with_compare = (t1, t2) =>
+      Bool.equal(Equality.semantic.typ(t1, t2), compare_equal(t1, t2));
+    let fresh_tvar = name =>
+      Language.TPat.fresh(Var(TyVar.of_written(name)));
+    let param_tpat = (name, params) =>
+      switch (params) {
+      | [] => fresh_tvar(name)
+      | ps =>
+        Language.TPat.fresh(
+          Param(fresh_tvar(name), List.map(ps, ~f=fresh_tvar)),
+        )
+      };
+    let rename_abstract_params = (names: array(string), ty: Language.Typ.t) => {
+      let i = ref(0);
+      let next = () => {
+        let name = names[i^ mod Array.length(names)];
+        incr(i);
+        name;
+      };
+      let rec go_tpat = (tp: Language.TPat.t): Language.TPat.t =>
+        switch (tp.term) {
+        | Param(head, ps) =>
+          Language.TPat.fresh(
+            Param(head, List.map(ps, ~f=_ => fresh_tvar(next()))),
+          )
+        | Parens(inner) => Language.TPat.fresh(Parens(go_tpat(inner)))
+        | Var(_)
+        | Tuple(_)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_) => tp
+        };
+      Language.Typ.map_term(
+        ~f_sig=
+          (continue, item) =>
+            switch (item.term) {
+            | SigType(tp, None) =>
+              Language.Sig.fresh(SigType(go_tpat(tp), None))
+            | SigType(_, Some(_))
+            | SigLet(_)
+            | SigModule(_)
+            | SigHole(_)
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_) => continue(item)
+            },
+        ty,
+      );
+    };
+    let gen_closed_sig_pair = {
+      open QCheck.Gen;
+      let ( let* ) = bind;
+      let (let+) = (g, f) => map(f, g);
+      let var_pool = ["a", "b", "c", "d"];
+      let alt_pool = [|"p", "q", "r", "s"|];
+      let base_typ = scope =>
+        oneof_list(
+          [Typ.int(), Typ.bool(), Typ.string()]
+          @ List.map(scope, ~f=v => Typ.var(v)),
+        );
+      let rec gen_typ = (depth, scope) =>
+        if (depth <= 0) {
+          base_typ(scope);
+        } else {
+          oneof([
+            base_typ(scope),
+            {
+              let+ t = gen_typ(depth - 1, scope);
+              Typ.list(t);
+            },
+            {
+              let* t1 = gen_typ(depth - 1, scope);
+              let+ t2 = gen_typ(depth - 1, scope);
+              Typ.arrow(t1, t2);
+            },
+            {
+              let* v = oneof_list(var_pool);
+              let+ body = gen_typ(depth - 1, [v, ...scope]);
+              Language.Typ.fresh(Poly(fresh_tvar(v), body));
+            },
+            gen_sig(depth - 1, scope),
+          ]);
+        }
+      and gen_sig = (depth, scope) => {
+        let gen_abs = name => {
+          let* arity = int_bound(2);
+          let+ names = shuffle_list(var_pool);
+          let ps = List.take(names, arity);
+          Language.Sig.fresh(SigType(param_tpat(name, ps), None));
+        };
+        let* t_item = gen_abs("T");
+        let* extra_abs = bool;
+        let* u_items =
+          extra_abs
+            ? {
+              let+ u = gen_abs("U");
+              [u];
+            }
+            : return([]);
+        let* x_ty = gen_typ(depth, scope);
+        let x_item =
+          Language.Sig.fresh(
+            SigLet(Language.Pat.fresh(Asc(Pat.var("x"), x_ty))),
+          );
+        let+ include_sub = depth > 0 ? bool : return(false);
+        let items = [t_item, ...u_items] @ [x_item];
+        let items =
+          include_sub
+            ? items
+              @ [
+                Language.Sig.fresh(
+                  SigModule(
+                    Language.MPat.fresh(
+                      Asc(
+                        MPat.var("M"),
+                        Language.Typ.fresh(Sig(Open([t_item, x_item]))),
+                      ),
+                    ),
+                  ),
+                ),
+              ]
+            : items;
+        Language.Typ.fresh(Sig(Open(items)));
+      };
+      /* Always wrap in 0..2 outer poly binders so abstract params can collide
+         with outer type variables. */
+      let* outer_n = int_bound(2);
+      let* outer = list_size(return(outer_n), oneof_list(var_pool));
+      let* inner = gen_sig(2, outer);
+      let wrap = (vs, body) =>
+        List.fold_right(vs, ~init=body, ~f=(v, acc) =>
+          Language.Typ.fresh(Poly(fresh_tvar(v), acc))
+        );
+      let t1 = TypeDecl.close(Ctx.empty, wrap(outer, inner));
+      let t_renamed =
+        TypeDecl.close(Ctx.empty, rename_abstract_params(alt_pool, t1));
+      /* Perturb either by keeping renamed params (equal), swapping outer
+         polys (often unequal when body uses them), or changing a leaf. */
+      let+ mode = int_bound(2);
+      let t2 =
+        switch (mode, outer) {
+        | (1, [a, b]) =>
+          TypeDecl.close(
+            Ctx.empty,
+            rename_abstract_params(alt_pool, wrap([b, a], inner)),
+          )
+        | (2, _) =>
+          let other_sig =
+            Language.Typ.fresh(
+              Sig(
+                Open([
+                  Language.Sig.fresh(
+                    SigType(param_tpat("T", ["a", "b"]), None),
+                  ),
+                ]),
+              ),
+            );
+          TypeDecl.close(Ctx.empty, wrap(outer, other_sig));
+        | _ => t_renamed
+        };
+      (t1, t_renamed, t2);
+    };
+    QuickAndSlow.law(
+      ~quick=25,
+      ~count=200,
+      "Abstract type parameters in closed hole-free types: Equality.semantic.typ agrees with Compare.types",
+      QCheck.make(
+        ~print=
+          ((t1, _, t2)) =>
+            Language.Typ.pretty_print(t1)
+            ++ "  vs  "
+            ++ Language.Typ.pretty_print(t2),
+        gen_closed_sig_pair,
+      ),
+      ((t1, t_renamed, t2)) => {
+        if (!abstract_param_renaming_preserves_equality(t1, t_renamed)) {
+          Alcotest.fail(
+            "abstract_param_renaming_preserves_equality failed on "
+            ++ Language.Typ.pretty_print(t1),
+          );
+        };
+        if (!semantic_agrees_with_compare(t1, t2)) {
+          Alcotest.fail(
+            "semantic_agrees_with_compare failed on "
+            ++ Language.Typ.pretty_print(t1)
+            ++ " vs "
+            ++ Language.Typ.pretty_print(t2),
+          );
+        };
+        true;
+      },
+    );
+  },
 );

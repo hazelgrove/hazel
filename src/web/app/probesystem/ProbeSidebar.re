@@ -353,8 +353,9 @@ type print_entry = {
   line: option(int),
 };
 
-let collect_print_entries =
-    (probes: Sample.Map.t, measured: Measured.t): list(print_entry) => {
+let collect_print_entries = (editor: CodeEditable.Model.t): list(print_entry) => {
+  let probes = editor.dynamics;
+  let measured = editor.editor.syntax.measured;
   let samples =
     Id.Map.fold(probes, ~init=[], ~f=(~key as _, ~data as samples, acc) =>
       List.fold_left(
@@ -367,10 +368,15 @@ let collect_print_entries =
     );
   samples
   |> List.sort(~compare=(a, b) => Int.compare(a.Sample.seq, b.Sample.seq))
-  |> List.map(~f=sample => {
+  |> List.map(~f=(sample: Sample.t) => {
        let value_str =
          sample.Sample.value
          |> ExpToSegment.exp_to_segment(
+              ~ctx=
+                ExpToSegment.context_at(
+                  sample.syntax_id,
+                  editor.statics.info_map,
+                ),
               ~settings=
                 ExpToSegment.Settings.of_core(~inline=true, CoreSettings.off),
             )
@@ -430,13 +436,12 @@ let mode_title = (~explain_this_inject) => {
 };
 
 let run_button = (~explain_this_inject, ~editor: CodeEditable.Model.t) => {
-  let measured = editor.editor.syntax.measured;
   div(
     ~attrs=[
       clss(["run-button"]),
       Attr.title("Run and refresh print output"),
       Attr.on_click_js_of_ocaml(_ => {
-        let entries = collect_print_entries(editor.dynamics, measured);
+        let entries = collect_print_entries(editor);
         cached_print_entries := List.is_empty(entries) ? None : Some(entries);
         explain_this_inject(ExplainThisUpdate.SpecificityOpen(true));
       }),
@@ -465,12 +470,11 @@ let render_print_entry = (entry: print_entry): Node.t =>
   );
 
 let printarium_body = (~explain_this_inject, ~editor: CodeEditable.Model.t) => {
-  let measured = editor.editor.syntax.measured;
   /* Determine what entries to display */
   let entries =
     switch (eval_mode_ref^) {
     | Auto =>
-      let es = collect_print_entries(editor.dynamics, measured);
+      let es = collect_print_entries(editor);
       Option.some_if(!List.is_empty(es), es);
     | Manual => cached_print_entries^
     };
@@ -515,16 +519,7 @@ let probearium =
        );
   let indicated_can_probe =
     Option.exists(indicated_id, ~f=id =>
-      switch (Statics.Map.lookup(id, editor.statics.info_map)) {
-      | Some(InfoExp(_) | InfoPat(_)) => true
-      | Some(
-          InfoDrv(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) | InfoSig(_) |
-          InfoMPat(_) |
-          InfoLabel(_) |
-          Secondary(_),
-        )
-      | None => false
-      }
+      ProbePerform.can_probe(id, editor.statics.info_map)
     );
   [div_c("header", [mode_title(~explain_this_inject)])]
   @ [toggle_controls_view(~globals, ~explain_this_inject)]

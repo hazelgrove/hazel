@@ -124,7 +124,7 @@ let keep_pair =
    Identity-preserving: each part of the zipper, up to the zipper itself, comes
    back as the same object when [f] gives all its segments back as the same
    objects. */
-let map_segments = (f: Segment.t => Segment.t, z: t): t => {
+let map_segments = (~ancestor_id=Fun.id, f: Segment.t => Segment.t, z: t): t => {
   let of_siblings = keep_pair(f, f);
   let of_ancestor = (ancestor: Ancestor.t): Ancestor.t => {
     let children =
@@ -133,10 +133,12 @@ let map_segments = (f: Segment.t => Segment.t, z: t): t => {
         ListUtil.map_keep(f),
         ancestor.children,
       );
-    phys_equal(children, ancestor.children)
+    let id = ancestor_id(ancestor.id);
+    phys_equal(id, ancestor.id) && phys_equal(children, ancestor.children)
       ? ancestor
       : {
         ...ancestor,
+        id,
         children,
       };
   };

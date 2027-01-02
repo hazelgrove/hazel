@@ -12,6 +12,7 @@ open MenhirParser;
 let editable_segment = exp =>
   exp
   |> ExpToSegment.exp_to_segment(
+       ~ctx=ExpToSegment.in_scope_everywhere,
        ~settings=ExpToSegment.Settings.editable(~inline=true),
        _,
      );
@@ -19,30 +20,29 @@ let editable_segment = exp =>
 let show_core_exp = exp =>
   editable_segment(exp) |> Printer.of_segment(~holes="?", _);
 
-/* Types with each `proof_of` erased to `?`, for properties that compare
-   types. A theorem's binder has a `proof_of` type quoting its proposition,
-   which elaboration and stepping both rewrite, and a join of a `proof_of`
-   with `?` can come out as either, so any generated theorem can make two
-   types differ only there.
-   TODO: drop once proofs are separate from expressions (#2753). */
-let erase_proof_props = (ty: Typ.t): Typ.t =>
-  Typ.map_term(
-    ~f_typ=
-      (continue, t: Typ.t) =>
-        switch (t.term) {
-        | ProofOf(_) => {
-            ...t,
-            term: Unknown(Internal),
-          }
-        /* Every other type is kept, with the erasure done inside it: also
-           right for a type former added later. */
-        | _ => continue(t)
-        },
-    ty,
-  );
+/* A dynamic error hole is stripped before printing, but the parenthesizer,
+   which strips it, does not go into modules, and the printer raises on one it
+   finds there. So strip them here, everywhere. */
+let rec strip_error_hole = (continue, e: Exp.t): Exp.t =>
+  switch (e.term) {
+  | DynamicErrorHole(inner, _) => strip_error_hole(continue, inner)
+  /* Every other form is kept, with the stripping done inside it: also right
+     for a form added later. */
+  | _ => continue(e)
+  };
 
-let erase_proof_props_in_exp = (e: Exp.t): Exp.t =>
-  Exp.map_term(~f_typ=(_, t) => erase_proof_props(t), e);
+let generated_segment = (~settings, e: AST.exp): Segment.t =>
+  Conversion.Exp.of_menhir_ast(e)
+  |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh())
+  |> Exp.map_term(~f_exp=strip_error_hole)
+  |> ExpToSegment.exp_to_segment(
+       ~ctx=ExpToSegment.in_scope_everywhere,
+       ~settings,
+     );
+
+let print_generated = (~settings, e: AST.exp): string =>
+  generated_segment(~settings, e)
+  |> Printer.of_segment(~holes="?", ~refractors=[]);
 
 /* Core expressions from Menhir ones: with fresh ids, shrunk as Menhir terms
    and printed as editable syntax. */
@@ -115,66 +115,6 @@ let arb_exp_full = (~size=?, ~fuel=?, ~loose_rules=false, ~items=false, ()) => {
     ? map(with_loose_rules, exps) |> set_print(show_core_exp) : exps;
 };
 
-/* Whether the Menhir grammar is known to lack a form that `exp` prints as, or
-   to group it another way than the editor:
-   - a sum of several entries without the leading `+`;
-   - a type extension in or beside another one or an arrow, which the editor
-     nests to the right and binds looser than the arrow;
-   - a function's or fixpoint's parameter with an ascription inside an
-     ascription or a cons.
-   Properties that compare the two parsers skip these and nothing else, so that
-   any other form Menhir rejects fails them. */
-let outside_menhir_grammar = (exp: Exp.t): bool => {
-  let found = ref(false);
-  let is_ext = (t: Typ.t) =>
-    switch (t.term) {
-    | ProdExtension(_) => true
-    /* only this form is asked for */
-    | _ => false
-    };
-  let is_ext_or_arrow = (t: Typ.t) =>
-    switch (t.term) {
-    | Arrow(_) => true
-    /* only the two forms are asked for */
-    | _ => is_ext(t)
-    };
-  let f_typ = (continue, t: Typ.t) => {
-    switch (t.term) {
-    | Sum([_, _, ..._]) => found := true
-    | ProdExtension(t1, t2) when is_ext_or_arrow(t1) || is_ext_or_arrow(t2) =>
-      found := true
-    | Arrow(t1, t2) when is_ext(t1) || is_ext(t2) => found := true
-    /* only the forms above are looked for */
-    | _ => ()
-    };
-    continue(t);
-  };
-  let rec has_ascription = (p: Pat.t) =>
-    switch (p.term) {
-    | Asc(_) => true
-    | Cons(p1, p2) => has_ascription(p1) || has_ascription(p2)
-    /* any other form is atomic or has delimiters around its parts */
-    | _ => false
-    };
-  let bad_parameter = (p: Pat.t) =>
-    switch (p.term) {
-    /* The outermost one is read. */
-    | Asc(p, _) => has_ascription(p)
-    | _ => has_ascription(p)
-    };
-  let f_exp = (continue, e: Exp.t) => {
-    switch (e.term) {
-    | Fun(p, _, _, _)
-    | FixF(p, _, _) when bad_parameter(p) => found := true
-    /* only the forms above are looked for */
-    | _ => ()
-    };
-    continue(e);
-  };
-  let _: Exp.t = Exp.map_term(~f_exp, ~f_typ, exp);
-  found^;
-};
-
 /**
  * Render a type as editable syntax, for QCheck counterexamples and Alcotest
  * failure output. The `Typ.show` deriver prints the whole IdTagged record,
@@ -183,6 +123,7 @@ let outside_menhir_grammar = (exp: Exp.t): bool => {
 let show_core_typ = typ =>
   typ
   |> TypToSegment.typ_to_segment(
+       ~ctx=ExpToSegment.in_scope_everywhere,
        ~settings=
          ExpToSegment.Settings.of_core(~inline=true, CoreSettings.off),
        _,
@@ -209,6 +150,400 @@ let arb_typ = (~minimal_idents: bool, size: int) =>
 
 let arb_typ_full = (~size=?, ~fuel=?, ()) =>
   core_typs(AST.arb_typ_full(~size?, ~fuel?, ()));
+
+/* The core grammar also has terms that cannot be printed or parsed. For
+   structural laws, extend the full generators with these and with roots of
+   every sort. Choose a builder before drawing its children, so the depth
+   bound costs nothing for branches we don't take. */
+module Terms = {
+  let choose = (st, forms) => Gen.oneof_list(forms, st, ());
+
+  /* Derivations have their own grammar, inside quotes and broken terms. */
+  let rec drv = (depth, st): Drv.Any.t => {
+    open DrvGrammar;
+    let pick = forms => choose(st, forms);
+    let hole = () =>
+      depth <= 0
+        ? EmptyHole
+        : pick([
+            () => AbbrNotVar,
+            () => AbbrNotFound,
+            () => AbbrNotDrvTerm,
+            () => Invalid("!"),
+            () => EmptyHole,
+            /* As in the core grammar, every callback can be needed
+               inside a broken piece, even in a type pattern. */
+            () =>
+              MultiHole([
+                drv(depth - 1, st),
+                Exp(Drv.Exp.fresh(True)),
+                Pat(Drv.Pat.fresh(Var("x"))),
+                Typ(Drv.Typ.fresh(Num)),
+                TPat(Drv.TPat.fresh(Var("a"))),
+              ]),
+          ]);
+    let tp = () =>
+      Drv.TPat.fresh(
+        pick([() => Var("a"), () => Quote("x"), () => Hole(hole())]),
+      );
+    let rec typ = n => {
+      let t = () => typ(n - 1);
+      Drv.Typ.fresh(
+        n <= 0
+          ? Num
+          : pick([
+              () => (Hole(hole()): Drv.Typ.term),
+              () => Quote("x"),
+              () => Var("a"),
+              () => Parens(t()),
+              () => Num,
+              () => Bool,
+              () => Unit,
+              () => Arrow(t(), t()),
+              () => Prod(t(), t()),
+              () => Sum(t(), t()),
+              () => Rec(tp(), t()),
+              () => TypHole,
+            ]),
+      );
+    };
+    let t = () => typ(depth);
+    let rec pat = n => {
+      let p = () => pat(n - 1);
+      Drv.Pat.fresh(
+        n <= 0
+          ? Var("x")
+          : pick([
+              () => (Hole(hole()): Drv.Pat.term),
+              () => Quote("x"),
+              () => Var("x"),
+              () => Parens(p()),
+              () => Cast(p(), t()),
+              () => InjL(p()),
+              () => InjR(p()),
+              () => Pair(p(), p()),
+            ]),
+      );
+    };
+    let p = () => pat(depth);
+    let rec exp = n => {
+      let e = () => exp(n - 1);
+      Drv.Exp.fresh(
+        n <= 0
+          ? True
+          : pick([
+              () => (Hole(hole()): Drv.Exp.term),
+              () => Quote("x"),
+              () => Var("x"),
+              () => Parens(e()),
+              () => Tuple([e(), e()]),
+              () => Val(e()),
+              () => Eval(e(), e()),
+              () => Entail(e(), e()),
+              () => Consistent(t(), t()),
+              () => MatchedArrow(t(), t()),
+              () => MatchedProd(t(), t()),
+              () => MatchedSum(t(), t()),
+              () => Ctx([e()]),
+              () => Cons(e(), e()),
+              () => Concat(e(), e()),
+              () => Type(t()),
+              () => HasType(e(), t()),
+              () => Syn(e(), t()),
+              () => Ana(e(), t()),
+              () => And(e(), e()),
+              () => Or(e(), e()),
+              () => Impl(e(), e()),
+              () => Truth,
+              () => Falsity,
+              () => NumLit(Bigint.one),
+              () => Neg(e()),
+              () => BinOp(Plus, e(), e()),
+              () => True,
+              () => False,
+              () => If(e(), e(), e()),
+              () => Let(p(), e(), e()),
+              () => Fix(p(), e()),
+              () => Fun(p(), e()),
+              () => Ap(e(), e()),
+              () => Pair(e(), e()),
+              () => Triv,
+              () => PrjL(e()),
+              () => PrjR(e()),
+              () => InjL(e()),
+              () => InjR(e()),
+              () => Case(e(), p(), e(), p(), e()),
+              () => Roll(e()),
+              () => Unroll(e()),
+              () => ExpHole,
+            ]),
+      );
+    };
+    pick([
+      () =>
+        Exp(pick([() => exp(depth), () => Drv.Exp.fresh(Hole(hole()))])),
+      () => Pat(p()),
+      () => Typ(t()),
+      () => TPat(tp()),
+    ]);
+  };
+
+  let surface_exp = arb_exp_full(~fuel=2, ~size=5, ()).gen;
+  let surface_typ = arb_typ_full(~fuel=2, ~size=5, ()).gen;
+  let surface_pat = st =>
+    AST.gen_pat_sized(~minimal_idents=false, 4, st)
+    |> Conversion.Pat.of_menhir_ast
+    |> Grammar.map_pat_annotation(_ => IdTagged.IdTag.fresh());
+
+  let rec any = (depth, st): Any.t => {
+    open Grammar;
+    let pick = forms => choose(st, forms);
+    /* An unfinished operand can carry every sort through its parent.
+       A labeled entry gives even a shallow hole an equals sign. */
+    let small = () => {
+      let field =
+        TupleEntry.labeled("x", Typ.fresh(Unknown(Hole(EmptyHole))));
+      [
+        Exp(Exp.fresh(EmptyHole)),
+        Pat(Pat.fresh(EmptyHole)),
+        Typ(Typ.fresh(Prod([field]))),
+        TPat(TPat.fresh(EmptyHole)),
+        Rul(IdTagged.fresh(Invalid("!"): Rul.term)),
+        Mod(Mod.fresh(EmptyHole)),
+        Sig(Sig.fresh(EmptyHole)),
+        Hyp(Hyp.fresh(EmptyHole)),
+        MPat(MPat.fresh(EmptyHole)),
+        Label(IdTagged.fresh(EmptyHole: Label.term)),
+        Drv(drv(0, st)),
+        Any(),
+      ];
+    };
+    let pieces = () =>
+      depth <= 0 ? small() : [any(depth - 1, st), any(depth - 1, st)];
+    let operand = (surface, hole, fresh) =>
+      Stdlib.Random.State.int(st, 4) == 0
+        ? fresh(hole(small())) : surface(st);
+    let e = () => operand(surface_exp, Exp.hole, Exp.fresh);
+    let t = () => operand(surface_typ, Typ.hole, Typ.fresh);
+    let p = () => operand(surface_pat, Pat.hole, Pat.fresh);
+    let projector: projector_data = {
+      kind: Fold,
+      model: "",
+    };
+    let label = (): Label.t =>
+      IdTagged.fresh(
+        pick([
+          () => (Label("a"): Label.term),
+          () => ExplicitNonlabel,
+          () => EmptyHole,
+          () => Invalid("!"),
+          () => MultiHole(pieces()),
+        ]),
+      );
+    let entry = v => Labeled(IdTagged.IdTag.fresh(), label(), v);
+    let product = () => Typ.fresh(Prod([entry(t())]));
+    let tp = () =>
+      TPat.fresh(
+        pick([
+          () => (Invalid("!"): TPat.term),
+          () => EmptyHole,
+          () => Var(TyVar.of_written("a")),
+          () => MultiHole(pieces()),
+          () => MultiHole([Typ(product())]),
+        ]),
+      );
+    let binder = () =>
+      TPat.fresh(
+        pick([
+          () => Param(tp(), [tp()]),
+          () => Tuple([tp(), tp()]),
+          () => Parens(tp()),
+        ]),
+      );
+    let mp = () =>
+      MPat.fresh(
+        pick([
+          () => (Invalid("!"): MPat.term),
+          () => EmptyHole,
+          () => Var("M"),
+          () => MultiHole(pieces()),
+        ]),
+      );
+    let head = () =>
+      pick([
+        mp,
+        () => MPat.fresh(Arguments(mp(), p())),
+        () => MPat.fresh(TypeParams(mp(), binder())),
+      ]);
+    let ascribed = () => MPat.fresh(Asc(head(), product()));
+    let hyp = () =>
+      Hyp.fresh(
+        pick([
+          () => (Invalid("!"): Hyp.term),
+          () => EmptyHole,
+          () => MultiHole(pieces()),
+          () => Var("h"),
+        ]),
+      );
+    let item = () =>
+      Mod.fresh(
+        pick([
+          () => (Invalid("!"): Mod.term),
+          () => EmptyHole,
+          () => MultiHole(pieces()),
+          () => ModLet(p(), e()),
+          () => ModRenamed([("x'", "x")], p(), e()),
+          () => ModVal("x", e()),
+          () => ModType(binder(), t()),
+          () => ModExp(e()),
+          () => ModuleMod(ascribed(), e()),
+        ]),
+      );
+    let signature = () =>
+      Sig.fresh(
+        pick([
+          () => (Invalid("!"): Sig.term),
+          () => EmptyHole,
+          () => MultiHole(pieces()),
+          () => SigLet(p()),
+          () => SigType(binder(), Some(t())),
+          () => SigType(binder(), None),
+          () => SigHole(pieces(), product()),
+          () => SigModule(ascribed()),
+        ]),
+      );
+    let rules = (): Rul.t =>
+      IdTagged.fresh(
+        pick([
+          () => (Invalid("!"): Rul.term),
+          () => MultiHole(pieces()),
+          () => Rules(e(), [(p(), e())]),
+        ]),
+      );
+    let pat = () =>
+      Pat.fresh(
+        pick([
+          () => (MultiHole(pieces()): Pat.term),
+          () => Projector(projector, p()),
+          () => Asc(p(), t()),
+          () => Constructor("A", Some(Some(t()))),
+          () => Qualified(e(), label()),
+          () => TypeParams(p(), binder()),
+          () => Tuple([entry(p())]),
+        ]),
+      );
+    let typ = () =>
+      Typ.fresh(
+        pick([
+          () => Unknown(Hole(MultiHole(pieces()))),
+          () => Unknown(Hole(MultiHole([Typ(t())]))),
+          () => Unknown(Hole(Invalid("!"))),
+          () => Projector(projector, t()),
+          () => Unknown(Erased(t())),
+          () => Unknown(Internal),
+          () => Unknown(SynSwitch),
+          () => Rec(tp(), t()),
+          () => Poly(binder(), t()),
+          () => TypAbs(binder(), t()),
+          () => Sig(Open([signature()])),
+          () => Sig(Closed(ClosedSig.of_items([signature()]))),
+          () =>
+            TypeMember({
+              up: 0,
+              root: TypeRoot("T"),
+            }),
+          () =>
+            TypeMember({
+              up: 1,
+              root: ValueRoot("M"),
+            }),
+          () =>
+            Path(
+              Select(t(), pick([() => TypeStep, () => ModuleStep]), label()),
+            ),
+          () => Path(Literal(Bool(true))),
+          () => Path(Call(t(), t())),
+          () => Path(Instantiate(t(), t())),
+          () => Path(Narrow(t(), t())),
+          () =>
+            Sum([
+              Variant(
+                "A",
+                ConstructorMap.mk_variant_ann(~ids=[Id.mk()], ()),
+                Some(t()),
+              ),
+              BadEntry(t()),
+            ]),
+          () => DrvQuoteTy(Jdmt),
+          () =>
+            TypParamAp(
+              t(),
+              Typ.fresh(TypTuple([t(), Typ.fresh(Deferral)])),
+            ),
+        ]),
+      );
+    let filter = () => {
+      let act: FilterAction.t = (Step, One);
+      let kind: TermBase.StepperFilterKind.t =
+        pick([
+          () =>
+            Filter({
+              pat: Exp.fresh(Module([item()])),
+              act,
+            }),
+          () =>
+            Filter({
+              /* Keep a module item on the path through the filter even
+                 when the shallow generator draws an ordinary expression. */
+              pat:
+                depth <= 0
+                  ? Exp.fresh(Module([Mod.fresh(ModExp(e()))])) : e(),
+              act,
+            }),
+          () => Residue(0, act),
+        ]);
+      Exp.fresh(Filter(kind, e()));
+    };
+    let exp = () =>
+      Exp.fresh(
+        pick([
+          () => (MultiHole(pieces()): Exp.term),
+          () => Theorem(hyp(), e(), e()),
+          () => Test(e()),
+          () => TyAlias(binder(), t(), e()),
+          () => TypFun(binder(), e(), None),
+          () => ModuleExp(ascribed(), e(), e()),
+          () => DrvQuote(drv(2, st), Jdmt),
+          () => Constructor("A", Some(Some(t()))),
+          () => Projector(projector, e()),
+          () => Dot(e(), label()),
+          () => Closure(Environment.of_list([("x", e())]), e()),
+          () => FixF(p(), e(), Some(Environment.of_list([("x", e())]))),
+          () =>
+            DeferredAp(e(), [entry(Exp.fresh(Deferral(InApNth(1))))]),
+          () => Fun(pat(), e(), Some(typ()), None),
+        ]),
+      );
+    pick([
+      () => Exp(e()),
+      () => Exp(exp()),
+      () => Exp(filter()),
+      () => Pat(p()),
+      () => Pat(pat()),
+      () => Typ(t()),
+      () => Typ(typ()),
+      () => TPat(binder()),
+      () => Rul(rules()),
+      () => Mod(item()),
+      () => Sig(signature()),
+      () => MPat(ascribed()),
+      () => Hyp(hyp()),
+      () => Label(label()),
+      () => Drv(drv(2, st)),
+      () => Any(),
+    ]);
+  };
+};
 
 /* Types that hold one object in many places, as statics makes them. arb_typ
    makes a new object for each place.
@@ -284,6 +619,60 @@ let arb_shared_typ = (~steps: int): arbitrary(list(shared_step)) => {
   );
 };
 
+/* Replace the i-th whitespace run according to choices[i mod len]:
+   0 → single space, 1 → double space, 2 → newline, 3 → newline+indent,
+   4 → space, newline, space, 5 → a comment. String literals and quoted labels are left
+   untouched. */
+let fuzz_whitespace = (choices: array(int), s: string): string => {
+  let buf = Core.Buffer.create(String.length(s) + 32);
+  let n = String.length(s);
+  let n_choices = Array.length(choices);
+  let is_quote = c => Char.equal(c, '"') || Char.equal(c, '`');
+  let rec go = (i: int, run_idx: int, quote: option(char)) =>
+    if (i >= n) {
+      ();
+    } else {
+      let c = s.[i];
+      if (Option.is_some(quote)) {
+        Core.Buffer.add_char(buf, c);
+        switch (c) {
+        | c when Option.equal(Char.equal, quote, Some(c)) =>
+          go(i + 1, run_idx, None)
+        | _ => go(i + 1, run_idx, quote)
+        };
+      } else if (Char.equal(c, ' ')
+                 || Char.equal(c, '\n')
+                 || Char.equal(c, '\t')) {
+        /* consume the whole run */
+        let j = ref(i);
+        while (j^ < n
+               && (
+                 Char.equal(s.[j^], ' ')
+                 || Char.equal(s.[j^], '\n')
+                 || Char.equal(s.[j^], '\t')
+               )) {
+          incr(j);
+        };
+        let replacement =
+          switch (n_choices == 0 ? 0 : choices[run_idx mod n_choices]) {
+          | 0 => " "
+          | 1 => "  "
+          | 2 => "\n"
+          | 3 => "\n  "
+          | 5 => " #comment# "
+          | _ => " \n "
+          };
+        Core.Buffer.add_string(buf, replacement);
+        go(j^, run_idx + 1, None);
+      } else {
+        Core.Buffer.add_char(buf, c);
+        go(i + 1, run_idx, is_quote(c) ? Some(c) : None);
+      };
+    };
+  go(0, 0, None);
+  Core.Buffer.contents(buf);
+};
+
 /* The text of a program for the evaluator, over several lines: names are bound,
    and it ends, as no function calls itself. Definitions, also inside
    definitions, functions and modules, casts to and from `?`, and what leaves
@@ -315,7 +704,12 @@ let gen_program = (~stuck: bool): Gen.t(string) => {
       };
       let before = () => {
         let forms = ["type T = Int in", "use Int in", "test true end;"];
-        sp("%s\n%s", Gen.oneof_list(forms, rs), rest(scope));
+        let body = rest(scope);
+        let prefix = Gen.oneof_list(forms, rs);
+        /* A bare semicolon in a module separates members. Keep the test
+           and its continuation together even inside a member's body. */
+        let text = sp("%s\n%s", prefix, body);
+        String.equal(prefix, "test true end;") ? sp("(%s)", text) : text;
       };
       fuel <= 1
         ? pick([(9, leaf), (stuck ? 1 : 0, never)])

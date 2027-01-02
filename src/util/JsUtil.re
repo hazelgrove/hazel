@@ -13,17 +13,6 @@ let get_elem_by_id_opt = id =>
   | e => Some(e)
   };
 
-let get_elem_by_selector = selector => {
-  let doc = Dom_html.document;
-  Js.Opt.get(
-    doc##querySelector(Js.string(selector)),
-    () => {
-      print_endline("Selector could not be found: " ++ selector);
-      assert(false);
-    },
-  );
-};
-
 /* Projectors take their DOM ids from the syntax, and Exercises draw the same
  * syntax in two cells. So the id of one is looked up in the selected cell,
  * which is the one the user works in. Not for use before the render that
@@ -307,22 +296,41 @@ let sync_at_bottom_class = (evt: Js.t(Dom_html.event)): unit =>
   switch (Js.Opt.to_option(evt##.currentTarget)) {
   | None => ()
   | Some(el) =>
-    /* Tolerance: scrollTop is truncated from a sub-pixel position. */
-    let at_bottom =
-      int_of_float(Js.to_float(el##.scrollTop))
-      +
-      el##.clientHeight >=
-      el##.scrollHeight
-      - 2;
-    if (at_bottom) {
-      el##.classList##add(Js.string("at-bottom"));
-    } else {
-      el##.classList##remove(Js.string("at-bottom"));
-    };
+    /* currentTarget belongs to the event. Read the element itself
+       after any scroll that reveals a newly opened group. */
+    AfterLayout.schedule(() => {
+      /* Tolerance for a sub-pixel scroll position. */
+      let at_bottom =
+        int_of_float(Js.to_float(el##.scrollTop))
+        +
+        el##.clientHeight >=
+        el##.scrollHeight
+        - 2;
+      (
+        () =>
+          if (at_bottom) {
+            el##.classList##add(Js.string("at-bottom"));
+          } else {
+            el##.classList##remove(Js.string("at-bottom"));
+          }
+      );
+    })
   };
 
 let element_to_node = (element: Js.t(Dom_html.element)): Js.t(Dom.node) =>
   Js.Unsafe.coerce(element);
+
+let connected = (el: Js.t(Dom_html.element)): bool =>
+  Js.to_bool(Js.Unsafe.get(el, "isConnected"));
+
+let by_class =
+    (el: Js.t(Dom_html.element), cls: string)
+    : Js.t(Dom.nodeList(Dom_html.element)) =>
+  Js.Unsafe.meth_call(
+    el,
+    "getElementsByClassName",
+    [|Js.Unsafe.inject(Js.string(cls))|],
+  );
 
 /* The computed `overflow-x` / `overflow-y` of el. */
 let computed_overflow = (el: Js.t(Dom_html.element), axis: string): string =>
@@ -368,12 +376,11 @@ let find_scroll_container =
  * VisibleRows.compute) so it's correct however the editor is nested. None if
  * not mounted / no scroll container. Measures the first cell that has not
  * opted out of culling (CodeWithStatics `cull-scope`, CellEditor ~cull). */
-let code_viewport_geometry = (): option((float, float)) => {
-  let rect_prop = (el, prop): float =>
-    Js.Unsafe.get(
-      Js.Unsafe.meth_call(el, "getBoundingClientRect", [||]),
-      prop,
-    );
+let viewports = PhysMemo.create();
+
+let code_viewport_geometry =
+    (~scrolled: option(Js.t(Dom_html.element))=?, ())
+    : option((float, float)) =>
   switch (
     Js.Opt.to_option(
       Dom_html.document##querySelector(
@@ -383,18 +390,38 @@ let code_viewport_geometry = (): option((float, float)) => {
   ) {
   | None => None
   | Some(code) =>
-    switch (find_scroll_container(code)) {
-    | None => None
-    | Some(container) =>
-      let scroll_top =
-        Float.max(
-          0.,
-          rect_prop(container, "top") -. rect_prop(code, "top"),
-        );
-      Some((scroll_top, rect_prop(container, "height")));
-    }
+    /* A scroll can arrive in the resize frame. Only the origin is
+       reused until the layout pass. Read the scrolling pane's current
+       height along with its scroll position for the first paint. */
+    let viewport = (pane, top) => (
+      Float.max(0., top),
+      float_of_int(pane##.clientHeight),
+    );
+    let last =
+      PhysMemo.find_or_add(viewports, code, ~compute=() => ref(None));
+    switch (scrolled, last^) {
+    | (Some(pane), Some((owner, origin))) when phys_equal(pane, owner) =>
+      Some(viewport(pane, Js.to_float(pane##.scrollTop) -. origin))
+    | (Some(_), Some(_))
+    | (Some(_), None)
+    | (None, Some(_))
+    | (None, None) =>
+      let measured = find_scroll_container(code);
+      last := None;
+      Option.map(
+        measured,
+        ~f=container => {
+          let pane = AfterLayout.bounds(container);
+          let top =
+            Js.to_float(pane##.top)
+            -. Js.to_float(AfterLayout.bounds(code)##.top);
+          last :=
+            Some((container, Js.to_float(container##.scrollTop) -. top));
+          viewport(container, top);
+        },
+      );
+    };
   };
-};
 
 /* Find the nearest ancestor element with the given class */
 let find_ancestor_with_class =
@@ -424,6 +451,23 @@ let adjust_scroll = (container: Js.t(Dom_html.element), delta: float) =>
     let target = current +. delta;
     container##.scrollTop := Js.float(target);
   };
+
+/* Give up padding before hiding part of a row. If even the unpadded
+   row cannot fit, keep its start in view on every request. */
+let reveal_delta = (~viewport as (lo, hi), ~element as (first, last)): float => {
+  let size = hi -. lo;
+  let spare = size -. (last -. first);
+  let margin = Float.min(size *. 0.10, Float.max(0., spare /. 2.));
+  let before = first -. (lo +. margin);
+  let after = last -. (hi -. margin);
+  if (Float.(before < 0. || spare < 0.)) {
+    before;
+  } else if (Float.(after > 0.)) {
+    after;
+  } else {
+    0.;
+  };
+};
 
 /* A cell's code scrolls sideways in a box of its own (CellEditor.View),
  * with any line numbers stuck to the box's left edge. */
@@ -459,62 +503,18 @@ module CodeScroll = {
       let current: float = Js.Unsafe.get(scroller, Js.string("scrollLeft"));
       Js.Unsafe.set(scroller, Js.string("scrollLeft"), current +. delta);
     };
-
-  let reveal_delta =
-      (~left: float, ~right: float, ~el_left: float, ~el_right: float): float => {
-    let margin = (right -. left) *. 0.10;
-    let left_gap = el_left -. (left +. margin);
-    let right_gap = el_right -. (right -. margin);
-    if (Float.(left_gap < 0.)) {
-      left_gap;
-    } else if (Float.(right_gap > 0.)) {
-      right_gap;
-    } else {
-      0.;
-    };
-  };
-
-  /* Scroll sideways so that el is visible, with a 10% margin. Does nothing
-   * for an element outside a code scroller. */
-  let scroll_into_view = (el: Js.t(Dom_html.element)): unit =>
-    switch (containing(el)) {
-    | None => ()
-    | Some(scroller) =>
-      let (left, right) = visible_x(scroller);
-      let el_rect = el##getBoundingClientRect;
-      scroll_by(
-        scroller,
-        reveal_delta(
-          ~left,
-          ~right,
-          ~el_left=Js.to_float(el_rect##.left),
-          ~el_right=Js.to_float(el_rect##.right),
-        ),
-      );
-    };
 };
 
-/* Scroll vertically so that el_rect is visible within the container,
- * with a 10% margin. Only adjusts scrollTop, never scrollLeft. */
 let scroll_vertically_into_view =
     (container: Js.t(Dom_html.element), el: Js.t(Dom_html.element)) => {
-  let el_rect = el##getBoundingClientRect;
-  let container_rect = container##getBoundingClientRect;
-  let margin_ratio = 0.10;
-  let margin_px = Js.to_float(container_rect##.height) *. margin_ratio;
-  let top_gap =
-    Js.to_float(el_rect##.top)
-    -. (Js.to_float(container_rect##.top) +. margin_px);
-  if (Float.(top_gap < 0.)) {
-    adjust_scroll(container, top_gap);
-  } else {
-    let bottom_gap =
-      Js.to_float(el_rect##.bottom)
-      -. (Js.to_float(container_rect##.bottom) -. margin_px);
-    if (Float.(bottom_gap > 0.)) {
-      adjust_scroll(container, bottom_gap);
-    };
+  let edges = (e: Js.t(Dom_html.element)) => {
+    let rect = e##getBoundingClientRect;
+    (Js.to_float(rect##.top), Js.to_float(rect##.bottom));
   };
+  adjust_scroll(
+    container,
+    reveal_delta(~viewport=edges(container), ~element=edges(el)),
+  );
 };
 
 /* Scroll every vertical-scroll ancestor of `el`, not just the nearest: a
@@ -565,23 +565,58 @@ let caret_in_view = (): bool =>
     && in_code_scroll;
   };
 
-let scroll_cursor_into_view_if_needed = () =>
-  try({
-    let caret_elem = get_elem_by_id("caret");
-    CodeScroll.scroll_into_view(caret_elem);
-    switch (find_scroll_container(caret_elem)) {
-    | Some(container) => scroll_vertically_into_view(container, caret_elem)
-    | None =>
-      caret_elem##scrollIntoView(
-        Js.Unsafe.obj([|
-          ("block", Js.Unsafe.inject(Js.string("nearest"))),
-          ("inline", Js.Unsafe.inject(Js.string("nearest"))),
-        |]),
-      )
-    };
-  }) {
-  | Assert_failure(_) => ()
+/* During a glide the caret's rect is between rows. DecUtil.position puts
+   the destination, in pixels relative to the code container, on the caret
+   itself. Its inline position and size are unaffected by the transform. */
+let reveal_caret =
+    (caret: Js.t(Dom_html.element), code: Js.t(Dom_html.element)) => {
+  let origin = code##getBoundingClientRect;
+  let style = caret##.style;
+  let span = (start, offset, size) => {
+    let first = Js.to_float(start) +. Js.to_float(Js.parseFloat(offset));
+    (first, first +. Js.to_float(Js.parseFloat(size)));
   };
+  Option.iter(CodeScroll.containing(caret), ~f=scroller =>
+    CodeScroll.scroll_by(
+      scroller,
+      reveal_delta(
+        ~viewport=CodeScroll.visible_x(scroller),
+        ~element=span(origin##.left, style##.left, style##.width),
+      ),
+    )
+  );
+  Option.iter(
+    find_scroll_container(caret),
+    ~f=container => {
+      let bounds = container##getBoundingClientRect;
+      adjust_scroll(
+        container,
+        reveal_delta(
+          ~viewport=(
+            Js.to_float(bounds##.top),
+            Js.to_float(bounds##.bottom),
+          ),
+          ~element=span(origin##.top, style##.top, style##.height),
+        ),
+      );
+    },
+  );
+};
+
+/* Resolve the caret in the selected cell after layout. */
+let scroll_cursor_into_view_if_needed = () => {
+  let caret =
+    switch (get_elem_in_selected_cell("caret")) {
+    | Some(_) as el => el
+    | None => get_elem_by_id_opt("caret")
+    };
+  Option.iter(caret, ~f=caret =>
+    Option.iter(
+      find_ancestor_with_class(caret, "code-container"),
+      ~f=reveal_caret(caret),
+    )
+  );
+};
 
 /* main editor container scrollTop (read/write) — tutorial per-slide scroll memory */
 let main_scroll_top = (): float =>
@@ -693,61 +728,58 @@ let scroll_main_by = (dy: float): unit =>
  * Uses float arithmetic throughout: scrollTop is sub-pixel (especially with
  * trackpad scrolling), and OCaml int ops compile to JS `| 0` which truncates
  * the fractional part, causing visible drift on each toggle. */
-let focus_bar_observer_installed = ref(false);
-let get_height = el =>
-  Js.Unsafe.get(
-    Js.Unsafe.meth_call(el, "getBoundingClientRect", [||]),
-    "height",
-  );
-let setup_focus_bar_scroll_compensation = () =>
-  if (! focus_bar_observer_installed^) {
-    let bar =
-      try(Some(get_elem_by_id("sample-focus-bar"))) {
-      | _ => None
-      };
-    let main =
-      try(Some(get_elem_by_id("main"))) {
-      | _ => None
-      };
-    switch (bar, main) {
-    | (Some(bar_el), Some(main_el)) =>
-      focus_bar_observer_installed := true;
-      let bar = Js.Unsafe.coerce(bar_el);
-      let main = Js.Unsafe.coerce(main_el);
-      let last_height: ref(float) = ref(get_height(bar));
-      let callback =
-        Js.wrap_callback(_entries => {
-          let new_height: float = get_height(bar);
-          let delta = new_height -. last_height^;
-          last_height := new_height;
-          let scroll_top: float =
-            Js.Unsafe.get(main, Js.string("scrollTop"));
-          if (Float.(delta != 0.0) && Float.(scroll_top > 0.0)) {
-            scroll_main_by(delta);
-          };
-        });
-      let observer =
-        Js.Unsafe.new_obj(
-          Js.Unsafe.global##._ResizeObserver,
-          [|Js.Unsafe.inject(callback)|],
-        );
-      /* border-box: the bar's border appears before its height starts to
-         animate, and get_height measures the border box */
-      Js.Unsafe.meth_call(
-        observer,
-        "observe",
-        [|
-          Js.Unsafe.inject(bar),
-          Js.Unsafe.inject(
-            Js.Unsafe.obj([|
-              ("box", Js.Unsafe.inject(Js.string("border-box"))),
-            |]),
-          ),
-        |],
-      );
-    | _ => ()
+let bar_width = ref(None);
+let focus_bar_width = () => Option.value(bar_width^, ~default=600);
+let setup_focus_bar_scroll_compensation = {
+  let current = ref(None);
+  let height = ref(None);
+  let measure = (bar: Js.t(Dom_html.element)) => {
+    let rect = AfterLayout.bounds(bar);
+    bar_width := Some(int_of_float(Js.to_float(rect##.width)));
+    let h = Js.to_float(rect##.height);
+    let delta = h -. Option.value(height^, ~default=h);
+    height := Some(h);
+    if (!Float.equal(delta, 0.) && Float.(main_scroll_top() > 0.)) {
+      () => scroll_main_by(delta);
+    } else {
+      () => ();
     };
   };
+  let watcher =
+    AfterLayout.watcher(Compensate, els =>
+      switch (current^) {
+      | Some(bar) when List.mem(els, bar, ~equal=phys_equal) => measure(bar)
+      | Some(_)
+      | None => (() => ())
+      }
+    );
+  /* A hidden bar can start at 0 by 0, with no initial size report. */
+  let baseline =
+    AfterLayout.prepare(Compensate, () =>
+      switch (current^, height^) {
+      | (Some(bar), None) => measure(bar)
+      | (Some(_), Some(_))
+      | (None, Some(_))
+      | (None, None) => (() => ())
+      }
+    );
+  () => {
+    let bar = get_elem_by_id_opt("sample-focus-bar");
+    if (!Option.equal(phys_equal, bar, current^)) {
+      Option.iter(current^, ~f=AfterLayout.unwatch(watcher));
+      current := bar;
+      bar_width := None;
+      height := None;
+      Option.iter(
+        bar,
+        ~f=el => {
+          AfterLayout.watch(watcher, el);
+          baseline();
+        },
+      );
+    };
+  };
+};
 
 /* localStorage rather than the IndexedDB store: the color theme has to be
    readable synchronously from an inline <head> script, before the first
@@ -783,7 +815,7 @@ let prompt = (message: string, default: string): option(string) => {
 let font_metrics_from_specimen = (): (float, float) =>
   switch (get_elem_by_id_opt("font-specimen")) {
   | Some(specimen) =>
-    let rect = specimen##getBoundingClientRect;
+    let rect = AfterLayout.bounds(specimen);
     let col_width =
       Float.max(1.0, Js.to_float(rect##.right) -. Js.to_float(rect##.left));
     let row_height =
@@ -792,14 +824,15 @@ let font_metrics_from_specimen = (): (float, float) =>
   | None => (10.0, 10.0)
   };
 
+let pixel_ratio = () =>
+  Js.Unsafe.get(Dom_html.window, "devicePixelRatio") |> Js.float_of_number;
+
 /* Listen for devicePixelRatio changes (triggered by browser zoom).
  * Uses matchMedia to detect when the current DPR no longer matches,
  * then re-registers for the next change. */
 let on_dpr_change = (callback: unit => unit): unit => {
   let rec listen = () => {
-    let dpr: float =
-      Js.Unsafe.get(Dom_html.window, "devicePixelRatio") |> Js.float_of_number;
-    let query = sprintf("(resolution: %fdppx)", dpr);
+    let query = sprintf("(resolution: %fdppx)", pixel_ratio());
     let mql =
       Js.Unsafe.meth_call(
         Dom_html.window,
@@ -818,11 +851,29 @@ let on_dpr_change = (callback: unit => unit): unit => {
         [|
           Js.Unsafe.inject(Js.string("change")),
           Js.Unsafe.inject(handler),
+          Js.Unsafe.inject([%js { val once = Js._true }]),
         |],
       ),
     );
   };
   listen();
+};
+
+/* Rounding can change at a new zoom without a size report. If layout
+   already saw the new resolution, the later media event is redundant.
+   Size watchers also run first when both arrive in one pass. */
+let watch_font = (specimen, read: AfterLayout.read) => {
+  let measured_at = ref(0.);
+  let measure = () => {
+    measured_at := pixel_ratio();
+    read();
+  };
+  AfterLayout.watch(AfterLayout.watcher(Place, _ => measure()), specimen);
+  on_dpr_change(
+    AfterLayout.prepare(Place, () =>
+      Float.equal(measured_at^, pixel_ratio()) ? () => () : measure()
+    ),
+  );
 };
 
 /* Runs `f` when the window loses focus, after which a key can be released
@@ -929,6 +980,51 @@ module QueryParams = {
            Js.some(Js.string(href)),
          );
        });
+  };
+
+  /* Keep the raw page and fragment, including any escapes and the #. */
+  let parts = () => {
+    let href = Js.to_string(Dom_html.window##.location##.href);
+    let (address, fragment) =
+      switch (String.lsplit2(href, ~on='#')) {
+      | Some((address, fragment)) => (address, "#" ++ fragment)
+      | None => (href, "")
+      };
+    switch (String.lsplit2(address, ~on='?')) {
+    | Some((page, query)) => (page, query, fragment)
+    | None => (address, "", fragment)
+    };
+  };
+
+  /* Re-encoding the query would drop bare flags and rewrite escapes. Decode
+     only the keys, just as get_param does. */
+  let remove_params = (names: list(string)): unit => {
+    let (page, query, fragment) = parts();
+    let kept =
+      String.split(query, ~on='&')
+      |> List.filter(~f=param => {
+           let key =
+             switch (String.lsplit2(param, ~on='=')) {
+             | Some((key, _)) => key
+             | None => param
+             };
+           !List.mem(names, Url.urldecode(key), ~equal=String.equal);
+         });
+    let href =
+      page
+      ++ (List.is_empty(kept) ? "" : "?" ++ String.concat(~sep="&", kept))
+      ++ fragment;
+    /* A sandboxed frame may not change its address. */
+    let history = Dom_html.window##.history;
+    try(
+      history##replaceState(
+        history##.state,
+        Js.string(""),
+        Js.some(Js.string(href)),
+      )
+    ) {
+    | Js_error.Exn(_) => ()
+    };
   };
 };
 

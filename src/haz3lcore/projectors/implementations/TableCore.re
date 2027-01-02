@@ -119,39 +119,11 @@ let table_view =
     ],
   );
 
-/* What a printed value has beyond the length its abbreviation counted: the
- * parentheses around a tuple. None if that length says nothing of it, as what
- * stands for a value that can't be shown (`<function>`) isn't counted. */
-let rec uncounted = (abbreviated: Exp.t): option(int) => {
-  let all = (es: list(Exp.t)): option(int) =>
-    List.fold(es, ~init=Some(0), ~f=(sum, e) =>
-      Option.map2(sum, uncounted(e), ~f=(+))
-    );
-  switch (abbreviated.term) {
-  | Atom(_)
-  | LabelLit(_) => Some(0)
-  | Var(s) when String.is_prefix(s, ~prefix=Abbreviate.flat_ellipses) =>
-    Some(0)
-  | Parens(e) => uncounted(e)
-  | ListLit((es, _)) => all(es)
-  | Tuple(es) =>
-    Option.map(all(List.map(es, ~f=TupleEntry.value)), ~f=(+)(2))
-  | _ => None
-  };
-};
-
-/* Printing every cell to measure it would cost as much as drawing them all, so
- * only those are that may be wider than the ones before them. */
 let column_widths = (utility: utility, rows: list(list(Exp.t))): list(int) => {
-  let widest = (width: int, e: Exp.t): int => {
-    let (abbreviated, counted) =
-      ProbeUtil.abbreviate(utility, max_column_length, e);
-    switch (uncounted(abbreviated)) {
-    | Some(more) when counted + more <= width => width
-    | Some(_)
-    | None => max(width, snd(ProbeUtil.seg_of_exp(utility, abbreviated)))
-    };
-  };
+  let widest = (width: int, e: Exp.t): int =>
+    width >= max_column_length
+      ? width
+      : max(width, snd(ProbeUtil.abbreviate(utility, max_column_length, e)));
   switch (rows) {
   | [] => []
   | [first, ..._] =>
@@ -236,26 +208,72 @@ let extract_entry =
   | Unlabeled(_) => None
   };
 
-/* Peel Parens and push outer Asc wrappers into the tuple so labeled
- * entries surface in their normal shape. Revisit if elaboration changes
- * how it adds ascriptions to list rows. */
-let rec normalize_row = (e: Exp.t): Exp.t =>
+/* Two row casts need not merge. Expose the tuple from the inside out,
+ * closing each written row type in scope. A single nonrecursive step pushes
+ * a cast onto the fields without interpreting any cell in the row's scope. */
+let rec normalize_row = (~ctx: Ctx.t, e: Exp.t): Exp.t =>
   switch (e.term) {
-  | Parens(inner) => normalize_row(inner)
-  | Asc(_, _) =>
-    let stepped = Ascriptions.transition_multiple(e);
-    phys_equal(stepped, e) ? e : normalize_row(stepped);
-  | _ => e
+  | Parens(inner) => normalize_row(~ctx, inner)
+  | Asc(inner, ty) =>
+    let ty = Typ.has_open_sig(ty) ? TypeDecl.close(ctx, ty) : ty;
+    let row: Exp.t = {
+      ...e,
+      term: Asc(normalize_row(~ctx, inner), ty),
+    };
+    Ascriptions.transition(~recursive=false, row)
+    |> Option.value(~default=row);
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Projector(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Module(_)
+  | ModuleExp(_) => e
   };
 
-let parse_table = (exp: Exp.t): option(table_data) =>
+let parse_table = (~ctx: Ctx.t=Ctx.empty, exp: Exp.t): option(table_data) =>
   switch (exp.term) {
   | ListLit((es, _)) =>
     let data =
       List.map(
         ~f=
           (e: Exp.t) =>
-            switch (normalize_row(e).term) {
+            switch (normalize_row(~ctx, e).term) {
             | Tuple(ds) =>
               OptUtil.traverse(extract_entry, ds)
               |> Option.map(~f=List.unzip)
