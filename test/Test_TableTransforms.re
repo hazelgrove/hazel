@@ -806,19 +806,21 @@ let tests = (
         let parse = text =>
           Parser.to_term(text, ~root=Sort.Exp) |> Option.value_exn;
         switch (TableCore.parse_table(~ctx, parse(source))) {
-        | Some((
-            _,
-            [[{ term: Asc(inner, { term: Sig(Closed(s)), _ }), _ }, _]],
-          )) =>
-          Equality.syntactic.exp(
-            Exp.strip_wrappers(inner),
-            Exp.strip_wrappers(parse(cell)),
-          )
-          && Option.exists(
-               Sig.find_value(Typ.sig_members(~ctx, Closed(s)), "x"),
-               ~f=actual =>
-               Typ.equal_up_to_aliases(ctx, actual, ty)
-             )
+        | Some((_, [[{ term: Asc(inner, asc_ty), _ }, _]])) =>
+          switch (Typ.written_term(asc_ty)) {
+          | Sig(Closed(s)) =>
+            Equality.syntactic.exp(
+              Exp.strip_wrappers(inner),
+              Exp.strip_wrappers(parse(cell)),
+            )
+            && Option.exists(
+                 Sig.find_value(Typ.sig_members(~ctx, Closed(s)), "x"),
+                 ~f=actual =>
+                 Typ.equal_up_to_aliases(ctx, actual, ty)
+               )
+          /* Each generated row must expose the first field under its closed cast. */
+          | _ => false
+          }
         /* Each generated row must expose the first field under its closed cast. */
         | _ => false
         };

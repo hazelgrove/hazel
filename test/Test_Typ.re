@@ -6204,7 +6204,7 @@ module PrecisionLaw = {
   let has_blocked_proj = ty =>
     has_form(
       fun
-      | ProdProjection({ term: Var(_), _ }, _) => true
+      | ProdProjection(of_, _) => Option.is_some(Typ.var_of(of_))
       /* Only projections from a variable count as blocked here. */
       | _ => false,
       ty,

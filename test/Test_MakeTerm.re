@@ -2494,24 +2494,33 @@ x",
             Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp);
           let payload =
             switch (term.term) {
-            | TyAlias(_, { term: Sum([Variant("Int", _, Some(t))]), _ }, _) => t
+            | TyAlias(_, def, _) =>
+              switch (Typ.written_term(def)) {
+              | Sum([Variant("Int", _, Some(t))]) => t
+              /* A rejected entry has no payload to inspect. */
+              | _ => fail(Exp.show(term))
+              }
             /* A rejected entry has no payload to inspect. */
             | _ => fail(Exp.show(term))
             };
           let types =
-            switch (payload.term) {
-            | Prod([
-                Unlabeled(
-                  { term: Unknown(Hole(Invalid("_"))), _ } as slot,
-                ),
-                Unlabeled({ term: Projector(_, inner), _ } as folded),
-              ])
-                when Poly.equal(slot.term, inner.term) => [
-                payload,
-                slot,
-                folded,
-                inner,
-              ]
+            switch (Typ.written_term(payload)) {
+            | Prod([Unlabeled(slot), Unlabeled(folded)]) =>
+              switch (Typ.written_term(slot), Typ.written_term(folded)) {
+              | (Unknown(Hole(Invalid("_"))), Projector(_, inner))
+                  when
+                    Poly.equal(
+                      Typ.written_term(slot),
+                      Typ.written_term(inner),
+                    ) => [
+                  payload,
+                  slot,
+                  folded,
+                  inner,
+                ]
+              /* A plain and a folded underscore must both be invalid types. */
+              | _ => fail(Typ.show(payload))
+              }
             /* A plain and a folded underscore must both be invalid types. */
             | _ => fail(Typ.show(payload))
             };

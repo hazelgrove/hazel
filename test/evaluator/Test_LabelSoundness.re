@@ -3486,7 +3486,7 @@ let gets_every_label = ({ program, expected }: under_names): verdict =>
 /* In a list the cast that fails is the whole list's: the tuple which lacks
    the labels can lie inside its type. */
 let rec asks_for = (labels, ty: Typ.t) =>
-  switch (ty.term) {
+  switch (Typ.written_term(ty)) {
   | Prod(fields) =>
     Poly.equal(List.map(fields, ~f=TupleEntry.label_status), labels)
     || List.exists(fields, ~f=field =>

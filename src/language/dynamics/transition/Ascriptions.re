@@ -1108,7 +1108,8 @@ let leaves_as_is = (~joining=false, ~from, ty) =>
   } else {
     !Typ.knows_a_module(from)
     && (
-      Typ.written_unknown(ty) || Poly.equal(refinement(from, ty), Some(Same))
+      Typ.written_unknown(ty)
+      || Poly.equal(refinement(from, ty), Some(Same))
     );
   };
 

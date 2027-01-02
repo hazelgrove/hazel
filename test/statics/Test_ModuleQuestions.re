@@ -776,7 +776,7 @@ let distinct_inputs =
         Typ.map_term(
           ~f_typ=
             (continue, ty) =>
-              switch (ty.term) {
+              switch (Typ.written_term(ty)) {
               | Path(Call(f, _)) => Typ.temp(Path(Call(f, argument)))
               /* Only the call carries the pair we want to share. */
               | _ => continue(ty)
