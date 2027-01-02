@@ -2384,7 +2384,7 @@ and uexp_to_info_map_core =
         ~elab_term,
         ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
         ~marks=[IsMulti],
-        ~co_ctx=CoCtx.union([hole_co_ctx, ...exp_co_ctxs]),
+        ~co_ctx=CoCtx.union([CoCtx.hole, ...exp_co_ctxs]),
         ~probe_targets=SubexpProbeTargets.union_all(exp_probe_targets),
         m,
       );
