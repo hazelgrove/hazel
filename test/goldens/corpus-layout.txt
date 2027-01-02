@@ -5781,9 +5781,9 @@ celsius(103.1);
 # another function. Just click on the sign to realign it) #
 let cases = fun x ->
   case x
-    # Note how each activate exactly one branch below: #
+  # Note how each activate exactly one branch below: #
   | 4 => true
-    # Select the `5` above and then the `false` below: #
+  # Select the `5` above and then the `false` below: #
   | 5 =>
     false
     # Note the same things are highlit as both cells are #
