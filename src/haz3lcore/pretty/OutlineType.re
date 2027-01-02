@@ -57,7 +57,6 @@ let rec make =
         (
           ~compare,
           ~modules,
-          ~search,
           ~reveal,
           ~already_paren=false,
           ~settings,
@@ -67,16 +66,7 @@ let rec make =
   let print = t =>
     TypToSegment.named_to_segment(~already_paren, ~settings, t);
   let child = (~ctx=ctx, ~already_paren=false, t) =>
-    make(
-      ~compare,
-      ~modules,
-      ~search,
-      ~reveal,
-      ~already_paren,
-      ~settings,
-      ~ctx,
-      t,
-    );
+    make(~compare, ~modules, ~reveal, ~already_paren, ~settings, ~ctx, t);
   let visible = Id.Set.mem(reveal, Typ.rep_id(ty));
   let inline = limit =>
     !((compare || modules) && Typ.is_sig(ty))
@@ -158,7 +148,7 @@ let rec make =
     switch (ty.term) {
     | Sig(s) when !List.is_empty(Sig.items(s)) =>
       group_by(
-        ~reveal=visible || search,
+        ~reveal=visible,
         ~inline,
         ~opener="{",
         ~closer="}",
@@ -228,7 +218,6 @@ let make =
     (
       ~compare=false,
       ~modules=false,
-      ~search=false,
       ~reveal=Id.Set.empty,
       ~settings,
       ~ctx,
@@ -237,7 +226,6 @@ let make =
   make(
     ~compare,
     ~modules,
-    ~search,
     ~reveal,
     ~settings,
     ~ctx,

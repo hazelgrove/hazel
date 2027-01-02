@@ -3,7 +3,6 @@ let make:
   (
     ~compare: bool=?,
     ~modules: bool=?,
-    ~search: bool=?,
     ~reveal: Language.Id.Set.t=?,
     ~settings: ExpToSegment.Settings.t,
     ~ctx: Language.Ctx.t,

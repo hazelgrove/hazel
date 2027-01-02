@@ -121,6 +121,29 @@ let matching_path = () => {
     names(plain),
     names(draw(ctx)),
   );
+  /* A direct match on a module keeps nested submodules within the row budget. */
+  let tight =
+    draw(~rows=5, ~query="Units", ctx) |> Test_ContextInspector.text;
+  check(
+    bool,
+    "tight direct module match stays folded: " ++ tight,
+    false,
+    String.is_substring(tight, ~substring="mile"),
+  );
+  let direct =
+    draw(~rows=6, ~query="Units", ctx) |> Test_ContextInspector.text;
+  check(
+    bool,
+    "direct module match shows its immediate member: " ++ direct,
+    true,
+    String.is_substring(direct, ~substring="Length"),
+  );
+  check(
+    bool,
+    "direct module match keeps nested members folded: " ++ direct,
+    false,
+    String.is_substring(direct, ~substring="mile"),
+  );
 };
 
 /* A filtered module member still resolves references to its sibling types. */

@@ -13,7 +13,7 @@ type place =
       rows: int,
       budget: int,
       modules: bool,
-      search: bool,
+      reveal: Id.Set.t,
     })
   | Panel(string, int, int)
   | Comparison(string, int, int, OutlineDifference.side, Typ.t);
@@ -97,15 +97,16 @@ let mk =
   let (compare, reveal, original) =
     switch (place) {
     | Comparison(_, _, _, side, root) => (true, side.reveal, root)
+    | Scope({ reveal, _ }) => (false, reveal, original)
     | _ => (false, Id.Set.empty, original)
     };
-  let (modules, search, fit_rows) =
+  let (modules, fit_rows) =
     switch (place) {
-    | Scope({ modules, search, budget, _ }) => (modules, search, budget)
+    | Scope({ modules, budget, _ }) => (modules, budget)
     /* Like a scope entry, a projector can open a full page from
        a single line. It starts with the same reading as the bar. */
-    | Probe(_) => (false, false, 1)
-    | _ => (false, false, rows)
+    | Probe(_) => (false, 1)
+    | _ => (false, rows)
     };
   let redraw = () => {
     switch (place) {
@@ -157,15 +158,7 @@ let mk =
     };
     let view_inline = view_inline(~activate);
     let layout =
-      OutlineType.make(
-        ~compare,
-        ~modules,
-        ~search,
-        ~reveal,
-        ~settings,
-        ~ctx,
-        ty,
-      )
+      OutlineType.make(~compare, ~modules, ~reveal, ~settings, ~ctx, ty)
       |> ValueOutline.layout(~width, ~rows, ~fit_rows, ~folds=state.folds);
     let main =
       switch (layout) {

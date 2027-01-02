@@ -14,7 +14,7 @@ type place =
       rows: int,
       budget: int,
       modules: bool,
-      search: bool,
+      reveal: Id.Set.t,
     })
   | Panel(string, int, int)
   | Comparison(string, int, int, OutlineDifference.side, Typ.t);

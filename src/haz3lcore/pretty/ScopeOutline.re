@@ -41,7 +41,7 @@ let is_module = (ctx, entry: Ctx.entry) =>
 /* Filter names, never printed types. As in Naming.definitions_in, follow
    each shared signature once and stop at a repeated recursive site. A
    matching module itself retains its entire subtree for later disclosure. */
-let search = (~ctx, ~query) => {
+let search = (~reveal=?, ~ctx, ~query) => {
   let query = String.lowercase(query);
   let matches = s =>
     String.is_substring(String.lowercase(s), ~substring=query);
@@ -75,7 +75,13 @@ let search = (~ctx, ~query) => {
             };
           switch (List.filter_map(items, ~f=select)) {
           | [] => None
-          | kept => Some(Typ.fresh(Sig(Closed(ClosedSig.of_items(kept)))))
+          | kept =>
+            let filtered =
+              Typ.fresh(Sig(Closed(ClosedSig.of_items(kept))));
+            Option.iter(reveal, ~f=ids =>
+              ids := Id.Set.add(ids^, Typ.rep_id(filtered))
+            );
+            Some(filtered);
           };
         },
       )

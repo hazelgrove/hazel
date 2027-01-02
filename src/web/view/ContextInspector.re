@@ -34,6 +34,7 @@ type allocation = {
   budget: int,
   rows: int,
   search: bool,
+  reveal: Language.Id.Set.t,
   prelude: bool,
 };
 let context_entry_view =
@@ -56,7 +57,7 @@ let context_entry_view =
     | None => Context(id)
     | Some(columns) =>
       switch (scope) {
-      | Some({ budget, rows, search, _ }) =>
+      | Some({ budget, rows, search, reveal, _ }) =>
         let columns =
           max(16, columns - String.length(name) - (module_entry ? 16 : 8));
         Scope({
@@ -65,7 +66,7 @@ let context_entry_view =
           rows,
           budget,
           modules: module_entry,
-          search: module_entry && search,
+          reveal: module_entry ? reveal : Language.Id.Set.empty,
         });
       | None => Panel(key, columns, 5)
       }
@@ -285,18 +286,26 @@ let search = (~globals: Globals.t) =>
 
 let sections = (~width, ~rows, ~query, ctx) => {
   let (local, given) = ScopeOutline.split(ctx);
-  let filter =
+  let (filter, revealed) =
     if (String.is_empty(query)) {
-      Fn.id;
+      (Fn.id, ref(Language.Id.Set.empty));
     } else {
       let last =
         Util.PhysMemo.find_or_add(searches, ctx, ~compute=() =>
-          ref(("", Fn.id))
+          ref(("", Fn.id, ref(Language.Id.Set.empty)))
         );
-      if (!String.equal(fst(last^), query)) {
-        last := (query, ScopeOutline.search(~ctx, ~query));
+      let (prev, _, _) = last^;
+      if (!String.equal(prev, query)) {
+        let revealed = ref(Language.Id.Set.empty);
+        last :=
+          (
+            query,
+            ScopeOutline.search(~reveal=revealed, ~ctx, ~query),
+            revealed,
+          );
       };
-      snd(last^);
+      let (_, filter, revealed) = last^;
+      (filter, revealed);
     };
   let (modules, names) =
     List.partition_tf(filter(local), ~f=ScopeOutline.is_module(ctx));
@@ -328,11 +337,11 @@ let sections = (~width, ~rows, ~query, ctx) => {
     | Some(entries) =>
       section(Prelude, prelude, filter(Lazy.force(entries)))
     };
-  (available^, local @ modules @ builtin);
+  (available^, revealed^, local @ modules @ builtin);
 };
 
 let tree = (~globals: Globals.t, ~query, ~width, ~rows, ctx) => {
-  let (remaining, groups) = sections(~width, ~rows, ~query, ctx);
+  let (remaining, reveal, groups) = sections(~width, ~rows, ~query, ctx);
   let entries =
     ScopeOutline.bindings(List.map(groups, ~f=((_, _, layout)) => layout));
   let beside =
@@ -361,6 +370,7 @@ let tree = (~globals: Globals.t, ~query, ~width, ~rows, ctx) => {
             budget: height,
             rows,
             search: !String.is_empty(query),
+            reveal,
             prelude,
           }),
         ~ctx,

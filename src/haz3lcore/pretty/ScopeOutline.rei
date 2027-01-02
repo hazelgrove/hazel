@@ -4,7 +4,8 @@ let split: Ctx.t => (list(Ctx.entry), option(Lazy.t(list(Ctx.entry))));
 let name: Ctx.entry => string;
 let is_module: (Ctx.t, Ctx.entry) => bool;
 let search:
-  (~ctx: Ctx.t, ~query: string, list(Ctx.entry)) => list(Ctx.entry);
+  (~reveal: ref(Id.Set.t)=?, ~ctx: Ctx.t, ~query: string, list(Ctx.entry)) =>
+  list(Ctx.entry);
 type section =
   | Local
   | Modules
