@@ -290,20 +290,23 @@ let co_ctx_entry_node =
   );
 };
 
-let co_ctx_view_rendered = (~globals, ~ctx, co_ctx: CoCtx.t): Node.t =>
-  switch (co_ctx) {
+/* Display and copy the same rows, with a hole separate from any name. */
+let co_ctx_rows = (~entry, ~marker, co_ctx: CoCtx.t) =>
+  List.map(co_ctx.uses, ~f=((name, entries)) => entry(name, entries))
+  @ (co_ctx.has_hole ? [marker("(contains a hole)")] : []);
+
+let co_ctx_view_rendered = (~globals, ~ctx, co_ctx: CoCtx.t): Node.t => {
+  let rows =
+    co_ctx_rows(
+      ~entry=co_ctx_entry_node(~globals, ~ctx),
+      ~marker=s => div_c("debug-coctx-var debug-ctx-empty", [text(s)]),
+      co_ctx,
+    );
+  switch (rows) {
   | [] => div_c("debug-ctx-empty", [text("(empty)")])
-  | _ =>
-    div_c(
-      "debug-coctx",
-      List.map(
-        ~f=
-          ((name, entries)) =>
-            co_ctx_entry_node(~globals, ~ctx, name, entries),
-        co_ctx,
-      ),
-    )
+  | [_, ..._] => div_c("debug-coctx", rows)
   };
+};
 
 /* Copy the ctx/co_ctx layout as syntax (raw mode copies `show`). */
 let ctx_entry_text = (entry: Ctx.entry): string =>
@@ -333,30 +336,21 @@ let ctx_to_text = (ctx: Ctx.t): string =>
   | entries => String.concat(~sep="\n", List.map(~f=ctx_entry_text, entries))
   };
 
-let co_ctx_to_text = (co_ctx: CoCtx.t): string =>
-  switch (co_ctx) {
+let co_ctx_to_text = (co_ctx: CoCtx.t): string => {
+  let entry = (name, entries) =>
+    name
+    ++ String.concat(
+         ~sep="",
+         List.map(entries, ~f=(e: CoCtx.entry) =>
+           "\n  : " ++ typ_to_text(~settings=code_settings, e.expected_ty)
+         ),
+       );
+  let rows = co_ctx_rows(~entry, ~marker=Fn.id, co_ctx);
+  switch (rows) {
   | [] => "(empty)"
-  | _ =>
-    String.concat(
-      ~sep="\n",
-      List.map(
-        ~f=
-          ((name, entries)) =>
-            name
-            ++ String.concat(
-                 ~sep="",
-                 List.map(
-                   ~f=
-                     (e: CoCtx.entry) =>
-                       "\n  : "
-                       ++ typ_to_text(~settings=code_settings, e.expected_ty),
-                   entries,
-                 ),
-               ),
-        co_ctx,
-      ),
-    )
+  | [_, ..._] => String.concat(~sep="\n", rows)
   };
+};
 
 let field_ctx = (~globals, ~raw, label: string, ctx: Ctx.t): Node.t =>
   field_collapsible(
