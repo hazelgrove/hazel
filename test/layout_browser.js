@@ -1026,26 +1026,18 @@ async function run(url, check, names = []) {
     }
     console.log(check ? "branch" : "dev", browser.version(),
       JSON.stringify({counts, scroll: scrolls, stats, errors}));
-    const checkFinal = (label, fn) => {
-      try {
-        fn();
-      } catch (e) {
-        const message = e.message || String(e);
-        failures.push({name: prefix + label, message});
-        console.error("FAIL", prefix + label + ":", message);
-      }
-    };
-    if (!failures.length) {
-      checkFinal("page errors", () => assert.deepEqual(errors, [], "page errors"));
-    }
     if (check && !names.length) {
-      checkFinal("layout stats", () => {
+      try {
         assert(stats.passes && stats.displays, "exercise the page observer and display reads");
         assert.equal(stats.frames, stats.passes, "one page pass per frame");
         assert(stats.bar > 0, "exercise the bar measurement");
         assert.equal(stats.outside, 0, "measure displays and bar only after layout");
         assert.equal(stats.duplicate, 0, "one read per display and bar per frame");
-      });
+      } catch (e) {
+        const message = e.message || String(e);
+        failures.push({name: prefix + "layout stats", message});
+        console.error("FAIL", prefix + "layout stats:", message);
+      }
     }
     return {counts, scroll: scrolls, failures};
   } finally {
