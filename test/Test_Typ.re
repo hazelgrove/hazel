@@ -2197,7 +2197,7 @@ let written_apart_tests = {
           let written = ty =>
             ignore(
               WrittenNames.apart(
-                ~functions=_ => None,
+                ~functions_bound=(_, _) => None,
                 ~keep,
                 Typ(in_a_long_type(ty)),
               ): Any.t,
