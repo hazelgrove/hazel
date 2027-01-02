@@ -1166,6 +1166,190 @@ let test_parentheses = () => {
   );
 };
 
+/* Repeated incomplete outer contexts constrain the body together. */
+let test_shared_outer_extension = () => {
+  let step = (~holes=false, concl_ctx, def_ctx, body_ctx) => {
+    let concl =
+      parse_jdmt(~holes=true, concl_ctx ++ " |- (let x = 1 in x) : Num");
+    let def = parse_jdmt(~holes=true, def_ctx ++ " |- 1 : Num");
+    let body = parse_jdmt(~holes, body_ctx ++ " |- x : Num");
+    grade(
+      RuleVerify.verify(RuleSpec.of_spec(T_Let), (concl, [def, body])),
+    );
+  };
+  let show_grade =
+    fun
+    | `Full => "Full"
+    | `Partial => "Partial"
+    | `Wrong => "Wrong";
+  let expect = (~holes=false, msg, expected, concl_ctx, def_ctx, body_ctx) =>
+    check(
+      string,
+      msg,
+      show_grade(expected),
+      show_grade(step(~holes, concl_ctx, def_ctx, body_ctx)),
+    );
+  /* The conclusion fixes the blank key to y, so y : Bool cannot be shadowed. */
+  expect(
+    "omitted y : Bool is wrong",
+    `Wrong,
+    "[(z : Num), (y : )]",
+    "[( : Bool), (z : Num)]",
+    "[(x : Num), (z : Num)]",
+  );
+  expect(
+    "including y : Bool earns partial credit",
+    `Partial,
+    "[(z : Num), (y : )]",
+    "[( : Bool), (z : Num)]",
+    "[(x : Num), (z : Num), (y : Bool)]",
+  );
+  /* Together the outer contexts force y : Num, in either order. */
+  expect(
+    "shared outer contexts force y : Num (concl then def)",
+    `Wrong,
+    "[(x : Bool), (y : )]",
+    "[( : Num), ( : Bool)]",
+    "[(x : Num), (y : Bool)]",
+  );
+  expect(
+    "shared outer contexts force y : Num (def then concl)",
+    `Wrong,
+    "[( : Num), ( : Bool)]",
+    "[(x : Bool), (y : )]",
+    "[(x : Num), (y : Bool)]",
+  );
+  expect(
+    "shared outer contexts accept y : Num",
+    `Partial,
+    "[(x : Bool), (y : )]",
+    "[( : Num), ( : Bool)]",
+    "[(x : Num), (y : Num)]",
+  );
+  /* Incomplete body entries must also agree with the forced outer filling. */
+  expect(
+    ~holes=true,
+    "incomplete body key with wrong type is rejected",
+    `Wrong,
+    "[(x : Bool), (y : )]",
+    "[( : Num), ( : Bool)]",
+    "[(x : Num), ( : Bool)]",
+  );
+  expect(
+    ~holes=true,
+    "incomplete body key with right type is partial",
+    `Partial,
+    "[(x : Bool), (y : )]",
+    "[( : Num), ( : Bool)]",
+    "[(x : Num), ( : Num)]",
+  );
+  /* A whole blank consumed by the new binding cannot also supply y : Bool. */
+  expect(
+    ~holes=true,
+    "one body blank cannot cover both x : Num and y : Bool",
+    `Wrong,
+    "[(z : Num), (y : )]",
+    "[( : Bool), (z : Num)]",
+    "[, (z : Num)]",
+  );
+  expect(
+    ~holes=true,
+    "two body blanks can cover x : Num and y : Bool",
+    `Partial,
+    "[(z : Num), (y : )]",
+    "[( : Bool), (z : Num)]",
+    "[, , (z : Num)]",
+  );
+  /* Unconstrained blanks can still form a distinct surviving assumption. */
+  expect(
+    "two blank-key Bool entries can supply y : Bool",
+    `Partial,
+    "[(x : Bool), ( : Bool)]",
+    "[(x : Bool), ( : Bool)]",
+    "[(x : Num), (y : Bool)]",
+  );
+  expect(
+    ~holes=true,
+    "shadowed entries cannot supply a surviving y : _",
+    `Wrong,
+    "[(x : Bool), (x : )]",
+    "[(x : Bool), (x : )]",
+    "[(x : Num), (y : )]",
+  );
+  expect(
+    ~holes=true,
+    "shadowed outer entries cannot supply _ : Bool in body",
+    `Wrong,
+    "[(x : Bool), (x : )]",
+    "[(x : Bool), ( : Bool)]",
+    "[(x : Num), ( : Bool)]",
+  );
+  /* Large shared contexts resolve without enumerating fillings. */
+  let e = Drv.Exp.fresh;
+  let t = Drv.Typ.fresh;
+  let has = (k, ty) => e(HasType(k, ty));
+  let hole = () => e(Hole(EmptyHole));
+  let thole = () => t(Hole(EmptyHole));
+  let ys = List.init(20, ~f=i => e(Var("y" ++ string_of_int(i))));
+  let concl_ctx =
+    e(
+      Ctx([
+        has(e(Var("x")), t(Bool)),
+        ...List.map(ys, ~f=y => has(y, thole())),
+      ]),
+    );
+  let def_ctx =
+    e(
+      Ctx([
+        has(hole(), t(Bool)),
+        ...List.init(20, ~f=_ => has(hole(), t(Num))),
+      ]),
+    );
+  let large_step = first_ty => {
+    let body_ctx =
+      e(
+        Ctx([
+          has(e(Var("x")), t(Num)),
+          has(List.hd_exn(ys), t(first_ty)),
+          ...List.map(List.tl_exn(ys), ~f=y => has(y, t(Num))),
+        ]),
+      );
+    let concl =
+      e(
+        Entail(
+          concl_ctx,
+          has(
+            e(
+              Let(
+                Drv.Pat.fresh(Var("x")),
+                e(NumLit(Bigint.one)),
+                e(Var("x")),
+              ),
+            ),
+            t(Num),
+          ),
+        ),
+      );
+    let def = e(Entail(def_ctx, has(e(NumLit(Bigint.one)), t(Num))));
+    let body = e(Entail(body_ctx, has(e(Var("x")), t(Num))));
+    grade(
+      RuleVerify.verify(RuleSpec.of_spec(T_Let), (concl, [def, body])),
+    );
+  };
+  check(
+    string,
+    "large context rejects impossible y0 : Bool",
+    "Wrong",
+    show_grade(large_step(Bool)),
+  );
+  check(
+    string,
+    "large context accepts y0 : Num",
+    "Partial",
+    show_grade(large_step(Num)),
+  );
+};
+
 let tests = (
   "DerivationRules",
   [
@@ -1173,6 +1357,11 @@ let tests = (
       "a blank annotation still checks the body",
       `Quick,
       test_blank_annotation,
+    ),
+    test_case(
+      "shared outer contexts constrain the body",
+      `Quick,
+      test_shared_outer_extension,
     ),
     test_case("shadowing a missing key", `Quick, test_shadowing),
     test_case("case binders", `Quick, test_case_binders),

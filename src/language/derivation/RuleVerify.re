@@ -116,10 +116,30 @@ let fillable_ctx =
 
 /* A slot represents one hypothesis of the common set. Record which
    contexts already supply it. A whole blank can supply any missing slot,
-   but a structured hypothesis must agree with every member of its slot. */
-let common_slots = (contexts, required) => {
+   but a structured hypothesis must agree with every member of its slot.
+   When checking a context extension, [body] adds the body context, whose
+   entries only cover slots that are not shadowed by [added]. */
+let common_slots = (~body=?, contexts, required) => {
   let blank = p => DrvTerm.Any.is_hole(Exp(p));
-  let blanks = List.map(contexts, ~f=List.filter(~f=blank));
+  let body_idx = List.length(contexts);
+  let shadowed = (~skip_hole, p) =>
+    switch (body) {
+    | None => false
+    | Some((added, _, _, _)) =>
+      List.exists(added, ~f=q => Drv.Exp.eq_key(~skip_hole, q, p))
+    };
+  let slot_shadowed = members =>
+    List.exists(members, ~f=shadowed(~skip_hole=false));
+  let slot_survives = members =>
+    List.exists(members, ~f=p => !shadowed(~skip_hole=true, p));
+  let (body_rem, body_optional, body_required) =
+    switch (body) {
+    | None => ([], [], [])
+    | Some((_, rem, opt, req)) => (rem, opt, req)
+    };
+  let all_blanks =
+    List.map(contexts, ~f=List.filter(~f=blank))
+    @ (Option.is_some(body) ? [List.filter(body_rem, ~f=blank)] : []);
   let slots =
     List.map(
       required,
@@ -128,27 +148,54 @@ let common_slots = (contexts, required) => {
           List.filter_mapi(contexts, ~f=(i, ctx) =>
             Drv.Exp.mem_ctx(p, ctx) ? Some(i) : None
           );
+        let present =
+          Option.is_some(body)
+          && !shadowed(~skip_hole=false, p)
+          && Drv.Exp.mem_ctx(p, body_rem)
+            ? [body_idx, ...present] : present;
         ([p], present);
       },
     );
+  let body_partial =
+    Option.is_some(body)
+      ? List.filter_map(body_rem, ~f=p =>
+          is_complete(p)
+          || blank(p)
+          || List.exists(body_optional, ~f=phys_equal(p))
+            ? None : Some((body_idx, p))
+        )
+      : [];
   let partial =
     List.concat_mapi(contexts, ~f=(i, ctx) =>
       List.filter_map(ctx, ~f=p =>
         is_complete(p) || blank(p) ? None : Some((i, p))
       )
-    );
+    )
+    @ body_partial;
   let fits = (members, p) =>
     List.for_all(members, ~f=Drv.Exp.eq(~skip_hole=true, p));
+  let can_join = (i, p, (members, seen)) =>
+    fits(members, p)
+    && (
+      Int.equal(i, body_idx)
+        ? !slot_shadowed(members)
+        : !shadowed(~skip_hole=false, p)
+          || !List.mem(seen, body_idx, ~equal=Int.equal)
+    );
   /* A flexible entry might have taken the only slot another entry can
      fill. Before continuing, match the missing slots of each context
      to distinct remaining entries, including its whole blanks. */
   let covered = (slots, remaining) =>
     List.for_alli(
-      blanks,
+      all_blanks,
       ~f=(i, holes) => {
+        let is_body = Int.equal(i, body_idx);
         let missing =
           List.filter_map(slots, ~f=((members, seen)) =>
-            List.mem(seen, i, ~equal=Int.equal) ? None : Some(members)
+            List.mem(seen, i, ~equal=Int.equal)
+            || is_body
+            && !slot_survives(members)
+              ? None : Some(members)
           );
         List.length(missing) <= List.length(holes)
         || {
@@ -156,6 +203,7 @@ let common_slots = (contexts, required) => {
             List.filter_map(remaining, ~f=((j, p)) =>
               Int.equal(i, j) ? Some(p) : None
             )
+            @ (is_body ? body_optional : [])
             @ holes;
           List.length(missing) <= List.length(available)
           && each_has_own(~fits, missing, available);
@@ -169,12 +217,27 @@ let common_slots = (contexts, required) => {
       let rec choose = (before, after) =>
         switch (after) {
         | [] =>
-          List.for_all(contexts, ~f=ctx =>
-            List.length(slots) < List.length(ctx)
-          )
-          && place([([p], [i]), ...slots], rest)
+          let room_in_outers =
+            List.for_all(contexts, ~f=ctx =>
+              List.length(slots) < List.length(ctx)
+            );
+          let room_in_body =
+            switch (body) {
+            | None => true
+            | Some(_) =>
+              !Int.equal(i, body_idx)
+              && shadowed(~skip_hole=true, p)
+              || List.count(slots, ~f=((members, seen)) =>
+                   slot_survives(members)
+                   || List.mem(seen, body_idx, ~equal=Int.equal)
+                 )
+              < List.length(body_rem)
+            };
+          room_in_outers
+          && room_in_body
+          && place([([p], [i]), ...slots], rest);
         | [(members, seen) as slot, ...others] =>
-          fits(members, p)
+          can_join(i, p, slot)
           && place(
                [
                  ([p, ...members], [i, ...seen]),
@@ -190,28 +253,91 @@ let common_slots = (contexts, required) => {
      If the remaining entries can all duplicate one of them, no new
      slot is needed and there is no reason to enumerate assignments. */
   let (flexible, extra) =
-    List.partition_tf(partial, ~f=((_, p)) =>
-      List.exists(required, ~f=Drv.Exp.eq(~skip_hole=true, p))
+    List.partition_tf(
+      partial,
+      ~f=((i, p)) => {
+        let target = Int.equal(i, body_idx) ? body_required : required;
+        List.exists(target, ~f=Drv.Exp.eq(~skip_hole=true, p));
+      },
     );
   /* Reserve space for entries that cannot fit any required hypothesis
      before trying permutations of those that can. */
   List.is_empty(extra) || place(slots, extra @ flexible);
 };
 
+/* Whether some shared filling of [outers] extends by [added] to [body]. */
+let fillable_extension =
+    (~added, outers: list(list(Drv.Exp.t)), body: list(Drv.Exp.t)): bool => {
+  let fits = Drv.Exp.eq(~skip_hole=true);
+  let blank = p => DrvTerm.Any.is_hole(Exp(p));
+  let shadowed = (~skip_hole, p) =>
+    List.exists(added, ~f=q => Drv.Exp.eq_key(~skip_hole, q, p));
+  let body = distinct(body);
+  let outers = List.map(outers, ~f=distinct);
+  let (cat1, rest) = List.partition_tf(body, ~f=shadowed(~skip_hole=false));
+  List.for_all(cat1, ~f=b => List.exists(added, ~f=fits(b)))
+  && {
+    let need_partner =
+      List.filter(added, ~f=a => !List.exists(cat1, ~f=fits(a)));
+    /* Each newly bound hypothesis without an explicit key in [body] must
+       consume one distinct blank or blank-key entry from [rest]. */
+    let rec consume = (need, pool) =>
+      switch (need) {
+      | [] => [pool]
+      | [a, ...more] =>
+        let rec pick = (~seen_blank=false, before, after) =>
+          switch (after) {
+          | [] => []
+          | [b, ...tl] =>
+            let is_b = blank(b);
+            let here =
+              !(is_b && seen_blank) && fits(a, b)
+                ? consume(more, List.rev_append(before, tl)) : [];
+            here @ pick(~seen_blank=seen_blank || is_b, [b, ...before], tl);
+          };
+        pick([], pool);
+      };
+    let can_dup_added = b =>
+      List.exists(added, ~f=a => is_complete(a) && fits(a, b))
+      || List.exists(cat1, ~f=c => is_complete(c) && fits(c, b));
+    let check_rem = body_rem => {
+      let required =
+        List.filter(body_rem, ~f=is_complete)
+        @ List.concat_map(outers, ~f=List.filter(~f=is_complete))
+        |> distinct;
+      let body_required =
+        List.filter(required, ~f=p => !shadowed(~skip_hole=true, p));
+      let body_optional =
+        List.filter(body_rem, ~f=b =>
+          !is_complete(b) && !blank(b) && can_dup_added(b)
+        );
+      List.for_all(outers, ~f=each_has_own(~fits, required))
+      && each_has_own(~fits, body_required, body_rem)
+      && common_slots(
+           ~body=(added, body_rem, body_optional, body_required),
+           outers,
+           required,
+         );
+    };
+    List.exists(consume(need_partner, rest), ~f=check_rem);
+  };
+};
+
+let concrete_contexts = (group: list(specced)) =>
+  List.filter_map(
+    group,
+    ~f=
+      fun
+      | (_, Exp({ term: Ctx(ctx), _ })) as matched => Some((matched, ctx))
+      /* Only concrete context lists constrain the available slots. */
+      | _ => None,
+  );
+
 /* With three or more incomplete occurrences, different pairs can use
    the same blank for different hypotheses. Check the whole group. */
-let conflicting_context = (group: list(specced)) => {
-  let contexts =
-    List.filter_map(
-      group,
-      ~f=
-        fun
-        | (_, Exp({ term: Ctx(ctx), _ })) as matched => Some((matched, ctx))
-        /* Only concrete context lists constrain the available slots. */
-        | _ => None,
-    );
-  switch (contexts) {
-  | [(matched, _), _, _, ..._] =>
+let conflicting_context = (group: list(specced)) =>
+  switch (concrete_contexts(group)) {
+  | [(matched, _), _, _, ..._] as contexts =>
     let contexts = List.map(contexts, ~f=snd);
     let required =
       List.concat_map(contexts, ~f=List.filter(~f=is_complete)) |> distinct;
@@ -223,7 +349,6 @@ let conflicting_context = (group: list(specced)) => {
   | [_]
   | [_, _] => None
   };
-};
 
 let agree_ctx = (~skip_hole, ~added, a, b) =>
   skip_hole ? fillable_ctx(~added, a, b) : Drv.Exp.eq_ctx(a, b);
@@ -431,7 +556,7 @@ let rec go_spec
 /* When checking an extension, a missing binder can shadow an existing
    key, coincide with a sibling binder or be fresh. Names outside those
    in the step and those already chosen are interchangeable. */
-let binder_choices = (map: map, chosen) => {
+let binder_choices = (~matches=String.Map.empty, map: map, chosen) => {
   let in_match: specced => list(string) =
     fun
     | (_, Pat(p)) => Set.to_list(Drv.Pat.bound_vars(p))
@@ -446,9 +571,11 @@ let binder_choices = (map: map, chosen) => {
       )
     /* Only the patterns and contexts in the extension constrain its keys. */
     | _ => [];
+  let sources =
+    Map.is_empty(matches) ? Map.data(map) : List.concat(Map.data(matches));
   let names =
     Map.data(chosen)
-    @ List.concat_map(Map.data(map), ~f=in_match)
+    @ List.concat_map(sources, ~f=in_match)
     |> List.dedup_and_sort(~compare=String.compare);
   [Var.free_name("x", names), ...names];
 };
@@ -456,7 +583,13 @@ let binder_choices = (map: map, chosen) => {
 /* Evaluate a side-condition [test] against a binding [map] produced by
    [go_spec]. Returns [None] if the test passes, [Some(failure)] otherwise. */
 let rec check_test =
-        (~chosen=String.Map.empty, ~skip_hole, map: map, test: test)
+        (
+          ~matches=String.Map.empty,
+          ~chosen=String.Map.empty,
+          ~skip_hole,
+          map: map,
+          test: test,
+        )
         : option(failure) => {
   exception MissingBinder(string);
   exception Failure(failure);
@@ -623,7 +756,9 @@ let rec check_test =
     | SubstPair((v1, v2), (x, y), e) =>
       Drv.Exp.subst_pair((go(v1), go(v2)), (go(x), go(y)), go(e))
     | Ctx(e) => Ctx(go(e)) |> Drv.Exp.fresh
-    | Cons(_) => fst(extension(formula))
+    | Cons(_) =>
+      let (ctx, _, _) = extension(formula);
+      ctx;
     | Neg(e) => Bigint.neg(go(e))
     | Plus(e1, e2) => Bigint.(go(e1) + go(e2))
     | Minus(e1, e2) => Bigint.(go(e1) - go(e2))
@@ -641,22 +776,40 @@ let rec check_test =
     | NotEq(a, b) => !Bigint.equal(go(a), go(b))
     | EqExp(a, b) => Drv.Exp.eq(go(a), go(b), ~skip_hole=false)
     | EqCtx(a, b) =>
-      let (ctx, added) = extension(b);
-      agree_ctx(~skip_hole, ~added, go(a), ctx);
+      let (ctx, added, outers) = extension(b);
+      let body = go(a);
+      if (skip_hole) {
+        switch (outers) {
+        | [_, _, ..._] => fillable_extension(~added, outers, body)
+        | []
+        | [_] => fillable_ctx(~added, body, ctx)
+        };
+      } else {
+        Drv.Exp.eq_ctx(body, ctx);
+      };
     | EqTyp(a, b) => Drv.Typ.eq(go(a), go(b), ~skip_hole=false)
     | Mem(a, b) => Drv.Exp.mem_ctx(go(a), go(b))
     | Subset(a, b) => Drv.Exp.subset_ctx(go(a), go(b))
     }
   and extension
       : RuleFormula.t(RuleFormula.ctx_t) =>
-        (RuleFormula.ctx_t, RuleFormula.ctx_t) =
+        (RuleFormula.ctx_t, RuleFormula.ctx_t, list(RuleFormula.ctx_t)) =
       formula =>
     switch (formula.term) {
     | Cons(e, rest) =>
-      let (ctx, added) = extension(rest);
+      let (ctx, added, outers) = extension(rest);
       let binding = go(e);
-      (Drv.Exp.cons_ctx(ctx, binding), Drv.Exp.cons_ctx(added, binding));
-    | UnboxCtx(_) => (go(formula), [])
+      (
+        Drv.Exp.cons_ctx(ctx, binding),
+        Drv.Exp.cons_ctx(added, binding),
+        outers,
+      );
+    | UnboxCtx({ term: LookUpExp(s), _ }) =>
+      let ctx = go(formula);
+      let outers =
+        Map.find_multi(matches, s) |> concrete_contexts |> List.map(~f=snd);
+      (ctx, [], outers);
+    | UnboxCtx(_) => (go(formula), [], [])
     | UnboxNumLit(_)
     | Neg(_)
     | Plus(_)
@@ -668,35 +821,60 @@ let rec check_test =
   | MissingBinder(s) =>
     let possible = x =>
       check_test(
+        ~matches,
         ~chosen=Map.set(chosen, ~key=s, ~data=x),
         ~skip_hole,
         map,
         test,
       )
       |> Option.is_none;
-    List.exists(binder_choices(map, chosen), ~f=possible)
+    List.exists(binder_choices(~matches, map, chosen), ~f=possible)
       ? None : Some(FailTest(map, test));
   };
 };
 
-/* A blank binder or annotation can interrupt EqCtx before it reaches
-   the body. Retry these failures with blanks allowed, keeping the original
-   location for the editor when the body agrees. */
-let go_test = (map, test: test) =>
+/* A blank binder, annotation or outer context can interrupt EqCtx.
+   Retry with blanks allowed against every outer occurrence, keeping the
+   original location for the editor when a shared filling agrees. */
+let go_test_with = (~matches=String.Map.empty, map, test: test) =>
   switch (check_test(~skip_hole=false, map, test), test.term) {
-  | (Some(NotEqual(_, _)) as mismatch, EqCtx(_))
   | (
-      Some(FailUnbox((_, Pat({ term: Hole(_), _ })), Pat(Var))) as mismatch,
+      (
+        Some(NotEqual(_, _)) |
+        Some(FailUnbox((_, Pat({ term: Hole(_), _ })), Pat(Var))) |
+        Some(FailTest(_, _))
+      ) as original,
+      EqCtx({ term: UnboxCtx({ term: LookUpExp(body_sym), _ }), _ }, _),
+    ) =>
+    switch (check_test(~matches, ~skip_hole=true, map, test)) {
+    | None => original
+    | Some(FailTest(_, _)) =>
+      /* FailTest carries only the representative [map], so
+         [partial_correct_specced] cannot recheck multiple outer occurrences.
+         When [map] alone looks fillable, report [FailMatch] on the body
+         context so the step is rejected as wrong. */
+      Option.is_none(check_test(~skip_hole=true, map, test))
+        ? Some(FailMatch(Map.find_exn(map, body_sym)))
+        : Some(FailTest(map, test))
+    | Some(_) as failure => failure
+    }
+  | (
+      (
+        Some(NotEqual(_, _)) |
+        Some(FailUnbox((_, Pat({ term: Hole(_), _ })), Pat(Var)))
+      ) as mismatch,
       EqCtx(_),
     ) =>
-    switch (check_test(~skip_hole=true, map, test)) {
+    switch (check_test(~matches, ~skip_hole=true, map, test)) {
     | None => mismatch
     | Some(_) as failure => failure
     }
-  /* No other result interrupted a context extension at a blank binder
-     or annotation, so preserve the original outcome. */
+  /* No other result interrupted a context extension at a blank binder,
+     annotation or incomplete context, so preserve the original outcome. */
   | (result, _) => result
   };
+
+let go_test = (map, test: test) => go_test_with(map, test);
 
 type res = list(failure);
 
@@ -800,7 +978,7 @@ let verify: (t, (Drv.Exp.t, list(Drv.Exp.t))) => res =
          );
     let failures =
       List.filter_map(tests, ~f=test =>
-        ready(test) ? go_test(map, test) : None
+        ready(test) ? go_test_with(~matches, map, test) : None
       );
     res @ List.rev(failures);
   };
