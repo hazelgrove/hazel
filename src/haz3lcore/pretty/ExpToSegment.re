@@ -5116,11 +5116,13 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   | Path(This) =>
     wrap(typ, text_to_pretty(typ |> Typ.rep_id, Sort.Typ, "this"))
   | Path(Literal(a)) =>
+    /* MakeTerm.typ reads a literal argument as an expression atom.
+       Its tile keeps that mold even in a type application. */
     wrap(
       typ,
       text_to_pretty(
         Typ.rep_id(typ),
-        Sort.Typ,
+        Sort.Exp,
         atom_lexeme(~settings, ~as_literal=true, typ.annotation, a),
       ),
     )

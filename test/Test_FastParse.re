@@ -183,10 +183,13 @@ let parameterized_type_sources = [
 ];
 
 /* On random programs, with other spaces and line breaks. */
-let reads_what_is_written =
+let reads_what_is_written = {
+  let skipped = QuickAndSlow.aim("texts left to the editor");
   QuickAndSlow.law(
-    ~quick=60,
+    ~aims=[skipped],
+    ~quick=30,
     ~count=2000,
+    ~slow_cases=Test_MenhirFuzz.arb_fuzzed_full(),
     "what is read at once is the text, each written hole too",
     Test_MenhirFuzz.arb_fuzzed,
     ((text, choices)) => {
@@ -200,10 +203,11 @@ let reads_what_is_written =
              print_seg(seg),
            )
       /* It is typed instead. */
-      | None => QCheck.assume_fail()
+      | None => QuickAndSlow.discard(skipped)
       };
     },
   );
+};
 
 let tests = (
   "FastParse",

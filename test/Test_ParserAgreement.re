@@ -557,6 +557,25 @@ let random_texts = {
 let found = [
   ("Folded grout in a tuple type", ["type T = ^^fold(¿), Int in 1"]),
   (
+    "a gap separates a trigger from its parentheses or pads its argument",
+    [
+      "^^fold(y )",
+      "^^fold( y)",
+      "^^fold (y)",
+      "^^fold(y#comment#)",
+      "^^fold(#comment#y)",
+      "^^fold(y\n)",
+      "^^slider(1\t)",
+      "^^sliderf(1.0  )",
+      "^^check(true #comment# )",
+      "^^fold(f(y) )",
+      "^^fold(^^fold(y ))",
+      "fun ^^fold(x ) -> x",
+      "x : ^^fold(Int )",
+      "^^probe (y)",
+    ],
+  ),
+  (
     "literals outside a call cannot form a tuple type",
     ["x:(1,2)", "x:(a=1,B)", "x:[Int,2]", "x@<A,2>"],
   ),
@@ -849,6 +868,10 @@ let found = [
 
 /* These the editor reads as it reads any program, so Menhir must too. */
 let agree = [
+  (
+    "only gaps at the edges of a projector argument prevent expansion",
+    ["^^fold(y)", "^^slider(1)", "^^fold((y ))", "^^fold(x #c# + y)"],
+  ),
   (
     "a type definition owns its commas up to the next member",
     [

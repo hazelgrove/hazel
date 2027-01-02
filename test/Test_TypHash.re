@@ -260,31 +260,45 @@ let twin = (ty: Typ.t): Typ.t =>
 let consistent_directly = (x, y) =>
   Ascriptions.unrolled_consistent(x, Ascriptions.head_of(y));
 
-/* Cached consistency agrees with a direct check in either direction,
-   even when unknowns have a different provenance. */
-let remembered_is_direct = ((a, b)) => {
+/* Closing the type resolves its names as a runtime cast does. */
+let close = ty => {
   let ctx = Builtins.ctx_init(None);
-  let closed = ty => TypeDecl.close(ctx, Typ.resolve_vars(ctx, ty));
-  let (a, b) = (closed(a), closed(b));
-  List.for_all(
-    ~f=
-      ((x, y)) =>
-        Bool.equal(
-          Ascriptions.consistent_by_hash(x, y),
-          consistent_directly(x, y),
-        ),
-    [(a, b), (twin(a), twin(b)), (b, a), (twin(b), twin(a))],
-  );
+  TypeDecl.close(ctx, Typ.resolve_vars(ctx, ty));
 };
 
+/* Remembering a consistency answer preserves it under copying and reversal. */
+let memo_agrees = (a, b) =>
+  List.for_all(
+    [(a, b), (twin(a), twin(b)), (b, a), (twin(b), twin(a))],
+    ~f=((x, y)) =>
+    Bool.equal(
+      Ascriptions.consistent_by_hash(x, y),
+      consistent_directly(x, y),
+    )
+  );
+
 let consistency_law = {
-  let ty = QCheck_Util.arb_typ(~minimal_idents=true, 5);
+  let deferred = QuickAndSlow.aim("pairs with deferred type arguments");
+  let pairs = types => QCheck.pair(types, types);
   QuickAndSlow.law(
-    ~quick=50,
+    ~quick=150,
     ~count=1000,
+    ~aims=[deferred],
+    ~slow_cases=pairs(QCheck_Util.arb_typ_full()),
     "the remembered consistency answer is the direct one, both ways",
-    QCheck.pair(ty, ty),
-    remembered_is_direct,
+    pairs(
+      QCheck_Util.with_minimal_names(
+        QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ()),
+      ),
+    ),
+    ((a, b)) => {
+      let (a, b) = (close(a), close(b));
+      let is_function = Typ.somewhere(TypDeferral.is_deferral);
+      if (is_function(a) || is_function(b)) {
+        QuickAndSlow.reach(deferred);
+      };
+      memo_agrees(a, b);
+    },
   );
 };
 

@@ -424,10 +424,9 @@ let follow_share = (pad: ScratchMode.Scratchpad.t, model) => {
   );
 };
 
-let code_pad = (name, seg) => {
+let code_pad = (name, zipper) => {
   open Haz3lcore;
-  let editor =
-    CellEditor.Model.mk(Editor.Model.mk(Zipper.unzip(seg), ~root=Exp));
+  let editor = CellEditor.Model.mk(Editor.Model.mk(zipper, ~root=Exp));
   ScratchMode.Scratchpad.mk_code(~name, ~editor, ());
 };
 
@@ -437,10 +436,14 @@ let pad_text = (pad: ScratchMode.Scratchpad.t) =>
   | Drv(_) => fail("expected code")
   };
 
-let share_roundtrip =
+let share_roundtrip = {
+  let typed = QuickAndSlow.aim("texts typed after a fast parse refusal");
   QuickAndSlow.law(
-    ~quick=10,
+    ~aims=[typed],
+    ~quick=5,
     ~count=200,
+    ~slow_cases=
+      QCheck.pair(Test_MenhirFuzz.arb_fuzzed_full(), QCheck.int_bound(3)),
     "a share link keeps all the text and reopens its scratchpad",
     QCheck.pair(Test_MenhirFuzz.arb_fuzzed, QCheck.int_bound(3)),
     (((text, choices), lines)) => {
@@ -448,10 +451,14 @@ let share_roundtrip =
       let text =
         QCheck_Util.fuzz_whitespace(choices, text)
         ++ String.make(lines, '\n');
-      let seg =
-        FastParse.of_text(~root=Exp, text)
-        |> Option.value_or_thunk(~default=() => QCheck.assume_fail());
-      let pad = code_pad("Mine", seg);
+      let zipper =
+        switch (FastParse.of_text(~root=Exp, text)) {
+        | Some(seg) => Zipper.unzip(seg)
+        | None =>
+          QuickAndSlow.reach(typed);
+          MarkerParse.of_text(~root=Exp, text) |> Option.value_exn;
+        };
+      let pad = code_pad("Mine", zipper);
       let empty: ScratchMode.Model.t = {
         current: 0,
         scratchpads: [],
@@ -480,6 +487,7 @@ let share_roundtrip =
       true;
     },
   );
+};
 
 let truncated_share = () =>
   with_query("name=Bad&share=100%25", () =>
@@ -493,7 +501,11 @@ let truncated_share = () =>
 
 let save_text = (m: ScratchMode.Model.t, text) => {
   let seg = Haz3lcore.FastParse.of_text(~root=Exp, text) |> Option.value_exn;
-  let pad = code_pad(List.nth_exn(m.scratchpads, m.current).name, seg);
+  let pad =
+    code_pad(
+      List.nth_exn(m.scratchpads, m.current).name,
+      Haz3lcore.Zipper.unzip(seg),
+    );
   let scratchpads = Util.ListUtil.put_nth(m.current, pad, m.scratchpads);
   Editors.Store.save(
     ~autosave=true,

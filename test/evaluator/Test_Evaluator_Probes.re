@@ -53,9 +53,9 @@ let format_sample_value = (value: Exp.t): string => {
 };
 
 /* Get probe samples organized by line number.
- * Returns a map from line number to list of formatted sample values.
+ * Returns a map from line number to list of sample observations.
  * Uses TermData to look up probe positions. */
-let get_samples_by_line = (code: string): IntMap.t(list(string)) => {
+let get_samples_by_line = (~observe, code: string) => {
   /* Parse to zipper */
   switch (Parser.to_zipper(~root=Exp, code)) {
   | None => IntMap.empty
@@ -89,14 +89,11 @@ let get_samples_by_line = (code: string): IntMap.t(list(string)) => {
         switch (TermData.extreme_measures(probe_id, term_data, measured)) {
         | Some((start, _)) =>
           let line = start.row;
-          let formatted_values =
-            List.map(
-              ~f=(s: Sample.t) => format_sample_value(s.value),
-              samples,
-            );
+          let observations =
+            List.map(~f=(s: Sample.t) => observe(s.value), samples);
           let existing =
             IntMap.find_opt(line, acc) |> Option.value(~default=[]);
-          IntMap.add(line, existing @ formatted_values, acc);
+          IntMap.add(line, existing @ observations, acc);
         | None => acc
         }
       },
@@ -113,7 +110,8 @@ let probe_line_test =
     name,
     `Quick,
     () => {
-      let actual_by_line = get_samples_by_line(code);
+      let actual_by_line =
+        get_samples_by_line(~observe=format_sample_value, code);
 
       List.iter(
         ~f=
@@ -141,7 +139,8 @@ let probe_count_test =
     name,
     `Quick,
     () => {
-      let actual_by_line = get_samples_by_line(code);
+      let actual_by_line =
+        get_samples_by_line(~observe=format_sample_value, code);
 
       List.iter(
         ~f=
@@ -164,7 +163,32 @@ let probe_count_test =
 
 /* ===== Test Groups ===== */
 
+let binding_probe = (name, code, is_value) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let samples = get_samples_by_line(~observe=ValueChecker.is_value, code);
+      check(
+        list(pair(int, list(bool))),
+        code,
+        [(0, [is_value])],
+        IntMap.bindings(samples),
+      );
+    },
+  );
+
 let basic_tests = [
+  binding_probe(
+    "A use of a recursive function is a value",
+    "let f = fun x -> f(x) in ^^probe(f)",
+    true,
+  ),
+  binding_probe(
+    "A conditional using a bound variable is stuck on its guard",
+    "let y = 1 in ^^probe(if ? then y else 2)",
+    false,
+  ),
   probe_line_test(
     "Simple arithmetic probe",
     {|let x = ^^probe(1 + 2) in x|},
