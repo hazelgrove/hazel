@@ -576,6 +576,33 @@ let saved_log_version =
       })
       |> Yojson.Safe.to_string;
     check(bool, "replay", true, Poly.equal(entries, Log.read(file(log))));
+    let nested = earlier => {
+      let outer: Log.Entry.s = [
+        (0., Save),
+        (2., Globals(FinishImportAll(Some(file(earlier))))),
+        (3., Refresh),
+      ];
+      file(Log.Entry.sexp_of_s(outer) |> Sexplib.Sexp.to_string);
+    };
+    check(
+      bool,
+      "the import replaces earlier actions and keeps later ones",
+      true,
+      Poly.equal(
+        entries @ [(3., Page.Update.Refresh)],
+        Log.read(nested(log)),
+      ),
+    );
+    let incompatible = nested("((3 (1 Start)))");
+    check_raises("nested log refused for replay", ExportFormat.Refused, () =>
+      ignore(Log.read(incompatible))
+    );
+    let edited = run(open_in(Scratch), paste);
+    let before = HazelDB.cache^;
+    check_raises("nested log refused for import", ExportFormat.Refused, () =>
+      ignore(run(edited, Globals(FinishImportAll(Some(incompatible)))))
+    );
+    check(bool, "no save", true, phys_equal(before, HazelDB.cache^));
     let page = run(open_in(Scratch), paste).current;
     let stored = HazelDB.cache^;
     let alert = ref("");
