@@ -1033,50 +1033,51 @@ let seam_unchanged =
    reading [text] by itself is refused up front. */
 let paste_with =
     (~read, ~ci=None, text: string, z: Zipper.t, ~root)
-    : result(Zipper.t, string) => {
-  let z_open =
-    Option.value(Insert.open_empty_brackets(z, ~root), ~default=z);
+    : result(Zipper.t, string) =>
   if (String.is_empty(text)) {
     Error("it is empty");
-  } else if (z_open.caret != Outer || Zipper.has_char_selection(z_open)) {
-    Error("the caret is inside a token");
   } else if (!has_balanced_delimiters(text)) {
     Error("its brackets, strings or comments are not balanced");
   } else {
-    let z0 = Zipper.destroy_selection(z_open);
-    let place = Insert.place(z0, ~root);
-    switch (read(~place, text, ~root=place.local)) {
-    | None => Error("it cannot be read by itself")
-    | Some((seg, with_probes)) =>
-      let spliced: Zipper.t = Zipper.insert_segment(z0, seg) |> with_probes;
-      let settled =
-        Settle.go(
-          ~was=z_open,
-          ~settled=fst(spliced.relatives.siblings),
-          spliced,
-          ~root,
-        )
-        |> Settle.trigger(~ci, ~root);
-      let pasted_starts_trigger =
-        String.is_prefix(text, ~prefix="^^")
-        && Option.exists(String.index(text, '('), ~f=i =>
-             starts_trigger(keys_of(String.prefix(text, i + 1)))
-           );
-      if (seam_unchanged(
+    let z_open =
+      Option.value(Insert.open_empty_brackets(z, ~root), ~default=z);
+    if (z_open.caret != Outer || Zipper.has_char_selection(z_open)) {
+      Error("the caret is inside a token");
+    } else {
+      let z0 = Zipper.destroy_selection(z_open);
+      let place = Insert.place(z0, ~root);
+      switch (read(~place, text, ~root=place.local)) {
+      | None => Error("it cannot be read by itself")
+      | Some((seg, with_probes)) =>
+        let spliced: Zipper.t = Zipper.insert_segment(z0, seg) |> with_probes;
+        let settled =
+          Settle.go(
+            ~was=z_open,
+            ~settled=fst(spliced.relatives.siblings),
+            spliced,
             ~root,
-            ~before=z0,
-            ~before_sort=place.local,
-            ~pasted=seg,
-            ~pasted_starts_trigger,
-            ~after=settled,
-          )) {
-        Ok(settled);
-      } else {
-        Error("settling changed a form or token at the seam");
+          )
+          |> Settle.trigger(~ci, ~root);
+        let pasted_starts_trigger =
+          String.is_prefix(text, ~prefix="^^")
+          && Option.exists(String.index(text, '('), ~f=i =>
+               starts_trigger(keys_of(String.prefix(text, i + 1)))
+             );
+        if (seam_unchanged(
+              ~root,
+              ~before=z0,
+              ~before_sort=place.local,
+              ~pasted=seg,
+              ~pasted_starts_trigger,
+              ~after=settled,
+            )) {
+          Ok(settled);
+        } else {
+          Error("settling changed a form or token at the seam");
+        };
       };
     };
   };
-};
 
 /* Reuse a copy only when splicing and settling it leaves its pieces and
    surroundings intact. */
