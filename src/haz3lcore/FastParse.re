@@ -801,7 +801,7 @@ let weave =
         | [Tile(t), ...rest] when Tile.is_explicit_hole(t) => (
             trigger,
             trig_gap,
-            gap_pieces(gap) @ [Piece.Grout(Grout.mk(~id=t.id, Convex))],
+            [Piece.Grout(Grout.mk(~id=t.id, Convex)), ...gap_pieces(gap)],
             rest,
           )
         | []
