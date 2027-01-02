@@ -1,5 +1,6 @@
 "use strict";
 const {execFileSync} = require("node:child_process");
+const path = require("node:path");
 const {launchBrowser, shortcut, primaryModifier, frames} = require("./run_browser");
 const {laws, noError, textAreaQuote4203, caret, afterKey, nearestClick, pointerLaws,
   shown, undoRedo, cutPaste, emptySelection, layout} = require("./browser_laws");
@@ -367,8 +368,8 @@ function examples() {
   if (process.env.BROWSER_REPLAY) return [JSON.parse(process.env.BROWSER_REPLAY)];
   if (!Number.isSafeInteger(first) || first < 1) throw Error("Expected positive BROWSER_FIRST");
   const end = first + count - 1;
-  const sources = execFileSync(process.execPath, ["--require", "./test/idb_stub.js",
-      "_build/default/test/browser_programs.bc.js", seed | 0, end], {
+  const sources = execFileSync(process.execPath, ["--require", path.join(__dirname, "idb_stub.js"),
+      path.resolve(__dirname, "../_build/default/test/browser_programs.bc.js"), seed | 0, end], {
         encoding: "utf8", env: {...process.env, QCHECK_SEED: String(seed | 0)}, maxBuffer: 64e6,
       })
     .trim().split("\n").filter(s => s.startsWith('['));
