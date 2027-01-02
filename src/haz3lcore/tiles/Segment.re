@@ -201,15 +201,30 @@ let is_op_backup_of = (parent: Sort.t, t: Tile.t): bool =>
   | Compound(_) => false
   };
 
+/* How a piece after `:` affects leading-plus sum detection.
+   Whitespace/comments and unwritten or concave gaps are skipped; a written
+   convex hole (`1:¿+2`) or projector supplies an operand and blocks it;
+   a `+` tile starts the sum and any other tile ends the lookahead. */
+let sum_start_piece = (p: Piece.t) =>
+  switch (p) {
+  | Grout({ written: true, shape: Convex, _ })
+  | Projector(_) => `Blocks
+  | Secondary(_)
+  | Grout(_) => `Skip
+  | Tile(t) => Tile.has_label_of(t, Plus) ? `Starts : `Blocks
+  };
+
 /* A leading `+` after the colon gives every `+` in this type to the sum.
    Otherwise the first `+` returns to the expression, as in `1 : Int + 2`.
    Commas and expression operators such as `-` still end either type. */
 let rec starts_sum = (seg: t) =>
   switch (seg) {
-  | [Grout({ written: true, shape: Convex, _ }), ..._] => false
-  | [Secondary(_) | Grout(_), ...tl] => starts_sum(tl)
-  | [Tile(t), ..._] => Tile.has_label_of(t, Plus)
-  | [Projector(_), ..._]
+  | [p, ...tl] =>
+    switch (sum_start_piece(p)) {
+    | `Skip => starts_sum(tl)
+    | `Starts => true
+    | `Blocks => false
+    }
   | [] => false
   };
 

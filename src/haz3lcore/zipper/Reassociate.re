@@ -1252,17 +1252,12 @@ let read_finished =
       if (!List.is_empty(source)) {
         ignore(original(byte_length(p)));
       };
-      let blocks_sum =
-        switch (p) {
-        | Grout({ written: true, shape: Convex, _ })
-        | Projector(_) => true
-        | Secondary(_)
-        | Grout({ written: false, _ } | { shape: Concave, _ })
-        | Tile(_) => false
-        };
       let here =
         switch (here) {
-        | (place, `After_colon) when blocks_sum => (place, `None)
+        | (place, `After_colon) when Segment.sum_start_piece(p) != `Skip => (
+            place,
+            `None,
+          )
         | (_, `None | `After_colon | `Leading_plus) => here
         };
       go(waiting, here, member, [p, ...acc], tl);
