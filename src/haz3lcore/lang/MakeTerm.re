@@ -344,13 +344,8 @@ let get_incomplete = (ids: list(Id.t)): IdTagged.IdTag.incomplete_tiles =>
  * a `;` is printed: there a hole in one item would read the same. */
 let gaps: ref(Id.Set.t) = ref(Id.Set.empty);
 
-/* The parens a hole keeps for a postfix `(…)` carry the paren tile's incomplete
-   mask under that tile's id, so a `)` not yet typed isn't printed. */
-let hole_parens_annotation = (id: Id.t): IdTagged.IdTag.t => {
-  ...IdTagged.IdTag.hole_parens(id),
-  incomplete: get_incomplete([id]),
-};
-
+/* The surrounding hole owns the application id and its mask. The
+   synthetic argument has its own derived id, also when copied. */
 let kids_of_unsorted =
   fun
   | Op(tiles) => kids_of_tiles(tiles)
@@ -360,7 +355,7 @@ let kids_of_unsorted =
      `b c`, losing the `( )` tile (`x:a b(c) + 1` strands the type `b(c)` in
      expression position, where it has no form). */
   | Post(l, ([(id, (F(Compound(Parens | Ap)), [kid]))], [])) => {
-      let annotation = hole_parens_annotation(id);
+      let annotation = IdTagged.IdTag.hole_parens(id);
       let kid: Any.t =
         switch (kid) {
         | Exp(e) =>
@@ -400,7 +395,7 @@ let kids_of_unsorted =
   /* `f()` falling back to a hole: the `()` has no kid, so keep it as a unit
      in the head's sort (`?:1() l]` would otherwise print as `?:1 l]`). */
   | Post(l, ([(id, (F(f), []))], [])) when is_empty_tuple_form(f) => {
-      let annotation = hole_parens_annotation(id);
+      let annotation = IdTagged.IdTag.hole_parens(id);
       [
         l,
         switch (l) {
@@ -2670,7 +2665,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
               Typ(t),
               Typ(
                 Grammar.typ({
-                  annotation: hole_parens_annotation(id),
+                  annotation: IdTagged.IdTag.hole_parens(id),
                   term: Parens(arg),
                 }),
               ),
