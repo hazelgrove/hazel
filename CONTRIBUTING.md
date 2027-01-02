@@ -185,11 +185,28 @@ after deletions. See the script for the limits of the check.
 The workflows below run against `hazelgrove/hazel`; see the [Actions tab on
 GitHub](https://github.com/hazelgrove/hazel/actions).
 
-`.github/workflows/ci.yml` runs on **every branch push**, draft PR or not, and
-in the merge queue. Pushes to working branches (`finish/**`, `**.partial-*`,
-`mm/suggested/**`, `tyvars*`, `small-merge-*`) start neither CI nor a
-preview, so do not open a PR from a branch of this repository with such a name:
-it would never get its required checks. `ci.yml` calls
+`.github/workflows/ci.yml` checks ordinary branch pushes and merge queue entries.
+**Working branches** (`finish/**`, `**.partial-*`, `mm/suggested/**`, `tyvars*`,
+`small-merge-*`) get automatic checks and previews only with an open PR in
+this repository. Opening, reopening or pushing to the PR runs CI on its head
+commit, including for drafts and PRs into branches other than `dev`.
+`working-branch.yml` separately starts Deploy under the branch name.
+Both jobs ignore events for a closed PR or an outdated head. Only after
+**Plan checks** accepts the head can its checks and coverage cancel older
+jobs for the same PR. Re-runs have their own groups.
+
+For an ordinary branch the PR event skips the call to `checks.yml`. GitHub
+then shows only `checks` as skipped. Skipping the jobs inside that workflow
+would give the PR two passing required checks even if the push never ran.
+
+GitHub [starts no `pull_request` runs during a merge conflict](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request)
+until you push the resolution. A bot pushing with
+[`GITHUB_TOKEN`](https://docs.github.com/en/actions/concepts/security/github_token#when-github_token-triggers-workflow-runs)
+starts no push workflows, and its PR update needs a writer to approve the
+workflows. Mergemageddon uses its own token, so its merges of `dev` trigger
+the usual runs.
+
+`ci.yml` calls
 `.github/workflows/checks.yml` and `coverage.yml`, which define four checks that
 run in parallel:
 
@@ -201,13 +218,17 @@ run in parallel:
   (`make test-perf`; see [docs/performance.md](docs/performance.md)).
 - **Coverage** — the quick tests again, instrumented, for the Codecov upload and
   the coverage artifact (see the
-  [test README](test/README.md#continuous-integration)). Not required. On pushes
-  to `dev` and to branches with an open PR into `dev`, and when a PR into `dev`
-  is opened, reopened or retargeted to it (`coverage-pr.yml`), unless its head
-  commit has a Coverage run already; not for fork PRs.
+  [test README](test/README.md#continuous-integration)). Optional. CI requests it
+  on `dev` and branches with an open PR into `dev`, including working branches.
+  On open or reopen, `coverage-pr.yml` fills gaps for ordinary same-repository
+  PRs into `dev` unless the head already has a Coverage run. A change of base
+  to `dev` waits for the next push.
 - **Full tests** — the [whole suite on four machines](test/README.md#3-running-in-parallel),
   with one report. It runs in the merge queue, on `dev` if the queue didn't
   already pass the commit, and on demand via `.github/workflows/pre-land-full-tests.yml`.
+  When several pull requests land in a row, the run in progress on `dev`
+  finishes, then the newest commit's run starts; runs waiting in between are
+  dropped.
   A new push to the PR branch cancels the pre-land runs of its older commits.
   Use `make test` to run the suite locally.
 
@@ -224,23 +245,36 @@ rules are in `.github/scripts/plan-checks.js`, tested by
 `node --test .github/scripts/plan-checks.test.js` (part of Static checks). Test
 results are in each job's summary.
 
-Static and Fast checks share one runner pool, picked by the **Choose runner** job
-in `ci.yml`: the self-hosted `batcat` ARM64 runners if enough of them are idle to
-run the planned checks in parallel, else the self-hosted `fplab` X64 runners on
-the same condition, else GitHub's `ubuntu-24.04-arm`. Coverage, Full tests, fork
-PRs and pre-land runs always use `ubuntu-24.04-arm`. The choice is tested by
-`.github/scripts/choose-runner.test.js`, which the planner's test command above
-also runs.
+Trial merges of the landing queue (`mm/queue/**`) skip **Plan checks**: no check
+can have passed on such a commit before, so both required checks start at once.
+While the repository variable `LANDING_RUNNER` is set (a JSON array of labels,
+set only while enough of our runners are idle), they use those machines for
+`mm/queue/own-*`. A trial merge gets that name only if none of its pull requests
+comes from a fork. All others, and every re-run, use GitHub's machines.
+
+On the first run of a push, the same job's **Choose runner** step gives GitHub's runner
+API five seconds to list our machines. It picks the first pool with enough
+online, idle runners for the planned Static and Fast checks, preferring
+`batcat` (ARM64) over `fplab` (X64). If neither pool qualifies or the lookup
+fails, both use GitHub's `ubuntu-24.04-arm`. Working-branch PRs, fork PRs,
+merge groups, re-runs, Coverage and Full tests always use GitHub.
+The planner's test command above also runs `.github/scripts/choose-runner.test.js`.
+
+If a runner disappears during a check, the job can fail early or time out
+45 minutes after it started. GitHub does not move the running job to another
+machine. The lookup reserves no runner, so a job can also get stuck
+[in the queue for up to 24 hours](https://docs.github.com/en/actions/reference/limits)
+before it starts. Cancel a stranded run and re-run it on GitHub.
 
 `.github/workflows/fork-ci.yml` runs the same checks for **pull requests from
 forks**, without coverage (forks get no secrets for the Codecov upload).
 
-`.github/workflows/deploy.yml` runs on **every branch push**, except to the
-working branches above, and builds in
-`release` mode, deploying to `https://build.hazel.org/<branch name>/` (see
-[docs/deployment.md](docs/deployment.md)).
-Deliberately not gated on the checks: a red suite should not stop you looking at
-your branch.
+`.github/workflows/deploy.yml` builds in `release` mode on ordinary branch
+pushes and on dispatch. It publishes to `https://build.hazel.org/<branch name>/`
+(see [docs/deployment.md](docs/deployment.md)) independently of the checks.
+Anyone with write access can start Deploy manually on a branch, including
+`dev`. Tags and merge queue refs are excluded. Merge `dev` into older branches
+to pick up the Deploy trigger.
 
 `.github/workflows/extended-tests.yml` runs **nightly against `dev`**, replaying
 the whole suite with new seeds and QCheck's counts multiplied (see the [test

@@ -3,36 +3,9 @@ open Util;
 open Haz3lcore;
 open Language;
 
-/* Line-based probe testing infrastructure.
- *
- * Tests probes by line number. Assumes at most one probed term ending per line.
- *
- * Usage:
- *   probe_line_test(
- *     "test name",
- *     {|let x = ^^probe(1 + 2)
- *       in x|},
- *     [(0, ["3"])],  // Line 0 has probe with value "3"
- *   )
- *
- * Known limitations / cases not pursued:
- *
- * - Parens inside probe: ^^probe((expr)) loses the ID due to parens stripping
- *   during elaboration. Parens *outside* probe are fine.
- *
- * - TypFun: Hits `[failure] patterns should be handled separately in substitution`
- *   - a polymorphism evaluation bug, not a probe issue.
- *
- * - Fun with ascription: Function values get Fold projectors automatically
- *   applied in output. The ID preservation is in place but untested.
- *
- * - Floats: Printed representation varies (4. vs 4.0) - didn't bother
- *
- * - Test expressions: Always return unit - didn't bother
- *
- * - Multiple probed terms ending on same line: Not supported. Use multi-line
- *   constructs (lists, lets) to ensure probed terms end on different lines.
- */
+/* Compare by the first line of each probed term. A probe on an untaken
+   branch has an empty list. A missing probe has no row. Probes sharing a
+   line are pooled, so use separate lines to distinguish their values. */
 
 /* Convert a sample value to a string for comparison */
 let format_sample_value = (value: Exp.t): string => {
@@ -58,7 +31,7 @@ let format_sample_value = (value: Exp.t): string => {
 let get_samples_by_line = (code: string): IntMap.t(list(string)) => {
   /* Parse to zipper */
   switch (Parser.to_zipper(~root=Exp, code)) {
-  | None => IntMap.empty
+  | None => fail("Failed to parse: " ++ code)
   | Some(z) =>
     let MakeTerm.{ term, term_data, _ } =
       MakeTerm.from_zip_for_sem(z, ~root=Exp);
@@ -83,84 +56,56 @@ let get_samples_by_line = (code: string): IntMap.t(list(string)) => {
         Id.Map.empty,
       );
 
-    /* Build map from line number to samples using TermData */
+    /* Include unevaluated targets, and keep unexpected samples visible. */
+    let all =
+      Id.Map.merge_skewed(
+        probes,
+        Id.Map.map(targets, ~f=_ => []),
+        ~combine=(~key as _, samples, _) =>
+        samples
+      );
     Sample.Map.fold(
-      (probe_id, samples, acc) => {
-        switch (TermData.extreme_measures(probe_id, term_data, measured)) {
+      (id, samples, acc) => {
+        switch (TermData.extreme_measures(id, term_data, measured)) {
+        | None => fail("probe has no source location in " ++ code)
         | Some((start, _)) =>
-          let line = start.row;
-          let formatted_values =
-            List.map(
-              ~f=(s: Sample.t) => format_sample_value(s.value),
-              samples,
+          let values =
+            List.map(samples, ~f=(s: Sample.t) =>
+              format_sample_value(s.value)
             );
           let existing =
-            IntMap.find_opt(line, acc) |> Option.value(~default=[]);
-          IntMap.add(line, existing @ formatted_values, acc);
-        | None => acc
+            IntMap.find_opt(start.row, acc) |> Option.value(~default=[]);
+          IntMap.add(start.row, existing @ values, acc);
         }
       },
-      probes,
+      all,
       IntMap.empty,
     );
   };
 };
 
-/* Main test function: check that probes on specified lines have expected values */
-let probe_line_test =
-    (name: string, code: string, expected: list((int, list(string)))) => {
+let check_rows = (testable, observe, name, code, expected) =>
   test_case(
     name,
     `Quick,
     () => {
-      let actual_by_line = get_samples_by_line(code);
-
-      List.iter(
-        ~f=
-          ((line, expected_values)) => {
-            let actual_values =
-              IntMap.find_opt(line, actual_by_line)
-              |> Option.value(~default=[]);
-            check(
-              list(string),
-              sprintf("Line %d", line),
-              expected_values,
-              actual_values,
-            );
-          },
-        expected,
+      let rows =
+        get_samples_by_line(code)
+        |> IntMap.bindings
+        |> List.map(~f=((line, samples)) => (line, observe(samples)));
+      let ordered =
+        List.sort(~compare=((i, _), (j, _)) => Int.compare(i, j));
+      check(
+        list(pair(int, testable)),
+        code,
+        ordered(expected),
+        ordered(rows),
       );
     },
   );
-};
 
-/* Test function: check that probes on specified lines have expected sample COUNTS */
-let probe_count_test =
-    (name: string, code: string, expected: list((int, int))) => {
-  test_case(
-    name,
-    `Quick,
-    () => {
-      let actual_by_line = get_samples_by_line(code);
-
-      List.iter(
-        ~f=
-          ((line, expected_count)) => {
-            let actual_values =
-              IntMap.find_opt(line, actual_by_line)
-              |> Option.value(~default=[]);
-            check(
-              int,
-              sprintf("Line %d sample count", line),
-              expected_count,
-              List.length(actual_values),
-            );
-          },
-        expected,
-      );
-    },
-  );
-};
+let probe_line_test = check_rows(list(string), Fn.id);
+let probe_count_test = check_rows(int, List.length);
 
 /* ===== Test Groups ===== */
 
@@ -396,8 +341,9 @@ in x + y|},
   probe_line_test(
     "Probes in both if branches",
     {|let x = true
-in if x then ^^probe(1) else ^^probe(2)|},
-    [(1, ["1"])],
+in if x then ^^probe(1)
+else ^^probe(2)|},
+    [(1, ["1"]), (2, [])],
   ),
   probe_line_test(
     "Outer probe on if with inner probe",
@@ -1027,26 +973,21 @@ g(f(x))|},
     {|^^probe(x)|},
     [(0, ["x"])],
   ),
-  /* Function value at top level: wrap_closure_when_done wraps Fun in
-   * Closure, causing re-evaluation of inner expression with same target ID */
+  /* Closing a function must sample its source id just once. */
   probe_line_test(
     "Probe on function value produces single sample",
     {|^^probe(fun x -> x)|},
     [(0, ["^^fold(fun x -> x)"])],
   ),
-  /* Indet case with no rules: wrap_closure_when_done wraps the indet
-   * Match in Closure, causing re-evaluation with same target ID */
+  /* A stuck match also keeps its environment without a second sample. */
   probe_line_test(
     "Probe on case with no rules produces single sample",
     {|^^probe(case 1 end)|},
     [(0, ["case 1 end"])],
   ),
-  /* wrap_closure re-evaluation bug: when a recursive function returns an
-   * indeterminate value (e.g. if with hole condition), and the caller's
-   * let-destructuring fails (IndetMatch), wrap_closure_when_done wraps in
-   * Closure and re-evaluates. The re-evaluation traverses into the return
-   * value from the deeper call, re-evaluating probed sub-expressions at
-   * the wrong call stack. This produces spurious samples.
+  /* A failed let match closes over the recursive call's stuck result.
+   * Evaluating that result again would sample the deeper call's
+   * subexpressions on the caller's stack.
    *
    * Minimal case: partition_at([5, 10], 7)
    * - partition_at([10], 7): let succeeds, evaluates `10 < ?` → 1 sample

@@ -4,9 +4,13 @@ open Util;
 /* Endpoints are given in viewport coordinates. */
 let height = 500.;
 let rh = 20.;
-let delta = (~editor_top=0., ~scroll_top, row) => {
+let delta = (~mode=JsUtil.WithMargin, ~editor_top=0., ~scroll_top, row) => {
   let top = editor_top +. float_of_int(row) *. rh -. scroll_top;
-  JsUtil.reveal_delta(~viewport=(0., height), ~element=(top, top +. rh));
+  JsUtil.reveal_delta(
+    mode,
+    ~viewport=(0., height),
+    ~element=(top, top +. rh),
+  );
 };
 let close = (name, want, got) => check(float(0.001), name, want, got);
 
@@ -28,16 +32,17 @@ let band = () => {
 };
 
 /* typing new lines at the bottom: each line scrolls by one row, and the
-   caret's row keeps its place at the bottom margin */
+   caret's row keeps its place at the bottom edge */
 let burst = () => {
-  let scroll = ref(delta(~scroll_top=0., 22));
-  for (row in 23 to 60) {
+  let delta = delta(~mode=JsUtil.Minimal);
+  let scroll = ref(delta(~scroll_top=0., 24));
+  for (row in 25 to 60) {
     let d = delta(~scroll_top=scroll^, row);
     close("one row per line", rh, d);
     scroll := scroll^ +. d;
   };
   let bottom = 60. *. rh +. rh -. scroll^;
-  close("still at the margin", 450., bottom);
+  close("still at the edge", height, bottom);
 };
 
 module Js = Js_of_ocaml.Js;
@@ -151,7 +156,8 @@ let editor =
 
 let render =
     (
-      ~reveal=false,
+      ~row_height=rh,
+      ~reveal=?,
       ~restore=?,
       ~animate=false,
       ~follow_rows=((), ()) => (),
@@ -161,7 +167,7 @@ let render =
     ~editor_key=key,
     ~font_metrics=
       Web.FontMetrics.{
-        row_height: rh,
+        row_height,
         col_width: 10.,
       },
     ~cells=[],
@@ -211,7 +217,7 @@ let requests_in_one_cell = () =>
       Js.Unsafe.get(main, "scrollTop"),
     );
     render(~restore=300., "here");
-    render(~reveal=true, "here");
+    render(~reveal=Minimal, "here");
     FakePage.layout();
     close(
       "typing supersedes restore",
@@ -377,10 +383,24 @@ let viewport = () =>
     );
   });
 
+let visible_above_shadow = () =>
+  on_page((main, _, caret) => {
+    let style = Js.Unsafe.get(caret, "style");
+    Js.Unsafe.set(style, "top", Js.string("465px"));
+    Js.Unsafe.set(style, "height", Js.string("36.4px"));
+    render(~row_height=35., ~reveal=Minimal, "here");
+    FakePage.layout();
+    close(
+      "the shadow alone cannot scroll",
+      0.,
+      Js.Unsafe.get(main, "scrollTop"),
+    );
+  });
+
 let frame = () =>
   on_page((main, box, caret) => {
-    render(~reveal=true, "here");
-    render(~reveal=true, "here");
+    render(~reveal=WithMargin, "here");
+    render(~reveal=Minimal, "here");
     check(int, "no read at render", 0, Js.Unsafe.get(main, "reads"));
     FakePage.layout();
     check(int, "one read before paint", 1, Js.Unsafe.get(main, "reads"));
@@ -397,13 +417,13 @@ let frame = () =>
       menu_top := Js.Unsafe.get(main, "scrollTop");
       () => ();
     });
-    render(~reveal=true, "here");
+    render(~reveal=WithMargin, "here");
     close("no synchronous scroll", 0., Js.Unsafe.get(main, "scrollTop"));
     FakePage.layout();
     close("shorter viewport", 150., Js.Unsafe.get(main, "scrollTop"));
     close("a menu scheduled earlier sees the scroll", 150., menu_top^);
     Js.Unsafe.set(box, "overflowY", Js.string("auto"));
-    render(~reveal=true, "here");
+    render(~reveal=WithMargin, "here");
     FakePage.layout();
     close("nearer scroller", 312., Js.Unsafe.get(box, "scrollTop"));
     close("outer one stands still", 150., Js.Unsafe.get(main, "scrollTop"));
@@ -426,7 +446,7 @@ let frame = () =>
         ),
       ],
       () => {
-        render(~reveal=true, "here");
+        render(~reveal=WithMargin, "here");
         FakePage.layout();
       },
     );
@@ -451,7 +471,7 @@ let glide = () => {
         "top",
         Js.string("500px"),
       );
-      render(~reveal=true, ~animate=true, "here");
+      render(~reveal=WithMargin, ~animate=true, "here");
       let during_reads = ref(None);
       AfterLayout.schedule(() => {
         during_reads := Some(from());
@@ -482,32 +502,66 @@ let histories =
           (1, int_range(10, 34)),
         ]),
         int_range(48, 108),
-        bool,
+        pair(bool, bool),
       ),
     )
+    |> set_shrink(Shrink.list)
   );
 
-/* Of the scroll positions which fit the whole row between the two
-   margins, take the nearest. With less room, center a row that fits
-   and show as much as possible starting at the top otherwise. */
-let nearest = (~before, ~top, ~height, ~pane) => {
-  let first = top +. height -. 0.9 *. pane;
-  let last = top -. 0.1 *. pane;
-  if (Float.(first > last)) {
-    top -. Float.max(0., (pane -. height) /. 2.);
-  } else {
-    Float.max(first, Float.min(last, before));
-  };
+type frame_scroll = {
+  top: float,
+  height: float,
+  pane: float,
+  before: float,
+  after: float,
+};
+
+/* Typing on a fully visible row does not scroll. */
+let stays_put = ({ before, after, top, height, pane }: frame_scroll) =>
+  Float.(
+    top < before || top + height > before + pane || equal(before, after)
+  );
+
+/* The whole row is visible after the reveal. */
+let visible = ({ after, top, height, pane, _ }: frame_scroll) =>
+  Float.(after <= top && top + height <= after + pane);
+
+/* Any smaller motion would cut off the edge we just brought into view. */
+let minimal = ({ before, after, top, height, pane }: frame_scroll) =>
+  Float.(
+    equal(before, after)
+    || after < before
+    && equal(top, after)
+    || after > before
+    && equal(top + height, after + pane)
+  );
+
+/* A jump leaves a tenth of the pane at each end, or shares the spare space. */
+let jump_room = ({ before, after, top, height, pane }: frame_scroll) => {
+  let above = top -. after;
+  let below = after +. pane -. top -. height;
+  let margin = pane /. 10.;
+  Float.(
+    pane - height < 2. * margin
+      ? abs(above - below) < 0.001
+      : min(above, below)
+        + 0.001 >= margin
+        && (
+          equal(before, after)
+          || abs((after < before ? above : below) - margin) < 0.001
+        )
+  );
 };
 
 /* Neither render may read the old size. Measure exactly once at layout. */
-let draw = (main, caret, ~pane, ~top, ~height, ~again) => {
+let draw = (main, caret, ~pane, ~top, ~height, ~again, ~jump) => {
   let reads = (): int => Js.Unsafe.get(main, "reads");
   let scroll = (): float => Js.Unsafe.get(main, "scrollTop");
   let n = reads();
   let before = scroll();
-  render(~reveal=true, "here");
-  render(~reveal=again, "here");
+  let reveal = jump ? JsUtil.WithMargin : Minimal;
+  render(~row_height=height, ~reveal=again ? Minimal : reveal, "here");
+  render(~row_height=height, ~reveal=?again ? Some(reveal) : None, "here");
   let untouched = reads() == n && Float.equal(scroll(), before);
   let px = v => Js.string(sprintf("%fpx", v));
   let style = Js.Unsafe.get(caret, "style");
@@ -526,23 +580,70 @@ let draw = (main, caret, ~pane, ~top, ~height, ~again) => {
 };
 
 /* Every frame reveals its final row, at the new font and pane size. */
-let follows_row = (main, caret, (row, h, quarters, again)) => {
+let follows_row = (main, caret, (row, h, quarters, (again, jump))) => {
   let pane = float_of_int(h);
   let height = float_of_int(quarters) /. 4.;
   let top = 100. +. float_of_int(row) *. height;
-  let (before, after) = draw(main, caret, ~pane, ~top, ~height, ~again);
-  let expected = nearest(~before, ~top, ~height, ~pane);
-  Float.(abs(after - expected) < 0.001)
-  || QCheck.Test.fail_reportf(
-       "row %d at %.2fpx, pane %.0f, scroll %.2f to %.2f, expected %.2f",
-       row,
-       height,
-       pane,
-       before,
-       after,
-       expected,
-     );
+  let (before, after) =
+    draw(main, caret, ~pane, ~top, ~height, ~again, ~jump);
+  let delta =
+    JsUtil.reveal_delta(
+      jump ? WithMargin : Minimal,
+      ~viewport=(before, before +. pane),
+      ~element=(top, top +. height),
+    );
+  let scroll = {
+    top,
+    height,
+    pane,
+    before,
+    after: before +. delta,
+  };
+  let require = (name, holds) =>
+    holds
+    || QCheck.Test.fail_reportf(
+         "%s: row %d at %.2fpx, pane %.0f, scroll %.2f to %.2f",
+         name,
+         row,
+         height,
+         pane,
+         before,
+         after,
+       );
+  let landed = Float.(abs(after - scroll.after) < 0.001);
+  let edge = !jump && Float.(height <= pane && abs(delta) <= 1.);
+  require(
+    "frame follows request",
+    edge ? Float.equal(before, after) : landed,
+  )
+  && (
+    if (Float.(height > pane)) {
+      require("tall row starts at the top", Float.equal(scroll.after, top));
+    } else if (jump) {
+      require("jump room", jump_room(scroll));
+    } else {
+      require("stays put", stays_put(scroll))
+      && require("visible", visible(scroll))
+      && require("minimal", minimal(scroll));
+    }
+  );
 };
+
+let one_pixel = () =>
+  on_page((main, _, caret) => {
+    Js.Unsafe.set(main, "scrollTop", 101.);
+    let scroll = (~top, ~jump) =>
+      draw(main, caret, ~pane=100., ~top, ~height=20., ~again=false, ~jump)
+      |> snd;
+    close("one pixel above", 101., scroll(~top=100., ~jump=false));
+    close("one pixel below", 101., scroll(~top=182., ~jump=false));
+    close(
+      "full correction beyond tolerance",
+      103.,
+      scroll(~top=183., ~jump=false),
+    );
+    close("one pixel of jump margin", 102., scroll(~top=112., ~jump=true));
+  });
 
 let law =
   QuickAndSlow.law(
@@ -556,15 +657,210 @@ let law =
     )
   );
 
+module Breadcrumbs = {
+  let show = (page: Web.Page.Model.t, ~index=(-1), call_stack) => {
+    let r = Haz3lcore.Refractors.init;
+    Web.SampleFocusBar.view(
+      ~globals={
+        ...page.globals,
+        inject_global: _ => Ui_effect.Ignore,
+      },
+      ~refractors={
+        ...r,
+        sample_focus: {
+          ...r.sample_focus,
+          call_stack,
+          index,
+        },
+      },
+      ~info_map=Haz3lcore.Id.Map.empty,
+      ~indicated_id=None,
+    );
+  };
+
+  let with_bar = (test, ()) => {
+    let page = Test_Undo.mk_model().current;
+    let bar =
+      Js.Unsafe.eval_string(
+        {|({getBoundingClientRect(){return {width:this.width,height:32}}})|},
+      );
+    let resize = width => {
+      Js.Unsafe.set(bar, "width", width);
+      FakePage.layout(~resized=[bar], ());
+    };
+    Exn.protect(
+      ~f=
+        () =>
+          FakePage.with_props(
+            FakePage.document(),
+            [
+              (
+                "getElementById",
+                Js.Unsafe.inject(Js.wrap_callback(_ => bar)),
+              ),
+            ],
+            () => {
+              JsUtil.setup_focus_bar_scroll_compensation();
+              test(page, resize);
+            },
+          ),
+      ~finally=
+        () => {
+          show(page, []) |> ignore;
+          JsUtil.setup_focus_bar_scroll_compensation();
+        },
+    );
+  };
+
+  /* A changed width alone requests one redraw, even with unchanged rows. */
+  let resize_once =
+    with_bar((page, resize) => {
+      resize(900);
+      show(page, Test_Undo.call_stack) |> ignore;
+      resize(540);
+      switch (Web.Page.View.follow_rows(page)) {
+      | Some(Globals(Redraw)) => ()
+      | _ => fail("a changed width must redraw the call path")
+      };
+      show(page, Test_Undo.call_stack) |> ignore;
+      resize(540);
+      check(
+        bool,
+        "no further action",
+        true,
+        Option.is_none(Web.Page.View.follow_rows(page)),
+      );
+    });
+
+  /* Narrowing a stack preserves exactly the selected call. */
+  let keeps_focus = (page, width, n, index) => {
+    let frame = List.hd_exn(Test_Undo.call_stack);
+    let name = i => "function" ++ Int.to_string(i);
+    let stack =
+      List.init(n, ~f=i =>
+        {
+          ...frame,
+          name: Some(name(n - i - 1)),
+        }
+      );
+    open Virtual_dom_test_helpers.Node_helpers;
+    let node = unsafe_convert_exn(show(page, ~index, stack));
+    let entries = selector =>
+      node |> select(~selector) |> List.map(~f=inner_text);
+    check(
+      list(string),
+      "focused call at " ++ Int.to_string(width),
+      [name(index)],
+      entries(".breadcrumb-entry.focused"),
+    );
+    if (width <= 200) {
+      check(
+        list(string),
+        "sole call in a narrow bar",
+        [name(index)],
+        entries(".breadcrumb-entry"),
+      );
+    };
+  };
+
+  let windows =
+    with_bar((page, resize) =>
+      List.iter(
+        [85, 200, 400, 540, 900],
+        ~f=width => {
+          resize(width);
+          for (n in 1 to 5) {
+            for (index in 0 to n - 1) {
+              keeps_focus(page, width, n, index);
+            };
+          };
+          keeps_focus(page, width, 1000, 501);
+        },
+      )
+    );
+};
+
+let action_scroll = () => {
+  open Web;
+  open Haz3lcore;
+  let request = (input, action) => {
+    let z = Test_TabDispatch.padding_zipper(input);
+    let settings = Settings.Model.init;
+    let statics = Test_Editing.statics_of(~settings=settings.core, z);
+    let model =
+      CodeWithStatics.Model.mk(~statics, Editor.Model.mk(~root=Exp, z));
+    CodeEditable.Update.update(~settings, action, model).scroll;
+  };
+  let expect = (label, want, got) =>
+    check(
+      string,
+      label,
+      Updated.show_scroll(want),
+      Updated.show_scroll(got),
+    );
+  expect("Tab to a problem", Jump, request("¦1 + missing", TAB));
+  expect("Tab to complete", Always, request("(¦", TAB));
+  expect(
+    "extend to the end",
+    Jump,
+    request("¦12", Perform(Select(Resize(End)))),
+  );
+  expect(
+    "extend locally",
+    Always,
+    request("¦12", Perform(Select(Resize(Local(Right, ByChar))))),
+  );
+  let frame = List.hd_exn(Test_Undo.call_stack);
+  expect(
+    "step into a probe",
+    Jump,
+    request("¦1", Perform(Probe(StepInto(Test_Undo.call_stack, frame)))),
+  );
+  List.iter(
+    [Updated.Never, IfCaretVisible, Always, Jump],
+    ~f=r => {
+      expect("first jump", Jump, Updated.merge_scroll(Jump, r));
+      expect("second jump", Jump, Updated.merge_scroll(r, Jump));
+    },
+  );
+};
+
 let tests = (
   "CaretReveal",
   [
-    test_case("the margin band", `Quick, band),
+    test_case(
+      "refit the call path when the bar narrows",
+      `Quick,
+      Breadcrumbs.resize_once,
+    ),
+    test_case(
+      "keep the chosen call in each window",
+      `Quick,
+      Breadcrumbs.windows,
+    ),
+    test_case(
+      "a row taller than the pane",
+      `Quick,
+      () => {
+        let reveal = element =>
+          JsUtil.reveal_delta(Minimal, ~viewport=(10., 20.), ~element);
+        close("align its top", 30., reveal((40., 60.)));
+        close("then stay put", 0., reveal((10., 30.)));
+      },
+    ),
+    test_case(
+      "a large-font shadow at the bottom edge",
+      `Quick,
+      visible_above_shadow,
+    ),
+    test_case("one pixel at either edge", `Quick, one_pixel),
+    test_case("scroll requests from editor commands", `Quick, action_scroll),
+    test_case("the jump margin", `Quick, band),
     test_case("a burst of new lines", `Quick, burst),
     test_case("one reading of the visible pane", `Quick, viewport),
     test_case("a reveal before paint, after layout", `Quick, frame),
     test_case("only the requesting cell follows the caret", `Quick, () =>
-      switch_cells(key => render(~reveal=true, key))
+      switch_cells(key => render(~reveal=WithMargin, key))
     ),
     test_case("only the requesting slide restores its scroll", `Quick, () =>
       switch_cells(key => render(~restore=300., key))

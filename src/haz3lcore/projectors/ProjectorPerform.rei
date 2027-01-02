@@ -7,7 +7,12 @@ let update:
   (Base.projector => Base.projector, Util.Id.t, ZipperBase.t) => ZipperBase.t;
 let can_newline_in_string: ZipperBase.t => bool;
 let insert_text_in_string:
-  (ZipperBase.t, string, ~elaborated: Language.TermBase.exp_t) =>
+  (
+    ~parts: (string, string)=?,
+    ZipperBase.t,
+    string,
+    ~elaborated: Language.TermBase.exp_t
+  ) =>
   option((ZipperBase.t, Uuidm.t, int));
 let newline_in_string:
   (ZipperBase.t, ~elaborated: Language.TermBase.exp_t) =>

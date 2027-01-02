@@ -115,7 +115,7 @@ let deletions = (d: Util.Direction.t): list(Action.t) =>
   );
 /* action_of's edits, and selecting, unselecting, deleting both ways and by
    word, projecting and probing: for laws whose domain includes projectors. */
-let wide_action_of = (~other_paste="^^probe()", n: int): Action.t => {
+let wide_action_of = (~other_paste=?, n: int): Action.t => {
   let k = n / 10;
   switch (n mod 10) {
   | 5 => select_of(k)
@@ -136,7 +136,12 @@ let wide_action_of = (~other_paste="^^probe()", n: int): Action.t => {
         Action.Put_down,
         ApplyCompletion(Next),
         Paste("1"),
-        Paste(other_paste),
+        Paste(
+          Option.value(
+            other_paste,
+            ~default=k / 6 mod 2 == 0 ? "^^probe()" : {|"x"|},
+          ),
+        ),
         Probe(ToggleManual),
         Probe(RemoveAll),
       ],
@@ -167,6 +172,8 @@ let wide_action_of = (~other_paste="^^probe()", n: int): Action.t => {
   | 2 =>
     let edits = [
       Action.Unselect,
+      Select(SetFocus(Left)),
+      Select(SetFocus(Right)),
       Cut,
       ...deletions(Left) @ deletions(Right),
     ];

@@ -525,6 +525,18 @@ f@<{ type T; ? }>(1).v + 1|},
         int("7"),
       ),
       row(
+        "a list column used in a type path",
+        "fun (q:[a=Int],f:[Int] -> {type T}) -> type X=f(q.a).T in 0",
+        Errors([
+          "q.a: A call in a type needs a stable path. Give this argument a name with let first",
+        ]),
+      ),
+      row(
+        "a named column and a tuple field containing a list",
+        "let f(xs:[Int]):{type T}={type T=Int} in let q=[(a=1)] in let r=q.a in type X=f(r).T in let p=(a=r) in type Y=f(p.a).T in 0",
+        int("0"),
+      ),
+      row(
         "an annotated name for the argument in a type path",
         make_ids
         ++ "type Key = { let n : Int } in module A = { let n = 1 } in module B : Key = A in "
@@ -1094,13 +1106,13 @@ let call_paths = {
     ++ "type Arg = { let n : Int } in "
     ++ "module A = { let n = 1 } in module B = { let n = 1 } in "
     ++ "let f : poly a -> Arg -> S = typfun a -> fun m -> { type T = Int; let v = m.n; let read = fun x -> x } in ";
-  let check = (name, body, accepted) =>
+  let check = (~reader=read, name, body, accepted) =>
     Alcotest.test_case(
       name,
       `Quick,
       () => {
         let errors =
-          Test_Statics_Prelude.statics(read(setup ++ body))
+          Test_Statics_Prelude.statics(reader(setup ++ body))
           |> Haz3lcore.ErrorPrint.all;
         if (accepted) {
           Alcotest.(check(list(string)))(body, [], errors);
@@ -1110,6 +1122,22 @@ let call_paths = {
       },
     );
   [
+    check(
+      "the empty tuple has one path",
+      "fun (g:() -> S,u:()) -> let _:g(u).T=g(()).v in let _:g(()).T=g(u).v in 0",
+      true,
+    ),
+    check(
+      "a hole of empty tuple type still leaves the path open",
+      "fun (g:((),Int) -> S) -> let u:()=? in let _:g((),1).T=g(u,2).v in 0",
+      true,
+    ),
+    check(
+      ~reader=Test_Statics_Prelude.parse_exp,
+      "a folded literal names the same argument",
+      "fun (g:Int -> S) -> let _:g(^^fold(3)).T=g(3).v in 0",
+      true,
+    ),
     Alcotest.test_case("a non-path is marked at the argument", `Quick, () => {
       Language.(
         List.iter(
@@ -1289,6 +1317,134 @@ let call_paths = {
   ];
 };
 
+/* A bad projection can have errors of its own and a separate mismatch
+   on the result. Check both, including the label of each marked dot. */
+let call_errors = source => {
+  open Language;
+  let infos = Test_Statics_Prelude.statics(read(source));
+  Id.Map.data(infos)
+  |> List.concat_map(~f=info =>
+       List.map(Info.marks_of(info), ~f=mark =>
+         switch (info, mark) {
+         | (_, Mark.DuplicateLabel(l, _)) => "duplicate " ++ l
+         | (_, LabelNotFound(l, _)) => "missing " ++ l
+         | (
+             InfoExp({
+               user_term: { term: Dot(_, { term: Label(l), _ }), _ },
+               _,
+             }),
+             ExpectationMismatch(_),
+           ) =>
+           "mismatch at " ++ l
+         /* Reject every unclassified mark, even one both programs share.
+            Otherwise the comparison could pass for unrelated errors. */
+         | _ =>
+           Alcotest.fail(
+             String.concat(
+               ~sep="\n",
+               [source, ...Haz3lcore.ErrorPrint.all(infos)],
+             ),
+           )
+         }
+       )
+     )
+  |> List.sort(~compare=String.compare);
+};
+
+let call_mismatch = source =>
+  switch (call_errors(source)) {
+  | [] => false
+  | ["mismatch at x" | "mismatch at v"] => true
+  /* Any other error, or a second one, would make the example fail for
+     a reason other than the intended mismatch. */
+  | errors =>
+    Alcotest.fail(source ++ "\n" ++ String.concat(~sep="\n", errors))
+  };
+
+let use_arguments = (x, y) =>
+  Printf.sprintf("let _:f(%s).T=f(%s).v in 0", x, y);
+let repeated = ["duplicate a", "duplicate a", "missing a"];
+let wrong_pair = ["mismatch at a"];
+
+let projected_arguments = {
+  let pre = "type S={type T; let v:T} in ";
+  let modules =
+    pre
+    ++ "type Arg={let n:Int} in module A={let n=1} in module B2={let n=1} in fun (f:Arg -> S) -> ";
+  let pair = pre ++ "fun (f:(x=Int,y=Int) -> S,p:Int,q:Int) -> ";
+  List.map(
+    [
+      (modules, "A", "(a=A,a=B2).a", repeated),
+      (pair, "x=p,y=q", "(a=(p,q),b=p).a", wrong_pair),
+      (pair, "x=p,y=q", "(a=(y=q,x=p),b=p).a", wrong_pair),
+      (pair, "x=p,y=q", "(a=(x=p,y=q),b=p).a", []),
+      (modules, "A", "((a=A,b=B2):(a=Arg,b=Arg)).a", []),
+      (modules, "A", "((b=B2,A):(a=Arg,b=Arg)).a", []),
+      (modules, "A", "(((a=A,b=B2):(a=Arg,b=Arg)):(a=Arg,b=Arg)).a", []),
+    ],
+    ~f=((setup, x, e, errors)) =>
+    Alcotest.test_case(
+      "selected argument " ++ e,
+      `Quick,
+      () => {
+        let check = (a, b, errors) => {
+          let source = setup ++ use_arguments(a, b);
+          let expected =
+            List.is_empty(errors) ? [] : errors @ ["mismatch at v"];
+          Alcotest.(check(list(string)))(
+            source,
+            List.sort(expected, ~compare=String.compare),
+            call_errors(source),
+          );
+        };
+        check(x, e, errors);
+        check(e, x, errors);
+        check(e, e, errors @ errors);
+      },
+    )
+  );
+};
+
+/* The argument can always be an expression. Only paths can occur in a type. */
+let argument_identities = {
+  let setup =
+    "type S={type T; let v:T} in type Arg={let n:Int} in "
+    ++ "module A={let n=1} in module B=A in module B2={let n=1} in "
+    ++ "let p=(a=A,b=A) in module W={module M=A} in "
+    ++ "let id=fun (m:Arg) -> m in fun (f:Arg -> S) -> ";
+  List.map(
+    [
+      ("B", true, true),
+      ("p.a", true, true),
+      ("(a=A,b=A).a", true, true),
+      ("(a=B2,b=A).b", true, true),
+      ("(a=B2,b=A).a", true, false),
+      ("W.M", true, true),
+      ("{module M=A}.M", false, true),
+      ("let q=A in q", false, true),
+      ("if true then A else A", false, true),
+      ("if true then A else B2", false, false),
+      ("(fun m -> m)(A)", false, false),
+      ("id(A)", true, false),
+    ],
+    ~f=((e, path, same)) =>
+    Alcotest.test_case(
+      "argument " ++ e,
+      `Quick,
+      () => {
+        let check = (x, y) => {
+          let body = use_arguments(x, y);
+          Alcotest.(check(bool))(body, !same, call_mismatch(setup ++ body));
+        };
+        check("A", e);
+        if (path) {
+          check(e, "A");
+        };
+      },
+    )
+  );
+};
+
 /* Give the module alias generator a client that calls a maker. Its
    result's representation contains the number supplied by the argument. */
 let gen_call = {
@@ -1298,17 +1454,18 @@ let gen_call = {
   let* narrowed = bool;
   let* fn = oneof_list(["f", "g"]);
   let* local = bool;
+  let* project = bool;
+  let* selected =
+    oneof_list([`Repeated, `Positional, `Swapped, `Labeled, `Ascribed]);
   let arg = "{ let n = " ++ Int.to_string(n) ++ " }";
   let signature = "{ let n : Int }";
   let ty = boxed ? "[Int]" : "Int";
   let v = boxed ? "[m.n]" : "m.n";
   let read = boxed ? "case x | [] => 0 | k :: _ => k end" : "x";
+  let pre = "type Arg = " ++ signature ++ " in module D = " ++ arg ++ " in ";
   let program = (~shown, which) =>
-    "type Arg = "
-    ++ signature
-    ++ " in module D = "
-    ++ arg
-    ++ " in type N = Int in "
+    pre
+    ++ "type N = Int in "
     ++ Test_ModuleDesign.with_names(
          names,
          "Arg",
@@ -1320,6 +1477,7 @@ let gen_call = {
              | `Alias => b
              | `Other => "D"
              };
+           let b = project ? "(a=D,b=" ++ b ++ ").b" : b;
            let x = narrowed ? "(" ++ x ++ " : Arg)" : x;
            let rec more = (i, x) =>
              i == 0 ? x : "s.next(" ++ more(i - 1, x) ++ ")";
@@ -1366,12 +1524,49 @@ let gen_call = {
            ++ ")";
          },
        );
-  return((program, Int.to_string(n)));
+  let projection = use =>
+    pre
+    ++ "type S={type T;let v:T} in "
+    ++ Test_ModuleDesign.with_names(
+         names,
+         "Arg",
+         arg,
+         (a, b) => {
+           let field = e => "fun (f:Arg -> S) -> " ++ use(a, e);
+           let pair = e =>
+             "fun (f:(x=Arg,y=Arg) -> S) -> "
+             ++ use("x=" ++ a ++ ",y=D", "(a=(" ++ e ++ "),b=D).a");
+           switch (selected) {
+           | `Repeated => field("(a=" ++ b ++ ",a=D).a")
+           | `Ascribed => field("((a=" ++ b ++ ",b=D):(a=Arg,b=Arg)).a")
+           | `Positional => pair(b ++ ",D")
+           | `Swapped => pair("y=D,x=" ++ b)
+           | `Labeled => pair("x=" ++ b ++ ",y=D")
+           };
+         },
+       );
+  return((program, Int.to_string(n), projection));
+};
+
+/* Selecting a second name in a type or in a call gives the same errors. */
+let selection_preserves_errors = projection => {
+  let left = projection(use_arguments);
+  let right = projection((a, b) => use_arguments(b, a));
+  Alcotest.(check(list(string)))(
+    right,
+    call_errors(left),
+    call_errors(right),
+  );
 };
 
 let call_laws = {
   let cases =
-    QCheck.make(~print=((p, _)) => p(~shown=false, `Alias), gen_call);
+    QCheck.make(
+      ~print=
+        ((p, _, projection)) =>
+          p(~shown=false, `Alias) ++ "\n" ++ projection(use_arguments),
+      gen_call,
+    );
   let law = (name, holds) =>
     QuickAndSlow.law(~quick=1, ~count=40, name, cases, holds);
   let run = program => show(given(program));
@@ -1381,12 +1576,15 @@ let call_laws = {
       ["Int", expected],
       run(program),
     );
-  law("A second name inside a call preserves the type and result", ((p, n)) => {
+  law(
+    "A second name inside a call preserves the type, result and projection errors",
+    ((p, n, projection)) => {
+    selection_preserves_errors(projection);
     gives(p(~shown=false, `Self), n);
     gives(p(~shown=false, `Alias), n);
     true;
   })
-  @ law("Different argument modules give distinct hidden types", ((p, n)) => {
+  @ law("Different argument modules give distinct hidden types", ((p, n, _)) => {
       gives(p(~shown=false, `Self), n);
       let program = p(~shown=false, `Other);
       Alcotest.(check(list(string)))(
@@ -1396,7 +1594,8 @@ let call_laws = {
       );
       true;
     })
-  @ law("Exposing the representation preserves an accepted call", ((p, n)) => {
+  @ law(
+      "Exposing the representation preserves an accepted call", ((p, n, _)) => {
       gives(p(~shown=false, `Alias), n);
       gives(p(~shown=true, `Alias), n);
       true;
@@ -1468,5 +1667,7 @@ let tests = (
   @ printed_paths
   @ cases
   @ call_paths
+  @ projected_arguments
+  @ argument_identities
   @ call_laws,
 );
