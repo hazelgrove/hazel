@@ -38,6 +38,8 @@ ALLOWED = {
     ("test/Test_LoadTimeline.re", "var setInterval = function (f) { ticks.push(f); return f; };"),
     ("test/Test_LoadTimeline.re", "var setTimeout = function (f) { timeouts.push(f); };"),
     ("test/Test_LateResults.re", '("setTimeout", Js.Unsafe.inject(Js.wrap_callback(set_timer))),'),
+    ("test/Test_AgentControlFlow.re", 'FakePage.with_props(FakePage.window, [("setTimeout", timer)], () => {'),
+    ("test/Test_SaveLeft.re", 'FakePage.with_props(FakePage.window, [("setTimeout", timer)], () =>'),
 }
 
 
