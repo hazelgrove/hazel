@@ -1406,6 +1406,115 @@ let bind_tvar_tests = {
             names(hole(t1, t)),
             names(Typ.resolve_vars(in_scope([t1]), hole(t, t))),
           );
+          let import_source =
+            E.dot(
+              E.var("M"),
+              IdTagged.fresh(
+                Many([IdTagged.fresh(Label("T"): Label.term)]): Label.term,
+              ),
+            );
+          let import_hole = (x, inner) =>
+            Typ.fresh(
+              Unknown(
+                Hole(
+                  MultiHole([
+                    Exp(
+                      E.tuple([
+                        E.asc(E.int(1), var(x)),
+                        E.import(
+                          import_source,
+                          E.asc(E.string("s"), var(inner)),
+                        ),
+                      ]),
+                    ),
+                  ]),
+                ),
+              ),
+            );
+          let mod_import_hole = (x, inner) =>
+            Typ.fresh(
+              Unknown(
+                Hole(
+                  MultiHole([
+                    Exp(
+                      E.module_([
+                        IdTagged.fresh(
+                          ModExp(E.asc(E.int(1), var(x))): Mod.term,
+                        ),
+                        IdTagged.fresh(ModImport(import_source): Mod.term),
+                        IdTagged.fresh(
+                          ModExp(E.asc(E.string("s"), var(inner))): Mod.term,
+                        ),
+                      ]),
+                    ),
+                  ]),
+                ),
+              ),
+            );
+          let ctx_with_type_m =
+            fst(
+              Typ.bind_var(
+                in_scope([t1]),
+                ~name="M",
+                ~id=Id.mk(),
+                ~typ=
+                  Typ.fresh(
+                    Sig(
+                      Closed(
+                        ClosedSig.of_items([
+                          Sig.type_item(
+                            ~id=Id.mk(),
+                            "T",
+                            Typ.fresh(Atom(String)),
+                          ),
+                        ]),
+                      ),
+                    ),
+                  ),
+                (),
+              ),
+            );
+          let ctx_with_val_m =
+            fst(
+              Typ.bind_var(
+                in_scope([t1]),
+                ~name="M",
+                ~id=Id.mk(),
+                ~typ=
+                  Typ.fresh(
+                    Sig(
+                      Closed(
+                        ClosedSig.of_items([
+                          Sig.val_item(
+                            ~id=Id.mk(),
+                            "T",
+                            Typ.fresh(Atom(Int)),
+                          ),
+                        ]),
+                      ),
+                    ),
+                  ),
+                (),
+              ),
+            );
+          check(
+            list(tyvar),
+            "T imported as type stays written in import body",
+            names(import_hole(t1, t)),
+            names(Typ.resolve_vars(ctx_with_type_m, import_hole(t, t))),
+          );
+          check(
+            list(tyvar),
+            "T imported as type stays written in later module items",
+            names(mod_import_hole(t1, t)),
+            names(Typ.resolve_vars(ctx_with_type_m, mod_import_hole(t, t))),
+          );
+          check(
+            list(tyvar),
+            "value-only imported T still resolves outer type T",
+            names(import_hole(t1, t1)),
+            names(Typ.resolve_vars(ctx_with_val_m, import_hole(t, t))),
+          );
         },
       ),
       test_case(

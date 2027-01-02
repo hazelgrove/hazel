@@ -2153,8 +2153,14 @@ type in_exp = {
 };
 /* The names are in scope where statics has them: a variable of a pattern in
    the parts of the pattern after it too, and a function's in the function. */
-let map_types_in_exp =
-    ({ f_typ, f_binder, f_decl }: in_exp, ctx: Ctx.t, exp: TermBase.Exp.t)
+let map_types_in_exp_with =
+    (
+      ~on_import=() => (),
+      ~f_import,
+      { f_typ, f_binder, f_decl }: in_exp,
+      ctx: Ctx.t,
+      exp: TermBase.Exp.t,
+    )
     : TermBase.Exp.t => {
   let rec go = (ctx, exp) =>
     TermBase.Exp.map_term(
@@ -2178,6 +2184,11 @@ let map_types_in_exp =
     | Let(p, def, body) =>
       let (below, p, def) = binding(ctx, p, def);
       (Let(p, def, go(below, body)): TermBase.Exp.term) |> rewrap;
+    | Import(source, body) =>
+      on_import();
+      let source = go(ctx, source);
+      let below = f_import(~f_binder, ctx, source);
+      (Import(source, go(below, body)): TermBase.Exp.term) |> rewrap;
     | ModuleExp(mp, def, body) =>
       let (below, mp, def) = module_binding(ctx, mp, def);
       (ModuleExp(mp, def, go(below, body)): TermBase.Exp.term) |> rewrap;
@@ -2223,7 +2234,11 @@ let map_types_in_exp =
       let (below, mp, def) = module_binding(ctx, mp, def);
       (below, (ModuleMod(mp, def): TermBase.Mod.term) |> rewrap);
     | ModVal(x, _) => (keep_values_written(ctx, [x]), map())
-    | ModImport(_)
+    | ModImport(source) =>
+      on_import();
+      let source = go(ctx, source);
+      let below = f_import(~f_binder, ctx, source);
+      (below, (ModImport(source): TermBase.Mod.term) |> rewrap);
     | ModExp(_)
     | Invalid(_)
     | EmptyHole
@@ -5458,7 +5473,9 @@ and resolve_vars_in_exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
     let paths = ref(false);
     let note = ty => paths := paths^ || may_read_root(ty);
     let resolved =
-      map_types_in_exp(
+      map_types_in_exp_with(
+        ~on_import=() => paths := true,
+        ~f_import=import_scope,
         {
           f_typ: (ctx, ty) => {
             note(ty);
@@ -5478,7 +5495,101 @@ and resolve_vars_in_exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
     ObjectTable.set(resolved_exps, resolved, answer);
     resolved;
   };
-};
+}
+/* The signature of an import receiver from [ctx] alone, without full
+   expression checking. A module literal has no path and imports no types. */
+and receiver_sig =
+    (ctx: Ctx.t, e: TermBase.Exp.t)
+    : option(Grammar.signature(IdTagged.IdTag.t)) => {
+  let rec unwrap = (ty: t): t =>
+    switch (term_of(ty)) {
+    | Parens(inner)
+    | Projector(_, inner) => unwrap(inner)
+    /* Only transparent wrappers peel off around a syntactic type. */
+    | _ => ty
+    };
+  let sig_of = (ctx, ty) =>
+    switch (term_of(unwrap(ty))) {
+    | Sig(s) => Some(s)
+    /* Any non-literal signature type resolves through signature_head. */
+    | _ => Option.map(signature_head(ctx, ty), ~f=snd)
+    };
+  let rec return_sig = (ctx, ty) =>
+    switch (term_of(unwrap(ty))) {
+    | Arrow(_, ret) => sig_of(ctx, ret)
+    | Poly(tp, body) =>
+      let (ctx, _, body) = under_binder(ctx, tp, body);
+      return_sig(ctx, body);
+    /* Any other syntactic type normalizes its head before checking return sig. */
+    | _ =>
+      switch (term_of(head(ctx, ty))) {
+      | Arrow(_, ret) => sig_of(ctx, ret)
+      | Poly(tp, body) =>
+        let (ctx, _, body) = under_binder(ctx, tp, body);
+        return_sig(ctx, body);
+      /* Only function and polymorphic types return a signature on application. */
+      | _ => None
+      }
+    };
+  let rec expr_ty = (e: TermBase.Exp.t): option(t) =>
+    switch (e.term) {
+    | Parens(e)
+    | Projector(_, e) => expr_ty(e)
+    | Asc(_, ty) => Some(resolve_vars(ctx, ty))
+    | Var(x) =>
+      Option.map(Ctx.lookup_var(ctx, x), ~f=(v: Ctx.var_entry) => v.typ)
+    | Dot(e1, { term: Label(name), _ }) =>
+      Option.bind(receiver_sig(ctx, e1), ~f=s =>
+        Sig.find_value(Sig.members(Sig.items(s)), name)
+      )
+    | TypAp(fn, _) => expr_ty(fn)
+    /* Only variables, projections, type applications, ascriptions, and
+       transparent wrappers yield a path signature from ctx alone. */
+    | _ => None
+    };
+  switch (e.term) {
+  | Parens(e)
+  | Projector(_, e) => receiver_sig(ctx, e)
+  | Ap(_, fn, _) => Option.bind(expr_ty(fn), ~f=return_sig(ctx))
+  /* Any other receiver reads its signature directly from expr_ty. */
+  | _ => Option.bind(expr_ty(e), ~f=sig_of(ctx))
+  };
+}
+and import_scope = (~f_binder, ctx: Ctx.t, source: TermBase.Exp.t): Ctx.t =>
+  switch (source.term) {
+  | Dot(receiver, { term: Many(labels), _ }) =>
+    let bindings =
+      List.filter_map(labels, ~f=l =>
+        Option.map(Label.name(l), ~f=name => (name, Label.rep_id(l)))
+      );
+    let bind_type = (ctx, (name, id)) =>
+      f_binder(
+        ctx,
+        IdTagged.mk_internal([id], Var(TyVar.of_written(name)): TPat.term),
+      );
+    switch (receiver_sig(ctx, receiver)) {
+    | Some(s) =>
+      let members = Sig.members(Sig.items(s));
+      List.fold(
+        bindings,
+        ~init=ctx,
+        ~f=(ctx, (name, _) as b) => {
+          let ctx = Sig.has_type(members, name) ? bind_type(ctx, b) : ctx;
+          Option.is_some(Sig.find_value(members, name))
+            ? keep_values_written(ctx, [name]) : ctx;
+        },
+      );
+    | None =>
+      List.fold(bindings, ~init=ctx, ~f=(ctx, (name, _) as b) =>
+        keep_values_written(bind_type(ctx, b), [name])
+      )
+    };
+  /* Only a dot with a member list imports names into scope. */
+  | _ => ctx
+  };
+
+let map_types_in_exp = (in_exp: in_exp, ctx: Ctx.t, exp: TermBase.Exp.t) =>
+  map_types_in_exp_with(~f_import=import_scope, in_exp, ctx, exp);
 
 let resolve_vars = (~on_line=?, ctx, ty) => resolve_vars(~on_line?, ctx, ty);
 

@@ -5521,6 +5521,12 @@ let module_member_tests = (
           ["static error"],
           "edited member",
         );
+        expect_failure_mentioning(
+          "module A = {let x = 1} in module B = {import A.(x)} in B",
+          Update(Definition, "B/{import}", "A"),
+          ["static error"],
+          "import item missing member list",
+        );
       },
     ),
     test_case(
