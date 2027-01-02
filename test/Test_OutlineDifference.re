@@ -787,6 +787,7 @@ type container =
   | SigVal
   | SigType
   | LabeledProd
+  | RenamedLabel
   | UnlabeledProd
   | SumPayload
   | PolySig;
@@ -796,6 +797,8 @@ type edit_kind =
   | ArrowRes
   | ListElem
   | ParenAtom
+  | TuplePayload
+  | AliasAtom
   | WholeForm;
 
 let form_examples = {
@@ -804,6 +807,7 @@ let form_examples = {
       SigVal,
       SigType,
       LabeledProd,
+      RenamedLabel,
       UnlabeledProd,
       SumPayload,
       PolySig,
@@ -814,13 +818,17 @@ let form_examples = {
       ArrowRes,
       ListElem,
       ParenAtom,
+      TuplePayload,
+      AliasAtom,
       WholeForm,
     ]);
+  let gen_width = QCheck.Gen.oneof_list([24, 72]);
   let show_container =
     fun
     | SigVal => "SigVal"
     | SigType => "SigType"
     | LabeledProd => "LabeledProd"
+    | RenamedLabel => "RenamedLabel"
     | UnlabeledProd => "UnlabeledProd"
     | SumPayload => "SumPayload"
     | PolySig => "PolySig";
@@ -830,17 +838,20 @@ let form_examples = {
     | ArrowRes => "ArrowRes"
     | ListElem => "ListElem"
     | ParenAtom => "ParenAtom"
+    | TuplePayload => "TuplePayload"
+    | AliasAtom => "AliasAtom"
     | WholeForm => "WholeForm";
   QCheck.make(
     ~print=
-      ((c, e, n, s, h)) =>
+      ((c, e, n, s, h, w)) =>
         Printf.sprintf(
-          "(%s, %s, n=%d, slot=%d, hole=%b)",
+          "(%s, %s, n=%d, slot=%d, hole=%b, width=%d)",
           show_container(c),
           show_edit(e),
           n,
           s,
           h,
+          w,
         ),
     QCheck.Gen.(
       gen_container
@@ -856,7 +867,13 @@ let form_examples = {
                   >>= (
                     slot =>
                       bool
-                      >>= (with_hole => return((c, e, n, slot, with_hole)))
+                      >>= (
+                        with_hole =>
+                          gen_width
+                          >>= (
+                            width => return((c, e, n, slot, with_hole, width))
+                          )
+                      )
                   )
               )
           )
@@ -868,26 +885,40 @@ let form_examples = {
 /* One edit in any kind of container, at any place, is the one named and marked,
    and everything beside it, a `?` too, counts as agreeing. Members and variants
    may be in any order, but the order of a tuple's entries is part of its type. */
-let form_mismatch = ((container, edit, siblings, slot, with_hole)) => {
+let form_mismatch = ((container, edit, siblings, slot, with_hole, width)) => {
   let int_ty = Typ.fresh(Atom(Int));
   let bool_ty = Typ.fresh(Atom(Bool));
   let str_ty = Typ.fresh(Atom(String));
+  let float_ty = Typ.fresh(Atom(Float));
   let hole_ty = Typ.fresh(Unknown(Internal));
+  let alias_entry =
+    Test_ContextInspector.alias_entry("type UserId = Int in 1", "UserId");
+  let ctx = Ctx.of_entries([TVarEntry(alias_entry)]);
+  let alias_ty = Typ.fresh(Var(alias_entry.name));
   let leaf = actual =>
     switch (edit) {
     | ArrowArg => Typ.fresh(Arrow(actual ? bool_ty : int_ty, int_ty))
     | ArrowRes => Typ.fresh(Arrow(int_ty, actual ? bool_ty : int_ty))
     | ListElem => Typ.fresh(List(actual ? bool_ty : int_ty))
     | ParenAtom => Typ.fresh(Parens(actual ? bool_ty : int_ty))
+    | TuplePayload =>
+      Typ.fresh(
+        Prod([
+          Unlabeled(actual ? str_ty : int_ty),
+          Unlabeled(actual ? float_ty : bool_ty),
+        ]),
+      )
+    | AliasAtom => actual ? bool_ty : alias_ty
     | WholeForm => actual ? bool_ty : Typ.fresh(Arrow(int_ty, int_ty))
     };
   let suffix =
-    switch (edit) {
-    | ArrowArg => " · argument"
-    | ArrowRes => " · result"
-    | ListElem => " · element"
-    | ParenAtom
-    | WholeForm => ""
+    switch (container, edit) {
+    | (RenamedLabel, _) => ""
+    | (_, ArrowArg) => " · argument"
+    | (_, ArrowRes) => " · result"
+    | (_, ListElem) => " · element"
+    | (_, TuplePayload) => " · entry 1"
+    | (_, ParenAtom | AliasAtom | WholeForm) => ""
     };
   let mk_var = (~payload=?, name) =>
     ConstructorMap.Variant(
@@ -895,15 +926,6 @@ let form_mismatch = ((container, edit, siblings, slot, with_hole)) => {
       ConstructorMap.mk_variant_ann(~ids=[Id.mk()], ()),
       payload,
     );
-  let has_hole =
-    switch (container) {
-    | SigVal
-    | LabeledProd
-    | PolySig => with_hole
-    | SigType
-    | UnlabeledProd
-    | SumPayload => false
-    };
   let build = actual => {
     let target = leaf(actual);
     switch (container) {
@@ -914,18 +936,19 @@ let form_mismatch = ((container, edit, siblings, slot, with_hole)) => {
             ? Sig.val_item("target", target)
             : Sig.val_item("x" ++ string_of_int(i), int_ty)
         )
-        @ (has_hole ? [Sig.val_item("h", actual ? hole_ty : str_ty)] : []);
+        @ (with_hole ? [Sig.val_item("h", actual ? hole_ty : str_ty)] : []);
       Typ.fresh(Sig(Open(actual ? List.rev(items) : items)))
-      |> TypeDecl.close(Ctx.empty);
+      |> TypeDecl.close(ctx);
     | SigType =>
       let items =
         List.init(siblings + 1, ~f=i =>
           i == slot
             ? Sig.type_item(~id=Id.mk(), "Target", target)
             : Sig.val_item("x" ++ string_of_int(i), int_ty)
-        );
+        )
+        @ (with_hole ? [Sig.val_item("h", actual ? hole_ty : str_ty)] : []);
       Typ.fresh(Sig(Open(actual ? List.rev(items) : items)))
-      |> TypeDecl.close(Ctx.empty);
+      |> TypeDecl.close(ctx);
     | LabeledProd =>
       let entries =
         List.init(siblings + 1, ~f=i =>
@@ -934,24 +957,48 @@ let form_mismatch = ((container, edit, siblings, slot, with_hole)) => {
             : TupleEntry.labeled("x" ++ string_of_int(i), int_ty)
         )
         @ (
-          has_hole
+          with_hole
+            ? [TupleEntry.labeled("h", actual ? hole_ty : str_ty)] : []
+        );
+      Typ.fresh(Prod(entries));
+    | RenamedLabel =>
+      let body =
+        Typ.fresh(
+          Sig(
+            Open([Sig.val_item("x", int_ty), Sig.val_item("y", bool_ty)]),
+          ),
+        );
+      let entries =
+        List.init(siblings + 1, ~f=i =>
+          i == slot
+            ? TupleEntry.labeled(
+                actual ? "actual_label" : "expected_label",
+                body,
+              )
+            : TupleEntry.labeled("x" ++ string_of_int(i), int_ty)
+        )
+        @ (
+          with_hole
             ? [TupleEntry.labeled("h", actual ? hole_ty : str_ty)] : []
         );
       Typ.fresh(Prod(entries));
     | UnlabeledProd =>
-      Typ.fresh(
-        Prod(
-          List.init(siblings + 1, ~f=i =>
-            Grammar.Unlabeled(i == slot ? target : int_ty)
-          ),
-        ),
-      )
+      let entries =
+        List.init(siblings + 1, ~f=i =>
+          Grammar.Unlabeled(i == slot ? target : int_ty)
+        )
+        @ (with_hole ? [Grammar.Unlabeled(actual ? hole_ty : str_ty)] : []);
+      Typ.fresh(Prod(entries));
     | SumPayload =>
       let variants =
         List.init(siblings + 1, ~f=i =>
           i == slot
-            ? mk_var(~payload=target, "Hit")
+            ? mk_var(~payload=target, "DifferingVariant")
             : mk_var(~payload=int_ty, "V" ++ string_of_int(i))
+        )
+        @ (
+          with_hole
+            ? [mk_var(~payload=actual ? hole_ty : str_ty, "HoleVar")] : []
         );
       Typ.fresh(Sum(actual ? List.rev(variants) : variants));
     | PolySig =>
@@ -961,10 +1008,10 @@ let form_mismatch = ((container, edit, siblings, slot, with_hole)) => {
             ? Sig.val_item("target", target)
             : Sig.val_item("x" ++ string_of_int(i), int_ty)
         )
-        @ (has_hole ? [Sig.val_item("h", actual ? hole_ty : str_ty)] : []);
+        @ (with_hole ? [Sig.val_item("h", actual ? hole_ty : str_ty)] : []);
       let body =
         Typ.fresh(Sig(Open(actual ? List.rev(items) : items)))
-        |> TypeDecl.close(Ctx.empty);
+        |> TypeDecl.close(ctx);
       Typ.fresh(Poly(IdTagged.FreshGrammar.TPat.var("a"), body));
     };
   };
@@ -974,19 +1021,21 @@ let form_mismatch = ((container, edit, siblings, slot, with_hole)) => {
       | SigVal
       | LabeledProd
       | PolySig => "target"
+      | RenamedLabel => "expected_label"
       | SigType => "Target"
       | UnlabeledProd => "entry " ++ string_of_int(slot + 1)
-      | SumPayload => "Hit"
+      | SumPayload => "DifferingVariant"
       }
     )
     ++ suffix;
-  let expected_agree = siblings + (has_hole ? 1 : 0);
+  let expected_agree = siblings + (with_hole ? 1 : 0);
   let expected_noun =
     switch (container) {
     | SigVal
     | SigType
     | PolySig => Haz3lcore.OutlineDifference.Member
     | LabeledProd
+    | RenamedLabel
     | UnlabeledProd
     | SumPayload => Entry
     };
@@ -994,16 +1043,16 @@ let form_mismatch = ((container, edit, siblings, slot, with_hole)) => {
   let actual_ty = build(true);
   let pair =
     Haz3lcore.OutlineDifference.compare(
-      ~ctx=Ctx.empty,
+      ~ctx,
       ~expected=expected_ty,
       ~actual=actual_ty,
     );
   let loc = Haz3lcore.OutlineDifference.location(pair);
   let view =
     Web.TypeComparisonView.draw(
-      ~place=Panel("forms", 72, 8),
+      ~place=Panel("forms", width, 12),
       ~globals=Test_ContextInspector.globals,
-      ~ctx=Ctx.empty,
+      ~ctx,
       ~expected=expected_ty,
       ~actual=actual_ty,
       () =>
@@ -1014,6 +1063,7 @@ let form_mismatch = ((container, edit, siblings, slot, with_hole)) => {
   let cols = H.select(view, ~selector=".compared-type");
   let left_marks = texts(List.nth_exn(cols, 0), ".mismatch-part");
   let right_marks = texts(List.nth_exn(cols, 1), ".mismatch-part");
+  let rendered = Test_ContextInspector.text(view);
   (
     String.equal(loc, expected_path)
     || QCheck.Test.fail_reportf("location: %s vs %s", expected_path, loc)
@@ -1032,6 +1082,10 @@ let form_mismatch = ((container, edit, siblings, slot, with_hole)) => {
       }
     )
     || QCheck.Test.fail_reportf("noun mismatch")
+  )
+  && (
+    !String.is_substring(rendered, ~substring="DifferingVariant((")
+    || QCheck.Test.fail_reportf("doubled parens in %s", rendered)
   )
   && (
     !List.is_empty(left_marks)
