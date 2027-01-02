@@ -311,12 +311,14 @@ let family = arg => {
 };
 
 /* A surviving type and a fresh copy must still share a key after the
-   name tables turn over, including at cast sites. */
+   name tables turn over, including at cast sites. A copy has the holes of
+   the original: a signature or label hole elsewhere is another unknown. */
 let same_after_release = steps => {
   let site = Sig.fresh(EmptyHole);
+  let label_hole = QCheck_Util.fresh_label_hole();
   let copy = () =>
     arrow(
-      QCheck_Util.shared_typ(steps),
+      QCheck_Util.shared_typ(~label_hole=() => label_hole, steps),
       t(Sig(Closed(ClosedSig.of_items([site])))),
     );
   let live = copy();
