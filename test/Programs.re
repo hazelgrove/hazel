@@ -512,11 +512,14 @@ let rec of_quantified = (t: Quantified.typ): ty =>
 let float = pick(["0.5", "1.5", "2.25"]);
 
 /* A test of what `condition` gives, with a hint or without */
-let gen_test = (condition: string, st): string =>
-  pick(["", "", "hint \"a\" ", "hint \"b\" "], st)
-  ++ "test "
-  ++ condition
-  ++ " end";
+let gen_test = (~fold=false, condition: string, st): string => {
+  let test =
+    pick(["", "", "hint \"a\" ", "hint \"b\" "], st)
+    ++ "test "
+    ++ condition
+    ++ " end";
+  fold && QCheck.Gen.bool(st) ? "^^fold(" ++ test ++ ")" : test;
+};
 
 let digit = st => Int.to_string(QCheck.Gen.int_range(0, 9, st));
 
@@ -3078,14 +3081,23 @@ let has_theorem =
     /* Only a theorem names a fact. */
     | _ => false,
   );
-let has_test =
-  has(
-    fun
+let test_sites = (exp: Exp.t): list(Exp.t) => {
+  let tests = ref([]);
+  let f_exp = (continue, e: Exp.t) => {
+    switch (e.term) {
     | Test(_)
-    | HintedTest(_) => true
-    /* No other form is a test. */
-    | _ => false,
-  );
+    | HintedTest(_) => tests := [e, ...tests^]
+    /* Only Test and HintedTest are written assertions; continue still walks
+       every other expression form to collect nested assertions. */
+    | _ => ()
+    };
+    continue(e);
+  };
+  ignore(Exp.map_term(~f_exp, exp));
+  tests^;
+};
+
+let has_test = (exp: Exp.t): bool => !List.is_empty(test_sites(exp));
 
 let has_module =
   has(

@@ -266,3 +266,13 @@
  (name runtest)
  (deps
   (alias test-support)))
+
+(rule
+ (alias runtest)
+ (deps
+  ../src/CLI/cli.bc.js
+  ../src/CLI/polyfill.js
+  %{bin:node}
+  (env_var NODE_OPTIONS))
+ (action
+  (run python3 %{dep:cli/test_grade.py} -v)))

@@ -16,15 +16,16 @@ let caption = (~rest: option(string)=?, bolded: string) =>
     @ (rest |> Option.map(~f=text) |> Option.to_list),
   );
 
-let simple_cell_view = (items: list(t)) =>
-  div(~attrs=[Attr.class_("cell")], items);
+let simple_cell_view = (~key=?, items: list(t)) =>
+  div(~key?, ~attrs=[Attr.class_("cell")], items);
 
 let report_footer_view = content => {
   div(~attrs=[Attr.classes(["cell-item", "cell-report"])], content);
 };
 
-let panel = (~classes=[], content, ~footer: option(t)) => {
+let panel = (~key=?, ~classes=[], content, ~footer: option(t)) => {
   simple_cell_view(
+    ~key?,
     [
       div(~attrs=[Attr.classes(["cell-item", "panel"] @ classes)], content),
     ]

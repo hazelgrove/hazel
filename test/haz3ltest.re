@@ -177,6 +177,7 @@ let suites =
       Test_LabeledLiteral.tests,
     ]
     @ [Test_GradingReport.tests]
+    @ [Test_ExerciseGrades.tests]
     @ Test_SlidePath.tests
     @ Test_HazelDB.tests
     @ [Test_WorkerClient.tests]

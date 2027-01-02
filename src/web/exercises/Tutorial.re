@@ -160,6 +160,25 @@ let is_editable = (pos, ~instructor_mode) => {
   };
 };
 
+/* Inline marker in a lesson prompt that hides the implementation editor
+   (text-only lessons such as Probes / Intro). */
+let no_editor_marker = "{{no_editor}}";
+
+let has_editor = (p: p('a)): bool =>
+  switch (Util.StringUtil.plain_split(p.prompt, no_editor_marker)) {
+  | []
+  | [_] => true
+  | [_, _, ..._] => false
+  };
+
+/* Whether a cell is rendered in this lesson. Drives view rendering,
+   cursor lookup, jumps, and the Problems sidebar. */
+let shown_in = (p: p('a), pos: pos, ~instructor_mode: bool): bool =>
+  switch (pos) {
+  | YourImpl => has_editor(p)
+  | HiddenTests => instructor_mode
+  };
+
 // # Stitching
 
 module TermItem = {

@@ -208,6 +208,54 @@ let reset_opens_the_first_lesson = () => {
   HazelDB.kv_clear();
 };
 
+/* Moving whole sections cannot change the lesson that opens. */
+let sections = {
+  let draw = st =>
+    QCheck.Gen.shuffle_list(
+      [
+        "@flags\nwrapper show_report version=7",
+        "@hint\nnext",
+        "@hints\nfirst\nsecond",
+        "@code\n1",
+        "@test\ntest answer == 2 end",
+        "@reference\nhelp",
+        "@solution\n2",
+        "@prompt\ntry",
+        "@title\nOne / Two",
+      ],
+      st,
+    )
+    |> String.concat(~sep="\n\n");
+  let text = Haz3lcore.MarkerParse.to_text;
+  /* Every field must still carry the value from its own marker. */
+  let same_lesson = source => {
+    let lesson = TutorialText.lesson_of(0, ("one.hzt", source));
+    let spec = Lazy.force(lesson.spec);
+    String.equal(lesson.title, "One / Two")
+    && String.equal(spec.prompt, "try")
+    && String.equal(spec.display_hint, "next")
+    && List.equal(
+         String.equal,
+         spec.hidden_tests.hints,
+         ["first", "second"],
+       )
+    && Option.equal(String.equal, spec.task_reference, Some("help"))
+    && spec.wrapper
+    && spec.show_report
+    && spec.version == 7
+    && String.equal(text(spec.your_impl), "1")
+    && String.equal(text(spec.hidden_tests.tests), "test answer == 2 end")
+    && Option.exists(spec.solution, ~f=z => String.equal(text(z), "2"));
+  };
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=60,
+    "section order preserves code, tests, hints and flags",
+    QCheck.make(~print=Fn.id, draw),
+    same_lesson,
+  );
+};
+
 /* The tests of solutions choose their lessons by this. */
 let solution_tests =
   [
@@ -321,6 +369,7 @@ string_mean(["1", "2", "3"])|},
 
 let tests = [
   ("TutorialText.laziness", store_tests),
+  ("TutorialText.sections", sections),
   (
     "TutorialMode.saved work",
     [

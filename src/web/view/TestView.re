@@ -6,6 +6,12 @@ module TestStatus = Language.TestStatus;
 module TestMap = Language.TestMap;
 module TestResults = Language.TestResults;
 
+/* A report can include tests from more than one cell. Only request a
+   page jump if the current mode can select the test's editor. */
+let jump_to_visible_test = (~globals: Globals.t, lookup, model, id) =>
+  Option.is_some(lookup(~settings=globals.settings, id, model))
+    ? globals.inject_global(JumpToTile(id)) : Ui_effect.Ignore;
+
 let test_bar_segment = (~inject_jump, (id, reports)) => {
   let status = reports |> TestMap.joint_status |> TestStatus.to_string;
   div(

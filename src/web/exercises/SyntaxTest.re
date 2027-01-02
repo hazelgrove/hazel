@@ -181,8 +181,10 @@ let scoped = (name, p, def, body) => {
 let rec occurs = (~applied, name: string, uexp: Exp.t): bool => {
   let visit = occurs(~applied, name);
   let callee = (f: Exp.t) =>
-    switch (f.term) {
+    switch (Exp.strip_value_wrappers(f).term) {
     | Var(x) => String.equal(x, name)
+    /* Only a stripped variable directly names the callee; the exhaustive
+       visitor below handles nested calls in every other head expression. */
     | _ => visit(f)
     };
   let binding = (p, def, body) => {
@@ -311,8 +313,8 @@ let rec tail_check = (name: string, uexp: Exp.t): bool => {
       List.exists(entries, ~f=entry =>
         var_mention(name, TupleEntry.value(entry))
       )
-  | Test(_) => false
-  | HintedTest(_) => false
+  | Test(u)
+  | HintedTest(u, _) => !var_mention(name, u)
   | TyAlias(_, _, u)
   | Use(_, u)
   | Asc(u, _)

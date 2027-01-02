@@ -76,6 +76,8 @@ let running: options;
    it shows one of the results, chosen at random. */
 let gen: (~one_result: bool=?, options) => QCheck.Gen.t(string);
 let parse: string => Exp.t;
+/* A test of a given condition, with or without a hint, optionally folded. */
+let gen_test: (~fold: bool=?, string) => QCheck.Gen.t(string);
 /* Read a member equal to 7 by its label, by let or by case. */
 let gen_member_read: QCheck.Gen.t(string);
 
@@ -186,6 +188,7 @@ let has: (Exp.term => bool, Exp.t) => bool;
 let has_quotation: Exp.t => bool;
 let has_empty_case: Exp.t => bool;
 let has_theorem: Exp.t => bool;
+let test_sites: Exp.t => list(Exp.t);
 let has_test: Exp.t => bool;
 let has_module: Exp.t => bool;
 

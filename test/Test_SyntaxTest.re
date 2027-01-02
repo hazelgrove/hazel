@@ -2,6 +2,80 @@
 open Alcotest;
 open Test_Statics_Prelude;
 
+type wrapper =
+  | Parens
+  | Fold
+  | Asc;
+
+let wrap = (code: string, wrapper: wrapper): string =>
+  switch (wrapper) {
+  | Parens => "(" ++ code ++ ")"
+  | Fold => "^^fold(" ++ code ++ ")"
+  | Asc => "(" ++ code ++ " : Int -> Int)"
+  };
+
+let apply_wrappers = (wrappers: list(wrapper), name: string): string =>
+  List.fold(wrappers, ~init=name, ~f=wrap);
+
+let gen_wrappers =
+  QCheck.Gen.(list_size(int_range(1, 4), oneof_list([Parens, Fold, Asc])));
+
+let check_pred = (law, code, predicate, expected) => {
+  let actual = Web.SyntaxTest.predicate_fn(predicate, AtOnce.exp(code));
+  if (!Bool.equal(expected, actual)) {
+    QCheck.Test.fail_reportf(
+      "%s: %s on %s expected %b, got %b",
+      law,
+      Web.SyntaxTest.show_predicate(predicate),
+      code,
+      expected,
+      actual,
+    );
+  };
+};
+
+/* Wrapping a callee in parentheses, folds or ascriptions preserves its call. */
+let wrapped_callee_counts = (wrapped: string) =>
+  check_pred(
+    "wrapped_callee_counts",
+    wrapped ++ "(0)",
+    VarApplied("f"),
+    true,
+  );
+
+/* Wrapping an argument in parentheses, folds or ascriptions never creates a call. */
+let wrapped_argument_is_not_a_call = (wrapped: string) =>
+  check_pred(
+    "wrapped_argument_is_not_a_call",
+    "g(" ++ wrapped ++ ")",
+    VarApplied("f"),
+    false,
+  );
+
+let nested_wrappers = QuickAndSlow.aim(~minimum=1, "nested wrappers");
+let folded_wrapper = QuickAndSlow.aim(~minimum=1, "folded wrapper");
+let parenthesized_wrapper =
+  QuickAndSlow.aim(~minimum=1, "parenthesized wrapper");
+let ascribed_wrapper = QuickAndSlow.aim(~minimum=1, "ascribed wrapper");
+
+let wrapper_chain_law = wrappers => {
+  if (List.length(wrappers) >= 2) {
+    QuickAndSlow.reach(nested_wrappers);
+  };
+  List.iter(
+    wrappers,
+    ~f=
+      fun
+      | Fold => QuickAndSlow.reach(folded_wrapper)
+      | Parens => QuickAndSlow.reach(parenthesized_wrapper)
+      | Asc => QuickAndSlow.reach(ascribed_wrapper),
+  );
+  let expr = apply_wrappers(wrappers, "f");
+  wrapped_callee_counts(expr);
+  wrapped_argument_is_not_a_call(expr);
+  true;
+};
+
 let test_predicates = (name, code, expected) =>
   test_case(
     name,
@@ -22,6 +96,46 @@ let test_predicates = (name, code, expected) =>
 let tests = (
   "SyntaxTest",
   [
+    test_predicates(
+      "A pattern hides the outer function in its branch",
+      "case (fun x -> x) | f => f(0) end",
+      [(VarApplied("f"), false)],
+    ),
+    test_predicates(
+      "The pattern does not hide a call in the scrutinee",
+      "case f(0) | f => f end",
+      [(VarApplied("f"), true)],
+    ),
+    test_predicates(
+      "A folded callee still counts",
+      "^^fold(f)(0)",
+      [(VarApplied("f"), true)],
+    ),
+    test_predicates(
+      "Parentheses preserve a call",
+      "(f)(0)",
+      [(VarApplied("f"), true)],
+    ),
+    test_predicates(
+      "Type ascription preserves a call",
+      "(f : Int -> Int)(0)",
+      [(VarApplied("f"), true)],
+    ),
+    test_predicates(
+      "An argument alone is not a call",
+      "g((f))",
+      [(VarApplied("f"), false)],
+    ),
+    test_predicates(
+      "A call under test is not in tail position",
+      "let f(x) = hint \"h\" test f(x) end in f",
+      [(IsTailRecursive("f"), false)],
+    ),
+    test_predicates(
+      "A test without f cannot introduce a non-tail call",
+      "let f(x) = if x then f(false) else test true end in f",
+      [(IsTailRecursive("f"), true)],
+    ),
     test_predicates(
       "A polymorphic function with short parameters",
       "let f@<a>(x : a)(n : Int) : a = if n == 0 then x else f@<a>(x)(n - 1) in f@<Int>(1)(2)",
@@ -141,5 +255,18 @@ let tests = (
       "let (a=f) = (b=fun x -> f(x)) in f",
       [(IsRecursive("f"), false)],
     ),
-  ],
+  ]
+  @ QuickAndSlow.law(
+      ~quick=15,
+      ~count=100,
+      ~aims=[
+        nested_wrappers,
+        folded_wrapper,
+        parenthesized_wrapper,
+        ascribed_wrapper,
+      ],
+      "wrapping a callee preserves a call and wrapping an argument never creates one",
+      QCheck.make(~print=ws => apply_wrappers(ws, "f"), gen_wrappers),
+      wrapper_chain_law,
+    ),
 );

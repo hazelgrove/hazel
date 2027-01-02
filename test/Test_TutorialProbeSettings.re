@@ -52,12 +52,20 @@ let tests = (
   [
     test_case("other folders leave settings unchanged", `Quick, () =>
       with_settings((autoprobe, enter) => {
-        TutorialText.all()
-        |> List.filter(~f=s => !Tutorial.is_probes_lesson(s))
-        |> List.iter(~f=(s: Tutorial.spec) => {
-             enter(Some(s));
-             check_settings(s.title, autoprobe, Caret, Many, Calls);
-           })
+        /* Inspect titles before forcing programs. Group membership must
+           be independent of the predicate that decides whether to reset. */
+        let other =
+          List.filter(TutorialText.lessons, ~f=(l: TutorialText.lesson) =>
+            !String.is_prefix(l.title, ~prefix="Probes / ")
+          );
+        check(bool, "has other folders", true, !List.is_empty(other));
+        List.iter(
+          QuickAndSlow.share(~quick=6, ~key="other folders", other),
+          ~f=(l: TutorialText.lesson) => {
+            enter(Some(Lazy.force(l.spec)));
+            check_settings(l.title, autoprobe, Caret, Many, Calls);
+          },
+        );
       })
     ),
     test_case(

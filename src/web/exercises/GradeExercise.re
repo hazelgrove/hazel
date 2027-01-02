@@ -8,19 +8,36 @@ type report = {
   overall: Grading.score,
 };
 
-let evaluate_term = (term: Exp.t): option(Exp.t) => {
-  let evaluated =
-    term
-    |> CachedStatics.init_from_term(~settings, ~is_dynamic_term=false)
-    |> ((x: CachedStatics.t) => x.elaborated)
-    |> Evaluator.evaluate_and_limit(
-         ~step_limit=1000000,
-         ~env=Builtins.env_init,
-       );
-  switch (evaluated) {
+let eval_bounded = (~step_limit=1000000, term: Exp.t) =>
+  term
+  |> CachedStatics.init_from_term(~settings, ~is_dynamic_term=false)
+  |> ((x: CachedStatics.t) => x.elaborated)
+  |> Evaluator.evaluate_and_limit(~step_limit, ~env=Builtins.env_init);
+
+let evaluate_term = (term: Exp.t): option(Exp.t) =>
+  switch (eval_bounded(term)) {
   | StepLimitExceeded => None
   | LimitedCompleted((result, _)) => Some(result)
   };
+
+let evaluate_tests =
+    (~step_limit=1000000, ~on_timeout=() => None, term: Exp.t)
+    : option(TestResults.t) =>
+  switch (eval_bounded(~step_limit, term)) {
+  | StepLimitExceeded => on_timeout()
+  | LimitedCompleted((_, state)) =>
+    state |> EvaluatorState.get_tests |> TestResults.mk_results |> Option.some
+  };
+
+let grade_code_editors =
+    (~step_limit=1000000, ~on_timeout=() => None, eds: CodeExercise.eds)
+    : CodeGrading.GradingReport.t => {
+  let stitched_tests =
+    CodeExercise.stitch_term(eds)
+    |> CodeExercise.map_stitched((_, { term, _ }: CodeExercise.TermItem.t) =>
+         evaluate_tests(~step_limit, ~on_timeout, term)
+       );
+  CodeGrading.GradingReport.mk(eds, ~stitched_tests);
 };
 
 /* Count (correct, total) nodes across every tree in the verified proof.

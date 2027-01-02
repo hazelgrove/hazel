@@ -187,9 +187,14 @@ module Update = {
     switch (model.editors) {
     | Scratch(m) => scratchpad_editors(m)
     | Documentation(m) => scratchpad_editors(m)
-    | Tutorial(m) => [
-        (None, [TutorialsMode.Model.get_current(m).cells.user_impl.editor]),
-      ]
+    | Tutorial(m) =>
+      let current = TutorialsMode.Model.get_current(m);
+      Tutorial.shown_in(
+        current.editors,
+        YourImpl,
+        ~instructor_mode=model.globals.settings.instructor_mode,
+      )
+        ? [(None, [current.cells.user_impl.editor])] : [];
     | Exercises(m) =>
       ExercisesMode.Model.get_problem_editors(
         ~instructor_mode=model.globals.settings.instructor_mode,
@@ -583,7 +588,11 @@ module Update = {
     let model = {
       ...model,
       selection:
-        Editors.Selection.clamp(~selection=model.selection, model.editors),
+        Editors.Selection.clamp(
+          ~instructor_mode=model.globals.settings.instructor_mode,
+          ~selection=model.selection,
+          model.editors,
+        ),
     };
     /* Synchronize after every update, including startup and mode changes.
        Only Probes lessons apply overrides; leaving restores user settings. */

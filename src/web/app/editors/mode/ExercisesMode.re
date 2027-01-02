@@ -532,7 +532,7 @@ module Selection = {
     | Derivation(DerivationExerciseMode.Selection.t)
     | TheoremExercise(TheoremExerciseMode.Selection.t);
 
-  let clamp = (~selection: t, model: Model.t): t =>
+  let clamp = (~instructor_mode, ~selection: t, model: Model.t): t =>
     switch (selection) {
     | Derivation(s) =>
       switch (List.nth_exn(model.exercises, model.current)) {
@@ -541,7 +541,19 @@ module Selection = {
       | Code(_)
       | Theorem(_) => selection
       }
-    | Code(_)
+    | Code(Cell(pos, _)) =>
+      switch (Model.get_current(model)) {
+      | Code(e) =>
+        let target =
+          CodeExercise.shown_in(pos, ~instructor_mode)
+            ? CodeExercise.clamp_position(e.editors, pos)
+            : CodeExercise.YourImpl;
+        Poly.equal(target, pos)
+          ? selection : Code(Cell(target, MainEditor));
+      | Derivation(_)
+      | Theorem(_) => selection
+      }
+    | Code(TextBox)
     | TheoremExercise(_) => selection
     };
 

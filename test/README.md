@@ -41,6 +41,22 @@ The specialized generators keep inputs or relationships that these laws need.
 - `Test_Statics_Binders` draws one binder with several types, and compares the
   plain `let`, the recursive one and the `fix` that it makes.
 
+## Exercises and lessons
+
+Each grade panel must match the answers to a Boolean exercise, including
+after a student export. [Test_ExerciseGrades.re](Test_ExerciseGrades.re)
+uses `Programs.gen_test` for tests that distinguish two implementations,
+constant answers and holes. It checks a fixed rubric with one mutant.
+The cursor cases hide or remove the selected cell through page actions.
+
+Every shipped slide must load, and every written assertion in the files
+must run. [SlideChecks.re](SlideChecks.re) compares source ids with the
+evaluator's reports. [Test_SlideErrors.re](Test_SlideErrors.re) names the
+intended failure. [Test_Tutorial.re](Test_Tutorial.re) checks starters
+and solutions separately. [Test_TutorialText.re](Test_TutorialText.re)
+permutes whole sections. These checks do not interpret prose or simulate
+browser clicks.
+
 ## Progress and preservation
 
 Every step preserves the program's type. When evaluation stops, the result

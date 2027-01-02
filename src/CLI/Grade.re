@@ -1,7 +1,6 @@
 open Haz3lcore;
 open Util;
 open Core;
-open Language;
 open Web.CodeExercise;
 open Web.CodeGrading;
 open Web.Specs;
@@ -50,8 +49,6 @@ type section = {
 [@deriving (sexp, yojson)]
 type chapter = list(section);
 
-let settings = CoreSettings.on; /* Statics and Dynamics on */
-
 let name_to_exercise_export = path => {
   let all = path |> Yojson.Safe.from_file |> all_of_yojson;
   all.exercise |> Sexp.of_string |> Store.exercise_export_of_sexp;
@@ -61,32 +58,7 @@ let name_to_exercise_export = path => {
 
 let gen_code_grading_report = (exercise): report => {
   let zipper_pp = Printer.of_zipper;
-  let terms =
-    stitch_term(exercise.eds)
-    |> map_stitched((_, { term, _ }: TermItem.t) => term);
-  let stitched_tests =
-    map_stitched(
-      (_, term) => {
-        let evaluated =
-          term
-          |> CachedStatics.init_from_term(~settings, ~is_dynamic_term=false)
-          |> ((x: CachedStatics.t) => x.elaborated)
-          |> Evaluator.evaluate_and_limit(
-               ~step_limit=1000000,
-               ~env=Builtins.env_init,
-             );
-        switch (evaluated) {
-        | StepLimitExceeded => None
-        | LimitedCompleted((_, evaluated)) =>
-          evaluated
-          |> EvaluatorState.get_tests
-          |> TestResults.mk_results
-          |> Option.some
-        };
-      },
-      terms,
-    );
-  let grading_report = exercise.eds |> GradingReport.mk(~stitched_tests);
+  let grading_report = Web.GradeExercise.grade_code_editors(exercise.eds);
   let details = grading_report;
   let point_distribution = details.point_distribution;
   let test_validation = {
@@ -124,10 +96,11 @@ let gen_code_grading_report = (exercise): report => {
 };
 
 let grade_code_exercise = (spec, persistent_state): report => {
-  let spec = unpersist(persistent_state, ~spec);
-  let zipper_spec: p(ZipperBase.t) =
-    Web.CodeExercise.map(spec.eds, e => e.state.zipper, e => e.state.zipper);
-  { eds: zipper_spec |> eds_of_spec(~settings=CoreSettings.on) }
+  /* A submission can have been saved against an older rubric. Only
+     student-editable cells should override the assigned exercise. */
+  persistent_state
+  |> students_part(~spec)
+  |> unpersist(~spec)
   |> gen_code_grading_report;
 };
 

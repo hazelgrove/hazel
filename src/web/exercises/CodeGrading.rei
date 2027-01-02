@@ -16,6 +16,7 @@ module TestValidationReport: {
   let textual_summary: t => list(Virtual_dom.Vdom.Node.t);
   let view:
     (
+      ~exercise_id: Util.Id.t,
       ~globals: Globals.t,
       ~signal_jump: Util.Id.t => Virtual_dom__.Effect.t(unit),
       ~signal_editing_test_val_rep: Virtual_dom.Vdom.Effect.t(unit),
@@ -94,6 +95,7 @@ module MutationTestingReport: {
     Virtual_dom.Vdom.Node.t;
   let view:
     (
+      ~exercise_id: Util.Id.t,
       ~globals: Globals.t,
       ~editing_mut_test_rep: bool,
       ~inject_editing_mut_test_rep: Virtual_dom.Vdom.Effect.t(unit),
@@ -133,6 +135,7 @@ module SyntaxReport: {
     Virtual_dom.Vdom.Node.t;
   let view:
     (
+      ~exercise_id: Util.Id.t,
       ~globals: Globals.t,
       ~editing_syntax_rep: bool,
       ~inject_set_editing_syntax_rep: Virtual_dom.Vdom.Effect.t(unit),
@@ -162,10 +165,10 @@ module ImplGradingReport: {
   let individual_report:
     (
       int,
-      ~signal_jump: 'a => Virtual_dom__.Effect.t(unit),
+      ~signal_jump: Util.Id.t => Virtual_dom__.Effect.t(unit),
       ~hint: CodeExercise.hint,
       ~status: Language.TestStatus.t,
-      ('a, 'b),
+      (Util.Id.t, 'b),
       ~editing_impl_grd_rep: bool,
       ~globals: Globals.t,
       ~select_textbox: Virtual_dom__.Effect.t(unit)
@@ -182,6 +185,7 @@ module ImplGradingReport: {
     Virtual_dom.Vdom.Node.t;
   let view:
     (
+      ~exercise_id: Util.Id.t,
       ~globals: Globals.t,
       ~editing_impl_grd_rep: bool,
       ~signal_jump: Util.Id.t => Virtual_dom__.Effect.t(unit),

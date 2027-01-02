@@ -18,7 +18,7 @@ let meant: list(meant) = [
   {
     slide: "b2t2/errors-malformed-tables.hz",
     count: 13,
-    part: None,
+    part: Some("let swappedColumns : Schema = ["),
   },
   {
     slide: "b2t2/errors-using-tables-blackandwhite.hz",
@@ -99,7 +99,33 @@ type error = {
   text: string,
 };
 
-let errors_of = (src: string): list(error) => {
+/* The Basic Reference deliberately demonstrates one false equation. */
+let expected_failures = slide =>
+  String.equal(slide, "reference/basic-reference.hz")
+    ? [AtOnce.exp("test 2 + 2 == 5 end")] : [];
+
+/* Every example runs every assertion, including on slides with static errors. */
+let assertions = (slide, statics: CachedStatics.t) => {
+  open Language;
+  let results =
+    SlideChecks.run(~name=slide, statics.term, statics.elaborated);
+  let failures =
+    List.filter_map(results.test_map, ~f=((id, instances)) =>
+      switch (TestMap.joint_status(instances)) {
+      | Pass => None
+      | Fail => Some(Option.value_exn(Exp.find_by_id(id, statics.term)))
+      | Indet => fail(slide ++ " has an indeterminate test")
+      }
+    );
+  check(
+    list(testable(Exp.pp, Equality.(equality(syntactic_settings).exp))),
+    slide ++ " has the intended failing examples",
+    expected_failures(slide),
+    failures,
+  );
+};
+
+let errors_of = (~slide, src: string): list(error) => {
   /* as the slide registries and the scratch editor load it */
   let editor =
     PersistentZipper.of_slide_text(src)
@@ -113,6 +139,7 @@ let errors_of = (src: string): list(error) => {
       ~root=Exp,
       editor.state.zipper,
     );
+  assertions(slide, statics);
   let collection =
     ProblemCollection.make(
       ~display_warnings=true,
@@ -180,6 +207,54 @@ let errors_of = (src: string): list(error) => {
   |> List.sort(~compare=(a, b) => Int.compare(a.line, b.line));
 };
 
+/* In the paired tables, only the incorrect version may have errors.
+   Brown Jellybeans first contrasts two string versions with no static errors. */
+let table_error_range = (slide, lines) =>
+  if (String.is_prefix(slide, ~prefix="b2t2/errors-using-tables-")) {
+    let last = marker =>
+      Array.foldi(lines, ~init=None, ~f=(i, found, line) =>
+        String.equal(String.strip(line), marker) ? Some(i + 1) : found
+      )
+      |> Option.value_or_thunk(~default=() =>
+           failf("%s lacks %s", slide, marker)
+         );
+    Some((last("let incorrect ="), last("let correct =")));
+  } else {
+    None;
+  };
+
+/* These demonstrations name the individual bad bindings in the prose. */
+let bad_bindings = (slide, lines, errors) => {
+  let expected =
+    switch (slide) {
+    | "reference/basic-reference.hz" => ["let non_empty_hole", "let bad_num"]
+    | "reference/probes.hz" => ["let a: Bool = ^^statics(1)"]
+    | "reference/projectors.hz" => [
+        "let (a:Int",
+        "let (a:Int",
+        "let box: Int",
+      ]
+    | _ => []
+    };
+  if (!List.is_empty(expected)) {
+    let at = prefix =>
+      Array.findi(lines, ~f=(_, line) =>
+        String.is_prefix(String.strip(line), ~prefix)
+      )
+      |> Option.value_or_thunk(~default=() =>
+           failf("%s lacks %s", slide, prefix)
+         )
+      |> fst
+      |> Int.succ;
+    check(
+      list(int),
+      slide ++ " errors on the intended bindings",
+      List.map(expected, ~f=at),
+      List.map(errors, ~f=e => e.line),
+    );
+  };
+};
+
 /* What is wrong with a slide that should be as `meant` says, if anything */
 let complaint = (~meant: meant, src: string): option(string) => {
   let lines = String.split_lines(src) |> Array.of_list;
@@ -192,9 +267,15 @@ let complaint = (~meant: meant, src: string): option(string) => {
       | None => failf("%s: no line `%s`", meant.slide, part)
       }
     );
+  let errors = errors_of(~slide=meant.slide, src);
+  bad_bindings(meant.slide, lines, errors);
+  let range = table_error_range(meant.slide, lines);
   let (outside, inside) =
-    List.partition_tf(errors_of(src), ~f=e =>
+    List.partition_tf(errors, ~f=e =>
       Option.exists(part_line, ~f=start => e.line < start)
+      || Option.exists(range, ~f=((start, stop)) =>
+           e.line < start || e.line >= stop
+         )
     );
   let list =
     List.map(
@@ -242,19 +323,10 @@ let complaint = (~meant: meant, src: string): option(string) => {
   };
 };
 
-/* The slides whose path begins with `only`, or all */
+/* One named file in the quick run, every file in the full run. */
 let docs_have_the_errors_meant = (~only=?, ()) => {
   /* from the repository's root, or from _build/default/test under dune */
-  let root =
-    switch (
-      List.find(
-        ["hazel-programs/docs", "../hazel-programs/docs"],
-        ~f=Stdlib.Sys.file_exists,
-      )
-    ) {
-    | Some(root) => root
-    | None => fail("hazel-programs/docs not found")
-    };
+  let root = SlideChecks.programs("docs");
   let slides =
     ParsedCorpus.find_hz(root)
     |> List.map(~f=String.chop_prefix_exn(~prefix=root ++ "/"))
@@ -267,11 +339,10 @@ let docs_have_the_errors_meant = (~only=?, ()) => {
       List.mem(slides, m.slide, ~equal=String.equal) ? None : Some(m.slide)
     ),
   );
+  let selected = Option.value_map(only, ~default=slides, ~f=file => [file]);
   let complaints =
     List.filter_map(
-      List.filter(slides, ~f=slide =>
-        Option.for_all(only, ~f=prefix => String.is_prefix(slide, ~prefix))
-      ),
+      selected,
       ~f=slide => {
         let meant =
           List.find(meant, ~f=m => String.equal(m.slide, slide))
@@ -296,14 +367,16 @@ let docs_have_the_errors_meant = (~only=?, ()) => {
 let tests = (
   "SlideErrors",
   [
-    /* One slide with a part for its errors: the folder takes over a second. */
+    /* A short pair with both an intentional error and a passing test. */
     test_case(
-      "the reference slide of tuples has the errors meant",
+      "only the incorrect color filter has an error",
       `Quick,
-      docs_have_the_errors_meant(~only="reference/tuples"),
+      docs_have_the_errors_meant(
+        ~only="b2t2/errors-using-tables-favoritecolor.hz",
+      ),
     ),
     test_case(
-      "the documentation's programs have the errors meant",
+      "the documentation runs its tests and has the errors meant",
       `Slow,
       docs_have_the_errors_meant,
     ),

@@ -560,8 +560,7 @@ module Selection = {
     | Assistant;
   /* Assistant = user has focus in the sidebar (e.g. agent panel text box) */
 
-  /* Only derivations have cells that an edit can remove. */
-  let clamp = (~selection: t, editors: Model.t): t =>
+  let clamp = (~instructor_mode, ~selection: t, editors: Model.t): t =>
     switch (selection) {
     | Scratch(s) =>
       switch (editors) {
@@ -575,13 +574,26 @@ module Selection = {
     | Exercises(s) =>
       switch (editors) {
       | Exercises(m) =>
-        Exercises(ExercisesMode.Selection.clamp(~selection=s, m))
+        Exercises(
+          ExercisesMode.Selection.clamp(~instructor_mode, ~selection=s, m),
+        )
       | Scratch(_)
       | Documentation(_)
       | Config(_)
       | Tutorial(_) => selection
       }
-    | Tutorial(_)
+    | Tutorial(Cell(pos, _)) =>
+      switch (editors) {
+      | Tutorial(m) =>
+        let eds = TutorialsMode.Model.get_current(m).editors;
+        Tutorial.shown_in(eds, pos, ~instructor_mode)
+          ? selection : Tutorial(Cell(YourImpl, MainEditor));
+      | Scratch(_)
+      | Documentation(_)
+      | Config(_)
+      | Exercises(_) => selection
+      }
+    | Tutorial(TextBox)
     | Configuration(_)
     | Assistant => selection
     };

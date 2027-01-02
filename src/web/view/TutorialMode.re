@@ -127,7 +127,7 @@ module Update = {
         },
       })
     | Editor(pos, MainEditor(action))
-        when Tutorial.is_editable(pos, ~instructor_mode) =>
+        when Tutorial.shown_in(model.editors, pos, ~instructor_mode) =>
       // Redirect to editors
       let editor =
         Tutorial.main_editor_of_state(~selection=pos, model.editors);
@@ -184,7 +184,7 @@ module Update = {
       }
     | Editor(pos, ResultAction(result_action) as action)
         when
-          Tutorial.is_editable(pos, ~instructor_mode)
+          Tutorial.shown_in(model.editors, pos, ~instructor_mode)
           || EvalResult.Update.applies_to_read_only(result_action) =>
       let cell = Tutorial.get_stitched(pos, model.cells);
       let* new_cell = CellEditor.Update.update(~settings, action, cell);
@@ -340,7 +340,8 @@ module Selection = {
       (~inject: Update.t => Ui_effect.t(unit), ~selection, model: Model.t)
       : cursor(Update.t) => {
     switch (selection) {
-    | Cell(pos, s) =>
+    | Cell(pos, s)
+        when Tutorial.shown_in(model.editors, pos, ~instructor_mode=true) =>
       switch (Tutorial.get_stitched(pos, model.cells)) {
       | cell_editor =>
         let+ a =
@@ -352,6 +353,7 @@ module Selection = {
         Update.Editor(pos, a);
       | exception (Failure(_)) => empty
       }
+    | Cell(_, _)
     | TextBox => empty
     };
   };
@@ -361,7 +363,11 @@ module Selection = {
     Tutorial.positioned_editors(model.editors)
     |> List.find(~f=((p, e: Editor.t)) =>
          Option.is_some(TermData.root_piece(tile, e.syntax.term_data))
-         && Tutorial.is_editable(p, ~instructor_mode=settings.instructor_mode)
+         && Tutorial.shown_in(
+              model.editors,
+              p,
+              ~instructor_mode=settings.instructor_mode,
+            )
        )
     |> Option.map(~f=((pos, _)) =>
          (
@@ -379,33 +385,12 @@ module View = {
   type event =
     | MakeActive(Selection.t);
 
-  type vis_marked('a) =
-    | InstructorOnly(unit => 'a)
-    | Always('a);
-  let render_cells = (settings: Settings.t, v: list(vis_marked(Node.t))) => {
-    List.filter_map(
-      ~f=
-        vis =>
-          switch (vis) {
-          | InstructorOnly(f) => settings.instructor_mode ? Some(f()) : None
-          | Always(node) => Some(node)
-          },
-      v,
-    );
-  };
   /* Inline markers in a slide prompt, kept in the prompt text so a slide
    * stays plain data (no extra spec field):
    *   {{video:FILE}}  embeds a <video> player with src "img/FILE"
    *   {{no_editor}}   hides the implementation editor (text-only slide) */
-  let no_editor_marker = "{{no_editor}}";
   let video_open = "{{video:";
   let video_close = "}}";
-
-  let has_marker = (s: string, marker: string): bool =>
-    switch (Util.StringUtil.plain_split(s, marker)) {
-    | [_] => false
-    | _ => true
-    };
 
   let remove_all = (s: string, marker: string): string =>
     Util.StringUtil.plain_split(s, marker) |> String.concat(~sep="");
@@ -494,12 +479,17 @@ module View = {
         model: Model.t,
       ) => {
     let eds = model.editors;
-    let text_only = has_marker(eds.prompt, no_editor_marker);
+    let shown = pos =>
+      Tutorial.shown_in(
+        eds,
+        pos,
+        ~instructor_mode=globals.settings.instructor_mode,
+      );
     /* Only "task" slides show the grading face + report icon. We use the
        slide's show_report flag (the immutable spec value, not the toggleable
        editor state) as the signal: task slides set it, exploration slides
        (whose only test is the default `test true end`) do not. */
-    let show_task_ui = model.spec.show_report && !text_only;
+    let show_task_ui = model.spec.show_report && shown(YourImpl);
     //let has_checkmark = Model.all_tests_passed(model);
     let { user_impl, hidden_tests }: Tutorial.stitched('a) = model.cells;
 
@@ -575,7 +565,8 @@ module View = {
     };
     let prompt_placeholder =
       String.equal(eds.prompt, "") ? "Empty Prompt" : eds.prompt;
-    let prompt_clean = remove_all(prompt_placeholder, no_editor_marker);
+    let prompt_clean =
+      remove_all(prompt_placeholder, Tutorial.no_editor_marker);
     let (prompt_preamble, prompt_tasks) = split_tasks(prompt_clean);
     let prompt_view =
       div(
@@ -598,30 +589,24 @@ module View = {
         div([]);
       };
 
-    let your_impl_view = {
-      Always(
-        div(
-          ~attrs=[Attr.class_("your-impl-wrapper")], // 🆕 Add this wrapper
-          /* Probes-tutorial lessons show no bottom result -- probes are how
-             those lessons surface values -- but keep the pass/fail sigils on
-             test forms. Every other lesson keeps the result row. */
-          [
-            editor_view(
-              YourImpl,
-              user_impl,
-              ~result_kind=
-                Tutorial.is_probes_lesson(eds)
-                  ? `TestSigilsOnly : `EvalResults,
-            ),
-          ],
-        ),
+    let your_impl_view = () =>
+      div(
+        ~attrs=[Attr.class_("your-impl-wrapper")], // 🆕 Add this wrapper
+        /* Probes-tutorial lessons show no bottom result -- probes are how
+           those lessons surface values -- but keep the pass/fail sigils on
+           test forms. Every other lesson keeps the result row. */
+        [
+          editor_view(
+            YourImpl,
+            user_impl,
+            ~result_kind=
+              Tutorial.is_probes_lesson(eds) ? `TestSigilsOnly : `EvalResults,
+          ),
+        ],
       );
-    };
 
-    let hidden_tests_view =
-      InstructorOnly(
-        () => editor_view(HiddenTests, hidden_tests, ~caption="Hidden Tests"),
-      );
+    let hidden_tests_view = () =>
+      editor_view(HiddenTests, hidden_tests, ~caption="Hidden Tests");
     let tasks_view = (body: string) =>
       /* Like the hint, a native <details> whose open/closed state lives in
          the DOM; key by slide so it resets (collapsed) on slide switch
@@ -723,19 +708,6 @@ module View = {
           };
 
         div([checkmark_view]);
-      } else if (test_count > 1) {
-        TutorialGrading.ImplGradingReport.view(
-          ~signal_jump=
-            id =>
-              inject(
-                Editor(
-                  HiddenTests,
-                  MainEditor(Perform(Move(Goal(TileId(id))))),
-                ),
-              ),
-          ~report=grading_report.impl_grading_report,
-          ~max_points=1,
-        );
       } else {
         div(
           [] // Ensure nothing appears if test_count is 0
@@ -749,49 +721,38 @@ module View = {
       }
     )
     @ (String.equal(eds.display_hint, "") ? [] : [hint_view])
-    @ render_cells(
-        globals.settings,
-        (text_only ? [] : [your_impl_view])
-        @ [
-          hidden_tests_view,
-          Always(
-            div(
-              ~attrs=[],
-              [
-                div(
-                  ~attrs=[Attr.class_("nav-buttons-row")],
-                  [
-                    prev_button_view,
-                    div(
-                      ~attrs=[Attr.class_("right-nav-cluster")],
-                      show_task_ui
-                        ? [
-                          impl_grading_view,
-                          report_icon_view,
-                          next_button_view,
-                        ]
-                        : [next_button_view],
-                    ),
-                  ],
-                ),
-                eds.show_report
-                  ? TutorialGrading.ImplGradingReport.view(
-                      ~signal_jump=
-                        id =>
-                          inject(
-                            Editor(
-                              HiddenTests,
-                              MainEditor(Perform(Move(Goal(TileId(id))))),
-                            ),
-                          ),
-                      ~report=grading_report.impl_grading_report,
-                      ~max_points=1,
-                    )
-                  : div([]),
-              ],
-            ),
+    @ (shown(YourImpl) ? [your_impl_view()] : [])
+    @ (shown(HiddenTests) ? [hidden_tests_view()] : [])
+    @ [
+      div(
+        ~attrs=[],
+        [
+          div(
+            ~attrs=[Attr.class_("nav-buttons-row")],
+            [
+              prev_button_view,
+              div(
+                ~attrs=[Attr.class_("right-nav-cluster")],
+                show_task_ui
+                  ? [impl_grading_view, report_icon_view, next_button_view]
+                  : [next_button_view],
+              ),
+            ],
           ),
+          eds.show_report
+            ? TutorialGrading.ImplGradingReport.view(
+                ~signal_jump=
+                  TestView.jump_to_visible_test(
+                    ~globals,
+                    Selection.jump_to_tile,
+                    model,
+                  ),
+                ~report=grading_report.impl_grading_report,
+                ~max_points=1,
+              )
+            : div([]),
         ],
-      );
+      ),
+    ];
   };
 };

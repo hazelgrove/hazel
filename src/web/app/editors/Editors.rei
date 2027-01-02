@@ -77,8 +77,8 @@ module Selection: {
     | Tutorial(TutorialMode.Selection.t)
     | Configuration(ConfigurationMode.Selection.t)
     | Assistant;
-  /** `selection`, moved to an existing cell if an edit removed its own. */
-  let clamp: (~selection: t, Model.t) => t;
+  /** `selection`, moved to a visible cell if its own was removed or hidden. */
+  let clamp: (~instructor_mode: bool, ~selection: t, Model.t) => t;
   let get_cursor_info:
     (~inject: Update.t => Ui_effect.t(unit), ~selection: t, Model.t) =>
     Cursor.cursor(Update.t);

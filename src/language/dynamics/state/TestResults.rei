@@ -9,6 +9,7 @@ type t = {
   failing: int,
   unfinished: int,
 };
+let of_reports: (~descriptions: list(string)=?, list(TestMap.report)) => t;
 let mk_results: (~descriptions: list(string)=?, TestMap.t) => t;
 let result_summary_str:
   (
