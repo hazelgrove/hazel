@@ -2239,8 +2239,11 @@ let reopen_forms =
             ? !is_waited_for(waiting, t)
               && (
                 opens_as_typed(place, t)
+                /* A lone `|` with no `=>` has no partner to keep once its
+                   case closes. */
                 || keep_forms(t)
                 && Tile.is_multidelimiter(t)
+                && !(Tile.has_label_of(t, Rule) && List.length(t.shards) == 1)
                 && !opens_one(place, t)
                 /* In a signature a declaration opens on its own.
                    The equals sign of the former definition is still

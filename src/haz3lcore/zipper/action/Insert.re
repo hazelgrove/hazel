@@ -939,7 +939,10 @@ let go =
      * in a comment, we are instead moved to the righthand side of
      * the operand. Note that this behavior is load-bearing for the
      * current parsing approach including Paste */
-    | (_, (_, Some(t))) when Token.closing_stringlit_or_comment(char, t) =>
+    | (caret, (_, Some(t)))
+        when
+          (caret != Outer || !apart)
+          && Token.closing_stringlit_or_comment(char, t) =>
       let* z =
         switch (parts) {
         | None => Some(z)

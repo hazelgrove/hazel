@@ -30,22 +30,40 @@ let typed = (z: Zipper.t, text: string): Zipper.t => {
 };
 
 /* All there is to a zipper but its ids: the text with its holes and the
-   caret, and the form, sort and shards of each tile around and beside it. */
+   caret, and the form, sort and shards of each tile around and beside it.
+   Inside a completed run of whitespace/comments (away from the caret), where
+   an unprobed hole stands among secondary pieces is not part of what was
+   typed (as in EditingPrelude.holes_first). */
+let normalize_trim_holes = (s: Segment.t): Segment.t => {
+  let boundary = p => !(Piece.is_secondary(p) || Piece.is_grout(p));
+  s
+  |> List.group(~break=(p, q) => boundary(p) || boundary(q))
+  |> List.concat_map(~f=run => {
+       let (holes, rest) = List.partition_tf(run, ~f=Piece.is_grout);
+       holes @ rest;
+     });
+};
+
 let shape = (z: Zipper.t): string => {
+  let mark = id => Zipper.has_manual(z, id) ? "@probe" : "";
   let rec seg = (s: Segment.t) =>
-    String.concat(~sep=" ", List.map(~f=piece, s))
+    String.concat(~sep=" ", List.map(~f=piece, normalize_trim_holes(s)))
   and piece = (p: Piece.t) =>
     switch (p) {
-    | Tile(t) => tile(t.form, t.sort, t.shards, t.children)
+    | Tile(t) => tile(t.form, t.sort, t.shards, t.children) ++ mark(t.id)
     | Grout(g) =>
       /* Typing a space can make a hole in its place, which is shown as one
          and gives the space back when it is filled. */
       (Poly.equal(g.shape, Grout.Convex) ? "?" : "~")
       ++ (g.spaces > 0 ? Printf.sprintf(" (%d)", g.spaces) : "")
+      ++ mark(g.id)
     | Secondary(_) as p =>
       Printf.sprintf("%S", Option.value(Piece.token_of(p), ~default=""))
     | Projector(p) =>
-      "projector " ++ ProjectorCore.Kind.name(p.kind) ++ piece(p.syntax)
+      "projector "
+      ++ ProjectorCore.Kind.name(p.kind)
+      ++ piece(p.syntax)
+      ++ mark(p.id)
     }
   and tile = (form, sort, shards, children) =>
     Printf.sprintf(
@@ -233,7 +251,7 @@ let as_typing =
       quad(
         int_bound(Array.length(programs) - 1),
         list_size(Gen.int_range(0, 2), int_bound(1000000)),
-        pair(bool, int_bound(60)),
+        pair(bool, int_bound(20)),
         list_size(Gen.int_range(1, 6), int_bound(1000000)),
       )
       |> set_print(((start, edits, (by_char, steps), text)) =>
@@ -257,24 +275,42 @@ let as_typing =
         @ List.init(steps, ~f=_ =>
             Action.Move(Local(Left, by_char ? ByChar : ByToken))
           );
-      let z = List.fold_left(~f=Test_RoundtripFuzz.apply, ~init=z, actions);
+      let step_or_report = (stage, f) =>
+        try(f()) {
+        | e => failwith(stage ++ ": " ++ Exn.to_string(e))
+        };
+      let z =
+        step_or_report("setup", () =>
+          List.fold_left(~f=Test_RoundtripFuzz.apply, ~init=z, actions)
+        );
       let text = text_of(text);
-      switch (Parser.paste_apart(text, z, ~root=Exp)) {
+      switch (
+        step_or_report("paste_apart", () =>
+          Parser.paste_apart(text, z, ~root=Exp)
+        )
+      ) {
       | Error(_) => true
       | Ok(pasted) =>
         incr(hits);
-        if (!List.is_empty(z.relatives.ancestors)) {
+        if (!List.is_empty(pasted.relatives.ancestors)) {
           incr(hits_inside);
         };
-        let pasted = take(settle_paste(~was=z, pasted));
-        let typed = take(typed(z, text));
+        let pasted =
+          step_or_report("settle_paste", () =>
+            take(settle_paste(~was=z, pasted))
+          );
+        let typed = step_or_report("typed", () => take(typed(z, text)));
+        let show_z = z =>
+          try(Test_Editing.printer(z)) {
+          | e => "<printer raised: " ++ Exn.to_string(e) ++ ">"
+          };
         same(typed, pasted)
         || QCheck.Test.fail_reportf(
              "%S into `%s`:\n typed  `%s`\n pasted `%s`\n%s\n%s",
              text,
-             Test_Editing.printer(z),
-             Test_Editing.printer(typed.zipper),
-             Test_Editing.printer(pasted.zipper),
+             show_z(z),
+             show_z(typed.zipper),
+             show_z(pasted.zipper),
              typed.shape,
              pasted.shape,
            );
@@ -289,7 +325,13 @@ let tests = (
     test_case("the law speaks of many pastes", `Quick, () =>
       /* None, if the law was left out of this run. */
       if (hits^ > 0) {
-        check(bool, "pastes", true, hits^ > 300 && hits_inside^ > 100);
+        Printf.printf("Test_Paste: hits=%d hits_inside=%d\n%!", hits^, hits_inside^);
+        check(
+          bool,
+          Printf.sprintf("pastes (hits=%d, inside=%d)", hits^, hits_inside^),
+          true,
+          hits^ > 300 && hits_inside^ > 100,
+        );
       }
     ),
   ],

@@ -72,29 +72,48 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
   };
 };
 
-/* The operand that would fill a hole, were [seg] typed there: the first one,
-   as typing an operator, or the minus in `- 1`, leaves a probed hole. */
-let rec first_operand = (seg: Segment.t): option(Id.t) =>
-  switch (seg) {
-  | [] => None
-  | [Secondary(_) | Grout(_), ...rest] => first_operand(rest)
-  | [Projector(pr), ..._] => Some(pr.id)
-  | [Tile(t), ...rest] =>
-    let is_operand =
-      Nib.Shape.equal(fst(Tile.shapes(t)), Convex)
-      && !Token.is_potential_operator(Tile.token(t, Tile.l_shard(t)));
-    is_operand ? Some(t.id) : first_operand(rest);
-  };
-
-/* Regrouting protects a probed hole. Transfer its probe before splicing. */
-let splice = (z: Zipper.t, seg: Segment.t): Zipper.t => {
-  let filled = {
-    let* (hole, z) = Insert.take_grout(~accept=Zipper.has_manual(z), z);
-    let+ id = first_operand(seg);
-    ProjectorPerform.migrate_refractor(hole, id, z);
-  };
-  Zipper.insert_segment(Option.value(filled, ~default=z), seg);
+/* An unprobed hole in the right trim is dropped when typing [seg] if any piece
+   of [seg] supplies a right nib of the hole's shape (which fits what follows).
+   Drop it before splicing so regrouting places any new hole at the caret and
+   redeems any owed spaces. */
+let drop_filled_right_grout = (seg: Segment.t, z: Zipper.t): Zipper.t => {
+  let rec has_right_shape = (shape: Grout.shape, seg: Segment.t) =>
+    List.exists(
+      seg,
+      ~f=
+        fun
+        | Piece.Tile(t) =>
+          Poly.equal(
+            Nib.Shape.equal(snd(Tile.shapes(t)), Convex)
+              ? Grout.Convex : Grout.Concave,
+            shape,
+          )
+          || List.exists(t.children, ~f=has_right_shape(shape))
+        | Projector(pr) =>
+          Poly.equal(
+            Nib.Shape.equal(snd(ProjectorCore.shapes(pr)), Convex)
+              ? Grout.Convex : Grout.Concave,
+            shape,
+          )
+        | Grout(_)
+        | Secondary(_) => false,
+    );
+  let (l, r) = z.relatives.siblings;
+  let rec clean = (acc, r: Segment.t): Segment.t =>
+    switch (r) {
+    | [Piece.Secondary(_) as p, ...rest] => clean([p, ...acc], rest)
+    | [Piece.Grout(g), ...rest]
+        when !Zipper.has_manual(z, g.id) && has_right_shape(g.shape, seg) =>
+      let spaces = List.map(Grout.owed_spaces(g), ~f=Piece.secondary);
+      clean(List.rev_append(spaces, acc), rest);
+    | [Piece.Grout(_) | Piece.Tile(_) | Piece.Projector(_), ..._]
+    | [] => List.rev_append(acc, r)
+    };
+  Zipper.update_siblings(_ => (l, clean([], r)), z);
 };
+
+let splice = (z: Zipper.t, seg: Segment.t): Zipper.t =>
+  drop_filled_right_grout(seg, z) |> Zipper.insert_segment(_, seg);
 
 /* The keys that type a text. */
 let keys_of = (text: string): list(string) =>
@@ -189,9 +208,31 @@ let starts_trigger = cs =>
   | _ => false
   };
 
+/* Whether the first of `cs` opens a string, comment or quoted label beside an
+   existing closed one of the same kind: pasting `"b"` next to `"a"` must open
+   `"b"`, not swallow or skip over the quote. */
+let starts_same_literal = (z: Zipper.t, cs: list(string)): bool =>
+  z.caret == Outer
+  && (
+    switch (cs) {
+    | [c, ..._] =>
+      Option.exists(Zipper.neighbor_token(Left, z), ~f=t =>
+        Token.closing_stringlit_or_comment(c, t)
+      )
+      || Option.exists(Zipper.neighbor_token(Right, z), ~f=t =>
+           Token.closing_stringlit_or_comment(c, t)
+         )
+    | [] => false
+    }
+  );
+
 /* Whether the first of `cs`, after `last`, is typed apart from what is before */
 let is_apart = (~loading, ~last, z: Zipper.t, cs) =>
-  ended(~last, z) || loading && z.caret == Outer && starts_trigger(cs);
+  ended(~last, z)
+  || starts_same_literal(z, cs)
+  || loading
+  && z.caret == Outer
+  && starts_trigger(cs);
 
 /* Type the first of `cs`, after `last`, without auto_indent, so that the input
    is reproduced faithfully, with no spaces added. Also what was typed and what is
@@ -891,23 +932,40 @@ let parse_items_or_program =
   };
 };
 
-/* Drop trailing unprobed gap grout from a segment read in isolation, so
-   regrouting after splicing puts any needed hole after the caret. */
-let strip_trailing_grout =
+/* Drop leading and trailing unprobed gap grout from a segment read in
+   isolation: neither edge had real surroundings, so regrouting after splicing
+   places any needed hole against the neighbors at the caret. */
+let strip_edge_grout =
     (~manuals: Refractors.RefractorList.t=[], seg: Segment.t): Segment.t => {
   let is_probed = id =>
     List.exists(manuals, ~f=((pid, _)) => Id.equal(pid, id));
-  let rec go = (trail, rev_seg) =>
-    switch (rev_seg) {
-    | [Piece.Grout(g) as p, ...rest]
-        when Piece.is_gap(p) && !is_probed(g.id) =>
-      go(trail, rest)
-    | [Piece.Secondary(_) as p, ...rest] => go([p, ...trail], rest)
-    | []
-    | [Piece.Grout(_) | Piece.Tile(_) | Piece.Projector(_), ..._] =>
-      List.rev_append(rev_seg, trail)
-    };
-  go([], List.rev(seg));
+  let strip_leading = seg => {
+    let rec go = (lead, seg) =>
+      switch (seg) {
+      | [Piece.Grout(g) as p, ...rest]
+          when Piece.is_gap(p) && !is_probed(g.id) =>
+        go(lead, rest)
+      | [Piece.Secondary(_) as p, ...rest] => go([p, ...lead], rest)
+      | []
+      | [Piece.Grout(_) | Piece.Tile(_) | Piece.Projector(_), ..._] =>
+        List.rev_append(lead, seg)
+      };
+    go([], seg);
+  };
+  let strip_trailing = seg => {
+    let rec go = (trail, rev_seg) =>
+      switch (rev_seg) {
+      | [Piece.Grout(g) as p, ...rest]
+          when Piece.is_gap(p) && !is_probed(g.id) =>
+        go(trail, rest)
+      | [Piece.Secondary(_) as p, ...rest] => go([p, ...trail], rest)
+      | []
+      | [Piece.Grout(_) | Piece.Tile(_) | Piece.Projector(_), ..._] =>
+        List.rev_append(rev_seg, trail)
+      };
+    go([], List.rev(seg));
+  };
+  seg |> strip_leading |> strip_trailing;
 };
 
 /* The text read by itself, and how to put its probes into a zipper that has
@@ -919,7 +977,7 @@ let read_apart =
     let+ (segment, manuals) = read_segment(text, ~root) |> Result.ok;
     /* A probe pasted on the operand that fills a probed hole replaces its own. */
     (
-      strip_trailing_grout(~manuals, segment),
+      strip_edge_grout(~manuals, segment),
       z =>
         List.fold_right(
           manuals, ~init=z, ~f=((id, entry: Refractors.entry), z) =>
@@ -932,7 +990,7 @@ let read_apart =
     switch (FastParse.as_typed(~place, segment)) {
     | Some(segment) =>
       Some((
-        strip_trailing_grout(segment),
+        strip_edge_grout(segment),
         Triggers.apply_refractors(refractors),
       ))
     | None => by_typing()
@@ -972,6 +1030,113 @@ let rec has_tile = (~f: Tile.t => bool, seg: Segment.t): bool =>
      a rule (Insert.expansion). So does a `;` in a module make a new item.
 
    Gives the zipper to put it in, the text read, and its probes. */
+/* Walk [seg] to see whether any code token right before a hole (or at the end
+   of [seg]) can join [r]: typing that token before [r] merges them and the
+   following blank splits them via Insert.split, shifting the hole or turning a
+   space into an owed space. Only top-level pieces and trailing children of
+   incomplete tiles face [r] while typing. */
+let merges_right_at_hole_or_end = (seg: Segment.t, z: Zipper.t): bool => {
+  let z =
+    Zipper.destroy_selection(z)
+    |> Zipper.update_siblings(((l, r)) =>
+         (l, List.drop_while(r, ~f=Piece.is_gap))
+       );
+  switch (Zipper.neighbor_token(Right, z)) {
+  | None => false
+  | Some(r) =>
+    let joins = tok => Form.is_potential_token(Token.append(tok, r));
+    let rec go = (last, seg) =>
+      switch (seg) {
+      | [] => (false, last)
+      | [Piece.Grout(_), ...rest] =>
+        if (Option.exists(last, ~f=joins)) {
+          (true, None);
+        } else {
+          go(None, rest);
+        }
+      | [Piece.Secondary(_), ...rest] => go(last, rest)
+      | [Piece.Projector(_), ...rest] => go(None, rest)
+      | [Piece.Tile(t), ...rest] =>
+        /* Check inside incomplete tiles, whose children are still open to [r]
+           until closed, and after each tile's last shard. */
+        let hit =
+          !Tile.is_complete(t)
+          && List.exists(t.children, ~f=child => fst(go(None, child)));
+        if (hit) {
+          (true, None);
+        } else {
+          go(Some(Tile.token(t, Tile.r_shard(t))), rest);
+        };
+      };
+    let (hit, last) = go(None, seg);
+    hit || Option.exists(last, ~f=joins);
+  };
+};
+
+/* Insert.insert_at_caret moves a concave grout immediately left of the caret
+   past a leading linebreak or comment. */
+let moves_left_grout = (text: string, z: Zipper.t): bool =>
+  switch (
+    Siblings.neighbor(Left, Zipper.destroy_selection(z).relatives.siblings)
+  ) {
+  | Some(Piece.Grout({ shape: Concave, _ })) =>
+    String.is_prefix(text, ~prefix=Token.linebreak)
+    || String.is_prefix(text, ~prefix="#")
+  | Some(Grout({ shape: Convex, _ }) | Tile(_) | Secondary(_) | Projector(_))
+  | None => false
+  };
+
+/* Typing `^^fold(...)` before a probed token that joins `^` (e.g. `¦^^probe(a)`)
+   temporarily merges `^^fold` with `a`, stealing `a`'s probe ID when `(` splits
+   them and turning it into a probed hole (see OUTBOX/faults.md). */
+let rec has_projector = (seg: Segment.t): bool =>
+  List.exists(
+    seg,
+    ~f=
+      fun
+      | Piece.Projector(_) => true
+      | Tile(t) => List.exists(t.children, ~f=has_projector)
+      | Grout(_)
+      | Secondary(_) => false,
+  );
+
+let is_unprobed_gap = (z: Zipper.t, p: Piece.t): bool =>
+  Piece.is_gap(p) && !Zipper.has_manual(z, Piece.id(p));
+
+let right_probed_joins_trigger = (z: Zipper.t): bool => {
+  let z = Zipper.destroy_selection(z);
+  let (_, r) = z.relatives.siblings;
+  switch (List.drop_while(r, ~f=is_unprobed_gap(z))) {
+  | [Piece.Tile(t), ..._]
+      when
+        Zipper.has_manual(z, t.id)
+        && Form.is_potential_token(
+             Token.append("^", Tile.token(t, Tile.l_shard(t))),
+           ) =>
+    true
+  | _ => false
+  };
+};
+
+/* Whether the caret touches a probed hole (across any unprobed gap on the
+   right): pasting a trigger such as `^^probe(1)` there keeps both the hole's
+   probe and the pasted one via Triggers.expand_projector's restore_pinned_hole. */
+let has_probed_hole_at_caret = (z: Zipper.t): bool => {
+  let z = Zipper.destroy_selection(z);
+  let (l, r) = z.relatives.siblings;
+  let probed_grout =
+    fun
+    | Piece.Grout(g) => Zipper.has_manual(z, g.id)
+    | Tile(_)
+    | Secondary(_)
+    | Projector(_) => false;
+  Option.exists(List.last(l), ~f=probed_grout)
+  || Option.exists(
+       List.hd(List.drop_while(r, ~f=is_unprobed_gap(z))),
+       ~f=probed_grout,
+     );
+};
+
 let stands_alone =
     (
       ~read=read_apart,
@@ -994,6 +1159,10 @@ let stands_alone =
     Error("a form at the caret may wait for part of it");
   } else if (boundary_merges(text, z)) {
     Error("it joins with a token beside it");
+  } else if (moves_left_grout(text, z)) {
+    Error("a missing operator at the caret moves past it");
+  } else if (has_probed_hole_at_caret(z)) {
+    Error("a probed hole at the caret waits to be filled");
   } else {
     let parent = Ancestors.parent(z.relatives.ancestors);
     let in_case =
@@ -1011,24 +1180,55 @@ let stands_alone =
       | Sig => true
       | _ => false
       };
-    /* A delimiter right at the caret, such as an `end`, is one that its form
-       waits for again while the text's first letters are joined with it. */
+    /* A non-bracket delimiter that the parent form closes with (e.g. `in` of
+       `let`, `end` of `case`) can be matched by a loose or incomplete tile in
+       the pasted text. And a multidelimiter flush at the caret's right is
+       temporarily broken open if any pasted token can glue onto it while
+       typing. */
+    let parent_closers =
+      switch (parent) {
+      | None => []
+      | Some(a) =>
+        let lbl = Ancestor.label(a);
+        List.filter_map(snd(a.shards), ~f=i =>
+          List.nth(lbl, i)
+          |> Option.filter(~f=w => !Token.is_closing_bracket(w))
+        );
+      };
     let at_caret =
       switch (Zipper.generalized_neighbor(Right, Zipper.destroy_selection(z))) {
-      | Some(Tile(t)) when Tile.is_multidelimiter(t) => Piece.token_of(Tile(t))
+      | Some(Tile(t)) when Tile.is_multidelimiter(t) =>
+        Piece.token_of(Tile(t))
+        |> Option.filter(~f=w => !Token.is_closing_bracket(w))
       | Some(Tile(_) | Grout(_) | Secondary(_) | Projector(_))
       | None => None
       };
+    let closers = Option.to_list(at_caret) @ parent_closers;
     let read_otherwise = (t: Tile.t) =>
-      Option.exists(at_caret, ~f=word => Tile.has_label(t, [word]))
+      List.exists(closers, ~f=word =>
+        Tile.has_label(t, [word])
+        || !Tile.is_complete(t)
+        && List.exists(Tile.right_missing_shards(t), ~f=shard =>
+             Tile.has_label(shard, [word])
+           )
+      )
+      || Option.exists(at_caret, ~f=word =>
+           List.exists(Tile.effective_label(t), ~f=tok =>
+             Form.is_potential_token(Token.append(tok, word))
+           )
+         )
       || in_case
       && Tile.has_label(t, ["|"])
       || in_module
-      && Tile.has_label(t, [";"])
-      && t.sort == Exp;
+      && (Tile.has_label(t, [";"]) && t.sort == Exp || Tile.has_label(t, ["in"]));
     let place = Insert.place(z, ~root);
     switch (read(~place, text, ~root=Exp)) {
     | None => Error("it cannot be read by itself")
+    | Some((seg, _)) when merges_right_at_hole_or_end(seg, z) =>
+      Error("a token before a hole or its end joins with a token to its right")
+    | Some((seg, _))
+        when right_probed_joins_trigger(z) && has_projector(seg) =>
+      Error("a trigger interacts with a probe to the right of the caret")
     | Some((seg, _)) when has_tile(~f=read_otherwise, seg) =>
       Error("a form at the caret changes how it is read")
     | Some((seg, with_probes)) => Ok((z, seg, with_probes))
@@ -1054,7 +1254,7 @@ let try_segment_paste =
     let read = (~place, _, ~root as _) => {
       let+ seg = FastParse.as_typed(~place, seg);
       let (seg, _) = Segment.IDs.replace(seg);
-      (strip_trailing_grout(seg), Fn.id);
+      (strip_edge_grout(seg), Fn.id);
     };
     switch (stands_alone(~read, clipboard, z, ~root)) {
     | Ok((z, seg, _)) => Some(splice(z, seg))
