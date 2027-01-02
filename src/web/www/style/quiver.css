@@ -5,6 +5,8 @@
 }
 
 .quiver-chip {
+  position: absolute;
+  --chip-offset: 0px;
   pointer-events: none;
   --quiver-chip: var(--token-incomplete);
 }
@@ -24,13 +26,10 @@
 }
 
 /* Bubble centered on the line boundary above its insertion site. */
-.quiver-chip-anchor {
-  position: absolute;
-  z-index: 15; /* above code text, below the caret */
-}
-
 .quiver-chip-body {
   position: absolute;
+  margin-left: var(--chip-offset);
+  z-index: 15; /* above code text, below the caret */
   transform: translateY(-50%);
   /* pointer events only to test the modifier; unmodified clicks
      bubble through to the editor */
@@ -44,6 +43,20 @@
   line-height: 1.25;
   font-weight: bold;
   white-space: pre;
+}
+
+/* The bubble can paint over the toolbar. Keep a hit target for each
+   delimiter only on the editor side of that boundary. */
+.quiver-chip-body.float-at-edge .chip-seg {
+  display: inline-block;
+  position: relative;
+}
+
+.quiver-chip-body.float-at-edge .chip-seg::before {
+  content: "";
+  position: absolute;
+  inset: var(--float-overlap) 0 0;
+  pointer-events: auto;
 }
 
 /* pointer cursor only while meta is held (the ref-underline state) */
@@ -107,7 +120,8 @@
 
 /* Above the editor toolbar (31), as the original backpack was. Fixed
    positioning is maintained by FloatingElement, escaping #main's clip. */
-.quiver-flagpole { z-index: 32; }
+.quiver-chip-body.float-at-edge,
+.quiver-flagpole { position: fixed; z-index: 32; }
 .quiver-flagpole .quiver-chip-body { transform: none; }
 .quiver-flagpole-stem {
   position: absolute;

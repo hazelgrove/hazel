@@ -355,6 +355,21 @@ let test_with_settings = (~settings, ~name, ~acts, ~goal): test_case(_) =>
 
 let basic_tests = [
   test(
+    ~name="Two sum signs leave a space for the missing variant",
+    ~acts=mk({|type  = + +C in ¦|}),
+    ~goal={|type?  = + ?+C in ¦?|},
+  ),
+  test(
+    ~name="Missing variant after an infix sum sign",
+    ~acts=mk({|type T = A + +C in 0¦|}),
+    ~goal={|type T = A + ?+C in 0¦|},
+  ),
+  test(
+    ~name="A comment between sum signs leaves the variant missing",
+    ~acts=mk({|type T = + #gap# +A in 0¦|}),
+    ~goal={|type T = + #gap# ?+A in 0¦|},
+  ),
+  test(
     ~name="Initialize caret position from string",
     ~acts=mk("¦foo"),
     ~goal="¦foo",
@@ -486,13 +501,12 @@ let basic_tests = [
   test(
     ~name="Delete leading constructor in sum type with prefix plus",
     ~acts=mk("1:(+A¦ +A)") @ [Destruct(Local(Left, ByChar))],
-    // suceeds but crashes later with split_kids
-    ~goal={|1:(+¦ +A)|},
+    ~goal={|1:(+¦? +A)|},
   ),
   test(
     ~name="Split ++ op in type sort context",
     ~acts=mk({|1:(++A)¦|}) @ mv_l(3) @ [Insert(" ")],
-    ~goal={|1:(+ ¦+A)|},
+    ~goal={|1:(+?¦+A)|},
   ),
   test(
     ~name="Split !! infix op !s into prefix ops !]",
@@ -505,10 +519,10 @@ let basic_tests = [
     ~acts=mk("! ! X¦") @ mv_l(3) @ [Destruct(Local(Left, ByChar))],
     ~goal={|!¦! X|},
   ),
-  // wrong caret placement (and its in weird escapee mode...)
   test(
     ~name="Merge + + ops in type sort context",
-    ~acts=mk({|1:(+ ¦+A)|}) @ [Destruct(Local(Left, ByChar))],
+    /* Cross the new hole to reach the space. */
+    ~acts=mk({|1:(+ +A)¦|}) @ mv_l(4) @ [Destruct(Local(Left, ByChar))],
     ~goal={|1:(?+¦+A)|},
   ),
 ];
@@ -880,9 +894,9 @@ let insertion_tests = [
     ~goal={|type T = A  +¦B|},
   ),
   test(
-    ~name="Amphibious Plus - Before - 4",
+    ~name="Inserting a leading plus before another leaves a missing variant",
     ~acts=mk({|type T = ¦ + A + B|}) @ [Insert("+")],
-    ~goal={|type T = +¦ + A + B|},
+    ~goal={|type T = +¦? + A + B|},
   ),
   /* DROPPING */
   test(
@@ -1209,6 +1223,65 @@ let insertion_tests = [
   ),
 ];
 
+/* Removing a whole operand leaves its ID on a hole at exactly that
+   position, with the caret on the same side as the deletion key. */
+let replacement_in_place = ((before, operand, after, offset)) => {
+  let check_key = (operand, d, chunk, pos) => {
+    let (l, r) = Token.split_nth(operand, pos);
+    let start = before ++ l ++ caret_char ++ r ++ after;
+    let z = parse_with_caret(start);
+    let result = perform(z, [Destruct(Local(d, chunk))]);
+    let hole = Poly.(d == Right) ? "?¦" : "¦?";
+    check(string, start, before ++ hole ++ after, printer(result));
+    let ids = z => Segment.IDs.all(Zipper.zip(z));
+    check(
+      bool,
+      "piece ids in order",
+      true,
+      List.equal(Id.equal, ids(z), ids(result)),
+    );
+  };
+  check_key(operand, Right, ByToken, offset);
+  check_key(operand, Left, ByToken, offset);
+  check_key("1", Right, ByChar, 0);
+  check_key("1", Left, ByChar, 1);
+  true;
+};
+
+let replacement_law = {
+  let draws = rs => {
+    open QCheck.Gen;
+    let gap = () => QCheck_Util.fuzz_whitespace([|int_bound(5, rs)|], " ");
+    let (l, r) =
+      oneof_list(
+        [
+          ("", ""),
+          ("(", ")"),
+          ("(1 +", ")"),
+          ("#comment#", "+ 2"),
+          ("let x = 5 in", "+ 2"),
+          ("if true then", "else 3"),
+          ("[1,", ", 3]"),
+        ],
+        rs,
+      );
+    let name =
+      oneof_list(["total", "v" ++ Int.to_string(int_bound(9999, rs))], rs);
+    let suffix = String.equal(r, ")") && bool(rs) ? r : gap() ++ r;
+    (l ++ gap(), name, suffix, int_range(1, String.length(name) - 1, rs));
+  };
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=200,
+    "A replacement hole occupies the deleted operand's place and inherits its ID",
+    QCheck.make(
+      ~print=((l, x, r, i)) => Printf.sprintf("%S %s %S at %d", l, x, r, i),
+      draws,
+    ),
+    replacement_in_place,
+  );
+};
+
 let destruct_tests = [
   /* DESTRUCTION: BASIC */
   test(
@@ -1342,10 +1415,9 @@ let destruct_tests = [
     ~goal={|type T = ¦ A + B + C|},
   ),
   test(
-    ~name="Amphibious Plus Destruct 8",
+    ~name="Deleting the first variant leaves a hole after the leading plus",
     ~acts=mk({|type T = + A¦ + B + C|}) @ [Destruct(Local(Left, ByChar))],
-    /* Ideally this would have a hole but okay-ish */
-    ~goal={|type T = + ¦ + B + C|},
+    ~goal={|type T = + ¦? + B + C|},
   ),
   test(
     ~name="Amphibious Plus Destruct 9",
@@ -1353,10 +1425,9 @@ let destruct_tests = [
     ~goal={|type T = + A + B ¦~ C|},
   ),
   test(
-    ~name="Amphibious Plus Destruct 10",
+    ~name="Deleting a middle variant leaves a hole between the plus signs",
     ~acts=mk({|type T = + A + B¦ + C|}) @ [Destruct(Local(Left, ByChar))],
-    /* Ideally this would have a hole but okay-ish */
-    ~goal={|type T = + A + ¦ + C|},
+    ~goal={|type T = + A + ¦? + C|},
   ),
   /* Regressions */
   test(
@@ -2274,6 +2345,28 @@ else f|});
       mk({|1 ¦+ 2|})
       @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§1 + 2¦|},
+  ),
+  test_from_parse(
+    ~name="Triple-click ends at the sequence separator",
+    ~init="test 2 + 2 == 4 end¦;\nlet x = 1 in\nx",
+    ~acts=[Select(Smart(2, Right)), Select(Smart(3, Right))],
+    ~goal="§test 2 + 2 == 4 end;¦\nlet x = 1 in\nx",
+  ),
+  test_from_parse(
+    ~name="Triple-click includes the whole preceding statement",
+    ~init="a; (b +\n c);¦ d",
+    ~acts=[Select(Smart(2, Left)), Select(Smart(3, Left))],
+    ~goal="a; §(b +\n c);¦ d",
+  ),
+  test_from_parse(
+    ~name="Expanding a statement selects its sequence",
+    ~init="a; b¦; c; d",
+    ~acts=[
+      Select(Smart(2, Right)),
+      Select(Smart(3, Right)),
+      Select(Term(Current)),
+    ],
+    ~goal="a; §b; c; d¦",
   ),
   /* --- Tile edge Smart(2): select indicated child, not delimiter --- */
   test(
@@ -7423,13 +7516,11 @@ let inner_destruct_tests = [
     ~acts=mk({|1 + "aa"¦|}) @ mv_l(2) @ [Destruct(Local(Right, ByChar))],
     ~goal={|1 + "a¦"|},
   ),
-  /* When the result is still a literal, the caret stays inside it,
-     just past the wrapped text. */
   test_insert_char(
-    ~name="Wrap part of a string in hashes without splitting the string",
+    ~name="A hash replaces part of a string",
     ~init={|"a§b¦c"|},
     ~insert="#",
-    ~goal={|"a#b#¦c"|},
+    ~goal={|"a#¦c"|},
   ),
   test_insert_char(
     ~name="Wrap a backwards selection inside a quoted label",
@@ -7444,23 +7535,30 @@ let inner_destruct_tests = [
       @ mv_l(2)
       @ sel_l(1)
       @ [Insert("`"), Insert("!")],
-    ~goal={|1 #a`b`!¦c#|},
+    ~goal={|1 #a`!¦`c#|},
   ),
   test_case(
     "Splitting a literal leaves each outside quote in place exactly once",
     `Quick,
     () => {
-      let wrap = (input, quote, expected) => {
-        let z = perform(mk_zipper(input), [Insert(quote)]);
-        check(
-          string,
-          input,
-          expected,
-          Printer.of_zipper(~holes="", ~concave_holes="", z),
+      let wrap = (input, quote) =>
+        Printer.of_zipper(
+          ~holes="",
+          ~concave_holes="",
+          ~caret="¦",
+          ~selection_anchor="§",
+          perform(mk_zipper(input), [Insert(quote)]),
         );
-      };
-      wrap({|"a§b¦c"|}, "\"", {|"a"b"c"|});
-      wrap({|`a¦b§c`|}, "`", {|`a`b`c`|});
+      check(
+        list(string),
+        "text and caret after splitting",
+        [{|"a"b"c"¦|}, "#a#b#c¦#", {|`a`b`c`¦|}],
+        [
+          wrap({|"a§b¦c"|}, "\""),
+          wrap("#a§b¦c#", "#"),
+          wrap({|`a¦b§c`|}, "`"),
+        ],
+      );
     },
   ),
   /* A split across tokens wraps just the selected characters and leaves
@@ -7594,11 +7692,94 @@ let inner_destruct_tests = [
       @ [Insert("(")],
     ~goal={|(§ab¦) ~cd|},
   ),
-  /* Splitting a string would strand its delimiters, so it wraps whole. */
+  test_insert_char(
+    ~name="Wrap a backwards selection inside a comment",
+    ~init={|# ab¦cd§ef #|},
+    ~insert="(",
+    ~goal={|# ab(§cd¦)ef #?|},
+  ),
+  test_insert_char(
+    ~name="Wrap selected characters inside a string",
+    ~init={|"a§bc¦d"|},
+    ~insert="[",
+    ~goal={|"a[§bc¦]d"|},
+  ),
+  test_insert_char(
+    ~name="Quotes around a range in a comment",
+    ~init={|# a§bc¦d #|},
+    ~insert="\"",
+    ~goal={|# a"§bc¦"d #?|},
+  ),
+  test_insert_char(
+    ~name="A quote replaces a single selected quote",
+    ~init={|# a§'¦d #|},
+    ~insert="\"",
+    ~goal={|# a"¦d #?|},
+  ),
+  test_insert_char(
+    ~name="A bracket replaces blanks and tabs",
+    ~init="\"a§ \t¦b\"",
+    ~insert="(",
+    ~goal={|"a(¦b"|},
+  ),
+  test_insert_char(
+    ~name="One pair across two lines of a comment",
+    ~init="# a§b\nc¦d #",
+    ~insert="{",
+    ~goal="# a{§b\nc¦}d #?",
+  ),
+  test_insert_char(
+    ~name="A closing bracket replaces the selection",
+    ~init={|"a§bc¦d"|},
+    ~insert="]",
+    ~goal={|"a]¦d"|},
+  ),
   test(
-    ~name="Wrap char-level selection inside a string wraps the whole string",
-    ~acts=mk({|"abcd"¦|}) @ mv_l(2) @ sel_l(1) @ [Insert("(")],
+    ~name="A second bracket surrounds the same characters",
+    ~acts=
+      mk({|"abcd"¦|}) @ mv_l(2) @ sel_l(2) @ [Insert("("), Insert("[")],
+    ~goal={|"a([§bc¦])d"|},
+  ),
+  test_insert_char(
+    ~name="Wrap a whole string from outside",
+    ~init={|§"abcd"¦|},
+    ~insert="(",
     ~goal={|(§"abcd"¦)|},
+  ),
+  test_insert_char(
+    ~name="A bracket replaces a selection extending beyond a comment",
+    ~init={|#ab§c# ¦1|},
+    ~insert="(",
+    ~goal={|#ab#(¦1|},
+  ),
+  test_case(
+    "Wrapping a probed number keeps its probe",
+    `Quick,
+    () => {
+      let z = mk_zipper("§12¦");
+      let id = Piece.id(List.hd_exn(z.selection.content));
+      let after =
+        perform(z, [Probe(ToggleManual), Select(All), Insert("(")]);
+      check(
+        string,
+        "wrapped",
+        "(12)",
+        Printer.of_segment(~refractors=[], Zipper.zip(after)),
+      );
+      check(
+        bool,
+        "selected number",
+        true,
+        Id.equal(id, Piece.id(List.hd_exn(after.selection.content))),
+      );
+      check(bool, "probe", true, Zipper.has_manual(after, id));
+    },
+  ),
+  test_insert_char(
+    ~name="Replace a range reaching the opening hash",
+    ~init={|§#a¦bc#|},
+    ~insert="(",
+    ~goal={|#(¦bc#?|},
   ),
 ];
 
@@ -7615,6 +7796,26 @@ let grapheme_tests = [
       check(int, "e + combining acute", 1, Token.length({|é|}));
       check(int, "emoji", 1, Token.length({|😀|}));
     },
+  ),
+  test(
+    ~name="Replace a selection whose leading accent would join the opener",
+    ~acts=[
+      Paste("#\t́b#"),
+      move_point(~col=2, ()),
+      resize_point(~col=4, ~chunk=Some(ByChar), ()),
+      Insert("("),
+    ],
+    ~goal="#\t(¦#?",
+  ),
+  test(
+    ~name="Keep the following accent after the replacement bracket",
+    ~acts=[
+      Paste("#ab\t́c#"),
+      move_point(~col=2, ()),
+      resize_point(~col=4, ~chunk=Some(ByChar), ()),
+      Insert("("),
+    ],
+    ~goal="#a(́¦c#?",
   ),
   test(
     ~name="Insert after emoji in string",
@@ -9058,7 +9259,7 @@ let tests = [
   ("Editing.SmartSelection", smart_selection_tests),
   ("Editing.Basic", basic_tests),
   ("Editing.Insertion", insertion_tests),
-  ("Editing.Destruction", destruct_tests),
+  ("Editing.Destruction", replacement_law @ destruct_tests),
   ("Editing.Format", format_tests),
   ("Editing.CaseIndent", case_indent_tests),
   ("Editing.NestedCase", nested_case_tests),

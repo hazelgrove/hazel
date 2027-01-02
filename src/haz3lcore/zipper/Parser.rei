@@ -17,13 +17,14 @@ let is_apart: (~loading: bool, ~last: string, Zipper.t, list(string)) => bool;
 let try_segment_paste:
   (string, Zipper.t, ~root: Sort.t) => option((Zipper.t, Segment.t));
 /* Type the text. It is settled, also before if `was` is given: the settled code
-   that `zipper_init` was made of. */
+   that `zipper_init` was made of. When continuing a read, `last` is the previous key. */
 let to_zipper:
   (
     ~root: Sort.t,
     ~loading: bool=?,
     ~was: Zipper.t=?,
     ~zipper_init: Zipper.t=?,
+    ~last: string=?,
     string
   ) =>
   option(Zipper.t);
