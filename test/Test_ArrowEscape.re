@@ -98,17 +98,12 @@ let selection_law =
     "with a selection, an arrow or end of line only collapses it",
     QCheck.pair(
       Test_RoundtripFuzz.edits_of(programs),
-      QCheck.int_bound(1000),
+      QCheck.make(~print=Action.show, EditorKeys.selection),
     ),
     (((start, _, _) as case, last)) => {
-      let (actions, z) =
-        Test_RoundtripFuzz.(
-          edited(programs, ~edit=n => [wide_action_of(n)], case)
-        );
+      let (actions, z) = Test_RoundtripFuzz.edited(programs, case);
       /* The selection that the edits left, or else a new one. */
-      let select =
-        Selection.is_empty(z.selection)
-          ? [Test_RoundtripFuzz.select_of(last)] : [];
+      let select = Selection.is_empty(z.selection) ? [last] : [];
       let z = List.fold_left(~f=Test_RoundtripFuzz.apply, ~init=z, select);
       QCheck.assume(!Selection.is_empty(z.selection));
       let fault = not_collapsing(z);

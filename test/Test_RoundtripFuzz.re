@@ -45,152 +45,14 @@ let apply_all_exn = (name: string, actions: list(Action.t)): Zipper.t =>
     }
   );
 
-/* Character alphabet: enough to glom keywords (let/in/fun/case/end),
-   operators (incl. unknown-op fodder), delimiters, holes, literals.
-   No ^ (projectors) or drv keywords: declared property-domain
-   exclusions. */
-let chars = [|
-  "l",
-  "e",
-  "t",
-  "i",
-  "n",
-  "f",
-  "u",
-  "c",
-  "a",
-  "s",
-  "d",
-  "x",
-  "y",
-  "1",
-  "2",
-  "+",
-  "*",
-  "=",
-  ">",
-  "|",
-  "-",
-  ",",
-  "(",
-  ")",
-  "[",
-  "]",
-  "\"",
-  ":",
-  "?",
-  "{",
-  "}",
-|];
-
-let action_of = (n: int): Action.t => {
-  let n = n land 0x3fffffff;
-  switch (n mod 10) {
-  | 0
-  | 1
-  | 2
-  | 3
-  | 4 => Insert(chars[n / 10 mod Array.length(chars)])
-  | 5 => Insert(" ")
-  | 6 => Insert("\n")
-  | 7 => Move(Local(Left, ByChar))
-  | 8 => Move(Local(Right, ByChar))
-  | _ => Destruct(Local(Left, ByChar))
-  };
-};
-
-let select_of = (k: int): Action.t => {
-  let d: Util.Direction.t = k mod 2 == 0 ? Left : Right;
-  switch (k / 2 mod 5) {
-  | 0 => Select(All)
-  | 1 => Select(Resize(Local(d, ByToken)))
-  | 2 => Select(Resize(Line(d)))
-  /* often, as this one ends inside tokens */
-  | _ => Select(Resize(Local(d, ByChar)))
-  };
-};
-let deletions = (d: Util.Direction.t): list(Action.t) =>
-  List.map([Action.ByChar, ByToken, BySmart], ~f=chunk =>
-    Action.Destruct(Local(d, chunk))
-  );
-/* action_of's edits, and selecting, unselecting, deleting both ways and by
-   word, projecting and probing: for laws whose domain includes projectors. */
-let wide_action_of = (~other_paste=?, n: int): Action.t => {
-  let k = n / 10;
-  switch (n mod 10) {
-  | 5 => select_of(k)
-  | 6 =>
-    List.nth_exn(
-      [
-        Action.Insert("("),
-        Insert("["),
-        Insert("{"),
-        Insert("x"),
-        Insert("="),
-      ],
-      k mod 5,
-    )
-  | 7 =>
-    List.nth_exn(
-      [
-        Action.Put_down,
-        ApplyCompletion(Next),
-        Paste("1"),
-        Paste(
-          Option.value(
-            other_paste,
-            ~default=k / 6 mod 2 == 0 ? "^^probe()" : {|"x"|},
-          ),
-        ),
-        Probe(ToggleManual),
-        Probe(RemoveAll),
-      ],
-      k mod 6,
-    )
-  | 8 =>
-    List.nth_exn(
-      [
-        Action.Format(Indent),
-        Format(Spacing),
-        Format(Pretty),
-        AdjustIndent(Right, Always),
-        AdjustIndent(Left, Always),
-        ToggleLineComment,
-      ],
-      k mod 6,
-    )
-  | 0 => select_of(k)
-  | 1 =>
-    switch (k mod 6) {
-    | 0 => Project(SetIndicated(Specific(Fold)))
-    | 1 => Project(SetIndicated(Specific(TextArea)))
-    | 2 => Project(RemoveIndicated)
-    | 3 => Probe(ToggleManual)
-    | 4 => Probe(ToggleAuto)
-    | _ => Move(Local(k / 6 mod 2 == 0 ? Left : Right, ByToken))
-    }
-  | 2 =>
-    let edits = [
-      Action.Unselect,
-      Select(SetFocus(Left)),
-      Select(SetFocus(Right)),
-      Cut,
-      ...deletions(Left) @ deletions(Right),
-    ];
-    List.nth_exn(edits, k mod List.length(edits));
-  | _ => action_of(k)
-  };
-};
-
-/* Edits of one of these programs: which, how many tokens from its end the
-   caret starts, and what each edit is drawn from. */
-let edits_of = (programs: array(string)) =>
+/* A source, a number of tokens to move left and a short sequence of edits. */
+let edits_of =
+    (
+      ~edits=EditorKeys.walk(~min=1, ~max=8, EditorKeys.burst),
+      programs: array(string),
+    ) =>
   QCheck.(
-    triple(
-      int_bound(Array.length(programs) - 1),
-      int_bound(24),
-      list_size(Gen.int_range(1, 8), int_bound(1000000)),
-    )
+    triple(int_bound(Array.length(programs) - 1), int_bound(24), edits)
   );
 let edit_program = (source, ~left, edits): (list(Action.t), Zipper.t) => {
   let actions =
@@ -199,18 +61,27 @@ let edit_program = (source, ~left, edits): (list(Action.t), Zipper.t) => {
   (actions, List.fold_left(~f=apply, ~init=z, actions));
 };
 
-let edited = (programs, ~edit, (start, left, ns)) =>
-  edit_program(programs[start], ~left, List.concat_map(ns, ~f=edit));
+let edited = (programs, (start, left, edits)) =>
+  edit_program(programs[start], ~left, edits);
 
 /* A term cannot return spaces held by holes. Compare the remaining text. */
-let print_g = (seg: Segment.t): string =>
-  Segment.without_owed_spaces(seg)
-  |> Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[]);
+let print_raw = (seg: Segment.t): string =>
+  Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[], seg);
+let print_g = seg => print_raw(Segment.without_owed_spaces(seg));
 
 /* An edit state as the semantic parse reads it: completed, and which of its
    tiles were unfinished */
 let complete = (seg: Segment.t) => {
   let result = CanonicalCompletion.for_make_term(seg);
+  /* Comparing two normalized prints alone can hide a hole whose spaces
+     survived virtual completion inside a projector. */
+  let completed = result.completed_seg;
+  if (!String.equal(print_raw(completed), print_g(completed))) {
+    QCheck.Test.fail_reportf(
+      "virtual completion left spaces owed by holes in %S",
+      print_raw(completed),
+    );
+  };
   (
     CanonicalCompletion.masks_of_records(result.shard_records),
     result.completed_seg,
@@ -259,35 +130,27 @@ let label_programs = [|
   "let t : { let a : (b=Int); type T = (c=Int) } = ? in t",
   "type T = (a=Int) in module M = { let (b=x) = ? } in ?",
 |];
-/* Those that make or unmake a label come often. */
-let label_chars =
-  Array.of_list(
-    List.concat_map(["=", ".", "(", ")"], ~f=c => [c, c, c])
-    @ ["a", "b", "[", "]", "{", "}", ",", "+", ":", "?", "_", "|", ">", ";"],
-  );
-/* Edits for [edited]: text is typed and deleted around the caret, and parts are
-   selected and wrapped. */
-let label_edit = (n: int): list(Action.t) => {
-  let k = n / 14;
-  let d: Util.Direction.t = k mod 2 == 0 ? Left : Right;
-  switch (n mod 14) {
-  | 0
-  | 1
-  | 2
-  | 3 => [Insert(label_chars[k mod Array.length(label_chars)])]
-  | 4 => [Insert(" ")]
-  | 5
-  | 6 => [Move(Local(d, ByToken))]
-  | 7 => [Move(Local(d, ByChar))]
-  | 8 => [Select(Resize(Local(d, ByToken)))]
-  | 9
-  | 10
-  | 11
-  | 12 =>
-    let opener = List.nth_exn(["(", "{", "["], k / 2 mod 3);
-    [Select(Resize(Local(d, ByToken))), Insert(opener)];
-  | _ => [Destruct(Local(d, ByChar))]
-  };
+/* Weight the general walk toward making, unmaking and wrapping labels. */
+let label_edits = programs => {
+  open QCheck.Gen;
+  let token =
+    oneof_list(EditorKeys.directions)
+    >|= ((d) => (Action.Local(d, ByToken): Action.move));
+  let wrap =
+    map2(
+      (m, c) => Action.[Select(Resize(m)), Insert(c)],
+      token,
+      oneof_list(EditorKeys.brackets),
+    );
+  let single =
+    oneof_weighted([
+      (3, EditorKeys.plain),
+      (2, map(c => Action.Insert(c), oneof_list(["=", ".", "(", ")"]))),
+      (2, map(m => Action.Move(m), token)),
+    ]);
+  let edit = oneof_weighted([(2, map(a => [a], single)), (1, wrap)]);
+  let edits = EditorKeys.walk(~min=1, ~max=8, edit);
+  edits_of(~edits, programs);
 };
 
 let show_actions = actions =>
@@ -297,9 +160,9 @@ let fuzz_labels =
   QCheck.Test.make(
     ~name="a tile molded as a label is read as one, up to an unmatched closer",
     ~count=800,
-    edits_of(label_programs),
+    label_edits(label_programs),
     ((start, _, _) as case) => {
-      let (actions, final) = edited(label_programs, ~edit=label_edit, case);
+      let (actions, final) = edited(label_programs, case);
       /* After an unmatched closing delimiter the zipper takes a parent's sort
          from what is before it, and a program molded as a whole does not:
          `1 : ?)(e.b)` is a call there. What is before it is still checked. */
@@ -366,6 +229,27 @@ let rec as_items = (seg: Segment.t): Segment.t =>
     }
   );
 
+/* A change of owner can be invisible in the printed text. */
+let changed_delimiter = (before, after) => {
+  let describe = (t: Reading.token) =>
+    Form.show(t.form) ++ QCheck.Print.list(Int.to_string, t.shards);
+  List.zip_exn(before, after)
+  |> List.find_map(~f=((a: Reading.token, b: Reading.token)) =>
+       Poly.equal(Form.label_of(a.form), Form.label_of(b.form))
+       && Poly.equal(a.shards, b.shards)
+         ? None
+         : Some(
+             Printf.sprintf(
+               "%S at %d changed from %s to %s",
+               a.word,
+               a.at,
+               describe(a),
+               describe(b),
+             ),
+           )
+     );
+};
+
 /* What of a walk does not come back from its term, if anything: each token is
    there, in its order, as the same delimiter, and with the same blanks. Items
    of a module on lines of their own come back with the `;` that they lacked, and
@@ -392,9 +276,6 @@ let lost_in_walk = (seg: Segment.t): option(string) => {
        );
   let same_token = (t: Reading.token, t': Reading.token) =>
     String.equal(t.word, t'.word);
-  let same_delimiter = (t: Reading.token, t': Reading.token) =>
-    Poly.equal(Form.label_of(t.form), Form.label_of(t'.form))
-    && Poly.equal(t.shards, t'.shards);
   let what = Printf.sprintf("%s: %S came back as %S", _, there, came);
   if (!Segment.deep_tile_complete(completed)) {
     Some(what("not completed"));
@@ -404,20 +285,14 @@ let lost_in_walk = (seg: Segment.t): option(string) => {
     Some(what("other blanks"));
   } else if (gained_semis) {
     None;
-  } else if (!
-               List.equal(
-                 same_delimiter,
-                 reading(as_items(seg)),
-                 reading(as_items(back)),
-               )) {
-    Some(what("another delimiter"));
   } else {
-    Segment.equiv_mod_grout(
-      ~mold_sorts=false,
-      as_items(seg),
-      as_items(back),
-    )
-      ? None : Some(what("other pieces"));
+    let (before, after) = (as_items(seg), as_items(back));
+    switch (changed_delimiter(reading(before), reading(after))) {
+    | Some(change) => Some(what(change))
+    | None =>
+      Segment.equiv_mod_grout(~mold_sorts=false, before, after)
+        ? None : Some(what("other pieces"))
+    };
   };
 };
 
@@ -433,6 +308,17 @@ let assume_one_lacking = (left_out: QuickAndSlow.aim, seg: Segment.t): unit => {
 let two_forms_lacking = () =>
   QuickAndSlow.aim("left out: two forms that lack a delimiter");
 
+/* The term of a walk prints with the same text, delimiters and pieces. */
+let comes_back = (left_out, actions) => {
+  let z = List.fold_left(~f=apply, ~init=Zipper.init(), actions);
+  let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+  assume_one_lacking(left_out, seg);
+  switch (lost_in_walk(seg)) {
+  | None => true
+  | Some(what) => QCheck.Test.fail_reportf("%s", what)
+  };
+};
+
 /* Asks for the text itself, to the blank, which no print promises. */
 let fuzz_roundtrip = {
   let left_out = two_forms_lacking();
@@ -442,37 +328,18 @@ let fuzz_roundtrip = {
     ~quick=2,
     ~count=200,
     "a random walk comes back from its term",
-    QCheck.(
-      list_size(Gen.int_range(10, 60), int_bound(1000000))
-      |> set_shrink(Shrink.list)
-      |> set_print(ns => show_actions(List.map(ns, ~f=action_of)))
+    EditorKeys.walk(
+      ~min=10,
+      ~max=60,
+      QCheck.Gen.map(a => [a], EditorKeys.action()),
     ),
-    ns => {
-      let z =
-        List.fold_left(
-          ~f=(z, n) => apply(z, action_of(n)),
-          ~init=Zipper.init(),
-          ns,
-        );
-      let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-      assume_one_lacking(left_out, seg);
-      switch (lost_in_walk(seg)) {
-      | None => true
-      | Some(what) => QCheck.Test.fail_reportf("%s", what)
-      };
-    },
+    comes_back(left_out),
   );
 };
 
-/* Repro helper: rebuild an edit-derived state from typed text (for
-   promoting shrunk fuzz counterexamples to targeted tests). For
-   counterexamples that need moves/destructs, fold action_of over the
-   shrunk int list instead. */
+/* Keep regressions as keys so changes to the generator cannot change them. */
 let type_string = (name: string, s: string): Zipper.t =>
-  s
-  |> String.to_list
-  |> List.map(~f=c => Action.Insert(String.make(1, c)))
-  |> apply_all_exn(name);
+  apply_all_exn(name, Test_Editing.string_to_ltr_actions(s));
 
 let typed_case = (name, str) =>
   Alcotest.test_case(
@@ -552,20 +419,17 @@ let typed_regressions = (
 
 /* Action sequences for shrunk counterexamples that pure typing cannot
    reproduce. */
-let actions_case = (name, actions: list(Action.t)) =>
+let actions_case = (~inspect=_ => (), name, actions: list(Action.t)) =>
   Alcotest.test_case(
     name,
     `Quick,
     () => {
       let z = apply_all_exn(name, actions);
       let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+      inspect(seg);
       Alcotest.(check(bool))(name, true, roundtrips(seg));
     },
   );
-
-/* The same, from the int list the fuzzer reports. */
-let replay_case = (name, ns) =>
-  actions_case(name, List.map(~f=action_of, ns));
 
 /* A missing delimiter implies a hole, which is not printed; the whitespace
    and comments the user typed beside it are. The caret first steps past the
@@ -573,11 +437,7 @@ let replay_case = (name, ns) =>
 let beside_implied_hole = (name, text) =>
   actions_case(
     name,
-    [
-      Move(Local(Right, ByChar)),
-      ...String.to_list(text)
-         |> List.map(~f=c => Action.Insert(String.make(1, c))),
-    ],
+    [Move(Local(Right, ByChar)), ...EditorKeys.typed(text)],
   );
 
 /* A text whose characters are typed in the order given by their places in it,
@@ -612,11 +472,7 @@ let hole_between_delimiters =
     `Slow,
     () => {
       let type_ = (s, z) =>
-        String.to_list(s)
-        |> List.fold_left(
-             ~f=(z, c) => apply(z, Insert(String.make(1, c))),
-             ~init=z,
-           );
+        List.fold_left(EditorKeys.typed(s), ~f=apply, ~init=z);
       let times = (n, a, z) =>
         List.fold_left(
           ~f=(z, _) => apply(z, a),
@@ -690,9 +546,47 @@ let hole_turned =
     },
   );
 
+/* Virtual completion clears the debt inside a projector only in its copy.
+   Inspect the holes directly, since print_g clears both sides itself. */
+let projector_space = seg => {
+  let owes =
+    Segment.exists_deep(
+      ~f=
+        fun
+        | Grout(g) => g.spaces > 0
+        | _ => false,
+    );
+  let debt = s =>
+    Segment.exists_deep(
+      s,
+      ~f=
+        fun
+        | Projector(p) => owes([p.syntax])
+        | _ => false,
+    );
+  let completed = CanonicalCompletion.for_make_term(seg).completed_seg;
+  Alcotest.(check(bool))("source still owes a space", true, debt(seg));
+  Alcotest.(check(bool))("completion owes none", false, debt(completed));
+};
+
 let replay_regressions = (
   "Round-Trip: Edit-Derived Replays",
   [
+    /* Seed 27. The space typed between 1 and a belongs to a hole,
+       even after the selection becomes the syntax of a projector. */
+    actions_case(
+      ~inspect=projector_space,
+      "a hole that owes a space inside a projector",
+      [
+        Insert("a"),
+        Move(Start),
+        Paste("1"),
+        Insert(" "),
+        Insert("m"),
+        Select(All),
+        Project(SetIndicated(Specific(Statics))),
+      ],
+    ),
     /* From fuzz seeds 1, 19 and 7, and one of CI's: operators beside the holes
        of a type were lost */
     typed_case("| between the pieces of a type", "type t = l e?|? in 1"),
@@ -707,59 +601,89 @@ let replay_regressions = (
       ":(| :+,l",
       [4, 5, 7, 6, 0, 2, 1, 3],
     ),
-    replay_case("glom () over stray grout", [230, 107, 220, 0]),
-    replay_case("nested orphan closers", [230, 107, 270, 230]),
-    replay_case("parens-vs-ap mold drift", [230, 276, 196, 230, 0]),
-    replay_case("orphan ] between : and *", [270, 160, 127, 220, 250]),
-    replay_case("crossed synthesized delimiters", [220, 280, 6, 220, 250]),
+    actions_case(
+      "glom () over stray grout",
+      [Insert(")"), Move(Local(Left, ByChar)), Insert("("), Insert("l")],
+    ),
+    actions_case(
+      "nested orphan closers",
+      [Insert(")"), Move(Local(Left, ByChar)), Insert(":"), Insert(")")],
+    ),
+    typed_case("parens-vs-ap mold drift", ")\n\n)l"),
+    actions_case(
+      "orphan ] between : and *",
+      [
+        Insert(":"),
+        Insert("*"),
+        Move(Local(Left, ByChar)),
+        Insert("("),
+        Insert("]"),
+      ],
+    ),
     beside_implied_hole("space before an orphan closer", " )"),
     beside_implied_hole("line before an orphan closer", "\n]"),
     beside_implied_hole("comment before an orphan closer", "# c #\n)"),
-    replay_case(
+    actions_case(
       "prefix witness right after an orphan closer",
-      [20, 177, 250, 177, 0, 30, 37, 15, 18, 50],
-    ),
-    /* From fuzz seeds 123 and 208 */
-    replay_case("> typed into a type's brackets", [270, 250, 167, 240, 180]),
-    replay_case(
-      "* typed into a type's brackets",
-      [250, 147, 270, 0, 0, 0, 240, 160],
-    ),
-    /* From fuzz seed 108 */
-    replay_case(
-      "operator in two unclosed parens at typ",
       [
-        768193,
-        393873,
-        636646,
-        264504,
-        982623,
-        138554,
-        143124,
-        681723,
-        878011,
+        Insert("t"),
+        Move(Local(Left, ByChar)),
+        Insert("]"),
+        Move(Local(Left, ByChar)),
+        Insert("l"),
+        Insert("i"),
+        Move(Local(Left, ByChar)),
+        Insert(" "),
+        Move(Local(Right, ByChar)),
+        Insert("f"),
       ],
     ),
+    /* From fuzz seeds 123 and 208 */
+    actions_case(
+      "> typed into a type's brackets",
+      [
+        Insert(":"),
+        Insert("]"),
+        Move(Local(Left, ByChar)),
+        Insert("["),
+        Insert(">"),
+      ],
+    ),
+    actions_case(
+      "* typed into a type's brackets",
+      [
+        Insert("]"),
+        Move(Local(Left, ByChar)),
+        Insert(":"),
+        Insert("l"),
+        Insert("l"),
+        Insert("l"),
+        Insert("["),
+        Insert("*"),
+      ],
+    ),
+    /* From fuzz seed 108 */
+    typed_case("operator in two unclosed parens at typ", ":f\ntd(+(>"),
     /* From fuzz seed 116: `:\n2():i` */
-    replay_case(
+    actions_case(
       "a call in a type, on a line of its own",
       [
-        920151,
-        293981,
-        38549,
-        53136,
-        369602,
-        682984,
-        287457,
-        954320,
-        142622,
-        592452,
+        Insert(":"),
+        Insert(","),
+        Destruct(Local(Left, ByChar)),
+        Insert("\n"),
+        Insert("2"),
+        Insert("i"),
+        Move(Local(Left, ByChar)),
+        Insert("("),
+        Insert(")"),
+        Insert(":"),
       ],
     ),
     deleted_in_an_unfinished_form,
     hole_between_delimiters,
     hole_turned,
-    replay_case("complete non-ctor post-parens at typ", [270, 30, 50]),
+    typed_case("complete non-ctor post-parens at typ", ":if"),
     /* #3354, shrunk to [520530, 55585, 710760, 0, 0, 1896, 0, 618769]. The
        newline turns the string into a text projector, leaving
        `?: ^^text("ll\n")`: a string where the type belongs. */
@@ -780,10 +704,7 @@ let replay_regressions = (
        spaces around it, where an expression belongs. */
     actions_case(
       "projected type at exp",
-      List.map(
-        ~f=c => Action.Insert(String.make(1, c)),
-        String.to_list(": ^^fold(Int -> Int) "),
-      )
+      EditorKeys.typed(": ^^fold(Int -> Int) ")
       @ [
         /* past the space, the projector and the other space */
         Move(Local(Left, ByChar)),

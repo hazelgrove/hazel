@@ -8,7 +8,7 @@ open Poly;
 
 let segment = z => Zipper.clear_buffer(z) |> Zipper.unselect_and_zip;
 
-let unindent = Util.StringUtil.(replace(regexp("\n *"), _, "\n"));
+let unindent = EditingPrelude.unindent;
 
 /* A comment's continuation rows move with its opening #. Ignore only
    their indentation. Strings and quoted labels keep every space.
@@ -282,7 +282,7 @@ let scenarios = {
       "^^fold(1 + 2",
     ]);
   let* keys = oneof_list([type_keys(s), [Edit(Paste(s))]]);
-  let* open_ = oneof_list(["(", "[", "{"]);
+  let* open_ = oneof_list(EditorKeys.brackets);
   let* selection =
     oneof_list([
       [],

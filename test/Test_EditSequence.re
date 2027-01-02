@@ -371,12 +371,16 @@ let step = (~evaluate=?, clipboard, m: History.Model.t, key) => {
   after;
 };
 
-let run = (~evaluate=?, ~observe, ~attempt, keys) => {
+let run = (~evaluate=?, ~observe, ~attempt, ~follow=_ => [], keys) => {
+  let focus = FocusEffect.scheduled^;
+  let input = FocusEffect.input_focus^;
   let cache = Parser.segment_cache^;
   let force = CodeWithStatics.StaticsDebounce.force_on_next^;
   Exn.protect(
     ~finally=
       () => {
+        FocusEffect.scheduled := focus;
+        FocusEffect.input_focus := input;
         Parser.segment_cache := cache;
         CodeWithStatics.StaticsDebounce.force_on_next := force;
       },
@@ -393,12 +397,13 @@ let run = (~evaluate=?, ~observe, ~attempt, keys) => {
         };
         let start = Test_Undo.mk_model();
         let init = Option.is_some(evaluate) ? elaborating(start) : start;
-        ignore(List.fold(keys, ~init, ~f=edit));
+        let current = List.fold(keys, ~init, ~f=edit);
+        ignore(List.fold(follow(current), ~init=current, ~f=edit));
       },
   );
 };
 
-let type_keys = s => Token.to_list(s) |> List.map(~f=c => Edit(Insert(c)));
+let type_keys = s => List.map(EditorKeys.typed(s), ~f=a => Edit(a));
 let at = col => Util.Point.mk(~row=0, ~col);
 let backspace = Edit(Destruct(Local(Left, ByChar)));
 let left = Edit(Move(Local(Left, ByChar)));
@@ -445,46 +450,8 @@ let slide_texts: list(string) =
   Docslides.Slides.all_slides
   |> List.map(~f=((_, pz: PersistentZipper.t)) => pz.backup_text);
 
-let fragments = [
-  "x",
-  "a",
-  "1",
-  "12",
-  " ",
-  "\n",
-  "(",
-  ")",
-  "[",
-  "]",
-  "{",
-  "}",
-  ",",
-  "|",
-  ":",
-  ";",
-  "->",
-  ".",
-  "+",
-  "-",
-  "=",
-  "=>",
-  "?",
-  "!",
-  "\"",
-  "#",
-  "if",
-  "then",
-  "else",
-  "let",
-  "in",
-  "type",
-  "case",
-  "end",
-  "fun",
-];
-
-let projector_fragments =
-  fragments @ ["::", "^^probe(1)", "^^statics(1)", "^^slider(3)", "^^fold(1)"];
+let fragments = EditorKeys.fragments;
+let projector_fragments = fragments @ EditorKeys.projected;
 
 let slide_slice = (~max_lines) => {
   open QCheck.Gen;
@@ -535,7 +502,7 @@ let point = s => {
   open QCheck.Gen;
   let rows = String.split(s, ~on='\n');
   let* row = int_bound(List.length(rows) - 1);
-  let+ col = int_bound(String.length(List.nth_exn(rows, row)));
+  let+ col = int_bound(Token.columns(List.nth_exn(rows, row)));
   Util.Point.mk(~row, ~col);
 };
 
@@ -619,34 +586,14 @@ let pastes = (~selection) => {
   ]);
 };
 
-let moves: list(Action.move) = [
-  Start,
-  End,
-  Local(Left, ByChar),
-  Local(Right, ByChar),
-  Local(Left, ByToken),
-  Local(Right, ByToken),
-  Vertical(Up, ByChar),
-  Vertical(Down, ByChar),
-  Line(Left),
-  Line(Right),
-];
-
 let block = (~slides, s) => {
   let fragments = slides ? projector_fragments : fragments;
   open QCheck.Gen;
-  let move = oneof_list(moves);
+  let move = oneof_list(EditorKeys.moves);
   let selection =
     oneof_weighted([
       (3, move >|= (m => [shift(m)])),
-      (
-        2,
-        oneof_list([
-          [Edit(Select(All))],
-          [Edit(Select(Term(Current)))],
-          [Edit(Select(Smart(2, Right)))],
-        ]),
-      ),
+      (2, EditorKeys.selection >|= (a => [Edit(a)])),
       (
         3,
         {
@@ -667,26 +614,11 @@ let block = (~slides, s) => {
     ]);
   let one = options => oneof_list(options) >|= (a => [a]);
   let delete =
-    one([
-      backspace,
-      Edit(Destruct(Local(Right, ByChar))),
-      Edit(Destruct(Local(Left, ByToken))),
-      Edit(Destruct(Local(Right, ByToken))),
-      Edit(Destruct(Line(Left))),
-      Edit(Cut),
-    ]);
-  let wrap = oneof_list(["(", "[", "{", "\"", "#"]);
+    one(List.map([Action.Cut, ...EditorKeys.deletes], ~f=a => Edit(a)));
+  let wrap = oneof_list(EditorKeys.wraps);
   oneof_weighted([
     (9, oneof_list(fragments) >|= type_keys),
-    (
-      5,
-      one([
-        backspace,
-        Edit(Destruct(Local(Right, ByChar))),
-        Edit(Insert("\n")),
-        Edit(Insert(" ")),
-      ]),
-    ),
+    (5, EditorKeys.plain >|= (a => [Edit(a)])),
     (4, delete),
     (6, one([Tab, Tab, Edit(ApplyCompletion(All))])),
     (6, move >|= (m => [Edit(Move(m))])),
@@ -712,52 +644,7 @@ let block = (~slides, s) => {
     (2, oneof_list(fragments) >|= (t => [Edit(Paste(t))])),
     (6, pastes(~selection)),
     (5, oneof_list([[Undo], [Redo], [Undo, Redo], [Undo, Undo]])),
-    (
-      3,
-      one([
-        Edit(Project(SetIndicated(Specific(Fold)))),
-        Edit(Project(RemoveIndicated)),
-        ...slides
-             ? [
-               Edit(Project(SetIndicated(Specific(Slider)))),
-               Edit(Project(SetIndicated(Specific(Checkbox)))),
-               Edit(Project(SetIndicated(Specific(TextArea)))),
-               Edit(Project(NewlineInString)),
-               Edit(Project(Focus(0, TextArea, Some(Left)))),
-               Edit(Project(Focus(0, TextArea, Some(Right)))),
-             ]
-             : [],
-      ]),
-    ),
-    (
-      3,
-      one([
-        Edit(Probe(ToggleManual)),
-        Edit(Probe(ToggleAuto)),
-        Edit(Probe(ToggleStatics)),
-        Edit(Probe(RemoveAll)),
-      ]),
-    ),
-    (
-      2,
-      one([
-        Edit(Format(Spacing)),
-        Edit(Format(Pretty)),
-        Edit(Format(Indent)),
-        Edit(AdjustIndent(Left, Always)),
-        Edit(AdjustIndent(Right, Always)),
-        Edit(ToggleLineComment),
-        ...slides
-             ? [
-               Edit(AdjustIndent(Left, AtBoundary)),
-               Edit(Buffer(Set(TyDi))),
-               Edit(Move(Goal(NextProblem(Left)))),
-               Edit(Move(Goal(NextProblem(Right)))),
-               Edit(Introduce),
-             ]
-             : [],
-      ]),
-    ),
+    (8, EditorKeys.action() >|= (a => [Edit(a)])),
     (
       2,
       {
@@ -840,7 +727,7 @@ let gestures = {
 
 /* Delete within a quoted token, across two, or in the fragment left
    when wrapping some of its text in the same delimiters. */
-let quotes = ["#", "\"", "`"];
+let quotes = EditorKeys.quotes;
 let quoted_deletion = {
   open QCheck.Gen;
   let* q = oneof_list(quotes);
@@ -954,43 +841,17 @@ let check = (~start, ~evaluate=?, ~attempt, keys) => {
   };
 };
 
-/* Drop chunks anywhere, down to individual keys. Do the same inside
-   pasted text so an entire source file need not be a single step. */
-let deletions = (xs, yield) => {
-  let rec chunks = width =>
-    if (width > 0) {
-      let rec drop = (before, after) =>
-        if (!List.is_empty(after)) {
-          let (chunk, rest) = List.split_n(after, width);
-          yield(List.rev_append(before, rest));
-          drop(List.rev_append(chunk, before), rest);
-        };
-      drop([], xs);
-      chunks(width / 2);
-    };
-  chunks(List.length(xs));
-};
-
-let shrink = (keys, yield) => {
-  deletions(keys, yield);
-  let pasted = (key, give) =>
-    switch (key) {
-    | Edit(Paste(s)) =>
-      let lines = String.split(s, ~on='\n');
-      if (List.length(lines) > 1) {
-        deletions(lines, ls =>
-          give(Edit(Paste(String.concat(~sep="\n", ls))))
-        );
-      };
-      if (String.length(s) <= 200) {
-        deletions(Token.to_list(s), cs =>
-          give(Edit(Paste(String.concat(cs))))
-        );
-      };
-    | _ => ()
-    };
-  QCheck.Shrink.list_elems(pasted, keys, yield);
-};
+let shrink =
+  EditorKeys.shrink(
+    ~paste=
+      fun
+      /* Only a literal paste owns clipboard text here. PasteClipboard
+         reads an earlier copy and other keys have no paste to shrink. */
+      | Edit(Paste(s)) => Some(s)
+      | _ => None,
+    ~of_paste=s =>
+    Edit(Paste(s))
+  );
 
 /* Replaying a whole slide can be expensive. Stop shrinking when the
    replay budget runs out and keep the shortest prefix found so far. */
@@ -1769,6 +1630,21 @@ let evaluates =
     },
   );
 
+let wide_line_end =
+  Alcotest.test_case(
+    "A click can land after a wide character and the text following it",
+    `Quick,
+    () => {
+      let rand = Stdlib.Random.State.make([|42|]);
+      let points = QCheck.Gen.generate(~rand, ~n=64, point("😀x"));
+      Alcotest.(check(bool))(
+        "end of line",
+        true,
+        List.exists(points, ~f=(p: Util.Point.t) => p.col == 3),
+      );
+    },
+  );
+
 /* The function stands where the point's label should be, so the point's error
    mark is drawn at both. The result shows the function as a fold, which has
    the same id as the hidden `fun`: the mark must not look for the latter.
@@ -1879,6 +1755,40 @@ let livelit_comment =
     },
   );
 
+/* A result can have a float where the source has an integer slider. */
+let promoted_slider =
+  Alcotest.test_case(
+    "The slider displays the literal in the result",
+    `Quick,
+    () => {
+      let has = (kind, z) =>
+        Segment.exists_deep(
+          Zipper.zip(z),
+          ~f=
+            fun
+            | Projector(p) => ProjectorCore.Kind.equal(p.kind, kind)
+            | Tile(_)
+            | Secondary(_)
+            | Grout(_) => false,
+        );
+      run(
+        ~attempt=_ => (),
+        ~evaluate=evaluate_scratch,
+        ~observe=
+          (_, _, _, m) => {
+            view_page(m);
+            Alcotest.(check(bool))("source", true, has(Slider, zipper(m)));
+            Alcotest.(check(bool))(
+              "result",
+              true,
+              Option.exists(shown_result(m), ~f=has(SliderF)),
+            );
+          },
+        [Edit(Paste("^^slider(1)>.="))],
+      );
+    },
+  );
+
 let select_across_pastes =
   Alcotest.test_case(
     "select across two type declarations pasted one after the other",
@@ -1984,6 +1894,7 @@ let tests = (
     put_down_over_partial_string,
     select_across_pastes,
     evaluates,
+    wide_line_end,
     timeout_agreement,
     different_observations,
     different_source_info,
@@ -1991,6 +1902,7 @@ let tests = (
     shown_twice,
     recut_caret,
     livelit_comment,
+    promoted_slider,
     shows_ended_constructors,
   ]
   @ law(
