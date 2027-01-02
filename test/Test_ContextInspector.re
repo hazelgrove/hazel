@@ -156,6 +156,8 @@ let tests = (
         let statement =
           switch (term.term) {
           | Theorem(_, _, { term: Theorem(_, statement, _), _ }) => statement
+          /* Any other term shape means the hardcoded two-theorem input failed
+             to parse as expected. */
           | _ => fail("expected two theorems")
           };
         let ctx = Info.ctx_of(Id.Map.find_exn(info, Exp.rep_id(statement)));
