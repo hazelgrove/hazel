@@ -564,11 +564,16 @@ svg:has(.child-line) {
   stroke: var(--token-label);
 }
 
-/* Invisible backdrop to capture clicks outside context menu */
+/* Reset the browser popover box to a transparent viewport backdrop. */
 .context-menu-backdrop {
-  position: fixed;
   inset: 0;
-  z-index: calc(var(--context-menu-z) - 1);
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: none;
+  overflow: visible;
+  background: transparent;
 }
 
 .context-menu {

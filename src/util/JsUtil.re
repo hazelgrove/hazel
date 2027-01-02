@@ -452,12 +452,21 @@ let adjust_scroll = (container: Js.t(Dom_html.element), delta: float) =>
     container##.scrollTop := Js.float(target);
   };
 
+type reveal =
+  | Minimal
+  | WithMargin;
+
 /* Give up padding before hiding part of a row. If even the unpadded
    row cannot fit, keep its start in view on every request. */
-let reveal_delta = (~viewport as (lo, hi), ~element as (first, last)): float => {
+let reveal_delta =
+    (mode, ~viewport as (lo, hi), ~element as (first, last)): float => {
   let size = hi -. lo;
   let spare = size -. (last -. first);
-  let margin = Float.min(size *. 0.10, Float.max(0., spare /. 2.));
+  let margin =
+    switch (mode) {
+    | Minimal => 0.
+    | WithMargin => Float.min(size *. 0.10, Float.max(0., spare /. 2.))
+    };
   let before = first -. (lo +. margin);
   let after = last -. (hi -. margin);
   if (Float.(before < 0. || spare < 0.)) {
@@ -513,7 +522,11 @@ let scroll_vertically_into_view =
   };
   adjust_scroll(
     container,
-    reveal_delta(~viewport=edges(container), ~element=edges(el)),
+    reveal_delta(
+      WithMargin,
+      ~viewport=edges(container),
+      ~element=edges(el),
+    ),
   );
 };
 
@@ -569,7 +582,12 @@ let caret_in_view = (): bool =>
    the destination, in pixels relative to the code container, on the caret
    itself. Its inline position and size are unaffected by the transform. */
 let reveal_caret =
-    (caret: Js.t(Dom_html.element), code: Js.t(Dom_html.element)) => {
+    (
+      ~row_height,
+      mode,
+      caret: Js.t(Dom_html.element),
+      code: Js.t(Dom_html.element),
+    ) => {
   let origin = code##getBoundingClientRect;
   let style = caret##.style;
   let span = (start, offset, size) => {
@@ -580,6 +598,7 @@ let reveal_caret =
     CodeScroll.scroll_by(
       scroller,
       reveal_delta(
+        WithMargin,
         ~viewport=CodeScroll.visible_x(scroller),
         ~element=span(origin##.left, style##.left, style##.width),
       ),
@@ -589,22 +608,26 @@ let reveal_caret =
     find_scroll_container(caret),
     ~f=container => {
       let bounds = container##getBoundingClientRect;
-      adjust_scroll(
-        container,
-        reveal_delta(
-          ~viewport=(
-            Js.to_float(bounds##.top),
-            Js.to_float(bounds##.bottom),
-          ),
-          ~element=span(origin##.top, style##.top, style##.height),
-        ),
-      );
+      let top = Js.to_float(bounds##.top);
+      let bottom = Js.to_float(bounds##.bottom);
+      let (first, last) = span(origin##.top, style##.top, style##.height);
+      let delta =
+        reveal_delta(mode, ~viewport=(top, bottom), ~element=(first, last));
+      /* The caret shadow scales with the font. Even a shadow taller
+         than the one-pixel edge tolerance must not move a visible row. */
+      let fits = Float.(row_height <= bottom - top);
+      let visible = Float.(first >= top && first + row_height <= bottom);
+      switch (mode) {
+      | Minimal when visible || fits && Float.(abs(delta) <= 1.) => ()
+      | Minimal
+      | WithMargin => adjust_scroll(container, delta)
+      };
     },
   );
 };
 
 /* Resolve the caret in the selected cell after layout. */
-let scroll_cursor_into_view_if_needed = () => {
+let scroll_cursor_into_view_if_needed = (~row_height, mode, ()) => {
   let caret =
     switch (get_elem_in_selected_cell("caret")) {
     | Some(_) as el => el
@@ -613,7 +636,7 @@ let scroll_cursor_into_view_if_needed = () => {
   Option.iter(caret, ~f=caret =>
     Option.iter(
       find_ancestor_with_class(caret, "code-container"),
-      ~f=reveal_caret(caret),
+      ~f=reveal_caret(~row_height, mode, caret),
     )
   );
 };
