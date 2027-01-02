@@ -533,16 +533,30 @@ module Selection = {
     | TheoremExercise(TheoremExerciseMode.Selection.t);
 
   let clamp = (~selection: t, model: Model.t): t =>
-    switch (selection) {
-    | Derivation(s) =>
-      switch (List.nth_exn(model.exercises, model.current)) {
-      | Derivation(e) =>
-        Derivation(DerivationExerciseMode.Selection.clamp(~selection=s, e))
-      | Code(_)
-      | Theorem(_) => selection
-      }
-    | Code(_)
-    | TheoremExercise(_) => selection
+    switch (selection, Model.get_current(model)) {
+    | (Derivation(s), Derivation(e)) =>
+      Derivation(DerivationExerciseMode.Selection.clamp(~selection=s, e))
+    | (Code(Cell(pos, s)), Code(e)) =>
+      /* A selected hidden bug can outlive its index. */
+      let cell =
+        switch (CodeExercise.get_stitched(pos, e.cells)) {
+        | c => Some(c)
+        | exception (Invalid_argument(_)) => None
+        };
+      Code(Cell(pos, CellEditor.Selection.clamp(~selection=s, cell)));
+    | (TheoremExercise(s), Theorem(e)) =>
+      let clamp = (selection, cell) =>
+        CellEditor.Selection.clamp(~selection, Some(cell));
+      TheoremExercise(
+        switch (s) {
+        | Prelude(s) => Prelude(clamp(s, e.cells.prelude))
+        | Lemmas(s) => Lemmas(clamp(s, e.cells.lemmas))
+        | Theorem(s) => Theorem(clamp(s, e.cells.theorem))
+        | TextBox => TextBox
+        },
+      );
+    /* A text box or a selection from another exercise names no current cell. */
+    | _ => selection
     };
 
   let get_cursor_info =

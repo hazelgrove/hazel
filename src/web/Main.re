@@ -4,7 +4,10 @@ open Web;
 module Bonsai = Bonsai_web_proc.Bonsai;
 open Bonsai.Let_syntax;
 
-let scroll_to_caret = ref(Some(JsUtil.Minimal));
+type reveal_request =
+  | Caret(JsUtil.reveal)
+  | Step(Haz3lcore.CachedSyntax.owner);
+let reveal = ref(Some(Caret(JsUtil.Minimal)));
 
 /* Per-slide scroll memory for tutorial mode. Each slide remembers where the
    user last left it; revisiting a slide restores that scroll position, while
@@ -126,11 +129,11 @@ let apply =
   /* Runs before the re-render, so caret_in_view sees the layout the user is
      looking at, not the one this action is about to make. */
   switch (updated.scroll) {
-  | Updated.Jump => scroll_to_caret := Some(JsUtil.WithMargin)
-  | Always => scroll_to_caret := Some(JsUtil.Minimal)
-  | IfCaretVisible
-      when Option.is_none(scroll_to_caret^) && JsUtil.caret_in_view() =>
-    scroll_to_caret := Some(JsUtil.Minimal)
+  | Updated.Jump => reveal := Some(Caret(JsUtil.WithMargin))
+  | Always => reveal := Some(Caret(JsUtil.Minimal))
+  | NewStep(owner) => reveal := Some(Step(owner))
+  | IfCaretVisible when Option.is_none(reveal^) && JsUtil.caret_in_view() =>
+    reveal := Some(Caret(JsUtil.Minimal))
   | IfCaretVisible
   | Never => ()
   };
@@ -159,7 +162,7 @@ let apply =
           JsUtil.set_main_scroll_top(top);
         },
       );
-    scroll_to_caret := None;
+    reveal := None;
   | (Some(_), None) => pending_scroll_restore := None
   | (Some(_), Some(_))
   | (None, Some(_))
@@ -316,7 +319,18 @@ let start = default_model => {
           ~editor_key=shift_key,
           ~cells,
           ~editor=shift_editor,
-          ~reveal=scroll_to_caret^,
+          ~reveal=
+            Option.map(
+              reveal^,
+              ~f=
+                fun
+                | Caret(mode) =>
+                  JsUtil.scroll_cursor_into_view_if_needed(
+                    ~row_height=globals.live.font_metrics.row_height,
+                    mode,
+                  )
+                | Step(owner) => Drawer.follow_last_step(owner),
+            ),
           ~restore=pending_scroll_restore^,
           ~animate=globals.settings.core.statics,
           ~follow_rows=() => {
@@ -327,7 +341,7 @@ let start = default_model => {
               );
           },
         );
-        scroll_to_caret := None;
+        reveal := None;
       },
       (),
     );

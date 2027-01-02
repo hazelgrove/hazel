@@ -6,16 +6,32 @@ open Web;
  * path the UI uses (Globals(ActiveEditor(_)) for edits, Globals(Undo/Redo)
  * for history navigation). */
 
-let mk_model = (): History.Model.t => {
-  let globals = Globals.Model.init();
+let saved_scratch = settings => {
   let (default_current, slides) = Lazy.force(Init.startup).scratch;
   let default_names = List.map(~f=fst, slides);
+  ScratchMode.Persist.load_all(
+    "scratch",
+    ~settings,
+    ~default_names,
+    ~default_current,
+  );
+};
+
+let mk_model =
+    (~autoprobe=?, ~tail_probe=true, ~scratch=?, ()): History.Model.t => {
+  let globals = Globals.Model.init();
+  let globals = {
+    ...globals,
+    settings: {
+      ...globals.settings,
+      autoprobe_mode:
+        Option.value(autoprobe, ~default=globals.settings.autoprobe_mode),
+      tail_probe,
+    },
+  };
   let scratch =
-    ScratchMode.Persist.load_all(
-      "scratch",
-      ~settings=globals.settings.core,
-      ~default_names,
-      ~default_current,
+    Option.value_or_thunk(scratch, ~default=() =>
+      saved_scratch(globals.settings.core)
     );
   let editors: Editors.Model.t = Scratch(scratch);
   let page: Page.Model.t = {
@@ -80,8 +96,11 @@ let pinned = (model: History.Model.t) =>
 /* "1" with a manual probe on it; placing one needs statics. */
 let with_probe = (): History.Model.t => {
   CodeWithStatics.StaticsDebounce.force_on_next := true;
+  /* without the ⇓ tail probe: on "1" it would hold an ephemeral probe,
+     which ToggleManual suppresses instead of placing a manual one */
+  let m = mk_model(~tail_probe=false, ());
   let m =
-    apply(mk_model(), insert("1"))
+    apply(m, insert("1"))
     |> History.Update.calculate(
          ~schedule_action=_ => (),
          ~is_edited=true,
@@ -376,6 +395,141 @@ let tests = (
           "redo pastes again",
           "let foobar = 1 in foobaz",
           text_of(m6),
+        );
+      },
+    ),
+    test_case(
+      "undo keeps the current font metrics",
+      `Quick,
+      () => {
+        /* On load a slide's default is applied (historic) before the font
+           is first measured, so the undo entry holds placeholder metrics */
+        let m0 = mk_model();
+        let m1 = apply(m0, insert("1"));
+        let fm: FontMetrics.t = {
+          row_height: 25.,
+          col_width: 10.4,
+        };
+        let m2 = apply(m1, Globals(SetFontMetrics(fm)));
+        let m3 = apply(m2, undo);
+        check(
+          bool,
+          "undo kept the measured font",
+          true,
+          FontMetrics.equal(m3.current.globals.live.font_metrics, fm),
+        );
+        /* Re-measure (e.g. zoom) while undone: redo keeps the new metrics,
+           not the ones the redo entry was taken with */
+        let fm2: FontMetrics.t = {
+          row_height: 30.,
+          col_width: 12.,
+        };
+        let m4 = apply(m3, Globals(SetFontMetrics(fm2)));
+        let m5 = apply(m4, redo);
+        check(
+          bool,
+          "redo kept the re-measured font",
+          true,
+          FontMetrics.equal(m5.current.globals.live.font_metrics, fm2),
+        );
+      },
+    ),
+    test_case(
+      "undo and redo keep the held modifier keys",
+      `Quick,
+      () => {
+        /* Cmd+Z runs with Cmd held; the snapshot was taken with it up */
+        let m0 = mk_model();
+        let m1 = apply(m0, insert("1"));
+        let m2 = apply(m1, Globals(SetMetaDown(true)));
+        let m3 = apply(m2, undo);
+        check(
+          bool,
+          "undo kept Cmd held",
+          true,
+          m3.current.globals.live.meta_down,
+        );
+        /* Redo from the command palette, with Cmd released; the redo entry
+           was taken with it held */
+        let m4 = apply(m3, Globals(SetMetaDown(false)));
+        let m5 = apply(m4, redo);
+        check(
+          bool,
+          "redo kept Cmd released",
+          false,
+          m5.current.globals.live.meta_down,
+        );
+      },
+    ),
+    test_case(
+      "undo keeps the visible rows within the same editor",
+      `Quick,
+      () => {
+        let rows = (first, last): Globals.VisibleRows.t => {
+          first,
+          last,
+        };
+        let m0 =
+          apply(
+            mk_model(~autoprobe=All, ()),
+            Globals(UpdateVisibleRows(Some(rows(0, 40)))),
+          );
+        let m1 = apply(m0, insert("1"));
+        /* Scroll down: the snapshot still holds the old range */
+        let m2 =
+          apply(m1, Globals(UpdateVisibleRows(Some(rows(30, 70)))));
+        let m3 = apply(m2, undo);
+        check(
+          bool,
+          "undo kept the scrolled range",
+          true,
+          Option.equal(
+            Globals.VisibleRows.equal,
+            m3.current.globals.live.visible_rows,
+            Some(rows(30, 70)),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "undo into another editor resets the visible rows",
+      `Quick,
+      () => {
+        /* The live range belongs to the current slide; a restored state
+           showing a different slide has it re-measured */
+        let rows = (first, last): Globals.VisibleRows.t => {
+          first,
+          last,
+        };
+        let key = (m: History.Model.t) =>
+          Editors.Model.editor_key(m.current.editors);
+        let m0 =
+          apply(
+            mk_model(~autoprobe=All, ()),
+            Globals(UpdateVisibleRows(Some(rows(0, 40)))),
+          );
+        /* Adding a slide is undoable and switches to the new slide */
+        let m1 = apply(m0, Editors(Scratch(AddSlide)));
+        check(
+          bool,
+          "switched to another slide",
+          true,
+          !String.equal(key(m1), key(m0)),
+        );
+        let m2 =
+          apply(m1, Globals(UpdateVisibleRows(Some(rows(30, 70)))));
+        let m3 = apply(m2, undo);
+        check(
+          string,
+          "undo went back to the first slide",
+          key(m0),
+          key(m3),
+        );
+        check(
+          bool,
+          "undo reset the range",
+          true,
+          Option.is_none(m3.current.globals.live.visible_rows),
         );
       },
     ),

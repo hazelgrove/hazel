@@ -425,7 +425,9 @@ let prints_inline_as_in_full = (value: Exp.t): bool => {
 /* Use the editor's rule for split tiles and folds, including hidden pieces. */
 let distinct_ids = seg => {
   let distinct = ref(true);
-  Test_EditSequence.iter_duplicate_ids(seg, ~f=(_, _) => distinct := false);
+  Test_EditSequence.iter_duplicate_ids(~result=true, seg, ~f=(_, _) =>
+    distinct := false
+  );
   distinct^;
 };
 

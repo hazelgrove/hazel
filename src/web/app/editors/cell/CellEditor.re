@@ -45,19 +45,62 @@ module Model = {
     result: EvalResult.Model.init |> EvalResult.Model.persist,
   };
 
+  let place = (editor: CodeEditable.Model.t, drawers) => {
+    let ed = editor.editor;
+    let syntax =
+      CachedSyntax.with_drawers(ed.state.zipper, drawers, ed.syntax);
+    phys_equal(syntax, ed.syntax)
+      ? editor
+      : {
+        ...editor,
+        editor: {
+          ...ed,
+          syntax,
+        },
+      };
+  };
+
+  let with_editor = (editor: Editor.t, cell: t): t => {
+    ...cell,
+    editor:
+      place(
+        {
+          ...cell.editor,
+          editor,
+        },
+        cell.editor.editor.syntax.drawers,
+      ),
+  };
+
+  /* One drawer holds every proof on its line. A folded line has none,
+     even though its proof steps are kept for when it opens again. */
+  let mounted_proofs = (model: t) =>
+    Id.Map.data(model.editor.editor.syntax.drawers.proofs)
+    |> List.concat_map(~f=(d: CachedSyntax.drawer(_)) => d.content);
+
   let to_string = (model: t) => model.editor |> CodeEditable.Model.to_string;
 };
 
 module Update = {
+  open Util;
   open Updated;
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | MainEditor(CodeEditable.Update.t)
-    | ResultAction(EvalResult.Update.t);
+    | ResultAction(EvalResult.Update.t)
+    | DrawerRows(Haz3lcore.CachedSyntax.owner, int);
 
   let update = (~settings, action, model: Model.t) => {
     switch (action) {
+    | DrawerRows(key, n) =>
+      /* A queued resize can arrive after the drawer has gone. */
+      let drawers =
+        CachedSyntax.resize(key, n, model.editor.editor.syntax.drawers);
+      Updated.return_quiet({
+        ...model,
+        editor: Model.place(model.editor, drawers),
+      });
     | MainEditor(action) =>
       let* editor =
         CodeEditable.Update.update(~settings, action, model.editor);
@@ -86,6 +129,14 @@ module Update = {
         );
       {
         ...updated,
+        /* Only the cell that received the step knows which opening
+           should follow it when the page has its new rows. */
+        scroll:
+          switch (action, model.editor.editor.syntax.drawers.steps) {
+          | (ProbeStepperAction(a), Some(d)) when ProbeSteps.steps(a) =>
+            NewStep(d.owner)
+          | _ => updated.scroll
+          },
         recalculate: updated.recalculate || needs_recalc,
         model: {
           ...model,
@@ -99,6 +150,8 @@ module Update = {
       (
         ~settings,
         ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
+        ~tail_probe=false,
+        ~drawers=false,
         ~is_edited,
         ~statics_mode=StaticsMode.Normal,
         ~queue_worker,
@@ -112,6 +165,7 @@ module Update = {
       CodeEditable.Update.calculate(
         ~settings,
         ~autoprobe_mode,
+        ~tail_probe,
         ~is_edited,
         ~statics_mode,
         ~stitch,
@@ -123,8 +177,12 @@ module Update = {
     /* Save probe results reference before result calculation */
     let probes_before = EvalResult.Model.probe_results(result);
     /* Calculate result (may produce new dynamics from worker) */
-    let calculate_result = (editor, result) =>
+    let calculate_result = (editor: CodeEditable.Model.t, result) =>
       EvalResult.Update.calculate(
+        ~result_row=!drawers,
+        ~last_expression=editor.editor.syntax.last_expression,
+        ~tail=editor.editor.state.zipper.refractors.tail_target,
+        ~stepping=editor.editor.state.zipper.refractors.stepping,
         ~settings={
           ...settings,
           assist: false,
@@ -163,6 +221,7 @@ module Update = {
         CodeEditable.Update.calculate(
           ~settings,
           ~autoprobe_mode,
+          ~tail_probe,
           ~is_edited=false,
           /* A forced check already ran. An explicit deferral still holds. */
           ~statics_mode=statics_mode == StaticsMode.Defer ? Defer : Normal,
@@ -180,8 +239,35 @@ module Update = {
     let result =
       phys_equal(first_statics, editor.statics)
         ? result : calculate_result(editor, result);
+    /* Only now are auto-probes and the run's samples known. Both the
+       layout and the view take this list. Keep a measurement precisely
+       while the drawer that produced it is present. */
+    let syntax = editor.editor.syntax;
+    let proofs =
+      drawers && settings.dynamics
+        ? Theorems.drawers(
+            ~measured=syntax.measured,
+            ~settings,
+            result.theorems,
+          )
+        : [];
+    let live =
+      switch (
+        editor.editor.state.zipper.refractors.stepping,
+        result.probe_steps,
+      ) {
+      | (Some(span), Some({ exp: Some(_), _ } as ps))
+          when
+            settings.dynamics && Language.Sample.equal_span_ref(span, ps.span) => [
+          (CachedSyntax.Steps(span), ProbeSteps.rows(~settings, ps)),
+          ...proofs,
+        ]
+      | _ => proofs
+      };
+    let drawers =
+      CachedSyntax.live_drawers(~edited=is_edited, live, syntax.drawers);
     {
-      editor,
+      editor: Model.place(editor, drawers),
       result,
     };
   };
@@ -193,6 +279,36 @@ module Selection = {
   type t =
     | MainEditor
     | Result(EvalResult.Selection.t);
+
+  /* A slide switch can remove a drawer during update, a new result
+     during calculate. Exercises can also show proofs outside drawers. */
+  let clamp = (~selection: t, ~proof_drawers=false, cell: option(Model.t)): t => {
+    let gone =
+      switch (selection) {
+      | Result(ProbeSteps(span, _)) =>
+        !
+          Option.exists(cell, ~f=m =>
+            Option.exists(m.editor.editor.syntax.drawers.steps, ~f=d =>
+              Language.Sample.equal_span_ref(d.content, span)
+            )
+          )
+      | Result(Theorems((id, _))) =>
+        proof_drawers
+        && !
+             Option.exists(cell, ~f=m =>
+               List.mem(Model.mounted_proofs(m), id, ~equal=Id.equal)
+             )
+      | MainEditor
+      | Result(Evaluation(_))
+      | Result(Stepper(_)) => false
+      };
+    if (gone) {
+      FocusEffect.schedule_editor();
+      MainEditor;
+    } else {
+      selection;
+    };
+  };
 
   let get_cursor_info =
       (~inject: Update.t => Ui_effect.t(unit), ~selection, model: Model.t)
@@ -226,6 +342,14 @@ module Selection = {
 module View = {
   type event =
     | MakeActive(Selection.t);
+
+  let dynamics = (~tail, ~toggle_tail=?, model: Model.t) =>
+    EvalResult.View.dynamics(
+      ~proofs=Model.mounted_proofs(model),
+      ~tail,
+      ~toggle_tail?,
+      model.result,
+    );
 
   let view =
       (
@@ -275,8 +399,92 @@ module View = {
         ~locked,
         model.result,
       );
+    let tail = model.editor.editor.state.zipper.refractors.tail_target;
+    let steps_inject = a => inject(ResultAction(a));
+    let syntax = model.editor.editor.syntax;
+    let drawer = ({ id, program_value, _ }: ProjectorBase.info) =>
+      switch (syntax.drawers.steps, model.result.probe_steps) {
+      | (Some({ content: span, owner, _ }), Some(ps))
+          when Id.equal(span.probe_id, id) =>
+        let node =
+          ProbeSteps.view(
+            ~globals,
+            ~inject=a => steps_inject(ProbeStepperAction(a)),
+            ~selected=
+              switch (selected) {
+              | Some(Result(ProbeSteps(span, f)))
+                  when Language.Sample.equal_span_ref(span, ps.span) =>
+                Some(f)
+              | _ => None
+              },
+            ~take_focus=
+              f => signal(MakeActive(Result(ProbeSteps(ps.span, f)))),
+            ~close=inject(MainEditor(Perform(Probe(HideSteps)))),
+            ~stepped=
+              switch (
+                Haz3lcore.TermData.segment(
+                  ps.span.probe_id,
+                  model.editor.editor.syntax.term_data,
+                )
+              ) {
+              | Some(seg) => ProbeSteps.title(seg)
+              | None => ""
+              },
+            ps,
+          );
+        Some(
+          Drawer.view(
+            ~globals,
+            ~owner,
+            ~report=(key, n) => inject(DrawerRows(key, n)),
+            ~cls="steps-drawer",
+            node,
+          ),
+        );
+      /* A regular probe at the last expression owns its own rows.
+         Only the program drawer can show a stop after the code. */
+      | _ when program_value =>
+        EvalResult.Model.stopped(~tail, model.result)
+        |> Option.map(~f=EvalResult.View.stopped_view(~globals))
+      | _ => None
+      };
+    let proofs =
+      Id.Map.to_alist(syntax.drawers.proofs)
+      |> List.filter_map(
+           ~f=((id, { content: group, owner, _ }: CachedSyntax.drawer(_))) => {
+           let views =
+             List.filter_map(
+               group,
+               ~f=
+                 Theorems.View.view_one(
+                   ~globals,
+                   ~inject=a => steps_inject(TheoremsAction(a)),
+                   ~take_focus=
+                     f => signal(MakeActive(Result(Theorems(f)))),
+                   ~selected=
+                     switch (selected) {
+                     | Some(Result(Theorems(f))) => Some(f)
+                     | _ => None
+                     },
+                   model.result.theorems,
+                 ),
+             );
+           List.is_empty(views)
+             ? None
+             : Some((
+                 id,
+                 Drawer.view(
+                   ~globals,
+                   ~owner,
+                   ~report=(key, n) => inject(DrawerRows(key, n)),
+                   ~cls="proof-drawer",
+                   Virtual_dom.Vdom.Node.div(views),
+                 ),
+               ));
+         });
     let editor =
       CodeEditable.View.view(
+        ~drawer,
         ~globals,
         ~shown=false,
         ~signal=
@@ -294,6 +502,7 @@ module View = {
                 focus: selected == Some(MainEditor) ? Some() : None,
               }),
         ~overlays=overlays(model.editor.editor),
+        ~proofs,
         ~lines,
         ~gutter=true,
         ~cull,
@@ -304,7 +513,14 @@ module View = {
         model.editor,
       );
     div(
-      ~attrs=[Attr.classes(["cell", locked ? "locked" : "unlocked"])],
+      ~attrs=[
+        Attr.classes(
+          ["cell", locked ? "locked" : "unlocked"]
+          @ (
+            EvalResult.Model.eval_is_pending(model.result) ? ["running"] : []
+          ),
+        ),
+      ],
       Option.to_list(caption)
       @ [
         /* The code scrolls sideways in this box (cell.css), so a long line

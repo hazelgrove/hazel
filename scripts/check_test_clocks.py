@@ -38,6 +38,8 @@ ALLOWED = {
     ("test/Test_LoadTimeline.re", "var setInterval = function (f) { ticks.push(f); return f; };"),
     ("test/Test_LoadTimeline.re", "var setTimeout = function (f) { timeouts.push(f); };"),
     ("test/Test_LateResults.re", '("setTimeout", Js.Unsafe.inject(Js.wrap_callback(set_timer))),'),
+    # The worker slices are delivered synchronously by the test.
+    ("test/Test_LiveDrawers.re", '("setTimeout", Js.Unsafe.eval_string("(f => f())")),'),
 }
 
 

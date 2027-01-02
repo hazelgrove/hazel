@@ -74,8 +74,7 @@ let extent =
  * must reach as far, for its line numbers to stick to the box's edge and its
  * rows to take clicks. A drawer's stripe is as wide as the editor, so its
  * content counts instead, or the editor could never shrink again. */
-let displays_size =
-    (~shift, box: Js.t(Dom_html.element)): option((float, float)) =>
+let displays_size = (~shift, box: Js.t(Dom_html.element)) =>
   Option.map(
     code_editor(box),
     ~f=editor => {
@@ -90,13 +89,42 @@ let displays_size =
             bottom -. Js.to_float(rect##.top),
           )
         );
+      /* The drawer layer starts at the first column even when the
+         gutter sticks. Measure it here and leave the code container
+         for culling, which needs its position after scrolling. */
+      let bounds = selector =>
+        box##querySelector(Js.string(selector))
+        |> Js.Opt.to_option
+        |> Option.map(~f=Util.AfterLayout.bounds);
+      let origin =
+        bounds(":scope > .code-editor > .code-container > .refractors")
+        |> Option.value_map(~default=0., ~f=layer =>
+             Js.to_float(layer##.left) -. Js.to_float(rect##.left)
+           );
       let (width, height) = width_and_height(~shift, ".offside-wrapper");
-      let (_, stripe_height) = width_and_height(".below-wrapper");
+      /* The program value follows the text. Measuring it back into
+         min-height would force a second layout on every Enter. */
+      /* The controls of an open proof step hang below their drawer. */
+      let (_, stripe_height) =
+        width_and_height(
+          ".below-wrapper:not(.program-value), .below-wrapper .proof-context-box",
+        );
       let (stripe_width, _) =
         width_and_height(
-          ".below-wrapper > .rich-drawer, .below-wrapper > .live-offside > *",
+          ".below-wrapper > .rich-drawer, .below-wrapper:not(.program-value) > .live-offside > *",
         );
-      (Float.max(width, stripe_width), Float.max(height, stripe_height));
+      /* Measure a sticky value at its original position. Its moving
+         right edge would change the reserved width on every scroll. */
+      let value_width =
+        bounds(".below-wrapper.program-value > .live-offside")
+        |> Option.value_map(~default=0., ~f=v =>
+             origin +. Js.to_float(v##.width)
+           );
+      (
+        Float.max(width, Float.max(stripe_width, value_width)),
+        Float.max(height, stripe_height),
+        origin,
+      );
     },
   );
 
@@ -122,14 +150,17 @@ let has_displays = (box: Js.t(Dom_html.element)): bool => {
    until after the menu reads can change scrollLeft under an open menu. */
 let measure = (~shift, box: Js.t(Dom_html.element)): Util.AfterLayout.write => {
   let displays = displays_size(~shift, box);
+  let width = Float.of_int(box##.clientWidth);
   () => {
     Option.iter(
       displays,
-      ~f=((width, height)) => {
+      ~f=((width, height, origin)) => {
+        set_box_var(box, "--code-box-origin", origin);
         set_box_var(box, displays_width_var, width);
         set_box_var(box, displays_height_var, height);
       },
     );
+    set_box_var(box, "--drawer-width", width);
   };
 };
 

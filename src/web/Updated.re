@@ -4,21 +4,25 @@ open Util;
    scrolls only if the caret was in view before the action: for re-measures
    that move the caret without the user moving it, which should keep a
    visible caret visible but not pull the view back to a caret the user has
-   scrolled away from. */
+   scrolled away from. NewStep scrolls a drawer's newest step into view
+   instead, once the drawer has its rows. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type scroll =
   | Never
   | Always
   | Jump
-  | IfCaretVisible;
+  | IfCaretVisible
+  | NewStep(Haz3lcore.CachedSyntax.owner);
 
 /* The stronger of two requests, for merging several actions' results */
 let merge_scroll = (a: scroll, b: scroll): scroll =>
   switch (a, b) {
-  | (Jump, Jump | Always | IfCaretVisible | Never)
-  | (Always | IfCaretVisible | Never, Jump) => Jump
-  | (Always, Always | IfCaretVisible | Never)
-  | (IfCaretVisible | Never, Always) => Always
+  | (Jump, Jump | Always | NewStep(_) | IfCaretVisible | Never)
+  | (Always | NewStep(_) | IfCaretVisible | Never, Jump) => Jump
+  | (Always, Always | NewStep(_) | IfCaretVisible | Never)
+  | (NewStep(_) | IfCaretVisible | Never, Always) => Always
+  | (NewStep(_) | IfCaretVisible | Never, NewStep(_) as step)
+  | (NewStep(_) as step, IfCaretVisible | Never) => step
   | (IfCaretVisible, IfCaretVisible | Never)
   | (Never, IfCaretVisible) => IfCaretVisible
   | (Never, Never) => Never

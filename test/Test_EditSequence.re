@@ -82,6 +82,8 @@ let check_probe_targets = (seen, r: Refractors.t) => {
   Util.Id.Map.iter_keys(r.multis.ephemerals, ~f=id => live("ephemeral", id));
   Util.Id.Map.iter_keys(r.multis.suppressed, ~f=id => live("suppressed", id));
   List.iter(r.autoprobe_target, ~f=id => live("autoprobe", id));
+  Option.iter(r.tail_target, ~f=id => live("tail", id));
+  Option.iter(r.stepping, ~f=s => live("stepping", s.probe_id));
   Option.iter(
     r.pending_probe_cursor,
     ~f=List.iter(~f=id => live("pending", id)),
@@ -93,12 +95,22 @@ let check_probe_targets = (seen, r: Refractors.t) => {
    in projectors, blanks and comments. One id may stand on several pieces only
    if they are shards of one tile that is not whole, and each shard once:
    `let x = 1` and an `in` further on are two pieces of the one form that
-   they will be. In a result, the fold of a function has the function's id, so
-   that a mark on the function is drawn on the fold. */
-let pieces_by_id = (~on_duplicate, segment) => {
+   they will be. In a ~result, a fold can have the id of what it hides, so that
+   a mark on a function is drawn on its fold. */
+let pieces_by_id = (~result=false, ~on_duplicate, segment) => {
   let seen: Hashtbl.t(Util.Id.t, list(Piece.t)) =
     Hashtbl.create((module Util.Id.Key));
-  let are_apart = (p: Piece.t, q: Piece.t) =>
+  /* ExpToSegment.fold_fun_if can put parentheses around the function.
+     Only the head of what is hidden may have the fold's id, never a piece
+     nested in it. */
+  let rec represents = (p, pieces: Segment.t) =>
+    switch (List.filter(pieces, ~f=q => !Piece.is_secondary(q))) {
+    | [Tile({ form: Form.Compound(Parens), children: [inside], _ })] =>
+      represents(p, inside)
+    | [head, ..._] => phys_equal(head, p)
+    | [] => false
+    };
+  let may_share = (p: Piece.t, q: Piece.t) =>
     switch (p, q) {
     | (Tile(t), Tile(u)) =>
       Form.equal(t.form, u.form)
@@ -106,35 +118,34 @@ let pieces_by_id = (~on_duplicate, segment) => {
            List.exists(t.shards, ~f=i =>
              List.mem(u.shards, i, ~equal=Int.equal)
            )
+    | (Tile(_), Projector({ kind: Fold, syntax, _ })) when result =>
+      represents(p, [syntax])
     | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) => false
     };
-  let rec visit = (~folds, p: Piece.t) => {
+  let rec visit = (p: Piece.t) => {
     let id = Piece.id(p);
-    let others =
-      Hashtbl.find_multi(seen, id)
-      |> List.filter(~f=q => !List.mem(folds, q, ~equal=phys_equal));
-    if (!List.for_all(others, ~f=are_apart(p))) {
+    let others = Hashtbl.find_multi(seen, id);
+    if (!List.for_all(others, ~f=may_share(p))) {
       on_duplicate(id, [p, ...others]);
     };
     Hashtbl.add_multi(seen, ~key=id, ~data=p);
     switch (p) {
-    | Tile(t) => List.iter(t.children, ~f=List.iter(~f=visit(~folds)))
-    | Projector({ kind: Fold, syntax, _ }) =>
-      visit(~folds=[p, ...folds], syntax)
-    | Projector({ syntax, _ }) => visit(~folds, syntax)
+    | Tile(t) => List.iter(t.children, ~f=List.iter(~f=visit))
+    | Projector({ syntax, _ }) => visit(syntax)
     | Grout(_)
     | Secondary(_) => ()
     };
   };
-  List.iter(segment, ~f=visit(~folds=[]));
+  List.iter(segment, ~f=visit);
   seen;
 };
 
-let iter_duplicate_ids = (segment, ~f) =>
-  ignore(pieces_by_id(~on_duplicate=f, segment));
+let iter_duplicate_ids = (~result=false, segment, ~f) =>
+  ignore(pieces_by_id(~result, ~on_duplicate=f, segment));
 
-let check_segment_ids = segment =>
+let check_segment_ids = (~result=false, segment) =>
   pieces_by_id(
+    ~result,
     segment,
     ~on_duplicate=(id, pieces) => {
       let show = p =>
@@ -152,9 +163,9 @@ let check_segment_ids = segment =>
     },
   );
 
-let check_ids = (z: Zipper.t) =>
+let check_ids = (~result=false, z: Zipper.t) =>
   check_probe_targets(
-    check_segment_ids(Zipper.unselect_and_zip(z)),
+    check_segment_ids(~result, Zipper.unselect_and_zip(z)),
     z.refractors,
   );
 
@@ -188,17 +199,15 @@ let with_fake_dom = f => {
   );
 };
 
-let view_page = (m: History.Model.t): unit =>
-  with_fake_dom(() =>
-    ignore(
-      Page.View.view(
-        ~log_model=empty_log_model,
-        ~get_log_and=_ => (),
-        ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
-        m.current,
-      ),
-    )
+let page = (~inject=_ => Virtual_dom.Vdom.Effect.Ignore, m: History.Model.t) =>
+  Page.View.view(
+    ~log_model=empty_log_model,
+    ~get_log_and=_ => (),
+    ~inject,
+    m.current,
   );
+
+let view_page = m => with_fake_dom(() => ignore(page(m)));
 
 let scratch_cell = (m: History.Model.t): option(CellEditor.Model.t) =>
   switch (m.current.editors) {
@@ -220,18 +229,101 @@ let shown_value = (m: History.Model.t): option(Language.Exp.t) =>
     EvalResult.Model.get_value(cell.result)
   );
 
-/* The text of that value, which can be copied into the program */
-let shown_result = (m: History.Model.t): option(Zipper.t) =>
-  switch (scratch_cell(m)) {
-  | Some({ result: { display: Evaluation(display), _ }, _ }) =>
-    Util.Calc.get_saved_opt(display)
-    |> Option.join
-    |> Option.map(~f=((_, result: CodeSelectable.Model.t)) =>
-         result.editor.state.zipper
-       )
-  | Some({ result: { display: Stepper(_), _ }, _ })
-  | None => None
+/* Scratch no longer keeps a second editor. Give its value to the
+   exercise result row, with only that display left to calculate. */
+let selectable_result = ({ editor, result }: CellEditor.Model.t) => {
+  let refractors = editor.editor.state.zipper.refractors;
+  let row =
+    EvalResult.Update.calculate(
+      ~settings=Util.Calc.get_saved_exc(result.cached_settings),
+      ~result_row=true,
+      ~last_expression=editor.editor.syntax.last_expression,
+      ~tail=refractors.tail_target,
+      ~stepping=refractors.stepping,
+      ~queue_worker=
+        Some(
+          _ => Alcotest.fail("printing a value started another evaluation"),
+        ),
+      ~is_edited=false,
+      CodeEditable.Model.get_statics(editor),
+      {
+        ...result,
+        display: Evaluation(Pending),
+      },
+    );
+  switch (row.display) {
+  | Evaluation(Calculated(Some(display))) => display
+  | _ => Alcotest.fail("no selectable text for the evaluated result")
   };
+};
+
+/* The text has distinct ids and its marks can be drawn, even on a fold. */
+let check_result = (m: History.Model.t) =>
+  switch (scratch_cell(m)) {
+  | Some(cell) when Option.is_some(EvalResult.Model.get_value(cell.result)) =>
+    let (_, editor) as display = selectable_result(cell);
+    check_ids(~result=true, editor.editor.state.zipper);
+    with_fake_dom(() =>
+      ignore(
+        EvalResult.View.live_eval(
+          ~globals=m.current.globals,
+          ~signal=_ => Ui_effect.Ignore,
+          ~inject=_ => Ui_effect.Ignore,
+          ~selected=false,
+          ~locked=true,
+          Util.Calc.get_value(cell.result.result),
+          Some(display),
+        ),
+      )
+    );
+  | _ => ()
+  };
+
+/* These one-paste examples can run synchronously. Enable the actual
+   final probe here. The random player limits steps with dynamics off. */
+let evaluate_drawer = m => {
+  let editor =
+    CellEditor.Update.calculate(
+      ~settings=Language.CoreSettings.on,
+      ~drawers=true,
+      ~tail_probe=true,
+      ~is_edited=true,
+      ~statics_mode=Force,
+      ~queue_worker=None,
+      ~stitch=Fn.id,
+      Option.value_exn(scratch_cell(m)),
+    );
+  let pad = ScratchMode.Scratchpad.mk_code(~name="result", ~editor, ());
+  Test_Undo.mk_model(
+    ~scratch={
+      current: 0,
+      scratchpads: [pad],
+    },
+    (),
+  );
+};
+
+/* The value or the point where evaluation stopped is actually on the page. */
+let check_drawer = (text, m) => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  Alcotest.(check(bool))(
+    "has a value for " ++ text,
+    true,
+    Option.is_some(shown_value(m)),
+  );
+  let node = with_fake_dom(() => H.unsafe_convert_exn(page(m)));
+  /* Each selector indexes its whole input. Find the wrapper once, then
+     check its contents, including the separate stopped message. */
+  let drawers = H.select(node, ~selector=".below-wrapper.program-value");
+  Alcotest.(check(int))("one drawer for " ++ text, 1, List.length(drawers));
+  let drawer = List.hd_exn(drawers);
+  let count = selector => List.length(H.select(drawer, ~selector));
+  Alcotest.(check(int))(
+    "one answer for " ++ text,
+    1,
+    count(".sample") + count(".value-stopped-code"),
+  );
+};
 
 let evaluate_program =
     (~settings: Language.CoreSettings.t, ~prev, statics: CachedStatics.t)
@@ -367,7 +459,7 @@ let step = (~evaluate=?, clipboard, m: History.Model.t, key) => {
     };
   check_caret(zipper(after));
   check_ids(zipper(after));
-  Option.iter(shown_result(after), ~f=check_ids);
+  check_result(after);
   after;
 };
 
@@ -1806,30 +1898,29 @@ let point_before_function =
     )
   );
 
-/* A result can show one thing of the program several times. */
-let shown_twice =
-  Alcotest.test_case("a result that shows one thing twice", `Quick, () =>
-    List.iter(
-      [
-        "let f = fun x -> x in (f, f)",
-        "let x = ? in (x, x)",
-        "let x = 1 2 3 in (x, x)",
-        "let t = (1, 2, 3) in (t, t)",
-      ],
-      ~f=text =>
+/* Each paste checks the selectable result and the drawer on the page. */
+let pasted_results = (name, examples) =>
+  Alcotest.test_case(name, `Quick, () =>
+    List.iter(examples, ~f=text =>
       run(
-        ~evaluate=evaluate_scratch,
+        ~evaluate=evaluate_drawer,
         ~attempt=_ => (),
-        ~observe=
-          (_, _, _, m) =>
-            Alcotest.(check(bool))(
-              "has a result",
-              true,
-              Option.is_some(shown_result(m)),
-            ),
+        ~observe=(_, _, _, m) => check_drawer(text, m),
         [Edit(Paste(text))],
       )
     )
+  );
+
+let shown_twice =
+  pasted_results(
+    "a result that shows one thing twice",
+    ["let f = fun x -> x in (f, f)", "let t = (1, 2, 3) in (t, t)"],
+  );
+
+let holes_twice =
+  pasted_results(
+    "a result that shows the same hole twice",
+    ["let x = ? in (x, x)", "let x = 1 2 3 in (x, x)"],
   );
 
 /* The paste both expands a livelit and opens a comment after it.
@@ -1899,31 +1990,43 @@ let select_across_pastes =
    ended. A card reads its constructors as text, and the declaration is new
    syntax, which has ids of its own. */
 let shows_ended_constructors =
+  pasted_results(
+    "a result with constructors whose declarations have ended",
+    [
+      /* Both the fold and B are printed from the ended declaration. */
+      "(type T=B+^^fold(1) in B)",
+      ")) in\nlet card: (+Spades, +Jack) = ^^card((Spades, Jack)) in",
+      "let (bad, Result) = (type t = Error(?) + Ok(?) in Ok)(1) in ?",
+    ],
+  );
+
+/* A fold may share the id of the outer function. Even a second function
+   inside that fold needs its own id. */
+let fold_identity =
   Alcotest.test_case(
-    "a result with constructors whose declarations have ended", `Quick, () =>
-    List.iter(
-      [
-        /* Both the fold and B are printed from the ended declaration. */
-        "(type T=B+^^fold(1) in B)",
-        ")) in\nlet card: (+Spades, +Jack) = ^^card((Spades, Jack)) in",
-        "let (bad, Result) = (type t = Error(?) + Ok(?) in Ok)(1) in ?",
-      ],
-      ~f=text =>
-      run(
-        ~evaluate=evaluate_scratch,
-        ~attempt=_ => (),
-        ~observe=
-          (_, _, _, m) => {
-            Alcotest.(check(bool))(
-              "shows a result",
-              true,
-              Option.is_some(shown_result(m)),
-            );
-            view_page(m);
-          },
-        [Edit(Paste(text))],
-      )
-    )
+    "only the function represented by a fold shares its id",
+    `Quick,
+    () => {
+      let code =
+        AtOnce.zipper("fun x -> fun y -> x") |> Zipper.unselect_and_zip;
+      let syntax = Segment.parenthesize(~sort=Exp, code);
+      let folded = piece => {
+        let p = ProjectorCore.mk(~id=Piece.id(piece), Fold, syntax, "");
+        Zipper.unzip([Piece.Projector(p)]);
+      };
+      switch (List.filter(code, ~f=p => !Piece.is_secondary(p))) {
+      | [outer, inner, body] =>
+        check_ids(~result=true, folded(outer));
+        List.iter([inner, body], ~f=p =>
+          switch (check_ids(~result=true, folded(p))) {
+          | exception (Mismatch("ids", _, _)) => ()
+          | () =>
+            Alcotest.fail("fold took the id of " ++ Printer.of_segment([p]))
+          }
+        );
+      | _ => Alcotest.fail("expected the two functions and their body")
+      };
+    },
   );
 
 /* The distinct shards of a partly assembled let share one tile id. */
@@ -1989,9 +2092,11 @@ let tests = (
     different_source_info,
     point_before_function,
     shown_twice,
+    holes_twice,
     recut_caret,
     livelit_comment,
     shows_ended_constructors,
+    fold_identity,
   ]
   @ law(
       ~quick=0,

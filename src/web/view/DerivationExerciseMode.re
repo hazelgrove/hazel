@@ -337,10 +337,7 @@ module Update = {
              go-to-definition and the context menu read and write them. */
           let* new_code_editor =
             // Hack[Matt]: put Editor.t into a CodeEditor.t to use its update function
-            {
-              ...cell.editor,
-              editor,
-            }
+            CellEditor.Model.with_editor(editor, cell).editor
             |> CodeEditable.Update.update(~settings, action);
           {
             ...model,
@@ -388,6 +385,13 @@ module Update = {
             };
           | None => Updated.return_quiet(model)
           }
+        | DrawerRows(_) as action =>
+          let* new_cell = CellEditor.Update.update(~settings, action, cell);
+          {
+            ...model,
+            cells:
+              DerivationExercise.put_stitched(pos, model.cells, new_cell),
+          };
         | ResultAction(result_action) as action =>
           /* `EvalResult.Update.applies_to_read_only` classifies every
              constructor exhaustively, so any future result action must be
@@ -450,15 +454,7 @@ module Update = {
         (pos, { term, editor }: DerivationExercise.TermItem.t) => {
           (
             switch (DerivationExercise.get_stitched_opt(pos, model.cells)) {
-            | Some(cell) => {
-                editor: {
-                  editor,
-                  statics: cell.editor.statics,
-                  dynamics: cell.editor.dynamics,
-                  context_menu: cell.editor.context_menu,
-                },
-                result: cell.result,
-              }
+            | Some(cell) => CellEditor.Model.with_editor(editor, cell)
             | None =>
               let root = DerivationExercise.root_of_pos(pos);
               ""
@@ -597,7 +593,9 @@ module Selection = {
     switch (selection) {
     | TextBox => TextBox
     | InCell(pos, s) =>
-      InCell(DerivationExercise.farthest_pos(pos, model.editors), s)
+      let pos = DerivationExercise.farthest_pos(pos, model.editors);
+      let cell = DerivationExercise.get_stitched_opt(pos, model.cells);
+      InCell(pos, CellEditor.Selection.clamp(~selection=s, cell));
     };
 
   let get_cursor_info =

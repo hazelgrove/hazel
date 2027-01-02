@@ -427,7 +427,12 @@ let called_definitions = (program: string): list(string) => {
     Id.Map.filter_mapi(info_map, ~f=(~key as id, ~data as info) =>
       switch (info) {
       | InfoExp(_) =>
-        Some(Sample.{ refs: Statics.Map.refs_in(info_map, id) })
+        Some(
+          Sample.{
+            full: false,
+            refs: Statics.Map.refs_in(info_map, id),
+          },
+        )
       | InfoPat(_)
       | InfoTyp(_)
       | InfoTPat(_)
@@ -580,12 +585,21 @@ let probe_all_settings = probe_all => {
 };
 
 let calculate_cell =
-    (~probe_all=true, ~is_edited, ~statics_mode=Web.StaticsMode.Normal, cell) =>
+    (
+      ~probe_all=true,
+      ~is_edited,
+      ~statics_mode=Web.StaticsMode.Normal,
+      ~tail_probe=false,
+      ~queue_worker=None,
+      cell,
+    ) =>
   Web.CellEditor.Update.calculate(
     ~settings=probe_all_settings(probe_all).core,
+    ~tail_probe,
+    ~drawers=tail_probe,
     ~is_edited,
     ~statics_mode,
-    ~queue_worker=None,
+    ~queue_worker,
     ~stitch=Fn.id,
     cell,
   );
@@ -625,13 +639,28 @@ let perform_cell = (~probe_all=true, a: Action.t, cell) =>
     model;
 
 /* INPUT analyzed, then KEYS typed before the pause that statics waits for */
-let typed_and_waiting = (~probe_all=true, input: string, keys: list(string)) => {
-  let loaded = cell_of(input) |> calculate_cell(~probe_all, ~is_edited=true);
+let typed_and_waiting =
+    (
+      ~probe_all=true,
+      ~tail_probe=false,
+      ~queue_worker=None,
+      input: string,
+      keys: list(string),
+    ) => {
+  let loaded =
+    cell_of(input)
+    |> calculate_cell(~probe_all, ~tail_probe, ~is_edited=true);
   let waiting =
     List.fold(keys, ~init=loaded, ~f=(cell, key) =>
       cell
       |> perform_cell(~probe_all, Insert(key))
-      |> calculate_cell(~probe_all, ~is_edited=true, ~statics_mode=Defer)
+      |> calculate_cell(
+           ~probe_all,
+           ~tail_probe,
+           ~queue_worker,
+           ~is_edited=true,
+           ~statics_mode=Defer,
+         )
     );
   (loaded, waiting);
 };

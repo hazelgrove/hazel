@@ -130,22 +130,23 @@ let settings_format =
     let with_header = (settings, header) =>
       String.substr_replace_first(
         Settings.Store.serialize(settings),
-        ~pattern="(format 2)",
+        ~pattern="(format 3)",
         ~with_=header,
       );
     List.iter(
       [
         with_header(initial, ""),
         with_header(initial, "(format 1)"),
-        with_header(initial, "(format 3)"),
+        with_header(initial, "(format 2)"),
+        with_header(initial, "(format 4)"),
         "(",
-        "((format 2))",
+        "((format 3))",
       ],
       ~f=data => {
         check_raises(
           "reject unsupported format",
           Settings.Store.Unsupported_format(
-            "Unsupported settings format. Expected format 2.",
+            "Unsupported settings format. Expected format 3.",
           ),
           () =>
           Settings.Store.import(data)

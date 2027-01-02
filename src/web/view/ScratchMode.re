@@ -1032,6 +1032,7 @@ module Update = {
       (
         ~settings,
         ~autoprobe_mode,
+        ~tail_probe=false,
         ~schedule_action,
         ~is_edited,
         model: Model.t,
@@ -1054,6 +1055,8 @@ module Update = {
         CellEditor.Update.calculate(
           ~settings,
           ~autoprobe_mode,
+          ~tail_probe,
+          ~drawers=true,
           ~is_edited,
           ~statics_mode,
           ~queue_worker=Some(EvalRequest.queue(requests, "")),
@@ -1128,7 +1131,15 @@ module Selection = {
         Drv(DerivationExerciseMode.Selection.clamp(~selection=s, m))
       | Code(_) => selection
       }
-    | Cell(_)
+    | Cell(s) =>
+      let cell =
+        switch (List.nth_exn(model.scratchpads, model.current).kind) {
+        | Code({ editor, _ }) => Some(editor)
+        | Drv(_) => None
+        };
+      Cell(
+        CellEditor.Selection.clamp(~selection=s, ~proof_drawers=true, cell),
+      );
     | TextBox => selection
     };
 
@@ -1241,6 +1252,7 @@ module View = {
             },
           ~locked=false,
           ~lines=true,
+          ~result_kind=`StatusLine,
           editor,
         ),
       ]

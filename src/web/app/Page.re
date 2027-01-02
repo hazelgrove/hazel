@@ -632,10 +632,14 @@ module Update = {
                 dynamics: false,
               },
           ~autoprobe_mode=model.globals.settings.autoprobe_mode,
+          ~tail_probe=model.globals.settings.tail_probe,
           ~schedule_action=a => schedule_action(Editors(a)),
           ~is_edited,
           model.editors,
         );
+      /* A new result can remove the focused drawer. */
+      let selection =
+        Editors.Selection.clamp(~selection=model.selection, editors);
       /* Compute cursor info against the POST-calculate editors: some modes
          (e.g. CodeExerciseMode, DerivationExerciseMode) only resync their
          stitched `cells` during calculate, not during update. Reading cursor
@@ -646,7 +650,7 @@ module Update = {
         PerfMetrics.time_cursor(() =>
           Editors.Selection.get_cursor_info(
             ~inject=_ => Ui_effect.Ignore,
-            ~selection=model.selection,
+            ~selection,
             editors,
           )
         );
@@ -661,10 +665,7 @@ module Update = {
          ExplainThis.decide, so computing the generic one unconditionally and then
          discarding it cost a full pass on every frame with a derivation focused. */
       let derivation_info =
-        Editors.Selection.get_derivation_info(
-          ~selection=model.selection,
-          editors,
-        );
+        Editors.Selection.get_derivation_info(~selection, editors);
       let tutorial_reference_available =
         Option.is_some(Model.tutorial_reference_of(editors));
       let color_highlights =
@@ -712,6 +713,7 @@ module Update = {
         };
       {
         ...model,
+        selection,
         globals: {
           ...globals,
           live: {
@@ -1114,7 +1116,30 @@ module View = {
       get_log_count: _ =>
         failwith("get_log_count is deprecated, use Log.get_count_sync"),
     };
-    let bottom_bar = CursorInspector.view(~globals, cursor);
+    /* the slide program's dynamics, at the inspector's right end */
+    let dynamics =
+      switch (editors) {
+      | Scratch(m)
+      | Documentation(m) =>
+        switch (List.nth(m.scratchpads, m.current)) {
+        | Some({ kind: Code({ editor, _ }), dormant: false, _ })
+            when globals.settings.core.dynamics =>
+          let tail = globals.settings.tail_probe;
+          Some(
+            CellEditor.View.dynamics(
+              ~tail,
+              ~toggle_tail=inject(Globals(Set(TailProbe))),
+              editor,
+            ),
+          );
+        | Some({ kind: Code(_) | Drv(_), _ })
+        | None => None
+        }
+      | Config(_)
+      | Tutorial(_)
+      | Exercises(_) => None
+      };
+    let bottom_bar = CursorInspector.view(~globals, ~dynamics?, cursor);
     let tutorial_reference = Model.tutorial_reference_of(editors);
     let sidebar =
       Sidebar.view(

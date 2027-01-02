@@ -372,17 +372,18 @@ let programs_parse_right = () =>
     },
   );
 
+let small_segments = n =>
+  List.init(n, ~f=i =>
+    Haz3lcore.Parser.to_segment(
+      ~root=Exp,
+      "(" ++ Int.to_string(i) ++ ", [2])",
+    )
+    |> Option.value_exn
+  );
 /* A lesson draws all its blocks of code each time: none may push another out
    of the memo table */
 let small_parses_are_kept = () => {
-  let segs =
-    List.init(20, ~f=i =>
-      Haz3lcore.Parser.to_segment(
-        ~root=Exp,
-        "(" ++ Int.to_string(i) ++ ", [2])",
-      )
-      |> Option.value_exn
-    );
+  let segs = small_segments(20);
   let parses = () => List.map(segs, ~f=seg => Haz3lcore.MakeTerm.go(seg));
   check(
     bool,

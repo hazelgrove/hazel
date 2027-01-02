@@ -63,6 +63,7 @@ module Update: {
     (
       ~settings: Language.CoreSettings.t,
       ~autoprobe_mode: Haz3lcore.AutoProbe.t,
+      ~tail_probe: bool=?,
       ~is_edited: bool,
       ~schedule_action: t => unit,
       Model.t
@@ -77,7 +78,7 @@ module Selection: {
     | Tutorial(TutorialMode.Selection.t)
     | Configuration(ConfigurationMode.Selection.t)
     | Assistant;
-  /** `selection`, moved to an existing cell if an edit removed its own. */
+  /** Recover a removed cell or return focus from a vanished drawer. */
   let clamp: (~selection: t, Model.t) => t;
   let get_cursor_info:
     (~inject: Update.t => Ui_effect.t(unit), ~selection: t, Model.t) =>

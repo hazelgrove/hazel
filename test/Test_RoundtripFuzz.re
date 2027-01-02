@@ -2266,3 +2266,143 @@ let tests = [
     ],
   ),
 ];
+
+/* Closed, terminating programs. Compose the body of a function called
+   with different arguments, then vary its surroundings independently.
+   Several subterms end at one token (the rightmost operand). */
+let drawer_call_inputs =
+  QCheck.Gen.(
+    triple(int_bound(10), list_size(int_bound(2), int_bound(17)), bool)
+  );
+
+let call_twice = (~goal=?, n, ops) => {
+  let body =
+    List.fold(ops, ~init="x", ~f=(e, k) =>
+      switch (k mod 6) {
+      | 0 => "(" ++ e ++ ") * 2"
+      | 1 => "let x = x + 1 in " ++ e
+      | 2 => "if x == 0 then 3 else " ++ e
+      | 3 => "(" ++ e ++ " : Int)"
+      | 4 => "let h = fun y -> y + x in h(" ++ e ++ ")"
+      | _ => e ++ " - " ++ Int.to_string(k)
+      }
+    );
+  let inside =
+    Option.value_map(goal, ~default="", ~f=g =>
+      "theorem local = " ++ g ++ " in\n"
+    );
+  "let f = fun x -> "
+  ++ inside
+  ++ body
+  ++ " + 1 in\n"
+  ++ "f("
+  ++ Int.to_string(n)
+  ++ ") + f("
+  ++ Int.to_string(n + 1)
+  ++ ")";
+};
+
+let drawer_calls =
+  QCheck.Gen.map(
+    ((n, ops, proof)) => {
+      let goal = proof ? Some(n mod 2 == 0 ? "1 == 1" : "x == x") : None;
+      call_twice(~goal?, n, ops);
+    },
+    drawer_call_inputs,
+  );
+
+let drawer_programs =
+  QCheck.make(
+    ~print=Fn.id,
+    QCheck.Gen.(
+      map(
+        ((calls, prefix, tail)) => {
+          let body =
+            switch (tail) {
+            | 0 => "{ " ++ calls ++ "; let x = 2 }"
+            | 1 => "module M = { let n = " ++ calls ++ " } in M.n"
+            | 2 => "let n = " ++ calls ++ " in test n == n end; (n, n + 1)"
+            | 3 => "let n = " ++ calls ++ " in\n[n, n + 1]"
+            | 4 => "let n = " ++ calls ++ " in\nn < 2"
+            | 5 => "let n = " ++ calls ++ " in\nif n < 2 then \"a\" else \"b\""
+            | 6 => "let n = " ++ calls ++ " in\ntheorem a =\n n == n in n"
+            | _ => calls
+            };
+          switch (prefix) {
+          | 0 => "theorem one = 1 == 1 in\n" ++ body
+          | 1 => "hide $e in\n" ++ body
+          | 2 => "theorem a = true in theorem b = true in\n" ++ body
+          | _ => body
+          };
+        },
+        triple(drawer_calls, int_bound(5), int_bound(7)),
+      )
+    ),
+  );
+
+/* A proof before complete and unfinished items. Keep the blank lines, open
+   delimiters and literal projectors when moving the caret into the proof. */
+let proof_programs = {
+  let outer = (items, tail) =>
+    "module M = {\n" ++ items ++ "\n} in\n" ++ tail;
+  let bodies = [|
+    "let a = 1 in\nlet b = 2 in\na + b",
+    "let a = (1,2) in\n#hello#\n\nlet b = ",
+    "let a = ^^slider(42) in\n\nlet b = ^^fold(a) in\nb",
+    "let x = [1, 2] in\nlet y = (x",
+    "let f = fun x -> x in\nf(2) + 3 * 4",
+    "let a = 1 in\n#hi#\n\nlet b = (a + 1) in\n",
+    outer("  theorem one = 1 == 1 in 1;\n  let x = 2", "M.x"),
+    "theorem ok = 1 == 1 in\nlet n = 1 in\nn",
+    outer("  let a = 1;\n  #hi#\n\n  let b = 2 in b", "M.a"),
+    outer("  let a = 1;\n  let b = ", "M.a"),
+    outer("  let x = ^^slider(42);\n  let y = 2", "M.x"),
+    outer("  let a = 1\n  let b = 2", "M.b"),
+    outer(
+      "  module N = {\n    let x = 1;\n    let y = 2\n  };\n  3",
+      "M.N.x",
+    ),
+    outer("  let a = 1;\n\n  #a\nb#\n  let b = 2;", "M.a"),
+    "case x\n| 1 => 2\n| y => ",
+    "module M = {\n  let x = 1;\n  let y = (2",
+  |];
+  Array.map(bodies, ~f=body => "theorem two = 2 == 2 in\n" ++ body ++ "\n");
+};
+
+let proof_edits =
+  edits_of(proof_programs)
+  |> QCheck.set_print(((i, left, edits)) =>
+       Printf.sprintf(
+         "%s\n%d left, %s",
+         proof_programs[i],
+         left,
+         show_actions(List.map(edits, ~f=wide_action_of)),
+       )
+     );
+
+/* Choose no probes explicitly. A uniform 30-bit mask almost never
+   leaves a whole program empty. The other masks still cover every subset
+   of the first 30 sites in source order, independent of UUIDs. */
+let drawer_cases =
+  QCheck.(
+    triple(
+      drawer_programs,
+      oneof_weighted(
+        ~print=Print.int,
+        [(1, always(0)), (4, int_bound(0x3fffffff))],
+      ),
+      int_bound(255),
+    )
+  );
+let drawer_sites = (z: Zipper.t) => {
+  let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  let (info, _) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+  Segment.ids(Zipper.zip(z))
+  |> List.stable_dedup(~compare=Id.compare)
+  |> List.filter(~f=id => Option.is_some(Statics.Map.lookup_exp(id, info)));
+};
+let probes = (z, ids) => {
+  let entry = Refractors.mk_entry(~model=ProbeProj.tail_model, Probe);
+  Zipper.update_manuals(_ => List.map(ids, ~f=id => (id, entry)), z);
+};

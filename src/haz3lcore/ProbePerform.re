@@ -280,9 +280,12 @@ let rm_suppression = (ids: list(Id.t), z: Zipper.t): Zipper.t =>
 
 let add_ids_from_multi_term =
     (~syntax: CachedSyntax.t, ~info_map: Statics.Map.t, z: Zipper.t): Zipper.t => {
-  /* Prune anchors before rebuilding their ephemerals and suppressions. */
+  /* Prune anchors and any deleted tail target before rebuilding their
+     ephemerals and suppressions. */
   let anchors =
     Id.Map.filter_keys(z.refractors.multis.ids, ~f=live_target(~syntax));
+  let tail_target =
+    Option.filter(z.refractors.tail_target, ~f=live_target(~syntax));
   let all_ids =
     List.concat_map(
       ~f=ids_from_term(~syntax, ~info_map),
@@ -292,6 +295,7 @@ let add_ids_from_multi_term =
     Zipper.update_refractors(z, r =>
       {
         ...r,
+        tail_target,
         multis: {
           ...r.multis,
           ids: anchors,
@@ -311,6 +315,13 @@ let add_ids_from_multi_term =
           && !Id.Map.mem(z.refractors.multis.suppressed, id),
       all_ids,
     );
+  /* the ⇓ toggle's probe outlives the rebuild; a manual probe on the
+     same term wins */
+  let tail =
+    switch (z.refractors.tail_target) {
+    | Some(id) when !List.mem(manual_ids, id, ~equal=Id.equal) => [id]
+    | _ => []
+    };
   let manual_end_rows =
     List.filter_map(
       ~f=
@@ -329,6 +340,10 @@ let add_ids_from_multi_term =
              ),
       ids,
     );
+  /* Showing the program value adds a display. Only newly probed terms
+     can replace a pending choice of call, even on the same check. */
+  let displays =
+    ids @ List.filter(tail, ~f=id => !List.mem(ids, id, ~equal=Id.equal));
   let old_ephemerals = z.refractors.multis.ephemerals;
   /* Preserve surviving ephemeral entries; a fresh mk_entry per id would wipe per-probe state (e.g. drawer_mode). */
   let new_ephemeral_map =
@@ -338,10 +353,18 @@ let add_ids_from_multi_term =
           switch (Id.Map.find(old_ephemerals, id)) {
           | Some(existing) => Id.Map.set(map, ~key=id, ~data=existing)
           | None =>
-            Id.Map.set(map, ~key=id, ~data=Refractors.mk_entry(Probe))
+            /* the ⇓ probe opens as a drawer */
+            let model =
+              List.mem(tail, id, ~equal=Id.equal)
+                ? Some(ProbeProj.tail_model) : None;
+            Id.Map.set(
+              map,
+              ~key=id,
+              ~data=Refractors.mk_entry(~model?, Probe),
+            );
           },
       ~init=Id.Map.empty,
-      ids,
+      displays,
     );
   /* Keep the previous ephemerals ref when unchanged: a fresh map makes CachedSyntax rebuild Measured (O(program)) every frame (gates on `multis.ephemerals !==`). */
   let z =
@@ -464,6 +487,15 @@ let toggle_probe =
       | _ => add_multi(id, ~syntax, ~info_map, z)
       }
     };
+  } else if (Option.equal(Id.equal, z.refractors.tail_target, Some(id))) {
+    /* Ctrl+E toggles the user's probe here. Only the value switch can
+       suppress the program drawer. */
+    toggle_manual(
+      ~syntax,
+      id,
+      ~info_map,
+      z,
+    );
   } else {
     /* Non-definition: use manual probe */
     switch (probe_status(id, info_map, z.refractors)) {
@@ -828,6 +860,20 @@ let go =
     /* Pin actions carry no sample (the pinned CALL may not itself be
      * probed); the span ref comes from stack decomposition, opened=None. */
     SampleFocusPerform.toggle_pin_call(z, call_stack);
+  | ShowSteps(span) =>
+    Zipper.update_refractors(z, r =>
+      {
+        ...r,
+        stepping: Some(span),
+      }
+    )
+  | HideSteps =>
+    Zipper.update_refractors(z, r =>
+      {
+        ...r,
+        stepping: None,
+      }
+    )
   | RemoveAll =>
     z
     |> Zipper.update_manuals(_ => [])
