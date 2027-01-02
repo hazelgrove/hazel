@@ -235,3 +235,43 @@ and must not undo the grouping correction on the earlier probe.
   $ printf '^^probe(1+2) * 3; test true end; ^^statics_unused(1)' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js test -v - >results
   $ grep '^PASS' results
   PASS [line 1]: test true end
+
+Broken expressions, probes around a bare trigger token, and empty
+projectors keep their error locations and exact file columns without
+missing-id warnings.
+
+  $ printf '^^probe(1) 2' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - >out 2>errors
+  [124]
+  $ cat out
+  $ grep ' --> ' errors
+    --> -:1:11
+  $ printf '^^probe(1); 1 2' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep ' --> ' errors
+    --> -:1:14
+  $ printf '^^probe(1 2); y : (1, 2)' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep ' --> ' errors
+    --> -:1:20
+    --> -:1:23
+    --> -:1:10
+    --> -:1:15
+  $ printf '^^probe(^^probe(^^probe(x) + 1)); ^^probe(^^probe); y : (1, 2)' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep ' --> ' errors
+    --> -:1:58
+    --> -:1:61
+    --> -:1:43
+    --> -:1:25
+    --> -:1:53
+  $ printf '^^probe(^^probe(^^probe(x) + 1)); ^^fold(); y : (1, 2)' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep ' --> ' errors
+    --> -:1:50
+    --> -:1:53
+    --> -:1:25
+    --> -:1:45
+  $ printf '^^probe(1 + 2) * 3; ^^fold(); y' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep ' --> ' errors
+    --> -:1:31

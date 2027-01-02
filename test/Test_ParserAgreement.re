@@ -84,6 +84,10 @@ let source_tokens = (text: string): list((Util.Point.t, string)) => {
   let text = Util.StringUtil.unix_linebreaks(text);
   let rec go = (stack, tokens) =>
     switch (tokens) {
+    | [(off, token), (paren_off, "()"), ...rest]
+        when
+          is_known_trigger(token) && paren_off == off + String.length(token) =>
+      go(stack, rest)
     | [(off, token), (paren_off, "("), ...rest]
         when
           is_known_trigger(token) && paren_off == off + String.length(token) =>
@@ -116,15 +120,16 @@ let source_tokens = (text: string): list((Util.Point.t, string)) => {
 };
 
 /* Reported (origin, token) for every tile shard in `seg`, skipping only
-   editor-added grouping parentheses that were unwrapped for measurement. */
+   editor-added grouping parentheses that were unwrapped for measurement,
+   and checking that every Grout piece stays present in `measured.grout`. */
 let rec reported_tokens =
         (measured: Measured.t, seg: Segment.t)
         : option(list((Util.Point.t, string))) => {
   open Util.OptUtil.Syntax;
   let piece = (p: Piece.t) =>
     switch (p) {
-    | Secondary(_)
-    | Grout(_) => Some([])
+    | Secondary(_) => Some([])
+    | Grout(g) => Id.Map.mem(measured.grout, g.id) ? Some([]) : None
     | Projector(pr) =>
       reported_tokens(measured, Piece.unparenthesize(pr.syntax))
     | Tile(t) =>
@@ -813,6 +818,10 @@ let gen_slow_probed_expression = {
   oneof_list([
     body ++ "; y : (1, 2)",
     body ++ "; 1 + +",
+    body ++ " 2",
+    body ++ "; 1 2",
+    body ++ "; ^^probe(^^probe); y",
+    body ++ "; ^^fold(); y",
     "let b = " ++ body,
     "if true then " ++ body,
     "(" ++ body ++ "; y",
@@ -1513,6 +1522,12 @@ let tests = (
           "let b = ^^probe(^^probe(^^probe(x) + 2) * 3)",
           "let b = ^^probe_table( ^^probe_table(1 + ^^probe_table(let a = 1 in ^^probe_table(1) )) + 2)",
           "(^^probe(^^probe(^^probe(x) + 2) * 3); y",
+          "^^probe(1) 2",
+          "^^probe(1); 1 2",
+          "^^probe(1 2); y : (1, 2)",
+          "^^probe(^^probe(^^probe(x) + 1)); ^^probe(^^probe); y : (1, 2)",
+          "^^probe(^^probe(^^probe(x) + 1)); ^^fold(); y : (1, 2)",
+          "^^probe(1 + 2) * 3; ^^fold(); y",
         ],
         ~f=text =>
         switch (
