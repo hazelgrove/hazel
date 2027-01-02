@@ -1018,7 +1018,45 @@ let is_instance =
     let (a, b) = (of_typ(s, candidate), of_typ(s, family));
     let answer =
       switch (head_of(s, a)) {
-      | Abs(_) => run(s, Types(Equal, a, b))
+      | Abs(_) =>
+        /* Constructor schemas quantify curried parameter groups at once
+           (Ctx.constructor_schema), so compare two type functions by their
+           flattened parameter list in order. */
+        let rec open_rigid = (seen, count, v) =>
+          switch (head_of(s, v)) {
+          | Abs(Some(n), body, env)
+              when !List.mem(seen, body.id, ~equal=Int.equal) =>
+            let opened =
+              Question.opened(
+                s,
+                body,
+                env,
+                ~by=i => New((-2) - (count + i)),
+                ~self=New(-1),
+              );
+            open_rigid([body.id, ...seen], count + n, opened);
+          | Abs(None, _, _) => None
+          | Abs(Some(_), _, _)
+          | Unknown(_)
+          | Atom(_)
+          | DrvQuoteTy(_)
+          | Label(_)
+          | Variable(_)
+          | List(_)
+          | Arrow(_)
+          | Prod(_)
+          | Sum(_)
+          | Poly(_)
+          | Sig(_)
+          | Hidden(_)
+          | Applied(_) => Some((count, v))
+          };
+        switch (open_rigid([], 0, a), open_rigid([], 0, b)) {
+        | (Some((n, body1)), Some((m, body2))) =>
+          n == m ? run(s, Types(Equal, body1, body2)) : No
+        | (None, _)
+        | (_, None) => run(s, Types(Equal, a, b))
+        };
       | Unknown(_)
       | Atom(_)
       | DrvQuoteTy(_)

@@ -274,6 +274,18 @@ let constructor_names = () => {
     "Two(1, true)",
   );
   constructor_result(
+    "type P = abs a -> abs b -> + Two(a, b) in let f : poly a, b -> (a, b) -> P(a)(b) = Two in f",
+    "Two",
+  );
+  constructor_result(
+    "{ type P = abs a -> abs b -> + Two(a, b); let f : poly a, b -> (a, b) -> P(a)(b) = Two }",
+    "{ type P = abs a -> abs b -> (+ Two(a, b)); let f = Two }",
+  );
+  constructor_result(
+    "type P = abs a -> abs b -> + Two(a, b) in let f : poly b -> (Int, b) -> P(Int)(b) = Two in f",
+    "Two",
+  );
+  constructor_result(
     "type Box(a) = (a, Int) in type Opt(a) = + No + So(Box(a)) in let x : Opt(Int) = No in x",
     "No",
   );
@@ -322,6 +334,10 @@ let constructor_collisions = () => {
   constructor_result(
     "type A = + No + C(poly b -> (b, b)) in let x : A = No in type F(a) = + No + C(poly b -> (a, b)) in x",
     "type t = No + C(poly b -> (b, b)) in No",
+  );
+  constructor_result(
+    "type P = abs a -> abs b -> + Two(a, b) in let f : poly a, b -> (a, b) -> P(a)(b) = Two in type Q = abs a -> abs b -> + Two(b, a) in f",
+    "type t = abs a, b -> (+ Two(a, b)) in Two",
   );
 };
 
