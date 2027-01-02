@@ -500,7 +500,7 @@ type selections = {
   captures:
     Stdlib.Hashtbl.t(
       string,
-      ObjectTable.t(MerkleSet.t((Id.t, list(Var.t))), bool),
+      ObjectTable.t(MerkleSet.t((Id.t, Binding.s)), bool),
     ),
 };
 
@@ -630,8 +630,8 @@ let captures = (~select: selections, probes, name) => {
       known;
     };
   let remember = ObjectTable.find_or_add(known);
-  MerkleSet.exists(~remember, probes, ~f=((_, names)) =>
-    List.mem(names, name, ~equal=String.equal)
+  MerkleSet.exists(~remember, probes, ~f=((_, bindings)) =>
+    List.exists(bindings, ~f=(b: Binding.t) => String.equal(b.name, name))
   );
 };
 
