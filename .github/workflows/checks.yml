@@ -1,6 +1,6 @@
 # The checks, called by ci.yml (pushes, working PRs, queue), fork-ci.yml
 # (fork PRs) and pre-land-full-tests.yml (on demand, before landing), which
-# choose which to run. The three checks start together. Static
+# choose which to run. The four checks start together. Static
 # and Fast are separate jobs because they build different dune profiles
 # and share no output. Which checks are required is set in the
 # `dev` ruleset, not here. Coverage is coverage.yml's.
@@ -23,6 +23,13 @@ on:
         default: true
       run-full:
         description: Run Full tests (the whole suite, QCheck properties included).
+        type: boolean
+        default: true
+      run-browser:
+        description: >
+          Run Browser tests (layout and fold checks in headless Chromium against
+          the release build; each part runs in its own browser context; locally
+          `make test-browser` or `node test/run_browser.js [PART...]`).
         type: boolean
         default: true
       upload-coverage:
@@ -373,14 +380,15 @@ jobs:
           # A re-run of the job replaces its artifact instead of failing.
           overwrite: true
 
-  # Runs alongside Full tests when run-full is asked for, against a release
-  # build of this commit. Not required by the ruleset and not a dependency of
-  # Full, so it holds up no landing.
+  # Headless Chromium layout and fold tests (test/layout_browser.js and
+  # test/fold_browser.js) against a release build of this commit, with each
+  # part in its own browser context. Run locally with `make test-browser` (or
+  # `node test/run_browser.js [PART...]`). Runs alongside Full tests when
+  # run-browser is set; not required by the ruleset and not a dependency of
+  # Full, but any failure turns the check red everywhere.
   Browser:
     name: Browser tests
-    if: ${{ !cancelled() && inputs.run-full }}
-    # A failure turns only dev's own run red.
-    continue-on-error: ${{ github.ref_name != 'dev' }}
+    if: ${{ !cancelled() && inputs.run-browser }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -417,6 +425,4 @@ jobs:
         run: dune build src --profile release
 
       - name: Run browser tests
-        env:
-          DUNE_CACHE: enabled
-        run: make test-browser
+        run: node test/run_browser.js
