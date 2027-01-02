@@ -898,6 +898,7 @@ let seam_unchanged =
       ~before: Zipper.t,
       ~before_sort: Sort.t,
       ~pasted: Segment.t,
+      ~pasted_starts_trigger: bool,
       ~after: Zipper.t,
     )
     : bool => {
@@ -1032,6 +1033,8 @@ let seam_unchanged =
     | (None, _)
     | (Some(_), None) => false
     };
+  let left_edge =
+    pasted_starts_trigger ? Some("^") : edge_token(Left, pasted);
   let (l_b, r_b) = before.relatives.siblings;
   let (l_a, r_a) = after.relatives.siblings;
   after.caret == Outer
@@ -1048,7 +1051,7 @@ let seam_unchanged =
     || Sort.equal(before_sort, Relatives.sort(~root, after.relatives))
   )
   && !probed_grout_clash(false, false, l_a @ r_a)
-  && !joins(neighbor_at(Left), edge_token(Left, pasted))
+  && !joins(neighbor_at(Left), left_edge)
   && !joins(edge_token(Right, pasted), neighbor_at(Right));
 };
 
@@ -1082,11 +1085,17 @@ let paste_with =
           ~root,
         )
         |> Settle.trigger(~ci, ~root);
+      let pasted_starts_trigger =
+        String.is_prefix(text, ~prefix="^^")
+        && Option.exists(String.index(text, '('), ~f=i =>
+             starts_trigger(keys_of(String.prefix(text, i + 1)))
+           );
       if (seam_unchanged(
             ~root,
             ~before=z0,
             ~before_sort=place.local,
             ~pasted=seg,
+            ~pasted_starts_trigger,
             ~after=settled,
           )) {
         Ok(settled);

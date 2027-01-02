@@ -590,7 +590,18 @@ let weave =
   and consume_trigger =
       (seg: Segment.t): (string, string, Segment.t, Segment.t) => {
     let trigger = toks[idx^].text;
+    let prev = idx^ > 0 ? Some(toks[idx^ - 1].text) : None;
     let (trig_gap, _) = expect(trigger);
+    /* Without a blank before it, typing a trigger joins its `^` onto the
+       preceding token (e.g. `in^^probe("s")`). Only file loading splits them. */
+    if (!loading
+        && String.is_empty(trig_gap)
+        && Option.exists(prev, ~f=p =>
+             Form.is_potential_token(Token.append(p, "^"))
+           )) {
+      note("trigger joins preceding token");
+      raise(Mismatch);
+    };
     let (paren_gap, _) = expect("(");
     if (!String.equal(paren_gap, "")) {
       raise(

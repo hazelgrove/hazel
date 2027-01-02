@@ -928,6 +928,13 @@ let edge_cases =
         "}",
         "\n  let b = 2\n",
       );
+      /* Refractor triggers immediately after a joinable token join its `^` */
+      check_paste_vs_fresh("x", "", "^^probe(\"s\")");
+      check_paste_vs_fresh("let x = 1 in", "", "^^probe((1))");
+      check_paste_vs_fresh("x", "", "^^probe( 1)");
+      check_paste_vs_fresh("", "", "let x = 1 in^^probe(\"s\")");
+      check_paste_vs_fresh("", "", "let x = 1 in^^probe((1))");
+      check_paste_vs_fresh("", "", "let x = 1 in^^probe( 1)");
     },
   );
 
