@@ -214,14 +214,34 @@ module Map = {
       /* A use of an imported binding points to its label. Follow
          the label to the original declaration, as for M.x. */
       switch (lookup(id, m)) {
-      | Some(InfoLabel(_) as label) =>
-        let type_use =
-          switch (info) {
-          | InfoTyp({ expects: ProjectionExpected, _ }) => false
-          | InfoTyp(_) => true
-          | _ => false
-          };
-        Option.first_some(member_binding_site(~type_use, m, label), b);
+      | Some(InfoLabel({ constructor_site, _ }) as label) =>
+        switch (info) {
+        | InfoExp({ cls: Exp(Constructor), _ })
+        | InfoPat({ user_term: { term: Constructor(_), _ }, _ }) =>
+          Option.first_some(constructor_site, b)
+        | InfoTyp({ expects: ProjectionExpected, _ }) =>
+          Option.first_some(
+            member_binding_site(~type_use=false, m, label),
+            b,
+          )
+        | InfoTyp(_) =>
+          Option.first_some(member_binding_site(~type_use=true, m, label), b)
+        | InfoDrv(_)
+        | InfoExp(_)
+        | InfoPat(_)
+        | InfoTPat(_)
+        | InfoMod(_)
+        | InfoSig(_)
+        | InfoHyp(_)
+        | InfoMPat(_)
+        | InfoLabel(_)
+        | Secondary(_) =>
+          Option.first_some(
+            member_binding_site(~type_use=false, m, label),
+            b,
+          )
+        }
+      /* Only an InfoLabel redirects through an import list. */
       | _ => b
       }
     | None =>

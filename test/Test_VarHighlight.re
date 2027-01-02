@@ -1502,6 +1502,78 @@ let tests = (
       },
     ),
     test_case(
+      "Imported bare constructor highlights its declaration, not the import label or same-named submodule",
+      `Quick,
+      () => {
+        let ctr_decl_id = (map, name) =>
+          Id.Map.fold(
+            nodes(map),
+            ~init=None,
+            ~f=(~key as id, ~data as info: Info.t, acc) =>
+            switch (acc) {
+            | Some(_) => acc
+            | None =>
+              switch (info) {
+              | InfoTyp({
+                  user_term: { term: Var(n), _ },
+                  expects: ConstructorExpected(_),
+                  _,
+                })
+                  when String.equal(TyVar.written(n), name) =>
+                Some(id)
+              | _ => None
+              }
+            }
+          )
+          |> Option.value_exn;
+        let ctr_use = (map, name) =>
+          Id.Map.fold(
+            nodes(map),
+            ~init=None,
+            ~f=(~key as _, ~data as info: Info.t, acc) =>
+            switch (acc) {
+            | Some(_) => acc
+            | None =>
+              switch (info) {
+              | InfoExp({
+                  cls: Exp(Constructor),
+                  user_term: { term: Constructor(n, _), _ },
+                  _,
+                })
+                  when String.equal(n, name) =>
+                Some(info)
+              | _ => None
+              }
+            }
+          )
+          |> Option.value_exn;
+        let map1 =
+          statics(
+            parse_exp(
+              "module M = { type T = + A(Int) } in import M.(A) in A",
+            ),
+          );
+        let decl1 = ctr_decl_id(map1, "A");
+        let ids1 = highlight_ids(map1, ctr_use(map1, "A"));
+        check(bool, "decl highlighted", true, has_id(ids1, decl1));
+        check(int, "decl, import, and use", 3, List.length(ids1));
+        let map2 =
+          statics(
+            parse_exp(
+              "module M = { module A = { let n = 1 }; type T = + A(Int) } in import M.(A) in A",
+            ),
+          );
+        let decl2 = ctr_decl_id(map2, "A");
+        let ids2 = highlight_ids(map2, ctr_use(map2, "A"));
+        check(
+          bool,
+          "constructor decl highlighted instead of submodule",
+          true,
+          has_id(ids2, decl2),
+        );
+      },
+    ),
+    test_case(
       "An import and its use point to the module member",
       `Quick,
       () => {
