@@ -234,7 +234,6 @@ module Update = {
     | Editor(DerivationExercise.pos, CellEditor.Update.t)
     | MapEditor(DerivationExercise.eds => DerivationExercise.eds)
     | Instructor(instructor)
-    | Refresh
     | RefreshStatics;
 
   let instructor_update =
@@ -426,7 +425,6 @@ module Update = {
       }
       |> Updated.return;
     | Instructor(action) => instructor_update(~settings, action, model)
-    | Refresh => Updated.return(~historic=false, model)
     };
   };
 
@@ -653,184 +651,69 @@ module NinjaKeys = {
   open Js_of_ocaml;
   open Util;
 
-  let current_hover_rule = ref(Rule.Assumption);
+  let palette_id = "ninja-keys-rules";
 
-  let ( let* ) = Js.Opt.case(_, () => Js._false);
-
-  // Wrap a function (to be called by Js setInterval) in a loop call.
-  // Clear the interval if the function returns true, or after max_tries calls.
-  let loop = (~max_tries=50, f: unit => bool, interval: float) => {
-    let id_ref = ref(None: option(_));
-    let tries = ref(0);
-    id_ref :=
-      Some(
-        Dom_html.window##setInterval(
-          Js.wrap_callback(_ => {
-            incr(tries);
-            if (tries^ > max_tries || f()) {
-              switch (id_ref^) {
-              | Some(id) => Dom_html.window##clearInterval(id)
-              | None => ()
-              };
-            };
-          }),
-          Js.float(interval),
-        ),
-      );
+  /* ninja-keys retains its selection on close. Only the visible palette
+     has an active rule, and a search may leave it with no matches. */
+  let active_rule = (): option(Rule.t) => {
+    open OptUtil.Syntax;
+    let* palette = JsUtil.get_elem_by_id_opt(palette_id);
+    if (Js.to_bool(Js.Unsafe.get(palette, "visible"))) {
+      let* action = Js.Optdef.to_option(Js.Unsafe.get(palette, "_selected"));
+      Js.Optdef.to_option(Js.Unsafe.get(action, "previewRule"));
+    } else {
+      None;
+    };
   };
 
-  let selector = "div.hover-rule-spec";
-  let selector_origin = "#page > " ++ selector;
-  let selector_copied = "body > " ++ selector;
-  let opt_get_origin = () =>
-    Dom_html.document##querySelector(Js.string(selector_origin));
-  let opt_get_copied = () =>
-    Dom_html.document##querySelector(Js.string(selector_copied));
-
-  let try_remove_copied = _ev => {
-    let* copied = opt_get_copied();
-    let _ =
-      Dom_html.document##.body##removeChild((copied :> Js.t(Dom.node)));
-    Js._true;
+  let focus_search = (): unit => {
+    let palette = JsUtil.get_elem_by_id(palette_id);
+    let header =
+      Js.Unsafe.get(Js.Unsafe.get(palette, "_headerRef"), "value");
+    Js.Unsafe.meth_call(header, "focusSearch", [||]);
   };
 
-  /* Lazy: module init must not touch the DOM (the test binary links
-     this module under node). */
-  let elem = Lazy.from_fun(() => JsUtil.get_elem_by_id("ninja-keys-rules"));
-  let shadow_root =
-      (e: Js.t(Dom_html.element)): option(Js.t(Dom_html.element)) =>
-    Js.Opt.to_option(Js.Unsafe.get(e, "shadowRoot"));
-
-  module Open =
-         (
-           M: {
-             let rule_set: RuleImage.rule_set;
-             let pos: DerivationExercise.pos;
-             let schedule_action: Update.t => Ui_effect.t(unit);
-           },
-         ) => {
-    let copy_hover_rule_spec = (target_elem: Js.t(Dom_html.element), ev) => {
-      let action = Js.Unsafe.get(target_elem, "action");
-      let id = Js.to_string(action##.id);
-      let rule_image = RuleImage.t_of_sexp(Sexplib.Sexp.of_string(id));
-      let rule = Option.value_exn(RuleImage.to_rule(M.rule_set, rule_image));
-      if (current_hover_rule^ != rule) {
-        current_hover_rule := rule;
-        Ui_effect.Expert.handle(~on_exn=raise, M.schedule_action(Refresh));
-      };
-      let* origin = opt_get_origin();
-      let _ = try_remove_copied(ev);
-      let _ =
-        Dom_html.document##.body##appendChild(origin##cloneNode(Js._true));
-      let* copied = opt_get_copied();
-      let left = int_of_float(Js.to_float(ev##.clientX));
-      let bottom =
-        Dom_html.window##.innerHeight
-        - int_of_float(Js.to_float(ev##.clientY));
-      copied##.style##.left := Js.string(sprintf("%dpx", left));
-      copied##.style##.bottom := Js.string(sprintf("%dpx", bottom));
-      Js._true;
-    };
-
-    let bind_event_handler = (action: Js.t(Dom_html.element)) => {
-      action##.onmousemove := Dom.handler(copy_hover_rule_spec(action));
-      action##.onmouseout := Dom.handler(try_remove_copied);
-      /* FIXME: removing this trailing unit breaks the JS interop — investigate
-         why the function's return type drifts without it. */
-      ();
-    };
-
-    /* Returns true once the actions are bound; false means retry. */
-    let bind_event_handler_all = () =>
-      switch (shadow_root(Lazy.force(elem))) {
-      | Some(elem_root) =>
-        let actions = elem_root##querySelectorAll(Js.string("ninja-action"));
-        actions |> Dom.list_of_nodeList |> List.iter(~f=bind_event_handler);
-        actions##.length != 0;
-      | None => false
-      };
-
-    let bind_event_handler_search = () =>
-      switch (shadow_root(Lazy.force(elem))) {
-      | Some(elem_root) =>
-        Js.Opt.iter(
-          elem_root##querySelector(Js.string("ninja-header")), header =>
-          switch (shadow_root(header)) {
-          | Some(header_root) =>
-            Js.Opt.iter(
-              Js.Opt.bind(
-                header_root##querySelector(Js.string("#search")),
-                Dom_html.CoerceTo.input,
-              ),
-              search =>
-              search##.oninput :=
-                Dom.handler(_ev => Js.bool(bind_event_handler_all()))
-            )
-          | None => ()
-          }
-        )
-      | None => ()
-      };
-
-    let from_rule =
-        (rule: RuleImage.t)
-        : {
-            .
-            "handler": Js.readonly_prop(unit => unit),
-            "id": Js.readonly_prop(string),
-            "title": Js.readonly_prop(string),
-            "section": Js.readonly_prop(Js.optdef(string)),
-            "keywords": Js.readonly_prop(string),
-          } => {
-      open RuleImage;
-      [%js
-       {
-         val id = sexp_of_t(rule) |> Sexplib.Sexp.to_string;
-         val title = show(rule);
-         val section = Js.Optdef.option(Some(show_kind(of_kind(rule))));
-         val handler =
-           () =>
-             Ui_effect.Expert.handle(
-               ~on_exn=raise,
-               M.schedule_action(
-                 MapEditor(
-                   DerivationExercise.switch_rule(
-                     ~pos=M.pos,
-                     ~rule=Some(rule),
-                   ),
-                 ),
+  let from_rule = (~pos, ~inject, (rule, preview)) => {
+    open RuleImage;
+    [%js
+     {
+       val id = sexp_of_t(rule) |> Sexplib.Sexp.to_string;
+       val title = show(rule);
+       val section = Js.Optdef.option(Some(show_kind(of_kind(rule))));
+       val previewRule = preview;
+       val handler =
+         () =>
+           Ui_effect.Expert.handle(
+             ~on_exn=raise,
+             inject(
+               Update.MapEditor(
+                 DerivationExercise.switch_rule(~pos, ~rule=Some(rule)),
                ),
-             );
-         val keywords = keywords(rule) |> String.concat(~sep=" ")
-       }
-      ];
-    };
-
-    let set_data = () => {
-      Js.Unsafe.set(
-        Lazy.force(elem),
-        "data",
-        M.rule_set
-        |> RuleImage.all_rules_of_rule_set
-        |> List.map(~f=from_rule)
-        |> Array.of_list
-        |> Js.array,
-      );
-    };
+             ),
+           );
+       val keywords = keywords(rule) |> String.concat(~sep=" ")
+     }
+    ];
   };
 
-  let open_command_palette = (~rule_set, ~pos, ~inject): unit => {
-    module Open =
-      Open({
-        let rule_set = rule_set;
-        let pos = pos;
-        let schedule_action = (a: Update.t) => inject(a);
-      });
-    open Open;
-    set_data();
-    loop(bind_event_handler_all, 100.);
-    bind_event_handler_search();
-    Js.Unsafe.meth_call(Lazy.force(elem), "open", [||]);
+  let open_command_palette = (~rule_set, ~pos, ~inject, ~inject_global): unit => {
+    let palette = JsUtil.get_elem_by_id(palette_id);
+    let actions =
+      RuleImage.all_rules_of_rule_set(rule_set)
+      |> List.map(~f=from_rule(~pos, ~inject))
+      |> Array.of_list;
+    Js.Unsafe.set(
+      palette,
+      "onRuleRender",
+      Js.wrap_callback(() =>
+        Ui_effect.Expert.handle(
+          ~on_exn=raise,
+          inject_global(Globals.Action.Redraw),
+        )
+      ),
+    );
+    Js.Unsafe.set(palette, "data", Js.array(actions));
+    Js.Unsafe.meth_call(palette, "open", [||]);
   };
 };
 
@@ -944,6 +827,7 @@ module View = {
             ~rule_set=eds.rule_set,
             ~pos,
             ~inject,
+            ~inject_global=globals.inject_global,
           );
           Effect.Ignore;
         },

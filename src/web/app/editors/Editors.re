@@ -318,7 +318,6 @@ module Update = {
       | Editor(_, a) => cancelled_cell(a)
       | MapEditor(_)
       | Instructor(_)
-      | Refresh
       | RefreshStatics => false
       }
     | SwitchMode(_)
