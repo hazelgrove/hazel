@@ -78,6 +78,12 @@ let fixed_law = () => {
 let suites =
   switch (Stdlib.Sys.getenv_opt("STANDIN_LAW")) {
   | None => cases
+  | Some("exit") => [
+      (
+        "Stops",
+        [Alcotest.test_case("a & b", `Quick, () => Stdlib.exit(7))],
+      ),
+    ]
   | Some("twice") => [("Laws", two_laws())]
   | Some("at most 4") => [("Laws", law(~maximum=4, "0"))]
   | Some("at most 5") => [("Laws", law(~maximum=5, "0"))]

@@ -1146,15 +1146,24 @@ let differing =
   );
 };
 
+/* Only an application is matched two layers deep, at its constructor.
+   Other children get their own call to held_term. Casts still protect them. */
+let held_term = (v: Exp.t): Exp.term => {
+  let data = Exp.strip_value_layers(~casts=false);
+  switch (Exp.term_of(data(v))) {
+  | Ap(dir, fn, arg) => Grammar.Ap(dir, data(fn), arg)
+  | term => term
+  };
+};
+
 /* What a program ends in, with a mark or without: every argument that a
    constructor holds is of the type it takes, or under a cast that failed. A constructor holds it
    as it is, so this rests on who gives it. The first that is not, as text. */
 let rec ill_held = (v: Exp.t): option(string) => {
   let rec is_of = (v: Exp.t, ty: Typ.t): bool =>
-    switch (v.term, head(ty)) {
+    switch (held_term(v), head(ty)) {
     | (_, Unknown(_))
     | (Asc(_), _) => true
-    | (Parens(v), _) => is_of(v, ty)
     | (Atom(a), Atom(c)) => Atom.equal_cls(Atom.cls_of_t(a), c)
     | (ListLit((vs, _)), List(ty)) => List.for_all(vs, ~f=is_of(_, ty))
     | (Tuple(vs), Prod(tys)) =>
@@ -1183,7 +1192,7 @@ let rec ill_held = (v: Exp.t): option(string) => {
     | _ => true
     };
   let all = List.find_map(~f=ill_held);
-  switch (v.term) {
+  switch (held_term(v)) {
   | Ap(_, { term: Constructor(_, Some(Some(ty))), _ }, arg) =>
     switch (head(ty)) {
     | Arrow(ty_in, _) when is_of(arg, ty_in) => ill_held(arg)
@@ -1191,8 +1200,7 @@ let rec ill_held = (v: Exp.t): option(string) => {
     /* It takes none, and is no value applied to one. */
     | _ => ill_held(arg)
     }
-  | Asc(v, _)
-  | Parens(v) => ill_held(v)
+  | Asc(v, _) => ill_held(v)
   | ListLit((vs, _)) => all(vs)
   | Tuple(entries) => all(List.map(entries, ~f=TupleEntry.value))
   | Cons(v1, v2, _)
@@ -2146,7 +2154,8 @@ let holds = (~closed=false, src: string): bool => {
   switch (differing(info_map, elab)) {
   | [first, ..._] => QCheck.Test.fail_report(first)
   | [] =>
-    let (result, _) = Evaluator.evaluate(~env=Builtins.env_init, elab);
+    let (result, _) =
+      Evaluator.evaluate_with_closures(~env=Builtins.env_init, elab);
     switch (ill_held(result)) {
     | Some(text) => QCheck.Test.fail_report("ill held: " ++ text)
     | None => true
@@ -2637,5 +2646,39 @@ let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0
     ),
   ]
   @ elaborations
-  @ recursive_functions,
+  @ recursive_functions
+  @ [
+    Alcotest.test_case(
+      "A type projected in a constructor argument agrees with its binding",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          /* #3571. The type argument supplies both the label and the cast. */
+          "type T(a) = + D((poly p -> a)) in let v : T((x=(x=Int), y=Bool).x) = D(true) in v",
+          "type T(a) = + D((poly p -> a)) in let v : T((x=(x=Int), y=Bool)..x) = D(true) in v",
+        ],
+        ~f=src =>
+        Alcotest.(check(bool))(src, true, holds(src))
+      )
+    ),
+    Alcotest.test_case(
+      "The payload check sees a mismatched argument inside a closure",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let closed = v => Exp.closure(Environment.empty, v);
+        let ty =
+          Typ.arrow(Typ.int(), Test_Statics_Prelude.parse_typ("+ C(Int)"));
+        let c = Exp.constructor("C", Some(Some(ty)));
+        let wrong =
+          closed(Exp.ap(Forward, closed(c), closed(Exp.bool(true))));
+        Alcotest.(check(bool))(
+          "ill held",
+          true,
+          Option.is_some(ill_held(wrong)),
+        );
+      },
+    ),
+  ],
 );

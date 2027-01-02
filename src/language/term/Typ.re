@@ -3831,10 +3831,10 @@ let argument_group = (slots: list(t)): t =>
 let rec typ_of = (s: Definition.scope, v: Definition.value): t =>
   switch (v) {
   | Closure({ typ: Some((scope, ty)), _ })
-      when phys_equal(scope, Ctx.normal_scope(s.ctx)) => ty
+      when phys_equal(scope, Ctx.normal_scope_key(s.ctx)) => ty
   | Closure(c) =>
     let ty = put_in(s, c);
-    c.typ = Some((Ctx.normal_scope(s.ctx), ty));
+    c.typ = Some((Ctx.normal_scope_key(s.ctx), ty));
     ty;
   | Unknown_type(_) => temp(Unknown(Internal))
   | Made(head) => typ_of_head(s, head)
@@ -7641,16 +7641,14 @@ and together = (~visits, ~args, ctx: Ctx.t, a: t, b: t): t => {
     | (Rec(_), _)
     | (_, Rec(_)) when Option.is_some(Lazy.force(shorter)) =>
       Option.value(Lazy.force(shorter), ~default=a)
-    | (
-        Rec(tp, _) | Poly(tp, _) | TypAbs(tp, _),
-        Rec(tp', _) | Poly(tp', _) | TypAbs(tp', _),
-      )
+    | (Rec(tp, _), Rec(tp', _))
+    | (Poly(tp, _), Poly(tp', _))
+    | (TypAbs(tp, _), TypAbs(tp', _))
         when Poly.compare(written_binders(tp'), written_binders(tp)) < 0 =>
       together(~visits, ~args, ctx, b, a)
-    | (
-        Rec(tp, x) | Poly(tp, x) | TypAbs(tp, x),
-        Rec(tp', y) | Poly(tp', y) | TypAbs(tp', y),
-      ) =>
+    | (Rec(tp, x), Rec(tp', y))
+    | (Poly(tp, x), Poly(tp', y))
+    | (TypAbs(tp, x), TypAbs(tp', y)) =>
       /* The binder of [a], whatever is called like it around it. */
       let (_, tp, x) = under_binder(ctx, tp, x);
       switch (shared_binders(ctx, tp', y, tp, x)) {
@@ -7694,8 +7692,28 @@ and together = (~visits, ~args, ctx: Ctx.t, a: t, b: t): t => {
         ...a,
         term: Sig(Closed(agree ? common : ordered_signature(common))),
       };
-    /* In any other form by order; shared_names_with finds what does not fit. */
-    | _ =>
+    /* Pair only corresponding positions. An application's arguments need
+       not match the payloads of the sum it unfolds to. For any unpaired
+       forms, a is only a candidate, checked against the meet by is_met. */
+    | (Sum(xs), Sum(ys))
+        when !ConstructorMap.equal_ordered((_, _) => true, xs, ys) =>
+      let payload = (x, y) => Some(together(~visits, ~args, ctx, x, y));
+      ConstructorMap.meet(equal, payload, xs, ys)
+      |> Option.value_map(~default=a, ~f=entries =>
+           {
+             ...a,
+             term: Sum(entries),
+           }
+         );
+    | (Sum(_), Sum(_))
+    | (Prod(_), Prod(_))
+    | (List(_), List(_))
+    | (Arrow(_), Arrow(_))
+    | (TypParamAp(_), TypParamAp(_))
+    | (TypTuple(_), TypTuple(_))
+    | (ProdExtension(_), ProdExtension(_))
+    | (ProdProjection(_), ProdProjection(_))
+    | (Path(_), Path(_)) =>
       let others = ref(parts(b));
       let part = x =>
         switch (others^) {
@@ -7705,6 +7723,7 @@ and together = (~visits, ~args, ctx: Ctx.t, a: t, b: t): t => {
         | [] => x
         };
       TypWalk.map_parts(part, a);
+    | _ => a
     };
   let named = () => with_shared(~args, ctx, a, b, find());
   phys_equal(a, b) ? a : TypWalk.visit_pair(visits, a, b, named);

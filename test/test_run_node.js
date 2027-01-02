@@ -275,12 +275,14 @@ test('the finished shards of a run that was stopped are merged', () => {
   assert.deepEqual(testcases(merged()).length, CASES);
   // Shard 3 has the failure of case 3, and shard 0 the error of case 4.
   for (const i of [1, 2]) fs.rmSync(path.join(dir, `${i}.xml`));
+  fs.writeFileSync(path.join(dir, '1.laws.progress'), 'S :: first\n\nS :: second\n');
+  fs.writeFileSync(path.join(dir, '2.laws.progress'), 'S :: done\n\n');
   const xml = merged();
   assert.match(xml, /name="c3"[^>]*><failure/);
   assert.match(xml, /name="c4"[^>]*><error/);
   const entries = missingEntries(xml);
   assert.equal(entries.length, 1);
-  assert.match(entries[0], /2 of 4 shards had not finished[\s\S]*Not finished: 1, 2</);
+  assert.match(entries[0], /2 of 4 shards had not finished[\s\S]*Not finished: 1, 2\nShard 1: S :: second\nShard 2: between tests</);
   assert.equal(parse(xml).counts.tests, CASES - 6 - 6 + 1);
 });
 
@@ -648,6 +650,7 @@ test('gathering requires every machine, its exit codes and both reports', () => 
     const { status, xml } = gather();
     assert.equal(status, 1);
     assert.equal(missingEntries(xml).length, 1);
+    if (name === '0.exit') assert.equal(parse(xml).counts.tests, CASES + 1);
     fs.renameSync(file + '.aside', file);
   }
   for (const file of fs.readdirSync(path.join(dir, 'part-3'))) {
@@ -700,6 +703,12 @@ test('a shard without its law counts leaves an incomplete report', () => {
   assert.equal(status, 1);
   assert.match(stderr, /1\.laws/);
   assert.equal(missingEntries(xml).length, 1);
+});
+
+test('a shard that exits inside a test names it in the failure', runner, () => {
+  const { status, xml } = runLaw(2, 'exit');
+  assert.equal(status, 1);
+  assert.match(missingEntries(xml)[0], /exit code 7[\s\S]*Running: Stops :: a &amp; b\n/);
 });
 
 test('a law counts attempts and hits once across all its parts', runner, () => {

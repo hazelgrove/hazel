@@ -34,7 +34,7 @@ and closure = {
   mutable key: option((int, key)),
   /* Written as one type again (Typ), and in which scope (Ctx.normal_scope): by the names
      that definitions have there. */
-  mutable typ: option((list(Ctx.entry), Typ.t)),
+  mutable typ: option((Ctx.scope_key, Typ.t)),
 }
 /* What was found on the way to a head: the type that has it as it is written,
    and what was reduced before that came, the first first. The last of these is

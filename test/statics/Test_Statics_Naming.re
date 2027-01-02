@@ -1107,6 +1107,44 @@ let age_or_size = "Age and Size";
 
 let nested = "module P = { module N = { type T = Int; let x : T = 1 } } in module Q = { module K = { type T = Int; let x : T = 2 } } in";
 let together_tests = [
+  test("Constructor order does not decide the name of a payload", () => {
+    let named = "(? : (+ A(Age) + B(Size) + C))";
+    Test_Statics_TypReference.permutations(["A(Int)", "B(Int)", "C"])
+    |> List.iter(~f=entries => {
+         let plain = "(? : (+ " ++ String.concat(~sep=" + ", entries) ++ "))";
+         List.iter(
+           [(named, plain), (plain, named)],
+           ~f=((x, y)) => {
+             let src =
+               sprintf(
+                 "%s let it = if true then %s else %s in it",
+                 ages,
+                 x,
+                 y,
+               );
+             let (ctx, ty) = last(src);
+             let sum = Typ.get_sum_constructors(ctx, ty) |> Option.value_exn;
+             let payload = c =>
+               ConstructorMap.get_entry(c, sum)
+               |> Option.join
+               |> Option.value_exn
+               |> shown(ctx);
+             Alcotest.(check(pair(string, string)))(
+               src,
+               ("Age", "Size"),
+               (payload("A"), payload("B")),
+             );
+           },
+         );
+       });
+  }),
+  together(
+    "A disagreement follows a payload past a nullary constructor",
+    ~said=age_or_size,
+    ages,
+    ["if true then (? : (+ A(Age) + B)) else (? : (+ B + A(Size)))"],
+    "+ B + A(Int)",
+  ),
   /* Also on dev. The last element chose the nested argument's name. */
   together(
     "Nested type arguments keep the same spelling in either list order",

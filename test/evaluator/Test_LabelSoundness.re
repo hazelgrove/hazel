@@ -77,9 +77,7 @@
      The other entries are judged as they are beside a known label.
    - Filling: a fixpoint's pattern and its annotation supply the expected
      type for its body. Filling a label there can add or reorder fields, or
-     leave a cast stuck. The examples below also show how a label given to
-     a constructor's payload by its type can leave equality stuck against a
-     bare payload.
+     leave a cast stuck.
    - In part: `f(_, 2)(a=1)` where f is of unknown type is f((a=1), 2). Nothing
      says that a is a parameter, and not a label of the value.
 
@@ -507,8 +505,7 @@ let result = src => result_of_exp(parse_exp(src));
 
 /* Whether the second program gives the same value as the first gave, if it has
    no errors. */
-let compared_with =
-    (~holes, ~except=_ => false, v: Exp.t, src: string, src': string): verdict =>
+let compared_with = (~holes, v: Exp.t, src: string, src': string): verdict =>
   switch (result(src')) {
   | None => SaysNothing
   | Some(v') =>
@@ -518,7 +515,6 @@ let compared_with =
         "lost the finished value of " ++ src ++ " when comparing with " ++ src',
       )
     | Some(true) => Holds
-    | Some(false) when except(v') => SaysNothing
     | Some(false) =>
       Fails(
         Printf.sprintf(
@@ -539,11 +535,10 @@ let finished_result = (~holes, src: string): option(Exp.t) =>
 
 /* If the first program gives a finished value, so does the second, and the
    same one. */
-let gives_the_same =
-    (~holes=false, ~except=_ => false, src: string, src': string): verdict =>
+let gives_the_same = (~holes=false, src: string, src': string): verdict =>
   switch (finished_result(~holes, src)) {
   | None => SaysNothing
-  | Some(v) => compared_with(~holes, ~except, v, src, src')
+  | Some(v) => compared_with(~holes, v, src, src')
   };
 
 /* Types are generated with what is not known of them in braces, as {Int}: a
@@ -670,17 +665,6 @@ let ascription = ((program, tuple): (string, string)): verdict => {
   gives_the_same(with_tuple("(" ++ tuple ++ " : ?)"), with_tuple(tuple));
 };
 
-/* Only a failure at the corresponding operation is excused. Keep checking
-   the other fills of this very program, including any change of value. */
-let known_filling_fault = (src, filled: Exp.t) =>
-  switch (Exp.strip_wrappers(filled).term) {
-  | BinOp(Poly(Equals), _, _) =>
-    String.is_substring(src, ~substring="type O(t)")
-    && String.is_substring(src, ~substring="y == ")
-  /* Only the equality on constructor payloads can be excused here. */
-  | _ => false
-  };
-
 /* Generated fixpoints have closed tuple bodies. Excuse a different value
    only if the fixpoint permutes whole entries and substituting the two
    orders for the fixpoint reproduces both answers. */
@@ -721,7 +705,6 @@ let fixpoint_reorders = (src, expected, actual) => {
   | _ => false
   };
 };
-
 let filling_fault = (name, src) =>
   Test_Evaluator_Prelude.known_fault(
     name,
@@ -752,17 +735,7 @@ let filling = (~one_hole=false, src: string): verdict => {
     };
   let verdicts =
     switch (finished_result(~holes=true, src)) {
-    | Some(v) =>
-      List.map(
-        fills(src),
-        ~f=
-          compared_with(
-            ~holes=true,
-            ~except=known_filling_fault(src),
-            v,
-            src,
-          ),
-      )
+    | Some(v) => List.map(fills(src), ~f=compared_with(~holes=true, v, src))
     | None => []
     };
   List.fold(verdicts, ~init=SaysNothing, ~f=(acc, verdict) =>
@@ -4886,9 +4859,14 @@ let tests = (
       "a label filled in a fixpoint pattern can stop a cast",
       "let x : (b=?, ?) = fix (p0, ?=p1) -> ((b=true, true) : ?) in ((a=1) ... x).b",
     ),
-    filling_fault(
-      "equality with a constructor whose argument gains a label",
+    waits(
+      "Equality waits for the label on a constructor argument",
       "type O(t) = + N + Got(t) in let x : O((?=Int, ?, ?)) = Got((1, 2, true)) in let u : ? = x in let y : O((?=Int, Int, ?)) = u in (y == Got((1, 2, true)))",
+    ),
+    waits(
+      "Equality waits for the label even when a cast also changes its neighbor",
+      sums
+      ++ "let x : O((?=Int, _=?, Bool)) = Got((1, 2, true)) in let u : ? = x in let y : O((?=Int, a=Int, Bool)) = u in y == Got((1, 2, true))",
     ),
     /* The exception to filling */
     gives(
