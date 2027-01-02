@@ -513,8 +513,9 @@ let materialized_calls =
           1,
           invocations(segment(z)),
         );
-      let play = keys =>
+      let play = (~init=?, keys) =>
         run(
+          ~start=?init,
           ~attempt=_ => (),
           ~observe=
             (before, key, clipboard, after) => {
@@ -544,17 +545,25 @@ let materialized_calls =
         },
       );
       /* The clipboard closes the probe inside the open string. */
-      play([
-        Edit(Paste("\"a.b12>=")),
-        Edit(Select(PointToPoint((at(6), at(8))))),
-        Edit(Insert("\"")),
-        click(at(15)),
-        Edit(Probe(ToggleManual)),
-        shift(Local(Left, ByToken)),
-        Edit(Cut),
-        PasteClipboard,
-        all,
-      ]);
+      let init =
+        wrap_selection(
+          "\"",
+          [
+            Edit(Paste("\"a.b12>=")),
+            Edit(Select(PointToPoint((at(6), at(8))))),
+          ],
+        );
+      play(
+        ~init,
+        [
+          click(at(15)),
+          Edit(Probe(ToggleManual)),
+          shift(Local(Left, ByToken)),
+          Edit(Cut),
+          PasteClipboard,
+          all,
+        ],
+      );
     },
   );
 

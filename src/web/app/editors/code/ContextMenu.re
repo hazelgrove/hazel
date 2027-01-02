@@ -33,15 +33,13 @@ let pos_attrs = (point: Point.t, font_metrics: FontMetrics.t): list(Attr.t) => {
   let top = Float.of_int(point.row) *. font_metrics.row_height;
   let line_height = caret_line_height(font_metrics);
   [
-    Attr.create("data-float-anchor-class", "code-container"),
-    Attr.create("data-float-local-top", Float.to_string(top)),
     Attr.create("data-float-local-height", Float.to_string(line_height)),
-    Attr.create("data-float-local-left", Float.to_string(left)),
     Attr.create("data-float-flip", "true"),
     Attr.create(
       "style",
       "position: fixed; visibility: hidden; top: 0; left: 0;",
     ),
+    ...FloatingElement.code_anchor(~left, ~top),
   ];
 };
 

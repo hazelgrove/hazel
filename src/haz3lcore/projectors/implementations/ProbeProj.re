@@ -1455,20 +1455,7 @@ let sample_view =
  * sample focus. */
 let mv_least_distant_sample = (ctx: probe_ctx, _evt): Effect.t(unit) => {
   let { ap_id, dynamics, parent, _ } = ctx;
-  let samples =
-    Sample.Selection.filter_by_pin(
-      ~ap_id,
-      ~pinned=dynamics.sample_focus.pinned_stack,
-      ~pinned_interval=dynamics.pinned_interval,
-      dynamics.samples,
-    );
-  switch (
-    Sample.Selection.most_aligned_sample(
-      ~ap_id,
-      ~cursor=dynamics.sample_focus,
-      samples,
-    )
-  ) {
+  switch (Dynamics.Info.most_aligned_sample(ap_id, dynamics)) {
   | Some(selected) =>
     parent(SampleFocus(Capture(Sample.capture_of_sample(selected), ap_id)))
   | None => Effect.Ignore
@@ -2169,19 +2156,14 @@ let live_offside_view =
   );
 };
 
-let get_current = (~settings, info: info) => {
+let get_current = (info: info) =>
   switch (info.dynamics, info.statics) {
   | (Some(di), Some(statics)) =>
-    let ap_id = Sample.Focus.cur_var_ap(statics);
-    switch (Dynamics.Info.most_aligned_sample(ap_id, di)) {
-    | Some(closure) => Some(closure.value)
-    | None =>
-      let samples = select_samples(~settings, ~id=info.id, ~ap_id, di);
-      List.hd(samples) |> Option.map(~f=(s: Sample.t) => s.value);
-    };
-  | _ => None
+    Dynamics.Info.most_aligned_sample(Sample.Focus.cur_var_ap(statics), di)
+    |> Option.map(~f=(s: Sample.t) => s.value)
+  | (None, _)
+  | (Some(_), None) => None
   };
-};
 
 /* A new evaluation makes every value anew, though most come out as they were.
    This gives a probe's samples the values they had if those are equal, so that
@@ -2277,7 +2259,6 @@ let many_samples = (~settings, info: info): option(list(Sample.t)) =>
  * renderer's empty model, and draws no menu, as in a cell that isn't active. */
 let rich_content =
     (
-      ~settings,
       ~editor_active,
       ~exp=?,
       ~scope="",
@@ -2291,10 +2272,7 @@ let rich_content =
       ~sort,
     )
     : option(Node.t) =>
-  switch (
-    model.active_renderer,
-    exp == None ? get_current(~settings, info) : exp,
-  ) {
+  switch (model.active_renderer, exp == None ? get_current(info) : exp) {
   | (Some(pm), Some(exp)) =>
     switch (find(RichProbe.renderer_id_of_model(pm))) {
     | Some(renderer) when renderer.can_handle(sort, exp) =>
@@ -2368,7 +2346,7 @@ let rich_renderer_rows =
     switch (
       find(RichProbe.renderer_id_of_model(pm)),
       many_samples(~settings=Settings.s^, info),
-      get_current(~settings=Settings.s^, info),
+      get_current(info),
     ) {
     | (Some(r), Some(samples), _) =>
       let rows = (s: Sample.t) => r.drawer_rows(sort, s.value);
@@ -2381,7 +2359,7 @@ let rich_renderer_rows =
     | (Some(_), None, None) => None
     }
   | None when model.auto_rich =>
-    switch (get_current(~settings=Settings.s^, info)) {
+    switch (get_current(info)) {
     | Some(exp) =>
       List.find(renderers, ~f=(r: packed_renderer) =>
         r.auto_applies(sort, exp)
@@ -2614,7 +2592,6 @@ module M: Projector = {
      * the drawer itself; inline mode embeds small rich views in the chip. */
     let rich_of = (~exp=?, ~scope=?, ~max_rows=?, ~preview=?, ()) =>
       rich_content(
-        ~settings,
         ~editor_active=status.editor_active,
         ~exp?,
         ~scope?,

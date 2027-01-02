@@ -152,11 +152,25 @@ module Update = {
            ~recalculate=true,
            ~scroll={
              switch (action) {
-             | Move(Point(_)) => Updated.Never
+             | Move(move)
+             | Select(Resize(move)) =>
+               switch (move) {
+               | Point(_) => Updated.Never
+               /* Every goal names a destination independently of the
+                  local stepping rules, so it needs surrounding context. */
+               | Goal(_)
+               | Start
+               | End => Jump
+               | Local(_)
+               | Line(_)
+               | Vertical(_) => Always
+               }
              | Select(All) => Never
-             | Select(Resize(Point(_))) => Never
-             | Move(_)
-             | Select(_)
+             | Probe(StepInto(_)) => Jump
+             | Select(
+                 PointToPoint(_) | Smart(_) | Tile(_) | Term(_) | ToggleFocus |
+                 SetFocus(_),
+               )
              | Destruct(_)
              | Insert(_)
              | Put_down
@@ -166,7 +180,6 @@ module Update = {
              | Cut
              | Reparse
              | Introduce
-             | Probe(StepInto(_))
              | Format(_)
              | AdjustIndent(_, _)
              | ApplyCompletion(_)
@@ -183,7 +196,12 @@ module Update = {
                )
              | Unselect
              | Structural(_)
-             | Probe(_) => Never
+             | Probe(
+                 ToggleManual | ToggleFocused(_) | ToggleAuto | ToggleStatics |
+                 Pin(_) |
+                 RemoveAll,
+               ) =>
+               Never
              };
            },
          )
@@ -675,6 +693,8 @@ module View = {
     | Cut
     | Paste
     | Action(Update.t)
+    /* Copy or cut with nothing selected: the key ends here. */
+    | NothingSelected
     | Ignore;
 
   /* Whether nothing is beside a bare caret on this side in the whole editor. */
@@ -732,7 +752,12 @@ module View = {
    * navigation handoffs, clipboard shortcuts, then normal editor handling.
    * Extracted from the Vdom listener so arrow-key behavior is directly
    * testable. */
-  let dispatch_key = (~overrides=[], model: Model.t, key: Key.t): key_dispatch =>
+  let dispatch_key =
+      (~overrides=[], ~read_only=false, model: Model.t, key: Key.t)
+      : key_dispatch => {
+    let sel = model.editor.state.zipper.selection;
+    let nothing_selected =
+      Haz3lcore.Selection.is_empty(sel) || Haz3lcore.Selection.is_buffer(sel);
     /* 1. Check bare-caret navigation handoffs FIRST.
      *    Keyboard.handle_key_event always returns Some for arrows and End,
      *    so handoffs must be checked before delegation. */
@@ -741,9 +766,10 @@ module View = {
     | None =>
       /* 2. Cmd/Ctrl + C/X/V, via the clipboard helpers below. */
       switch (Key.chord(key)) {
-      | Some(([Meta], "c")) => Copy
-      | Some(([Meta], "x")) => Cut
-      | Some(([Meta], "v")) => Paste
+      | Some(([Meta], "c")) => nothing_selected ? NothingSelected : Copy
+      | Some(([Meta], "x")) =>
+        read_only ? Ignore : nothing_selected ? NothingSelected : Cut
+      | Some(([Meta], "v")) => read_only ? Ignore : Paste
       /* Key.t carries open DOM key name strings, not a closed variant; any
        * key other than bare-caret handoffs and clipboard shortcuts goes to
        * normal editor handling. */
@@ -758,6 +784,7 @@ module View = {
         }
       }
     };
+  };
 
   let view =
       (
@@ -1243,12 +1270,15 @@ module View = {
               switch (
                 dispatch_key(
                   ~overrides=globals.settings.shortcut_overrides,
+                  ~read_only,
                   model,
                   key,
                 )
               ) {
               | Escape(dir) =>
                 Effect.Many([Effect.Prevent_default, escape(dir)])
+              | NothingSelected =>
+                Effect.Many([Effect.Prevent_default, Effect.Stop_propagation])
               | Copy =>
                 Effect.Many([
                   copy_selection(),
@@ -1257,8 +1287,6 @@ module View = {
                 ])
               /* Check before touching the clipboard or cancelling the event.
                  In particular Tab must leave a selection-only editor. */
-              | Cut
-              | Paste when read_only => Effect.Ignore
               | Action(action)
                   when
                     Option.exists(accept_action, ~f=accept => !accept(action)) => Effect.Ignore

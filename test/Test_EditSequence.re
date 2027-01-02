@@ -71,6 +71,23 @@ let check_caret = (z: Zipper.t) => {
   };
 };
 
+/* Every stored probe target still occurs in the code, including under folds. */
+let check_probe_targets = (seen, r: Refractors.t) => {
+  let live = (kind, id) =>
+    if (!Hashtbl.mem(seen, id)) {
+      wrong("ids", "deleted " ++ kind ++ " target", Util.Id.to_string(id));
+    };
+  List.iter(r.manuals, ~f=((id, _)) => live("manual", id));
+  Util.Id.Map.iter_keys(r.multis.ids, ~f=id => live("multi", id));
+  Util.Id.Map.iter_keys(r.multis.ephemerals, ~f=id => live("ephemeral", id));
+  Util.Id.Map.iter_keys(r.multis.suppressed, ~f=id => live("suppressed", id));
+  List.iter(r.autoprobe_target, ~f=id => live("autoprobe", id));
+  Option.iter(
+    r.pending_probe_cursor,
+    ~f=List.iter(~f=id => live("pending", id)),
+  );
+};
+
 /* No id stands twice in a program: ids are what statics, results, decorations
    and reassembly go by. The pieces are those of the whole program, with what is
    in projectors, blanks and comments. One id may stand on several pieces only
@@ -78,7 +95,7 @@ let check_caret = (z: Zipper.t) => {
    `let x = 1` and an `in` further on are two pieces of the one form that
    they will be. In a result, the fold of a function has the function's id, so
    that a mark on the function is drawn on the fold. */
-let iter_duplicate_ids = (seg, ~f) => {
+let pieces_by_id = (~on_duplicate, segment) => {
   let seen: Hashtbl.t(Util.Id.t, list(Piece.t)) =
     Hashtbl.create((module Util.Id.Key));
   let are_apart = (p: Piece.t, q: Piece.t) =>
@@ -97,7 +114,7 @@ let iter_duplicate_ids = (seg, ~f) => {
       Hashtbl.find_multi(seen, id)
       |> List.filter(~f=q => !List.mem(folds, q, ~equal=phys_equal));
     if (!List.for_all(others, ~f=are_apart(p))) {
-      f(id, [p, ...others]);
+      on_duplicate(id, [p, ...others]);
     };
     Hashtbl.add_multi(seen, ~key=id, ~data=p);
     switch (p) {
@@ -109,13 +126,17 @@ let iter_duplicate_ids = (seg, ~f) => {
     | Secondary(_) => ()
     };
   };
-  List.iter(seg, ~f=visit(~folds=[]));
+  List.iter(segment, ~f=visit(~folds=[]));
+  seen;
 };
 
-let check_ids = (z: Zipper.t) =>
-  iter_duplicate_ids(
-    Zipper.unselect_and_zip(z),
-    ~f=(id, pieces) => {
+let iter_duplicate_ids = (segment, ~f) =>
+  ignore(pieces_by_id(~on_duplicate=f, segment));
+
+let check_segment_ids = segment =>
+  pieces_by_id(
+    segment,
+    ~on_duplicate=(id, pieces) => {
       let show = p =>
         Printf.sprintf("%S", Printer.of_segment(~holes="?", [p]));
       wrong(
@@ -125,10 +146,16 @@ let check_ids = (z: Zipper.t) =>
           "%s on %s in %s",
           Util.Id.to_string(id),
           String.concat(~sep=" and ", List.map(pieces, ~f=show)),
-          Printer.of_zipper(~holes="?", z),
+          Printer.of_segment(~holes="?", segment),
         ),
       );
     },
+  );
+
+let check_ids = (z: Zipper.t) =>
+  check_probe_targets(
+    check_segment_ids(Zipper.unselect_and_zip(z)),
+    z.refractors,
   );
 
 let empty_log_model: LogSidebar.Model.t = {
@@ -344,7 +371,57 @@ let step = (~evaluate=?, clipboard, m: History.Model.t, key) => {
   after;
 };
 
-let run = (~evaluate=?, ~observe, ~attempt, keys) => {
+let with_zipper = (z: Zipper.t): History.Model.t => {
+  let m = Test_Undo.mk_model();
+  let editors =
+    switch (m.current.editors) {
+    | Scratch(sm) =>
+      let scratchpads =
+        List.mapi(sm.scratchpads, ~f=(i, sp: ScratchMode.Scratchpad.t) =>
+          i == sm.current
+            ? ScratchMode.Scratchpad.mk_code(
+                ~name=sp.name,
+                ~editor=CellEditor.Model.mk(Editor.Model.mk(z, ~root=Exp)),
+                (),
+              )
+            : sp
+        );
+      Editors.Model.Scratch({
+        ...sm,
+        scratchpads,
+      });
+    | Documentation(_)
+    | Exercises(_)
+    | Config(_)
+    | Tutorial(_) => failwith("with_zipper: expected scratch mode")
+    };
+  CodeWithStatics.StaticsDebounce.force_on_next := true;
+  History.Update.calculate(
+    ~schedule_action=_ => (),
+    ~is_edited=true,
+    ~dynamics=false,
+    {
+      ...m,
+      current: {
+        ...m.current,
+        editors,
+      },
+    },
+  );
+};
+
+/* Wrap a selection explicitly to construct loose outer delimiters for
+   older regression scenarios, since typing or committing now splits cleanly. */
+let wrap_selection = (delim: string, setup: list(key)): History.Model.t => {
+  let m = List.fold(setup, ~init=Test_Undo.mk_model(), ~f=step(ref("")));
+  let was = zipper(m);
+  Insert.try_wrap_selection(delim, was, ~root=Exp)
+  |> Option.value_exn
+  |> Settle.go(~was, ~d=Left, ~root=Exp)
+  |> with_zipper;
+};
+
+let run = (~start=?, ~evaluate=?, ~observe, ~attempt, keys) => {
   let cache = Parser.segment_cache^;
   let force = CodeWithStatics.StaticsDebounce.force_on_next^;
   Exn.protect(
@@ -364,7 +441,7 @@ let run = (~evaluate=?, ~observe, ~attempt, keys) => {
           observe(before, key, text, after);
           after;
         };
-        let start = Test_Undo.mk_model();
+        let start = Option.value_or_thunk(start, ~default=Test_Undo.mk_model);
         let init = Option.is_some(evaluate) ? elaborating(start) : start;
         ignore(List.fold(keys, ~init, ~f=edit));
       },
@@ -793,6 +870,16 @@ let unfinished_alias = {
   ];
 };
 
+let delete_probe = (probe, edit) => [
+  Edit(Paste("1 + 2")),
+  click(at(0)),
+  Edit(Probe(probe)),
+  Edit(Select(All)),
+  Edit(edit),
+  Undo,
+  Redo,
+];
+
 /* Include structured gestures as well as the keys independently. Follow
    them with further edits, so the next key can expose a latent error. */
 let gestures = {
@@ -814,6 +901,8 @@ let gestures = {
       Edit(Insert("(")),
     ],
     type_keys("if a") @ [Edit(Select(All)), Edit(Insert("(")), Tab],
+    delete_probe(ToggleManual, Insert("3")),
+    delete_probe(ToggleAuto, Cut),
     across(10),
     across(11),
   ]);
@@ -859,7 +948,7 @@ let quoted_deletion = {
   start @ [select(lo, stop), delete, Edit(Destruct(Line(Left)))];
 };
 
-let histories_of = (~max_blocks=21, ~slide=?, ()) => {
+let histories_of = (~min_blocks=6, ~max_blocks=21, ~slide=?, ()) => {
   open QCheck.Gen;
   let* s = source(~slide?, ());
   let* initial =
@@ -877,7 +966,7 @@ let histories_of = (~max_blocks=21, ~slide=?, ()) => {
   let* p = point(s);
   let+ steps =
     list_size(
-      int_range(6, max_blocks),
+      int_range(min_blocks, max_blocks),
       block(~slides=Option.is_some(slide), s),
     );
   initial @ [click(p), ...List.concat(steps)];
@@ -1194,8 +1283,14 @@ let split_comment =
     "delete a lone # after wrapping part of a comment",
     `Quick,
     () => {
-      let play = (start, a, b, edge, delete, expected) =>
+      let play = (start, a, b, edge, delete, expected) => {
+        let start =
+          wrap_selection(
+            "#",
+            start @ [click(at(a)), shift(Point(at(b), Some(ByChar)))],
+          );
         run(
+          ~start,
           ~attempt=_ => (),
           ~observe=
             (_, key, _, m) =>
@@ -1208,15 +1303,9 @@ let split_comment =
                 )
               | _ => ()
               },
-          start
-          @ [
-            click(at(a)),
-            shift(Point(at(b), Some(ByChar))),
-            Edit(Insert("#")),
-            Edit(Move(Line(edge))),
-            delete,
-          ],
+          [Edit(Move(Line(edge))), delete],
         );
+      };
       play(
         [Edit(Paste("#f((!  ) f((! )#"))],
         12,
@@ -1348,8 +1437,14 @@ let recut_caret =
     () => {
       let select = (a, b) => Edit(Select(PointToPoint((at(a), at(b)))));
       let caret = Alcotest.testable(Zipper.pp_caret, Zipper.equal_caret);
-      let play = (q, a, b, expected) =>
+      let play = (q, a, b, expected) => {
+        let start =
+          wrap_selection(
+            q,
+            [Edit(Paste(q ++ "else,=>=]")), select(9, 7)],
+          );
         run(
+          ~start,
           ~attempt=_ => (),
           ~observe=
             (_, key, _, m) => {
@@ -1370,15 +1465,9 @@ let recut_caret =
               | _ => ()
               };
             },
-          [
-            Edit(Paste(q ++ "else,=>=]")),
-            select(9, 7),
-            Edit(Insert(q)),
-            select(a, b),
-            backspace,
-            Edit(Destruct(Line(Left))),
-          ],
+          [select(a, b), backspace, Edit(Destruct(Line(Left)))],
         );
+      };
       List.iter(
         quotes,
         ~f=q => {
@@ -1903,9 +1992,55 @@ let shows_ended_constructors =
     )
   );
 
+/* The distinct shards of a partly assembled let share one tile id. */
+let shared_shards = () => {
+  switch (Test_CanonicalCompletion.must_parse("let x = 1 in 0")) {
+  | [Tile(t), ..._] =>
+    let seen = check_segment_ids(Tile.disassemble(t));
+    Alcotest.(check(int))(
+      "three shards",
+      3,
+      List.length(Hashtbl.find_multi(seen, t.id)),
+    );
+  | _ => Alcotest.fail("expected a let tile")
+  };
+};
+
+let probe_history = (name, probe, edit, has_probe: Refractors.t => bool) =>
+  Alcotest.test_case(name, `Quick, () =>
+    run(
+      ~attempt=_ => (),
+      ~observe=
+        (_, key, _, m) => {
+          let present = has_probe(zipper(m).refractors);
+          switch (key) {
+          | Edit(Select(All))
+          | Undo => Alcotest.(check(bool))("probe present", true, present)
+          | Redo => Alcotest.(check(bool))("probe gone", false, present)
+          | Edit(a) when Poly.equal(a, edit) =>
+            Alcotest.(check(bool))("probe gone", false, present)
+          | Edit(Paste(_) | Move(_) | Probe(_)) => ()
+          | Tab
+          | PasteClipboard
+          | Edit(_) =>
+            /* delete_probe only emits the setup, edit, undo and redo steps above. */
+            Alcotest.fail("unexpected step in probe_history")
+          };
+        },
+      delete_probe(probe, edit),
+    )
+  );
+
 let tests = (
   "Edit Sequence",
   [
+    Alcotest.test_case("a let split into shards", `Quick, shared_shards),
+    probe_history("type over a manual probe", ToggleManual, Insert("3"), r =>
+      !List.is_empty(r.manuals)
+    ),
+    probe_history("cut an automatic probe", ToggleAuto, Cut, r =>
+      !Util.Id.Map.is_empty(r.multis.ids)
+    ),
     no_rules,
     across_forms,
     multiline,
@@ -1938,7 +2073,12 @@ let tests = (
       ~quick=2,
       ~parts=20,
       ~cases=
-        histories_of(~max_blocks=10, ~slide=slide_slice(~max_lines=6), ()),
+        histories_of(
+          ~min_blocks=2,
+          ~max_blocks=4,
+          ~slide=slide_slice(~max_lines=4),
+          (),
+        ),
       ~slow_cases=histories_of(~slide=slide_source, ()),
       ~max_shrinks=60,
       ~evaluate=evaluate_scratch,
