@@ -308,20 +308,6 @@ let formatting_signs = {
   );
 };
 
-/* Faults of Format that are older than the signs, kept so that whoever
-   repairs one sees it here. */
-let known_faults = [
-  test_case(
-    "Known fault: the pattern of a case rule is not laid out", `Quick, () =>
-    check(
-      string,
-      "spaces stay",
-      "case x\n| ( 1 , 2 ) => 7\nend",
-      print_formatted(format_at(80, "case x | ( 1 , 2 ) => 7 end")),
-    )
-  ),
-];
-
 let flat_tests = [
   test_format(~name="Integer literal", ~input="42", ~expected="42", ()),
   test_format(
@@ -512,6 +498,16 @@ z * 2|},
 + 5|},
     (),
   ),
+  test_format_seg(
+    ~name="Wide Unicode strings count display columns toward width",
+    ~width=10,
+    ~input={|("界", "界")|},
+    ~expected={|(
+  "界",
+  "界"
+)|},
+    (),
+  ),
 ];
 
 /* === Delimiters (parens, brackets) === */
@@ -564,6 +560,22 @@ let case_tests = [
 end|},
     (),
   ),
+  test_format_seg(
+    ~name="Single-rule case with tuple scrutinee still breaks rules",
+    ~input="case (0, 0) | ( 0 ,  0 ) => 1 end",
+    ~expected={|case (0, 0)
+| (0, 0) => 1
+end|},
+    (),
+  ),
+  test_format_seg(
+    ~name="Single-rule case with call scrutinee still breaks rules",
+    ~input="case f(x) | 0 => 1 end",
+    ~expected={|case f(x)
+| 0 => 1
+end|},
+    (),
+  ),
   test_format(
     ~name="Case breaks rules",
     ~width=25,
@@ -572,6 +584,21 @@ end|},
 | 0 => "zero"
 | 1 => "one"
 | _ => "other"
+end|},
+    (),
+  ),
+  test_format_seg(
+    ~name="Case rule pattern is formatted and wrapped",
+    ~width=20,
+    ~input="case x | (  a  ,   b  ) => 1 | (first = 1, second = 2) => 2 end",
+    ~expected=
+      {|case x
+| (a, b) => 1
+| (
+  first = 1,
+  second = 2
+) =>
+  2
 end|},
     (),
   ),
@@ -712,6 +739,54 @@ p|},
   fun x -> x,
   fun y -> y
 ]|},
+    (),
+  ),
+  test_format_seg(
+    ~name="If in tuple breaks at comma",
+    ~width=15,
+    ~input="(if true then 1 else 2, 3)",
+    ~expected={|(
+  if true
+  then 1
+  else 2,
+  3
+)|},
+    (),
+  ),
+  test_format_seg(
+    ~name="A comma in an else branch's let body stays inside the binding",
+    ~input="(if true then 1 else let x = 2 in x, 3)",
+    ~expected={|(
+  if true
+  then 1
+  else
+    let x = 2 in
+    x, 3
+)|},
+    (),
+  ),
+  test_format_seg(
+    ~name="A label before an if leaves the comma in the else binding",
+    ~input="(a = if true then 1 else let x = 2 in x, 3)",
+    ~expected=
+      {|(
+  a =
+  if true
+  then 1
+  else
+    let x = 2 in
+    x, 3
+)|},
+    (),
+  ),
+  test_format_seg(
+    ~name="Tuple of ifs breaks symmetrically",
+    ~width=25,
+    ~input="(if true then 1 else 2, if false then 3 else 4)",
+    ~expected={|(
+  if true then 1 else 2,
+  if false then 3 else 4
+)|},
     (),
   ),
 ];
@@ -1041,6 +1116,29 @@ let form_tests = [
     ~expected={|test 1 + 1 == 2 end;
 test 3 + 3 == 6 end;
 5|},
+    (),
+  ),
+  test_format_seg(
+    ~name="Parenthesized expression keeps semicolon attached",
+    ~width=40,
+    ~input="(1 + 2); 3",
+    ~expected={|(1 + 2);
+3|},
+    (),
+  ),
+  test_format_seg(
+    ~name="List literal keeps semicolon attached",
+    ~width=40,
+    ~input="[1, 2]; 3",
+    ~expected={|[1, 2];
+3|},
+    (),
+  ),
+  test_format_seg(
+    ~name="Soft semicolons stay inline after parenthesized item",
+    ~width=40,
+    ~input="((1 + 2); 3)",
+    ~expected="((1 + 2); 3)",
     (),
   ),
   /* Nested typfun waterfall (matches basic.hz polymorphic section) */
@@ -1475,7 +1573,7 @@ let block_form_body_tests = [
     ~input="case xs | [] => [] | hd::tl => let x = 1 in x + y end",
     ~expected={|case xs
 | [] => []
-| hd::tl =>
+| hd :: tl =>
   let x = 1 in
   x + y
 end|},
@@ -1785,6 +1883,13 @@ f(2)",
     (),
   ),
   test_respace(
+    ~name=
+      "nullary application hugs the function while unit literal keeps space",
+    ~input="let x = () in f () + (g) ()",
+    ~expected="let x = () in f() + (g)()",
+    (),
+  ),
+  test_respace(
     ~name="curried application stays tight",
     ~input="(compose(f)) (x)",
     ~expected="(compose(f))(x)",
@@ -1794,6 +1899,18 @@ f(2)",
     ~name="binary operators get one space around",
     ~input="1+2 *  3",
     ~expected="1 + 2 * 3",
+    (),
+  ),
+  test_respace(
+    ~name="greater-than operator keeps space before it",
+    ~input="1 > 2 && a>b",
+    ~expected="1 > 2 && a > b",
+    (),
+  ),
+  test_respace(
+    ~name="type application closing > still hugs type",
+    ~input="f@< Int >",
+    ~expected="f@<Int>",
     (),
   ),
   test_respace(
@@ -1824,7 +1941,7 @@ f(2)",
 
 let tests = [
   ("PrettyPrint.Multiline", formatting_multiline),
-  ("PrettyPrint.Signs", formatting_signs @ known_faults),
+  ("PrettyPrint.Signs", formatting_signs),
   ("PrettyPrint.TrailingHoles", trailing_hole_tests),
   ("PrettyPrint.BlockFormBody", block_form_body_tests),
   ("PrettyPrint.Flat", flat_tests),
