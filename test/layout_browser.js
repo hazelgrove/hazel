@@ -4,7 +4,7 @@
 // Each part runs in a fresh browser context. Read positions only after counting layouts.
 "use strict";
 const assert = require("node:assert/strict");
-const { launchBrowser, shortcut } = require("./run_browser.js");
+const { launchBrowser, reportFailures, selectParts, shortcut } = require("./run_browser.js");
 
 const frames = page => page.evaluate(() => new Promise(resolve =>
   requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
@@ -965,19 +965,8 @@ const PARTS = [
   {name: "emptyCopy", checkOnly: true, run: h => emptyCopy(h.page)},
 ];
 
-function selectParts(names) {
-  if (!names.length) return PARTS;
-  const byName = new Map(PARTS.map(p => [p.name, p]));
-  const unknown = names.filter(n => !byName.has(n));
-  if (unknown.length) {
-    throw new Error("Unknown part(s): " + unknown.join(", ") +
-      ". Available: " + PARTS.map(p => p.name).join(", "));
-  }
-  return names.map(n => byName.get(n));
-}
-
 async function run(url, check, names = []) {
-  const selected = selectParts(names);
+  const selected = selectParts(PARTS, names);
   const browser = await launchBrowser();
   try {
     const counts = {};
@@ -1092,11 +1081,7 @@ async function main() {
       }
     }
   }
-  if (failures.length) {
-    console.error("\nFailed (" + failures.length + "):");
-    for (const f of failures) console.error("  - " + f.name + ": " + f.message);
-    process.exitCode = 1;
-  }
+  reportFailures(failures);
 }
 
 module.exports = { PARTS };
