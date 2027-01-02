@@ -103,6 +103,37 @@ async function scratch(page, source, token) {
   assert.equal(tokens(pasted), tokens(source), "Scratch contains only the requested program");
 }
 
+// Isolating an edited row must preserve both browser text and glyph positions.
+async function lineBoxes(page) {
+  const source = 'module M = {\n  let x = "猫";\n\n  # two\n    rows #\n  let y = 2;\n} in 0';
+  await scratch(page, source, "x");
+  await focus(page, "x");
+  await page.keyboard.press("a");
+  await code(page).getByText("xa", {exact: true}).waitFor();
+  await settle(page);
+  const result = await code(page).locator(".code-text").first().evaluate(el => {
+    const boxes = [...el.querySelectorAll(".code-chunk")].filter(n =>
+      getComputedStyle(n).display === "inline-block");
+    const picture = () => {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      const range = document.createRange(), rects = [];
+      for (let n; (n = walker.nextNode());) {
+        range.selectNodeContents(n);
+        for (const r of range.getClientRects()) rects.push([r.x, r.y, r.width, r.height]);
+      }
+      return [el.innerText, rects];
+    };
+    const boxed = picture();
+    for (const box of boxes) box.classList.remove("single-row");
+    const inline = picture();
+    for (const box of boxes) box.classList.add("single-row");
+    return {boxed, inline, lines: boxes.map(n => n.textContent)};
+  });
+  assert(result.lines.some(s => s.includes("xa")), "edited line has its own box");
+  assert(result.lines.every(s => !s.includes("\n")), "line breaks stay outside boxes");
+  assert.deepEqual(result.boxed, result.inline, "same text and positions as inline code");
+}
+
 // A bare caret cannot supply a clipboard entry or a deletion for Cut.
 async function emptyCopy(page) {
   await page.setViewportSize({width: 820, height: 400});
@@ -965,6 +996,7 @@ async function run(url, check) {
       assert.equal(stats.outside, 0, "measure displays and bar only after layout");
       assert.equal(stats.duplicate, 0, "one read per display and bar per frame");
       await emptyCopy(h.page);
+      await lineBoxes(h.page);
     }
     assert.deepEqual(h.errors, [], "page errors");
     return {counts: h.counts, scroll: h.scrolls};

@@ -65,6 +65,12 @@ let rec visible = (node: H.t) =>
     );
     let children = List.concat_map(e.children, ~f=visible);
     if (H.has_class(~cls="code-chunk", node)) {
+      if (H.has_class(~cls="single-row", node)) {
+        require(
+          "the break stays outside a row's box",
+          !String.contains(H.inner_text(node), '\n'),
+        );
+      };
       require(
         "a plain grouping span",
         String.Caseless.equal(e.tag_name, "span")

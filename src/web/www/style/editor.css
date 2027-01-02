@@ -32,6 +32,14 @@
   white-space: pre;
 }
 
+/* Keep layout and paint local to the edited row. Code.view leaves
+   the newline outside. The parent provides the line spacing so the
+   box used for scroll anchoring fits the text as the font changes. */
+.code-text .code-chunk.single-row {
+  display: inline-block;
+  line-height: normal;
+}
+
 .line-numbers {
   background-color: var(--cell-bkg);
   left: 0;

@@ -135,7 +135,7 @@ type rendered = {
   context,
   colours: list((Id.t, Sort.t, (Sort.t, bool))),
   after: bool,
-  node: Node.t,
+  nodes: list(Node.t),
 };
 let drawn: PhysMemo.t(Measured.line, ref(option(rendered))) =
   PhysMemo.create();
@@ -349,17 +349,27 @@ let view =
         let (after, rev) =
           List.fold_left(pieces, ~init=(follows, []), ~f=step);
         let key = Piece.id(List.hd_exn(pieces)) |> Id.to_string;
-        let node =
-          span(
-            ~key,
-            ~attrs=[Attr.class_("code-chunk")],
-            List.concat(List.rev(rev)),
-          );
+        /* Each measured run ends in a real newline, the first group
+           in rev. Keep that break outside the box so it still breaks
+           the surrounding text. A multi-row run needs inline layout
+           throughout, and a blank line needs no box. */
+        let (attrs, body, ending) =
+          switch (rev) {
+          | [ending, ...[_, ..._] as body]
+              when Measured.line_height(line) == 1 => (
+              [Attr.classes(["code-chunk", "single-row"])],
+              body,
+              ending,
+            )
+          | []
+          | [_, ..._] => ([Attr.class_("code-chunk")], rev, [])
+          };
+        let node = span(~key, ~attrs, List.concat(List.rev(body)));
         let r = {
           context,
           colours: colours^,
           after,
-          node,
+          nodes: [node, ...ending],
         };
         slot := Some(r);
         r;
@@ -372,7 +382,7 @@ let view =
         switch (fresh && reuse ? Measured.line_at(rest, measured) : None) {
         | Some((line, tail)) =>
           let r = render(line, after);
-          draw(true, (r.after, [[r.node], ...acc]), tail);
+          draw(true, (r.after, [r.nodes, ...acc]), tail);
         | None => draw(Piece.is_linebreak(p), step(state, p), tail)
         }
       };
