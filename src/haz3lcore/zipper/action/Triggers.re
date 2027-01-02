@@ -67,7 +67,7 @@ let refractor_opt_of_model =
    Used by trigger expansion and by text-slide loading. The model is the
    serialized projector model, not the option name that picked it.
      "^^probe"       ==> Some((Probe, None))
-     "^^probe_table" ==> Some((Probe, Some("((active_renderer(...)))"))) */
+     "^^probe_table" ==> Some((Probe, Some(table_model_string))) */
 let refractor_of_invoke_token =
     (token: string): option((ProjectorCore.Kind.t, option(string))) => {
   /* one strip-and-split for both halves, rather than re-parsing the

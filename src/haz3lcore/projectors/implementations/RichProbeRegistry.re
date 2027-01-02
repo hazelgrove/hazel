@@ -39,7 +39,9 @@ let packed_model_of_sexp = (sexp: Sexp.t): packed_model =>
     | Some(r) => r.model_payload_of_sexp(body)
     | None => raise(Unknown_renderer(rid))
     }
-  | _ => failwith("packed_model_of_sexp: malformed sexp")
+  | Sexp.Atom(_)
+  | Sexp.List(_) =>
+    Sexplib.Conv.of_sexp_error("malformed packed probe model", sexp)
   };
 
 let yojson_of_packed_model = (pm: packed_model): Yojson.Safe.t => {

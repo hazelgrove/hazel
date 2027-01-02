@@ -36,6 +36,20 @@ type entry = {
   model: string,
 };
 
+/* Both manual and ephemeral probes are read through this entry type. */
+let restore_entry = (entry: entry) =>
+  if (ProjectorCore.Kind.equal(entry.kind, Probe)) {
+    {
+      ...entry,
+      model: ProbeProj.restore_model_string(entry.model),
+    };
+  } else {
+    entry;
+  };
+
+let entry_of_sexp = sexp => entry_of_sexp(sexp) |> restore_entry;
+let entry_of_yojson = json => entry_of_yojson(json) |> restore_entry;
+
 module Map = {
   [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t = Id.Map.t(entry);
