@@ -741,7 +741,14 @@ let add_ctrs_with_params =
         ctx,
         ConstructorEntry({
           name: TyVar.of_written(ctr),
-          id: List.hd_exn(ann.ids),
+          id:
+            switch (ann.ids) {
+            | [id, ..._] => id
+            /* A synthetic variant (such as empty_variant_ann) has no written
+               site in source; Id.invalid marks a binding with no editor site,
+               as in Info.get_binding_site and MatchedTyp.constructor. */
+            | [] => Id.invalid
+            },
           typ: schema(typ),
           custom_statics: None,
           known: Known.nothing,

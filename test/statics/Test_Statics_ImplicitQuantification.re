@@ -1842,11 +1842,11 @@ let f : a -> StringResult(a) = fun x -> Ok(1) in f|},
           [
             m
             ++ {|let get : (M.Opt(a), a) -> a = fun (o, d) -> case o | Non => d | Som(x) => x end in (get@<Int>(Som(3), 0), get@<Bool>(Non, true))|},
-            /* The alias of an application hides no constructor. */
+            /* The result and argument types supply the bare constructors. */
             m
             ++ {|type S = M.Opt in type T = M.IntOpt in
 let f : (a, T) -> S(a) = fun (x, t) -> case t | Non => Non | Som(_) => Som(x) end in
-(f@<Bool>(true, Som(3)), Som("s"))|},
+(f@<Bool>(true, Som(3)), M.Som("s"))|},
             /* A nested module's types name the outer module's. */
             {|module O = { type Box(b) = + B(b); module I = { type U(c) = Box((c, Int)) } } in
 let f : a -> O.I.U(a) = fun x -> B((x, 1)) in f@<Bool>(true)|},

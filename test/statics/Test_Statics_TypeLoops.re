@@ -251,9 +251,10 @@ let curried_nest =
        "type Fst(a, b) = a in type C = abs a -> abs b -> Fst(a, C(a)(b)) in type A0(z) = C(z)(Int) in %stype D(z) = A5([D(z)]) in let x : D(Int) = [] in x",
      );
 
-/* The same in a module, each type using the one before it twice. What a
-   module exports keeps its applications (TypeDecl.bind_constructors), but
-   not those in their arguments, which would double at every type. */
+/* The same in a module, each type using the one before it twice.
+   Qualified constructor lookup needs to see applications in exported
+   types (Typ.written_head). Keeping them in their arguments too would
+   double the size at every type. */
 let module_chain = n =>
   List.init(n, ~f=i =>
     Printf.sprintf("; type F%d(a) = Fst(F%d(a), F%d(a))", i + 1, i, i)

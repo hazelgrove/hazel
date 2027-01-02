@@ -101,11 +101,13 @@ let bound_livelits =
     ctx.entries,
   );
 
-/* Where a constructor is suggested: the strategy its suggestion carries, and
-   the type statics gives a constructor there, in [scope]. */
+/* Where a constructor is suggested: the strategy its suggestion carries,
+   whether a same-named variable shadows it, and the type statics gives a
+   constructor there, in [scope]. */
 type ctr_position = {
   scope: Ctx.t,
   wrap: strategy_common => strategy,
+  var_shadows: bool,
   ctr_typ:
     (~is_ap_head: bool, Constructor.t, Typ.t) => (Typ.t, list(Mark.t)),
 };
@@ -113,6 +115,7 @@ type ctr_position = {
 let exp_position = (scope: Ctx.t): ctr_position => {
   scope,
   wrap: x => Exp(Common(x)),
+  var_shadows: true,
   ctr_typ: (~is_ap_head as _, name, ana) =>
     ConstructorStaticsHelpers.exp_typ(scope, name, ana, None),
 };
@@ -120,6 +123,7 @@ let exp_position = (scope: Ctx.t): ctr_position => {
 let pat_position = (scope: Ctx.t): ctr_position => {
   scope,
   wrap: x => Pat(Common(x)),
+  var_shadows: false,
   ctr_typ: (~is_ap_head, name, ana) =>
     ConstructorStaticsHelpers.pat_typ(~is_ap_head, scope, name, ana, None),
 };
@@ -157,28 +161,60 @@ let possible_constructor = (scope, ty) => {
   };
 };
 
-let bound_constructors =
-    (position: ctr_position, ty: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) => {
+/* An expected sum can supply a name with no lexical binding. Keep the
+   lookup scope intact so statics still selects the declaration at the use. */
+let constructor_candidates = (~prefix, position, ty, ctx: Ctx.t, ~f) => {
   let possible = possible_constructor(position.scope, ty);
-  List.filter_map(
-    ~f=
-      fun
-      | Ctx.ConstructorEntry({ typ, name, _ })
-          when
-            possible(TyVar.written(name), typ)
-            && ctr_fits(position, TyVar.written(name), ty) =>
-        Some({
-          content: TyVar.written(name),
-          strategy: position.wrap(FromCtx(typ)),
-        })
-      | ConstructorEntry(_)
-      | VarEntry(_)
-      | TVarEntry(_)
-      | TheoremEntry(_)
-      | LivelitEntry(_) => None,
-    ctx.entries,
-  );
+  let bound =
+    List.filter_map(
+      ctx.entries,
+      ~f=
+        fun
+        | Ctx.ConstructorEntry({ name, typ, _ })
+            when possible(TyVar.written(name), typ) =>
+          f(TyVar.written(name), typ)
+        | ConstructorEntry(_)
+        | VarEntry(_)
+        | TVarEntry(_)
+        | TheoremEntry(_)
+        | LivelitEntry(_) => None,
+    );
+  /* A newest constructor entry was already checked in [bound]. A newest
+     variable (such as a module) shadows constructors only in expressions;
+     in patterns it hid any earlier constructor entry in [ctx] without
+     shadowing constructor resolution. */
+  let handled_or_shadowed = name =>
+    switch (Ctx.lookup_value(position.scope, name)) {
+    | None => false
+    | Some(Constructor(_)) => true
+    | Some(Variable(_)) => position.var_shadows
+    };
+  let (result, variants) = MatchedTyp.constructor_sum(position.scope, ty);
+  let schema = lazy(Ctx.constructor_schema(result, []));
+  bound
+  @ List.filter_map(
+      Option.value(variants, ~default=[]),
+      ~f=
+        fun
+        | ConstructorMap.Variant(name, _, payload)
+            when could_start(~prefix, name) && !handled_or_shadowed(name) =>
+          f(name, Lazy.force(schema, payload))
+        | Variant(_)
+        | BadEntry(_) => None,
+    );
 };
+
+let bound_constructors = (~prefix, position, ty, ctx) =>
+  constructor_candidates(~prefix, position, ty, ctx, ~f=(name, typ) =>
+    if (ctr_fits(position, name, ty)) {
+      Some({
+        content: name,
+        strategy: position.wrap(FromCtx(typ)),
+      });
+    } else {
+      None;
+    }
+  );
 
 /* Suggest applying a function from the ctx which returns an appropriate type */
 let bound_aps =
@@ -235,30 +271,15 @@ module For_testing = {
   };
 };
 
-let bound_constructor_aps =
-    (position: ctr_position, ty: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) => {
-  let possible = possible_constructor(position.scope, ty);
-  List.filter_map(
-    ~f=
-      fun
-      | Ctx.ConstructorEntry({ name, typ, _ })
-          when possible(TyVar.written(name), typ) => {
-          let name = TyVar.written(name);
-          Option.map(applied_result(position, name, ty), ~f=ty_out =>
-            {
-              content: name ++ "(",
-              strategy: position.wrap(FromCtxAp(ty_out)),
-            }
-          );
-        }
-      | ConstructorEntry(_)
-      | VarEntry(_)
-      | TVarEntry(_)
-      | TheoremEntry(_)
-      | LivelitEntry(_) => None,
-    ctx.entries,
+let bound_constructor_aps = (~prefix, position, ty, ctx) =>
+  constructor_candidates(~prefix, position, ty, ctx, ~f=(name, _) =>
+    Option.map(applied_result(position, name, ty), ~f=ty_out =>
+      {
+        content: name ++ "(",
+        strategy: position.wrap(FromCtxAp(ty_out)),
+      }
+    )
   );
-};
 
 /* Suggest qualified member access: for variables with labeled tuple or
  * module types, suggest Name.label for fields consistent with the expected
@@ -430,12 +451,17 @@ let direct = (~prefix, ~scope, ctx, ci: Info.t): list(TyDiSuggestion.t) => {
     @ bound_aps(~scope, ana, ctx)
     @ bound_qualified(~scope, ana, ctx)
     @ bound_qualified_aps(~scope, ana, ctx)
-    @ bound_constructors(exp_position(scope_intro), ana_intro, ctx)
-    @ bound_constructor_aps(exp_position(scope_intro), ana_intro, ctx);
+    @ bound_constructors(~prefix, exp_position(scope_intro), ana_intro, ctx)
+    @ bound_constructor_aps(
+        ~prefix,
+        exp_position(scope_intro),
+        ana_intro,
+        ctx,
+      );
   | InfoPat({ ana, co_ctx, _ }) =>
     free_variables(~scope, ~prefix?, ana, co_ctx)
-    @ bound_constructors(pat_position(scope), ana, ctx)
-    @ bound_constructor_aps(pat_position(scope), ana, ctx)
+    @ bound_constructors(~prefix, pat_position(scope), ana, ctx)
+    @ bound_constructor_aps(~prefix, pat_position(scope), ana, ctx)
   | InfoTyp({ expects, _ }) => bound_types(~scope, expects, ctx)
   | InfoDrv(_)
   | InfoTPat(_)
@@ -486,11 +512,11 @@ let look_ahead = (~prefix, ~scope, ctx, ci: Info.t): list(TyDiSuggestion.t) => {
     let exp_refs = (~within as (scope, ctx)=(scope, ctx), ty) =>
       bound_variables(~scope, ty, ctx)
       @ bound_qualified(~scope, ty, ctx)
-      @ bound_constructors(exp_position(scope), ty, ctx);
+      @ bound_constructors(~prefix, exp_position(scope), ty, ctx);
     let exp_aps = (~within as (scope, ctx)=(scope, ctx), ty) =>
       bound_aps(~scope, ty, ctx)
       @ bound_qualified_aps(~scope, ty, ctx)
-      @ bound_constructor_aps(exp_position(scope), ty, ctx);
+      @ bound_constructor_aps(~prefix, exp_position(scope), ty, ctx);
     /* Under a `poly`, a tuple type keeps its written parentheses. */
     switch (Typ.strip_wrappers(ana_intro) |> Typ.term_of) {
     | List(ty) =>
@@ -538,8 +564,9 @@ let look_ahead = (~prefix, ~scope, ctx, ci: Info.t): list(TyDiSuggestion.t) => {
   | InfoPat({ ana, co_ctx, _ }) =>
     let pat_refs = ty =>
       free_variables(~scope, ~prefix?, ty, co_ctx)
-      @ bound_constructors(pat_position(scope), ty, ctx);
-    let pat_aps = ty => bound_constructor_aps(pat_position(scope), ty, ctx);
+      @ bound_constructors(~prefix, pat_position(scope), ty, ctx);
+    let pat_aps = ty =>
+      bound_constructor_aps(~prefix, pat_position(scope), ty, ctx);
     switch (ana |> Typ.term_of) {
     | List(ty) =>
       List.map(~f=restrategize(" )::"), pat_aps(ty))
