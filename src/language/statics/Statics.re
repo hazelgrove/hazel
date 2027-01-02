@@ -8222,6 +8222,9 @@ and resolved_utyp_to_info_map_once =
           by_kind();
         };
       };
+    | (VariantExpected(_) | ConstructorExpected(_), Var(name))
+        when !Token.is_ctr(TyVar.written(name)) =>
+      err(TypWantConstructorFoundType(ty))
     | (VariantExpected(Unique, sum_ty), Var(name))
     | (ConstructorExpected(Unique, sum_ty), Var(name)) =>
       ok(Message.Variant(TyVar.written(name), sum_ty))
@@ -8332,19 +8335,20 @@ and resolved_utyp_to_info_map_once =
         m,
       ) => {
     let cls: Cls.t =
-      switch (expects, Typ.cls_of_term(utyp.term), ty.term) {
+      switch (expects, utyp.term, ty.term) {
       | (
           TypExpectation.VariantExpected(_) |
           TypExpectation.ConstructorExpected(_),
-          Var,
+          Var(name),
           _,
-        ) =>
+        )
+          when Token.is_ctr(TyVar.written(name)) =>
         Cls.Typ(Constructor)
-      | (ProjectionExpected, Var, _) => Cls.Typ(ModuleRef)
-      | (_, ProdProjection, ProdProjection(pty, _))
+      | (ProjectionExpected, Var(_), _) => Cls.Typ(ModuleRef)
+      | (_, ProdProjection(_), ProdProjection(pty, _))
           when Typ.is_sig(carrier(m, pty).head) =>
         Cls.Typ(ModuleProjection)
-      | (_, cls, _) => Cls.Typ(cls)
+      | (_, term, _) => Cls.Typ(Typ.cls_of_term(term))
       };
     let info: Info.typ = {
       cls,

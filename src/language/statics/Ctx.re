@@ -736,7 +736,7 @@ let add_ctrs_with_params =
   /* From the last, so that the first is the newest. */
   List.fold_right(ctrs, ~init=ctx, ~f=(ctr, ctx) =>
     switch (ctr) {
-    | ConstructorMap.Variant(ctr, ann, typ) =>
+    | ConstructorMap.Variant(ctr, ann, typ) when Token.is_semantic_ctr(ctr) =>
       extend(
         ctx,
         ConstructorEntry({
@@ -747,6 +747,7 @@ let add_ctrs_with_params =
           known: Known.nothing,
         }),
       )
+    | ConstructorMap.Variant(_)
     | ConstructorMap.BadEntry(_) => ctx
     }
   );

@@ -579,6 +579,15 @@ let capitalized_name_regexp =
   unicode_regexp("^" ++ uppercase_start ++ var_rest_class ++ "*$");
 let is_ctr = unicode_match(capitalized_name_regexp);
 
+/* The builtin $Meta sum uses two reserved names outside the source
+   constructor naming rule. */
+let is_semantic_ctr = s =>
+  switch (s) {
+  | "$e"
+  | "$v" => true
+  | _ => is_ctr(s)
+  };
+
 /* The words a form uses as a delimiter that lex as their form where a
    label of an expression, a pattern or a type belongs, so a label named one
    prints quoted. Other form words, as val, read back as labels and print

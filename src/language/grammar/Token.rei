@@ -90,6 +90,8 @@ let is_var: string => bool;
 /* is_var without a module qualifier */
 let is_unqualified_var: string => bool;
 let is_ctr: string => bool;
+/* Constructor names admitted in semantic scope and coverage, including reserved $Meta variants. */
+let is_semantic_ctr: string => bool;
 /* A tuple or projection label written without quotes. Module-qualified
    names lex as projections and keywords as keywords, so either needs the
    quotes (#2512). */
