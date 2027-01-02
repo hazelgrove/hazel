@@ -88,3 +88,6 @@ __pycache__/
 # `./hazel tutorial-decode` scratch output (a sibling of hazel-programs/tutorial
 # so it is not picked up as slide sources)
 hazel-programs/tutorial-imported/
+
+# ICP CLI local cache (canister id mappings under .icp/data/ are committed)
+.icp/cache/
