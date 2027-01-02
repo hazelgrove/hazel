@@ -85,12 +85,26 @@ let completed_text = (z: Zipper.t): string => {
      );
 };
 
-let missing_shards = (z: Zipper.t): int =>
-  Zipper.unselect_and_zip(~erase_buffer=true, z)
-  |> Segment.incomplete_tiles_deep
+let incomplete_shards_of_seg = (seg: Segment.t): int =>
+  Segment.incomplete_tiles_deep(seg)
   |> List.sum((module Int), ~f=t =>
        List.length(Tile.missing_shard_indices(t))
      );
+
+let incomplete_shards = (z: Zipper.t): int =>
+  Zipper.unselect_and_zip(~erase_buffer=true, z) |> incomplete_shards_of_seg;
+
+let missing_shards = (z: Zipper.t): int => {
+  let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+  /* A wholly synthesized wrapper (e.g. case ... end around an orphaned rule)
+     has no original tile in seg, so include its two planned shards. */
+  let wrappers =
+    CanonicalCompletion.for_editor(seg).shard_records
+    |> List.count(~f=(r: CanonicalCompletion.shard_record) =>
+         List.is_empty(r.original_shards)
+       );
+  incomplete_shards_of_seg(seg) + 2 * wrappers;
+};
 
 let show_action = (a: Action.t) =>
   switch (a) {
@@ -136,11 +150,22 @@ let unfaithful = (~strict=false, z: Zipper.t): option(string) =>
         ),
       )
     | Ok(z') =>
-      let (m, m') = (missing_shards(z), missing_shards(z'));
-      let discharged =
+      /* Next only ever types a missing shard of an existing incomplete tile;
+         a change in how many wholly synthesized wrappers the forecast plans
+         is a global re-plan, not a failure of the local edit. */
+      let (m, m', discharged) =
         switch (a) {
-        | ApplyCompletion(Next) => m' == m - 1
-        | _ => m' < m
+        | ApplyCompletion(Next) =>
+          let (m, m') = (incomplete_shards(z), incomplete_shards(z'));
+          (m, m', m' == m - 1);
+        | ApplyCompletion(One(_)) =>
+          let (m, m') = (missing_shards(z), missing_shards(z'));
+          (m, m', m' < m);
+        /* CompletionQuery.tab_action only dispatches Next or One; reject
+           any other action rather than silently treating it as discharged. */
+        | _ =>
+          let (m, m') = (missing_shards(z), missing_shards(z'));
+          (m, m', false);
         };
       let (before, after) = (completed_text(z), completed_text(z'));
       if (!discharged) {
@@ -319,6 +344,33 @@ let stack_witness = lazy(type_string(Lazy.force(stack_enter), "e"));
 /* A state typed into an empty editor, when first asked for */
 let typed = (s: string) => lazy(type_string(Zipper.init(), s));
 
+/* The program after deleting, in the editor, the delimiters at these places
+   in the list of Test_CompletionScoreboard.targets */
+let without_targets = (program: string, places: list(int)): Zipper.t => {
+  let z = Test_CompletionScoreboard.build(program);
+  Test_CompletionScoreboard.targets(z)
+  |> List.filteri(~f=(i, _) => List.mem(places, i, ~equal=Int.equal))
+  |> List.sort(~compare=((_, p), (_, q)) => Util.Point.compare(q, p))
+  |> List.fold(~init=z, ~f=(z, target) =>
+       List.fold(
+         Test_CompletionScoreboard.delete_target(target),
+         ~init=z,
+         ~f=apply,
+       )
+     );
+};
+
+/* Without the first delimiter that reads as each of these words */
+let without = (program: string, words: list(string)): Zipper.t => {
+  let targets = Test_CompletionScoreboard.(targets(build(program)));
+  words
+  |> List.filter_map(~f=word =>
+       List.findi(targets, ~f=(_, (token, _)) => String.equal(token, word))
+       |> Option.map(~f=fst)
+     )
+  |> without_targets(program);
+};
+
 let curated = [
   check_tab("stack after 4", ~expected=" else ", stack),
   /* the reported case: engine splits [else] | [end in] across the
@@ -411,6 +463,202 @@ let curated = [
      the owned member's pin, not the group's leftmost — overlap must
      be judged there, or the redrawn bubble lands on a neighbor */
   check_sweep("overlap judged at the drawn pin", typed("(?:(?] 1")),
+  check_tab(
+    "witness flush against preceding closer: tab finishes witness",
+    ~expected="n",
+    typed("let x = ((1)i"),
+  ),
+  check_tab(
+    "if witness flush against closer",
+    ~expected="en",
+    typed("if ((true)th"),
+  ),
+  test_case(
+    "Tab on orphaned-rule chips wraps the rule chain from either end",
+    `Quick,
+    () => {
+      let z =
+        Test_Editing.perform(
+          ~settings,
+          Test_Editing.parse_zipper("case x | 1 => 2 end¦"),
+          List.init(3, ~f=_ => Action.Destruct(Local(Left, ByChar)))
+          @ [Action.Move(Start)]
+          @ List.init(4, ~f=_ => Action.Destruct(Local(Right, ByChar))),
+        );
+      check(
+        string,
+        "only the rule remains",
+        "¦ x | 1 => 2 ",
+        Test_Editing.printer(z),
+      );
+      let check_wrap = (label, z) => {
+        let action =
+          switch (CompletionQuery.tab_action(z)) {
+          | Some(a) => a
+          | None => fail("Expected wrapper chip action at " ++ label)
+          };
+        switch (go(z, action)) {
+        | Error(e) =>
+          fail("Tab failed at " ++ label ++ ": " ++ Action.Failure.show(e))
+        | Ok(z') =>
+          check(
+            string,
+            "wrapped in case ... end (" ++ label ++ ")",
+            " case x | 1 => 2 end ",
+            Printer.of_zipper(~holes="?", ~caret="", z'),
+          );
+          check(
+            option(string),
+            "no pending chip after wrap (" ++ label ++ ")",
+            None,
+            tab_head(z'),
+          );
+        };
+      };
+      /* Opener (case) chip at start */
+      check_wrap("case chip", z);
+      /* Closer (end) chip on either side of the trailing space */
+      let z_end = Test_Editing.perform(~settings, z, [Action.Move(End)]);
+      check_wrap("end chip after space", z_end);
+      let z_before_space =
+        Test_Editing.perform(
+          ~settings,
+          z_end,
+          [Action.Move(Local(Left, ByChar))],
+        );
+      check_wrap("end chip before space", z_before_space);
+      /* Full caret sweep covers every position, including both wrapper ends. */
+      check(list(string), "orphaned rule sweep", [], sweep(z));
+      /* Ordinary closing chips stay local (Next, not One). */
+      let ordinary_end = type_string(Zipper.init(), "case x | 1 => 2");
+      check(
+        option(testable(Action.pp, Action.equal)),
+        "ordinary end chip dispatches Next",
+        Some(ApplyCompletion(Next)),
+        CompletionQuery.tab_action(ordinary_end),
+      );
+    },
+  ),
+  test_case(
+    "Tab on a missing case also completes what it encloses", `Quick, () =>
+    List.iter(
+      [
+        (
+          "case x | 1 => 2 end",
+          ["case", "=>", "end"],
+          " case x | 1 => 2 end ",
+        ),
+        (
+          "case x | 1 => 2 | 3 => 4 end",
+          ["case", "=>", "end"],
+          " case x | 1 => 2 | 3 => 4 end ",
+        ),
+        /* Before the `=>` is back, the case would start at the 1. */
+        (
+          "test case x | 1 => true end end",
+          ["case", "=>"],
+          "test  case x | 1 => true end end",
+        ),
+      ],
+      ~f=((program, words, expected)) => {
+        let z = without(program, words);
+        check(list(string), program, [], sweep(z));
+        let at_case = z =>
+          switch (CompletionQuery.chip_at_caret(z)) {
+          | Some({ delimiters: [{ text: "case", _ }, ..._], _ }) => true
+          | Some(_)
+          | None => false
+          };
+        let z = List.find_exn(positions(z), ~f=at_case);
+        let z' =
+          go(z, Option.value_exn(CompletionQuery.tab_action(z)))
+          |> Result.ok
+          |> Option.value_exn;
+        check(
+          string,
+          program,
+          expected,
+          Printer.of_zipper(~holes="?", ~caret="", z'),
+        );
+      },
+    )
+  ),
+  test_case(
+    "Tab on a nested parenthesized missing case pulls in its enclosing repair",
+    `Quick,
+    () => {
+      let program = "case x | 1 => (case y | 2 => 3 end) end";
+      let by_source =
+        Test_CompletionScoreboard.(targets(build(program)))
+        |> List.mapi(~f=(i, (_, p)) => (i, p))
+        |> List.sort(~compare=((_, p), (_, q)) =>
+             Util.Point.compare(p, q)
+           )
+        |> List.map(~f=fst);
+      let without_source_indices = (indices: list(int)): Zipper.t =>
+        List.filteri(by_source, ~f=(i, _) =>
+          List.mem(indices, i, ~equal=Int.equal)
+        )
+        |> without_targets(program);
+      /* Source-order targets:
+         0:case 1:| 2:=> 3:( 4:case 5:| 6:=> 7:end 8:) 9:end
+         Deleting outer case (0), outer => (2), inner case (4), inner end (7)
+         leaves the parenthesized rule in pattern sort until outer end is
+         repaired too. */
+      let z = without_source_indices([0, 2, 4, 7]);
+      check(
+        string,
+        "deleted nested parenthesized case",
+        " x | 1  ( y | 2 => 3 ) end",
+        Printer.of_zipper(~holes="?", ~caret="", z),
+      );
+      check(list(string), "nested parenthesized case sweep", [], sweep(z));
+      /* When outer => stays intact, the inner wrapper materializes alone
+         without pulling in the outer case. */
+      let z_alone = without_source_indices([0, 4, 7]);
+      check(
+        list(string),
+        "nested parenthesized case without outer => deleted",
+        [],
+        sweep(z_alone),
+      );
+      let inner_case_pos =
+        List.find_exn(positions(z_alone), ~f=zp =>
+          String.is_substring(state_string(zp), ~substring="(| y")
+        );
+      let inner_after =
+        go(
+          inner_case_pos,
+          Option.value_exn(CompletionQuery.tab_action(inner_case_pos)),
+        )
+        |> Result.ok
+        |> Option.value_exn;
+      check(
+        string,
+        "inner wrapper alone leaves outer case incomplete",
+        " x | 1 => ( case y | 2 => 3 end ) end",
+        Printer.of_zipper(~holes="?", ~caret="", inner_after),
+      );
+    },
+  ),
+  test_case(
+    "ApplyCompletion(All) on a witness keeps the caret at the completion site",
+    `Quick,
+    () => {
+      let z = type_string(Zipper.init(), "let x = 1 i");
+      switch (go(z, ApplyCompletion(All))) {
+      | Error(e) =>
+        fail("ApplyCompletion(All) failed: " ++ Action.Failure.show(e))
+      | Ok(z') =>
+        check(
+          string,
+          "caret reaches the body after in",
+          "let x = 1 in¦?",
+          Test_Editing.printer(z'),
+        )
+      };
+    },
+  ),
 ];
 
 /* Random editor-reachable states (the roundtrip fuzzer's action
@@ -434,6 +682,68 @@ let fuzz_tab =
         false;
       };
     },
+  );
+
+let case_programs = [
+  "case x | 1 => 2 | 3 => 4 end",
+  "(case x | 1 => 2 end) + 1",
+  "let y = case x | 1 => 2 end in y",
+  "let f = fun x -> case x | (1, 2) => (3) | [a] => 4 end in f",
+  "test case x | 1 => true end end",
+  "case x | 1 => case y | 2 => 3 end end",
+  "case x | 1 => (case y | 2 => 3 end) end",
+  "let y =\ncase x\n| 1 => 2\n| 3 => 4\nend in\ny",
+];
+
+/* Where Tab is to add a missing opener, such as a `case`, it can. */
+let tab_adds_each_missing_opener = (z: Zipper.t): bool =>
+  List.for_all(positions(z), ~f=z =>
+    switch (CompletionQuery.tab_action(z)) {
+    | Some(ApplyCompletion(One(_)) as tab) => Result.is_ok(go(z, tab))
+    | Some(ApplyCompletion(Next))
+    | None => true
+    /* Only a local edit or a single-tile plan can accept a chip. Any
+       other dispatch would bypass the promise this law checks. */
+    | Some(_) => false
+    }
+  );
+
+/* Each program is without a `case`, an `end` and up to two more delimiters. */
+let missing_case_law =
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=150,
+    "Tab adds each missing opener that is offered",
+    QCheck.make(
+      ~print=
+        ((program, places)) =>
+          state_string(without_targets(program, places)),
+      QCheck.Gen.(
+        oneof_list(case_programs)
+        >>= (
+          program => {
+            let targets =
+              Test_CompletionScoreboard.(targets(build(program)));
+            let places = word =>
+              List.filter_mapi(targets, ~f=(i, (token, _)) =>
+                String.equal(token, word) ? Some(i) : None
+              );
+            let any = int_bound(List.length(targets) - 1);
+            map(
+              places => (program, places),
+              flatten_list([
+                oneof_list(places("case")),
+                oneof_list(places("end")),
+                any,
+                any,
+              ]),
+            );
+          }
+        )
+      ),
+    ),
+    ((program, places)) =>
+    tab_adds_each_missing_opener(without_targets(program, places))
   );
 
 /* Concrete text, chip payload, and result. Point placement avoids counting
@@ -646,6 +956,7 @@ let tests = [
   ("TabDispatch: selection", put_down_tests),
   ("TabDispatch: padding", padding_tests),
   ("TabDispatch: curated", curated),
+  ("TabDispatch: missing case", missing_case_law),
   (
     "TabDispatch: fuzz",
     [QCheck_alcotest.to_alcotest(~speed_level=`Slow, fuzz_tab)],

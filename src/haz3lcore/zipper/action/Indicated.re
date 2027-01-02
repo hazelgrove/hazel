@@ -362,27 +362,145 @@ let entry_value =
   Id.Map.find(info_map, Language.Any.rep_id(value));
 };
 
+/* Usually only the next token matters. Inspect the left side only to
+   see whether parentheses enclose the whole callee, including its path.
+   Do not cross an operator, as in (f + M.g)(x). */
+let is_ap_head = (z: ZipperBase.t) => {
+  let rec applied = ((left, right): Siblings.t, ancestors) =>
+    switch (List.find(right, ~f=p => !Piece.is_secondary(p)), ancestors) {
+    | (Some(Tile(t)), _) =>
+      Tile.has_end(Left, t)
+      && (Tile.is_paren_shaped(t) || Tile.is_empty_tuple_shaped(t))
+    | (Some(Grout(_) | Secondary(_) | Projector(_)), _) => false
+    | (
+        None,
+        [({ form: Compound(Parens), _ }: Ancestor.t, outer), ...rest],
+      )
+        when
+          List.for_all(left, ~f=p =>
+            Piece.is_term(p) || Piece.is_dot(p) || Piece.is_secondary(p)
+          ) =>
+      applied(outer, rest)
+    /* Only parentheses transparently group a callee without introducing an
+       operator or new form; any other enclosing form or the root ends it. */
+    | (None, [_, ..._] | []) => false
+    };
+  applied(z.relatives.siblings, z.relatives.ancestors);
+};
+
 /* While typing the last label of a type path one can still extend it. Offer
    `Inner.` after `M.` as well as the types that end the path. Keep this out
    of the list of legal final names used by the inspector and diagnostics. */
-let complete_type_path = (info_map, id, label: Language.Info.label) => {
+let complete_member = (~is_ap_head, info_map, id, label: Language.Info.label) => {
   open Language;
-  let paths =
+  let names = () =>
     switch (Statics.Map.parent_ci_of(info_map, id)) {
-    | Some(InfoTyp({ ty: { term: Path(Select(carrier, _, _)), _ }, _ })) =>
-      Option.value_map(
-        Typ.path_sig(label.ctx, carrier), ~default=[], ~f=items =>
-        Typ.sig_module_member_names(
-          label.ctx,
-          Typ.resolved_items(~ctx=label.ctx, ~self=carrier, Closed(items)),
-        )
+    /* In a pattern only a constructor with a payload can take the argument. */
+    | Some(InfoPat(_)) when is_ap_head => Lazy.force(label.labels_to_apply)
+    /* In an expression before existing arguments, exclude nullary constructors
+       while retaining callable values and constructors with payloads. */
+    | Some(InfoExp({ user_term: { term: Dot(e1, _), _ }, ctx, _ }))
+        when is_ap_head =>
+      switch (
+        Statics.Map.lookup_exp(Exp.rep_id(e1), info_map)
+        |> Option.bind(~f=(info: Info.exp) =>
+             Typ.head_sig(ctx, info.elab_syn_ty)
+           )
+      ) {
+      | Some(s) =>
+        let exported = ConstructorStaticsHelpers.exports(ctx, s);
+        let with_payload = String.Set.of_list(exported.with_payload);
+        /* A declared constructor wins over a value of the same name.
+           Typ.is_function keeps unknown and polymorphic callees. */
+        let constructors = String.Set.of_list(exported.constructors);
+        let callable =
+          Typ.sig_members(~ctx, s)
+          |> List.fold(~init=with_payload, ~f=(acc, member: Sig.member) =>
+               switch (member) {
+               | Val(name, ty)
+                   when
+                     !Set.mem(constructors, name) && Typ.is_function(ctx, ty) =>
+                 Set.add(acc, name)
+               | Val(_)
+               | TypeManifest(_)
+               | TypeAbstract(_) => acc
+               }
+             );
+        List.filter(Lazy.force(label.dot_labels), ~f=Set.mem(callable));
+      | None => Lazy.force(label.dot_labels)
+      }
+    | Some(
+        InfoTyp(
+          { ty: { term: Path(Select(carrier, _, _)), _ } as ty, _ } as parent_info,
+        ),
+      ) =>
+      let scope = label.ctx;
+      let (args, expects) = TyDiCtx.type_application(info_map, parent_info);
+      let paths =
+        Option.value_map(Typ.path_sig(scope, carrier), ~default=[], ~f=items =>
+          Typ.sig_module_member_names(
+            scope,
+            Typ.resolved_items(~ctx=scope, ~self=carrier, Closed(items)),
+          )
+        );
+      let members =
+        List.filter(
+          Lazy.force(label.dot_labels),
+          ~f=name => {
+            let typ = Typ.reproject(ty, carrier, Label.temp(Label(name)));
+            TyDiCtx.type_fits(~scope, ~is_ap_head, ~args, expects, typ);
+          },
+        );
+      members @ List.map(paths, ~f=name => name ++ ".");
+    /* label.dot_labels already holds the legal member names from statics;
+       only applied patterns/expressions and module type paths add constraints. */
+    | Some(
+        InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
+        InfoSig(_) |
+        InfoHyp(_) |
+        InfoMPat(_) |
+        InfoDrv(_) |
+        InfoLabel(_) |
+        Secondary(_),
       )
-    | _ => []
+    | None => Lazy.force(label.dot_labels)
     };
-  let more = List.map(paths, ~f=name => name ++ ".");
   Info.InfoLabel({
     ...label,
-    dot_labels: lazy(Lazy.force(label.dot_labels) @ more),
+    dot_labels: lazy(names()),
+    labels_to_apply: is_ap_head ? lazy([]) : label.labels_to_apply,
+  });
+};
+
+/* The scope's uses are shared by the entire pattern. At a binder,
+   only offer names that a sibling has not already claimed. */
+let complete_binder = (info_map, id, pat: Language.Info.pat) => {
+  open Language;
+  let rec enclosing = (whole, ancestors) =>
+    switch (ancestors) {
+    | [] => whole
+    | [parent, ...rest] =>
+      switch (Statics.Map.lookup_pat(parent, info_map)) {
+      | Some(p) => enclosing(p.user_term, rest)
+      | None => whole
+      }
+    };
+  let siblings =
+    Pat.bindings(enclosing(pat.user_term, pat.ancestors))
+    |> List.fold(~init=String.Set.empty, ~f=(acc, b: Binding.t) =>
+         Id.equal(b.id, id) ? acc : Set.add(acc, b.name)
+       );
+  let co_ctx = {
+    ...pat.co_ctx,
+    uses:
+      VarMap.filter(
+        ((name, _)) => !Set.mem(siblings, name),
+        pat.co_ctx.uses,
+      ),
+  };
+  Info.InfoPat({
+    ...pat,
+    co_ctx,
   });
 };
 
@@ -396,8 +514,30 @@ let ci_for_completion =
   | Some(p) when !Piece.is_secondary(p) && !Piece.is_grout(p) =>
     switch (Id.Map.find(info_map, Piece.id(p))) {
     | Some(InfoLabel({ cls: Typ(ModuleMember), _ } as label)) =>
-      Some(complete_type_path(info_map, Piece.id(p), label))
-    | Some(_) as ci => ci
+      Some(
+        complete_member(
+          ~is_ap_head=is_ap_head(z),
+          info_map,
+          Piece.id(p),
+          label,
+        ),
+      )
+    | Some(InfoLabel({ cls: Exp(ModuleMember), _ } as label))
+        when is_ap_head(z) =>
+      Some(complete_member(~is_ap_head=true, info_map, Piece.id(p), label))
+    | Some(InfoPat({ user_term: { term: Var(_), _ }, _ } as pat)) =>
+      Some(complete_binder(info_map, Piece.id(p), pat))
+    /* Any other token's candidates depend only on its own statics entry,
+       not on sibling binders or its enclosing form. */
+    | Some(
+        InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
+        InfoSig(_) |
+        InfoHyp(_) |
+        InfoMPat(_) |
+        InfoDrv(_) |
+        InfoLabel(_) |
+        Secondary(_),
+      ) as ci => ci
     /* completion may have consumed the neighbor token (witness
        prefix), leaving no info at its id — fall back to indication */
     | None => ci_of(z, info_map)

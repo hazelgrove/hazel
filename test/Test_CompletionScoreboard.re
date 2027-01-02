@@ -119,6 +119,14 @@ let targets = (z: Zipper.t): list((Token.t, Point.t)) => {
   List.rev(acc^);
 };
 
+let delete_target = (~prefix_only=false, (tok, point)) => {
+  let count = prefix_only ? 1 : Token.length(tok);
+  [
+    Action.Move(Point(point, None)),
+    ...List.init(count, ~f=_ => Action.Destruct(Local(Left, ByChar))),
+  ];
+};
+
 /* Error-tolerant perform: a failed action makes the mutation
    inapplicable rather than failing the suite */
 let perform_soft = (z: Zipper.t, acts: list(Action.t)): option(Zipper.t) => {
@@ -185,10 +193,7 @@ let run_class = (~prefix_only: bool, name: string, text: string): outcome => {
   List.fold_left(
     ~f=
       (acc, (tok, pt: Point.t)) => {
-        let k = prefix_only ? 1 : Token.length(tok);
-        let acts =
-          [Action.Move(Point(pt, None))]
-          @ List.init(k, ~f=_ => Action.Destruct(Local(Left, ByChar)));
+        let acts = delete_target(~prefix_only, (tok, pt));
         switch (perform_soft(z0, acts)) {
         | None =>
           print_endline(
@@ -322,15 +327,8 @@ let run_pairs = (name: string, text: string): joint_outcome => {
   List.fold_left(
     ~f=
       (acc, ((tok_l, pt_l: Point.t), (tok_r, pt_r: Point.t))) => {
-        let del = tok =>
-          List.init(Token.length(tok), ~f=_ =>
-            Action.Destruct(Action.Local(Left, ByChar))
-          );
         let acts =
-          [Action.Move(Point(pt_r, None))]
-          @ del(tok_r)
-          @ [Action.Move(Point(pt_l, None))]
-          @ del(tok_l);
+          delete_target((tok_r, pt_r)) @ delete_target((tok_l, pt_l));
         let where =
           Printf.sprintf(
             "%s@%d:%d + %s@%d:%d",
@@ -427,18 +425,11 @@ let run_accept = (name: string, text: string): accept_outcome => {
               lt(p1, p2) ? Some(((t1, p1), (t2, p2))) : None
             )
        );
-  let del = tok =>
-    List.init(Token.length(tok), ~f=_ =>
-      Action.Destruct(Action.Local(Left, ByChar))
-    );
   List.fold_left(
     ~f=
       (acc, ((tok_l, pt_l: Point.t), (tok_r, pt_r: Point.t))) => {
         let acts =
-          [Action.Move(Point(pt_r, None))]
-          @ del(tok_r)
-          @ [Action.Move(Point(pt_l, None))]
-          @ del(tok_l);
+          delete_target((tok_r, pt_r)) @ delete_target((tok_l, pt_l));
         switch (perform_soft(z0, acts)) {
         | None => acc
         | Some(z') =>

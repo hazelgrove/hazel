@@ -23,3 +23,5 @@ let entry_value:
   (ZipperBase.t, Language.Statics.Map.t) => option(Language.Statics.Info.t);
 let ci_for_completion:
   (ZipperBase.t, Language.Statics.Map.t) => option(Language.Statics.Info.t);
+/* Whether the token on the left already has arguments. */
+let is_ap_head: ZipperBase.t => bool;

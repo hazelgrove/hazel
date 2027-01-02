@@ -45,7 +45,7 @@ type trailing_site =
 let complete_segment_deep:
   (
     ~use_indent_heuristic: bool=?,
-    ~only_tile: option(Util.Id.t)=?,
+    ~only_tiles: option(Util.Id.Set.t)=?,
     ~sort: Sort.t,
     Segment.t
   ) =>

@@ -124,11 +124,14 @@ let pat_position = (scope: Ctx.t): ctr_position => {
     ConstructorStaticsHelpers.pat_typ(~is_ap_head, scope, name, ana, None),
 };
 
-/* Whether statics accepts constructor [name] on its own where [ty] is
-   expected. */
-let ctr_fits = ({ ctr_typ, scope, _ }: ctr_position, name, ty: Typ.t): bool => {
-  let (typ, marks) = ctr_typ(~is_ap_head=false, name, ty);
-  List.is_empty(marks) && Typ.is_consistent(scope, ty, typ);
+/* A constructor before an existing argument must take a payload. */
+let ctr_fits =
+    (~is_ap_head=false, { ctr_typ, scope, _ }: ctr_position, name, ty: Typ.t)
+    : bool => {
+  let (typ, marks) = ctr_typ(~is_ap_head, name, ty);
+  (!is_ap_head || Typ.is_arrow(MatchedTyp.head(scope, typ)))
+  && List.is_empty(marks)
+  && Typ.is_consistent(scope, ty, typ);
 };
 
 /* Builtin constructors return closed sums (BuiltinsADT.constructors),
@@ -158,7 +161,8 @@ let possible_constructor = (scope, ty) => {
 };
 
 let bound_constructors =
-    (position: ctr_position, ty: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) => {
+    (~is_ap_head=false, position: ctr_position, ty: Typ.t, ctx: Ctx.t)
+    : list(TyDiSuggestion.t) => {
   let possible = possible_constructor(position.scope, ty);
   List.filter_map(
     ~f=
@@ -166,7 +170,7 @@ let bound_constructors =
       | Ctx.ConstructorEntry({ typ, name, _ })
           when
             possible(TyVar.written(name), typ)
-            && ctr_fits(position, TyVar.written(name), ty) =>
+            && ctr_fits(~is_ap_head, position, TyVar.written(name), ty) =>
         Some({
           content: TyVar.written(name),
           strategy: position.wrap(FromCtx(typ)),
@@ -180,26 +184,29 @@ let bound_constructors =
   );
 };
 
-/* Suggest applying a function from the ctx which returns an appropriate type */
+/* A function or field needs an argument only if it does not itself fit. */
+let application = (~scope, expected, typ, name) =>
+  switch (MatchedTyp.arrow(scope, typ)) {
+  | None => None
+  | Some((_, result)) =>
+    if (Typ.is_consistent(scope, expected, result)
+        && !Typ.is_consistent(scope, expected, typ)) {
+      Some({
+        content: name ++ "(",
+        strategy: Exp(Common(FromCtxAp(result))),
+      });
+    } else {
+      None;
+    }
+  };
+
 let bound_aps =
     (~scope: Ctx.t, ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
   List.filter_map(
     ~f=
       fun
-      | Ctx.VarEntry({
-          typ: { term: Arrow(_, ty_out), _ } as ty_arr,
-          name,
-          _,
-        })
-          when
-            Typ.is_consistent(scope, ty_expect, ty_out)
-            && !Typ.is_consistent(scope, ty_expect, ty_arr) => {
-          Some({
-            content: TyVar.written(name) ++ "(",
-            strategy: Exp(Common(FromCtxAp(ty_out))),
-          });
-        }
-      | VarEntry(_)
+      | Ctx.VarEntry({ typ, name, _ }) =>
+        application(~scope, ty_expect, typ, TyVar.written(name))
       | ConstructorEntry(_)
       | TVarEntry(_)
       | TheoremEntry(_)
@@ -273,7 +280,7 @@ let bound_constructor_aps =
    In particular a sibling abstract T means this module's T. */
 let members =
     (scope: Ctx.t, name, typ: Typ.t): list((LabeledTuple.label, Typ.t)) =>
-  switch (Typ.normalize(scope, typ) |> Typ.term_of) {
+  switch (MatchedTyp.head(scope, typ) |> Typ.term_of) {
   | Prod(ts) => List.filter_map(~f=Typ.match_tup_label, ts)
   | Sig(s) =>
     Typ.sig_members(~ctx=scope, ~self=Typ.temp(Var(name)), s)
@@ -340,25 +347,15 @@ let bound_qualified_aps =
     ~f=
       fun
       | Ctx.VarEntry({ typ, name, _ }) =>
-        List.filter_map(
-          members(scope, name, typ),
-          ~f=
-            fun
-            | (label, { term: Arrow(_, ty_out), _ } as field_ty)
-                when
-                  Typ.is_consistent(scope, ty_expect, ty_out)
-                  && !Typ.is_consistent(scope, ty_expect, field_ty) =>
-              Some({
-                content:
-                  TyVar.written(name)
-                  ++ "."
-                  ++ Token.quote_label_when_necessary(label)
-                  ++ "(",
-                strategy: Exp(Common(FromCtxAp(ty_out))),
-              })
-            /* Only a function is applied, and only an arrow is a function's
-               type. */
-            | (_, _) => None,
+        List.filter_map(members(scope, name, typ), ~f=((label, field_ty)) =>
+          application(
+            ~scope,
+            ty_expect,
+            field_ty,
+            TyVar.written(name)
+            ++ "."
+            ++ Token.quote_label_when_necessary(label),
+          )
         )
       | ConstructorEntry(_)
       | TVarEntry(_)
@@ -367,6 +364,129 @@ let bound_qualified_aps =
     ctx.entries,
   );
 
+type type_ap_step = {
+  arg: Typ.t,
+  slot_kinds: list(option(TypKind.t)),
+};
+
+/* Enclosing type applications around a callee (through parentheses and
+   projectors), innermost first, with the outermost expectation. */
+let type_application =
+    (info_map: Statics.Map.t, info: Info.typ)
+    : (list(type_ap_step), TypExpectation.t) => {
+  let rec go = (child_id, expects, aps, ancestors) =>
+    switch (ancestors) {
+    | [] => (List.rev(aps), expects)
+    | [parent_id, ...rest] =>
+      switch (Statics.Map.lookup_typ(parent_id, info_map)) {
+      | Some(
+          {
+            user_term: { term: Parens(inner) | Projector(_, inner), _ },
+            expects,
+            _,
+          } as parent,
+        )
+          when Id.equal(Typ.rep_id(inner), child_id) =>
+        go(Typ.rep_id(parent.user_term), expects, aps, rest)
+      | Some(
+          { user_term: { term: TypParamAp(fn, arg), _ }, expects, _ } as parent,
+        )
+          when Id.equal(Typ.rep_id(fn), child_id) =>
+        let arg_ty =
+          /* Only the checked argument has closed signature literals. */
+          switch (Statics.Map.lookup_typ(Typ.rep_id(arg), info_map)) {
+          | Some(info) => info.ty
+          | None => Typ.temp(Unknown(Internal))
+          };
+        let step = {
+          arg: arg_ty,
+          slot_kinds:
+            Kinding.slot_kinds(~known=Statics.Map.kind_of(info_map), arg),
+        };
+        go(Typ.rep_id(parent.user_term), expects, [step, ...aps], rest);
+      /* Any other parent (including an application where child_id is an
+         argument rather than the callee) ends the callee's application chain. */
+      | Some(_)
+      | None => (List.rev(aps), expects)
+      }
+    };
+  go(Typ.rep_id(info.user_term), info.expects, [], info.ancestors);
+};
+
+/* Check a type against supplied argument lists (if any) and the enclosing
+   expectation. For a splice or projection with no arguments yet, supply
+   unknown arguments so head reduction handles aliases of type functions. */
+let type_fits =
+    (~scope, ~is_ap_head, ~args=[], ~kind=?, expects: TypExpectation.t, typ) => {
+  let kind =
+    lazy(
+      Option.value_or_thunk(kind, ~default=() =>
+        Kinding.kind_of_typ(scope, typ)
+      )
+    );
+  let applied =
+    switch (args) {
+    | [] => Some((typ, kind))
+    | [_, ..._] =>
+      List.fold(
+        args,
+        ~init=Some((typ, Lazy.force(kind))),
+        ~f=(acc, { arg, slot_kinds }) =>
+        Option.bind(acc, ~f=((t, k)) =>
+          Option.map(TypKind.apply_slots(k, slot_kinds), ~f=result_kind =>
+            (Typ.temp(TypParamAp(t, arg)), result_kind)
+          )
+        )
+      )
+      |> Option.map(~f=((t, k)) => (t, Lazy.from_val(k)))
+    };
+  switch (applied) {
+  | None => false
+  | Some((applied, result_kind)) =>
+    let has_args = !List.is_empty(args);
+    let has_entries = () => {
+      let full =
+        has_args
+          ? applied
+          : Kinding.apply_unknown_args(applied, Lazy.force(result_kind));
+      let head =
+        MatchedTyp.head(scope, Kinding.erase_kind_errors(scope, full));
+      TypExpectation.accepts_entries(expects, head);
+    };
+    switch (expects) {
+    | AnyKindExpected =>
+      has_args
+      || !is_ap_head
+      || !TypKind.equal(Lazy.force(result_kind), Type)
+    | TypeExpected =>
+      if (has_args) {
+        switch (Lazy.force(result_kind)) {
+        | Type
+        | Unknown => true
+        | Arrow(_) => false
+        };
+      } else {
+        !is_ap_head || !TypKind.equal(Lazy.force(result_kind), Type);
+      }
+    | ProductExpected
+    | EntryExpected =>
+      if (has_args) {
+        switch (Lazy.force(result_kind)) {
+        | Type
+        | Unknown => has_entries()
+        | Arrow(_) => false
+        };
+      } else {
+        (!is_ap_head || !TypKind.equal(Lazy.force(result_kind), Type))
+        && has_entries();
+      }
+    | ProjectionExpected
+    | ConstructorExpected(_)
+    | VariantExpected(_) => false
+    };
+  };
+};
+
 /* Suggest the type variables and aliases in ctx, each by the kind it has and
    the one its place expects. Where a type is expected, a type function is
    suggested as a function in an expression is, with the parenthesis of its
@@ -374,7 +494,16 @@ let bound_qualified_aps =
    a type. Where any kind fits, as in an alias's definition, everything
    stands alone. */
 let bound_types =
-    (~scope, expects: TypExpectation.t, ctx: Ctx.t): list(TyDiSuggestion.t) => {
+    (
+      ~scope,
+      ~here,
+      ~is_ap_head,
+      ~args=[],
+      ~outer_expects,
+      expects: TypExpectation.t,
+      ctx: Ctx.t,
+    )
+    : list(TyDiSuggestion.t) => {
   let suggest = content =>
     Some({
       content,
@@ -384,20 +513,38 @@ let bound_types =
     ~f=
       fun
       | Ctx.TVarEntry({ kind: Called(_), _ }) => None
-      | TVarEntry({ typ_kind, name, _ }) => {
-          let name = TyVar.written(name);
-          switch (expects, typ_kind) {
-          | (AnyKindExpected, Unknown | Type | Arrow(_))
-          | (TypeExpected | ProductExpected | EntryExpected, Unknown | Type) =>
-            suggest(name)
-          | (TypeExpected | ProductExpected | EntryExpected, Arrow(_)) =>
-            suggest(name ++ "(")
-          /* A constructor goes here, and not a type. */
-          | (
-              ConstructorExpected(_) | VariantExpected(_) | ProjectionExpected,
-              Unknown | Type | Arrow(_),
-            ) =>
-            None
+      /* The first spelling creates an implicit binder. It cannot complete
+         itself: its exact match would hide every other suggestion. */
+      | TVarEntry({ id, written_at: Some(at), _ })
+          when Id.is_implicit(id) && Option.equal(Id.equal, Some(at), here) =>
+        None
+      | TVarEntry({ typ_kind, name: internal, _ }) => {
+          let name = TyVar.written(internal);
+          let typ = Typ.temp(Var(internal));
+          if (!
+                type_fits(
+                  ~scope,
+                  ~is_ap_head,
+                  ~args,
+                  ~kind=typ_kind,
+                  outer_expects,
+                  typ,
+                )) {
+            None;
+          } else {
+            switch (expects, typ_kind) {
+            | (AnyKindExpected, Unknown | Type | Arrow(_))
+            | (TypeExpected | ProductExpected | EntryExpected, Unknown | Type) =>
+              suggest(name)
+            | (TypeExpected | ProductExpected | EntryExpected, Arrow(_)) =>
+              suggest(is_ap_head ? name : name ++ "(")
+            /* A constructor goes here, and not a type. */
+            | (
+                ConstructorExpected(_) | VariantExpected(_) | ProjectionExpected,
+                Unknown | Type | Arrow(_),
+              ) =>
+              None
+            };
           };
         }
       | VarEntry({ name, typ, _ })
@@ -417,7 +564,9 @@ let bound_types =
  * over ctx.entries several times (some 7 passes in direct, up to
  * some 33 in look_ahead, for Bool), comparing types on each. With a prefix,
  * these are the few entries that [suggestible] leaves. */
-let direct = (~prefix, ~scope, ctx, ci: Info.t): list(TyDiSuggestion.t) => {
+let direct =
+    (~info_map, ~prefix, ~scope, ~is_ap_head, ctx, ci: Info.t)
+    : list(TyDiSuggestion.t) => {
   switch (ci) {
   | InfoExp({ ana, _ }) =>
     /* A constructor, applied or not, is checked under the implicit typfuns
@@ -432,11 +581,26 @@ let direct = (~prefix, ~scope, ctx, ci: Info.t): list(TyDiSuggestion.t) => {
     @ bound_qualified_aps(~scope, ana, ctx)
     @ bound_constructors(exp_position(scope_intro), ana_intro, ctx)
     @ bound_constructor_aps(exp_position(scope_intro), ana_intro, ctx);
+  | InfoPat({ ana, _ }) when is_ap_head =>
+    bound_constructors(~is_ap_head, pat_position(scope), ana, ctx)
   | InfoPat({ ana, co_ctx, _ }) =>
     free_variables(~scope, ~prefix?, ana, co_ctx)
     @ bound_constructors(pat_position(scope), ana, ctx)
     @ bound_constructor_aps(pat_position(scope), ana, ctx)
-  | InfoTyp({ expects, _ }) => bound_types(~scope, expects, ctx)
+  | InfoTyp({ expects, user_term, _ } as info) =>
+    let (args, outer_expects) =
+      Option.value_map(info_map, ~default=([], expects), ~f=m =>
+        type_application(m, info)
+      );
+    bound_types(
+      ~scope,
+      ~here=IdTagged.place(user_term),
+      ~is_ap_head,
+      ~args,
+      ~outer_expects,
+      expects,
+      ctx,
+    );
   | InfoDrv(_)
   | InfoTPat(_)
   | InfoMod(_)
@@ -470,10 +634,24 @@ let direct = (~prefix, ~scope, ctx, ci: Info.t): list(TyDiSuggestion.t) => {
  *
  */
 
-let look_ahead = (~prefix, ~scope, ctx, ci: Info.t): list(TyDiSuggestion.t) => {
+let look_ahead =
+    (~info_map, ~prefix, ~scope, ~allow_tuple, ctx, ci: Info.t)
+    : list(TyDiSuggestion.t) => {
   let restrategize = (suffix, { content, strategy }) => {
     content: content ++ suffix,
     strategy,
+  };
+  let tuple = (entry, rest, aps, refs) => {
+    let ty = TupleEntry.value(entry);
+    switch (rest) {
+    /* With one field there is no following comma to close a call for. */
+    | [] => aps(ty) @ refs(ty)
+    | [_, ..._] when allow_tuple() =>
+      let commas = List.map(rest, ~f=_ => ",") |> String.concat(~sep=" ");
+      List.map(~f=restrategize(" )" ++ commas), aps(ty))
+      @ List.map(~f=restrategize(commas), refs(ty));
+    | [_, ..._] => []
+    };
   };
   switch (ci) {
   | InfoExp({ ana, _ }) =>
@@ -491,17 +669,12 @@ let look_ahead = (~prefix, ~scope, ctx, ci: Info.t): list(TyDiSuggestion.t) => {
       bound_aps(~scope, ty, ctx)
       @ bound_qualified_aps(~scope, ty, ctx)
       @ bound_constructor_aps(exp_position(scope), ty, ctx);
-    /* Under a `poly`, a tuple type keeps its written parentheses. */
-    switch (Typ.strip_wrappers(ana_intro) |> Typ.term_of) {
+    switch (MatchedTyp.head(scope_intro, ana_intro).term) {
     | List(ty) =>
       List.map(~f=restrategize(" )::"), exp_aps(~within=intro, ty))
       @ List.map(~f=restrategize("::"), exp_refs(~within=intro, ty))
     | Prod([entry, ...tys]) =>
-      let ty = TupleEntry.value(entry);
-      let commas =
-        List.init(List.length(tys), ~f=_ => ",") |> String.concat(~sep=" ");
-      List.map(~f=restrategize(" )" ++ commas), exp_aps(~within=intro, ty))
-      @ List.map(~f=restrategize(commas), exp_refs(~within=intro, ty));
+      tuple(entry, tys, exp_aps(~within=intro), exp_refs(~within=intro))
     | Atom(Bool) when phys_equal(ana, ana_intro) =>
       /* TODO: Find a UI to make these less confusing */
       exp_refs(Atom(Int) |> Typ.fresh)
@@ -540,16 +713,27 @@ let look_ahead = (~prefix, ~scope, ctx, ci: Info.t): list(TyDiSuggestion.t) => {
       free_variables(~scope, ~prefix?, ty, co_ctx)
       @ bound_constructors(pat_position(scope), ty, ctx);
     let pat_aps = ty => bound_constructor_aps(pat_position(scope), ty, ctx);
-    switch (ana |> Typ.term_of) {
+    switch (MatchedTyp.head(scope, ana).term) {
     | List(ty) =>
       List.map(~f=restrategize(" )::"), pat_aps(ty))
       @ List.map(~f=restrategize("::"), pat_refs(ty))
-    | Prod([entry, ...tys]) =>
-      let ty = TupleEntry.value(entry);
-      let commas =
-        List.init(List.length(tys), ~f=_ => ",") |> String.concat(~sep=" ");
-      List.map(~f=restrategize(" )" ++ commas), pat_aps(ty))
-      @ List.map(~f=restrategize(commas), pat_refs(ty));
+    /* A bare variable binds the whole singleton, already checked in
+       direct. An ascription checks its immediate pattern without lifting,
+       so even a constructor must match the whole tuple there. */
+    | Prod([_])
+        when
+          Option.bind(info_map, ~f=m =>
+            Statics.Map.parent_ci_of(m, Info.id_of(ci))
+          )
+          |> Option.exists(~f=parent =>
+               Cls.equal(Info.cls_of(parent), Pat(Asc))
+             ) =>
+      []
+    | Prod([entry]) =>
+      tuple(entry, [], pat_aps, ty =>
+        bound_constructors(pat_position(scope), ty, ctx)
+      )
+    | Prod([entry, ...tys]) => tuple(entry, tys, pat_aps, pat_refs)
     | Prod([])
     | Unknown(_)
     | Atom(_)
@@ -584,9 +768,19 @@ let look_ahead = (~prefix, ~scope, ctx, ci: Info.t): list(TyDiSuggestion.t) => {
   };
 };
 
-let suggest_variable = (~lookahead=false, ~prefix=?, ci: Info.t) => {
+let suggest_variable =
+    (
+      ~info_map=?,
+      ~lookahead=false,
+      ~prefix=?,
+      ~is_ap_head=false,
+      ~allow_tuple=() => true,
+      ci: Info.t,
+    ) => {
   let scope = Info.ctx_of(ci);
   let ctx = suggestible(~prefix, scope);
-  let names = direct(~prefix, ~scope, ctx, ci);
-  lookahead ? names @ look_ahead(~prefix, ~scope, ctx, ci) : names;
+  let names = direct(~info_map, ~prefix, ~scope, ~is_ap_head, ctx, ci);
+  lookahead && !is_ap_head
+    ? names @ look_ahead(~info_map, ~prefix, ~scope, ~allow_tuple, ctx, ci)
+    : names;
 };

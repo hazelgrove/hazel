@@ -266,9 +266,10 @@ let tests = (
             },
           ["¦678", "6¦78", "678¦", "(1, ¦2)", "1 +¦ 2"],
         );
-        let (z_tydi_base, ci) =
+        let (z_tydi_base, info_map, ci) =
           Test_TyDi.loaded_with_ci("let foo = 1 in (fo¦, 2)");
-        let tydi_z = TyDi.set_buffer(~ci, z_tydi_base) |> Option.value_exn;
+        let tydi_z =
+          TyDi.set_buffer(~info_map, ~ci, z_tydi_base) |> Option.value_exn;
         check(
           bool,
           "TyDi suggestion occupies selection buffer",

@@ -3819,7 +3819,8 @@ let called_by = (ctx: Ctx.t, name: t): list(IdTagged.IdTag.called) => {
 let argument_group = (slots: list(t)): t =>
   switch (slots) {
   | [slot] => slot
-  | _ => TypTuple(slots) |> temp
+  | []
+  | [_, _, ..._] => TypTuple(slots) |> temp
   };
 
 /* [v] as one type again: the part as it is written, with what the names in it

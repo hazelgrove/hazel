@@ -24,6 +24,7 @@ let is_multidelimiter: t => bool;
 let ends_with_in: t => bool;
 let ends_with_end: t => bool;
 let is_definition_form: t => bool;
+let is_prefix_arrow_label: FormLabel.t => bool;
 let is_prefix_arrow_form: t => bool;
 let is_body_introducing_shard: t => bool;
 let is_complete: t => bool;

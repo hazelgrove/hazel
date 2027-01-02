@@ -177,7 +177,11 @@ let program_benches = (label, text) => {
 };
 
 let complete = (z, st: CachedStatics.t) =>
-  TyDi.set_buffer(~ci=Indicated.ci_for_completion(z, st.info_map), z);
+  TyDi.set_buffer(
+    ~info_map=st.info_map,
+    ~ci=Indicated.ci_for_completion(z, st.info_map),
+    z,
+  );
 
 /* The first two letters of a name typed at the end of [before], one
    keystroke at a time. Each expected type asks for other suggestions: any

@@ -959,6 +959,9 @@ let pretty_print_short: t => string;
    argument is written in its own parentheses: `T((a, b))`. */
 let tuple_elements: t => option(list(TupleEntry.t(t)));
 
+/* The argument of a type application with these slots. */
+let argument_group: list(t) => t;
+
 /* A labeled argument `a=Int` of `T(a=Int, b)` is the tuple of one label that
    it is in `T(a=Int)`: [arg_of_entry] makes it one, and [entry_of_arg] gives
    the entry back, for the places that list entries. The same goes for `_=Int`,

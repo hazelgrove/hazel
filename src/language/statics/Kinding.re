@@ -42,6 +42,23 @@ let new_scope = (~own=[], ~known=_ => None, ()): scope => {
   judged: false,
 };
 
+let slot_kinds = (~known, arg) =>
+  List.map(TypDeferral.slots(arg), ~f=slot =>
+    TypDeferral.is_deferral(slot)
+      ? None : Some(Option.value(known(slot), ~default=TypKind.Unknown))
+  );
+
+let rec apply_unknown_args = (ty: Typ.t, kind: TypKind.t): Typ.t =>
+  switch (kind) {
+  | Arrow(params, result) =>
+    let arg =
+      List.map(params, ~f=_ => (Unknown(Internal): Typ.term) |> Typ.temp)
+      |> Typ.argument_group;
+    apply_unknown_args(TypParamAp(ty, arg) |> Typ.temp, result);
+  | Type
+  | Unknown => ty
+  };
+
 /* The `?` for a written type of which nothing is known: a hole, as a `?` that
    is written is one. An internal unknown says that nobody wrote a type, and at
    a `let` statics would then read the definition as if it had no annotation. */
@@ -462,23 +479,9 @@ and kind_of_judged = (scope, ctx, ty): TypKind.t => {
    by a `?` (Typ.ill_kinded). Just `?` if [ty] names no type function. [ty]
    is judged. */
 and at_unknown_args = (scope, ctx: Ctx.t, ty: Typ.t): Typ.t => {
-  let rec apply = (ty: Typ.t, kind: TypKind.t): Typ.t =>
-    switch (kind) {
-    | Arrow(params, result) =>
-      let arg =
-        switch (
-          List.map(params, ~f=_ => (Unknown(Internal): Typ.term) |> Typ.temp)
-        ) {
-        | [arg] => arg
-        | args => TypTuple(args) |> Typ.temp
-        };
-      apply(TypParamAp(ty, arg) |> Typ.temp, result);
-    | Type
-    | Unknown => ty
-    };
   let fn = Typ.callee(ty);
   switch (kind_of_judged(scope, ctx, fn)) {
-  | Arrow(_) as kind => Typ.ill_kinded(apply(fn, kind))
+  | Arrow(_) as kind => Typ.ill_kinded(apply_unknown_args(fn, kind))
   | Type
   | Unknown => written_unknown |> Typ.temp
   };

@@ -32,6 +32,12 @@ let source_words = seg =>
 
 let words = seg => List.map(source_words(seg), ~f=snd);
 
+/* A word that extends a typed prefix must lead the offer at that token. */
+let leads_offer = (id, ins: CanonicalCompletion.insertion, matches) =>
+  Util.Id.equal(ins.adjacent_id, id)
+  && ins.side == Right
+  && Option.exists(List.hd(ins.delimiters), ~f=matches);
+
 /* Several delimiters can share an insertion point. Each typed prefix
    names its own source token, even if another word has the same text. */
 let keeps = (plan: CanonicalCompletion.completion_result, before, after) => {
@@ -45,8 +51,7 @@ let keeps = (plan: CanonicalCompletion.completion_result, before, after) => {
   let extends = (id, x, y) =>
     String.is_prefix(y, ~prefix=x)
     && List.exists(plan.insertions, ~f=(ins: CanonicalCompletion.insertion) =>
-         List.exists(
-           ins.delimiters, ~f=(d: CanonicalCompletion.delimiter_info) =>
+         leads_offer(id, ins, (d: CanonicalCompletion.delimiter_info) =>
            d.text == y
            && d.typed_len == Some(String.length(x))
            && Option.exists(d.of_shard, ~f=names(id))
@@ -212,21 +217,28 @@ let check_accept = (model, key, after) => {
       Option.iter(TyDi.get_unparsed_buffer(z), ~f=insert("suggestion"))
     | Buffer(Parsed) => insert("suggestion", code(z.selection.content))
     | Normal =>
-      switch (CompletionQuery.chip_at_caret(z)) {
-      | Some({
-          delimiters:
-            [{ of_shard: Some((id, 0)), typed_len: None, _ }, ..._],
-          _,
-        }) =>
+      switch (
+        CompletionQuery.tab_action(~seg, z),
+        CompletionQuery.chip_at_caret(~seg, z),
+      ) {
+      | (
+          Some(ApplyCompletion(One(id))),
+          Some({
+            delimiters: [{ of_shard: Some((shown, _)), _ }, ..._],
+            _,
+          }),
+        )
+          when Util.Id.equal(id, shown) =>
         preserve();
-        /* This form's other missing shards can arrive with its opener. */
-        Option.iter(
-          CanonicalCompletion.materialize_one(~sort=Exp, seg, id), ~f=one =>
+        /* The opener or wrapper may bring other shards of its form with it. */
+        switch (CanonicalCompletion.materialize_one(~sort=Exp, seg, id)) {
+        | None => wrong("offer", "no single-tile plan", code(seg))
+        | Some(one) =>
           if (words(one) != observed) {
-            fail("opener plan", words(one));
+            fail("single-tile plan", words(one));
           }
-        );
-      | Some({ delimiters: [d, ..._], _ }) =>
+        };
+      | (Some(ApplyCompletion(Next)), Some({ delimiters: [d, ..._], _ })) =>
         /* Type the preview's trailing space too. A leading hole is a
            placeholder, never a character to type into the call. */
         let offered =
@@ -235,8 +247,11 @@ let check_accept = (model, key, after) => {
           | None => d.text ++ snd(CompletionQuery.padding(z, d))
           };
         insert("chip", offered);
-      | None
-      | Some({ delimiters: [], _ }) =>
+      /* A chip promises either local typing or its own tile. Any other
+         action, or dispatch without that chip, violates the promise. */
+      | (Some(action), _) =>
+        wrong("offer", Action.show(action), code(seg))
+      | (None, _) =>
         if (Zipper.can_put_down(z)) {
           let t = Option.value_exn(Zipper.missing_shards_hd(z));
           insert(
@@ -273,6 +288,8 @@ let scenarios = {
       "fun x",
       "if a th",
       "let x = 1 i",
+      "let x = ((" ++ word ++ ")i",
+      "if ((" ++ word ++ ")th",
       "case x | 1 =",
       "if a + b",
       "(" ++ word,
@@ -365,6 +382,47 @@ let projector =
         ~folded=false,
         call_before(~paste=true, "if ", "^^fold(1 ", "then 2 else 3"),
       );
+    },
+  );
+
+let witness_after_closer =
+  Alcotest.test_case(
+    "A witness flush against a closer leads its own token's offer",
+    `Quick,
+    () => {
+      let check_witness = (~code, ~prefix, ~delimiter) => {
+        let seg = segment(Test_CompletionScoreboard.build(code));
+        let plan = CanonicalCompletion.for_editor(seg);
+        let src = source_words(seg);
+        let (wid, _) =
+          List.find_exn(src, ~f=((_, tok)) => String.equal(tok, prefix));
+        let offer =
+          List.find(plan.insertions, ~f=(ins: CanonicalCompletion.insertion) =>
+            Util.Id.equal(ins.adjacent_id, wid)
+          );
+        switch (offer) {
+        | None => Alcotest.fail("no offer anchored at witness " ++ prefix)
+        | Some(ins) =>
+          Alcotest.(check(bool))("side is Right", true, ins.side == Right);
+          switch (ins.delimiters) {
+          | [d, ..._] =>
+            Alcotest.(check(string))("leading delimiter", delimiter, d.text);
+            Alcotest.(check(option(int)))(
+              "typed prefix length",
+              Some(String.length(prefix)),
+              d.typed_len,
+            );
+          | [] => Alcotest.fail("empty delimiters for witness " ++ prefix)
+          };
+        };
+        Alcotest.(check(bool))(
+          "keeps completed words for " ++ code,
+          true,
+          keeps(plan, src, words(plan.completed_seg)),
+        );
+      };
+      check_witness(~code="let x = ((1)i", ~prefix="i", ~delimiter="in");
+      check_witness(~code="if ((true)th", ~prefix="th", ~delimiter="then");
     },
   );
 
@@ -563,6 +621,7 @@ let tests = (
   "Completion Law",
   [
     projector,
+    witness_after_closer,
     repeated_prefix,
     probe,
     comment_indent,

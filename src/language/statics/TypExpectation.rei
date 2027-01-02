@@ -30,3 +30,6 @@ type t =
   | EntryExpected
   | ConstructorExpected(status_variant, Typ.t)
   | VariantExpected(status_variant, Typ.t);
+
+/* Whether this reduced head can supply the entries of a projection or splice. */
+let accepts_entries: (t, Typ.t) => bool;

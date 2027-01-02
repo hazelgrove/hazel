@@ -586,6 +586,7 @@ let act =
     |> return(CantFormat)
   | Buffer(a) =>
     Buffer.go(
+      ~info_map=statics.info_map,
       ~ci=Indicated.ci_for_completion(z, statics.info_map),
       a,
       z,
