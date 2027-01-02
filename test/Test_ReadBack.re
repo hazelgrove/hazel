@@ -63,7 +63,12 @@ let cut_symbols =
         test_case("the first print keeps every word, " ++ typed, `Quick, () =>
           check(bool, typed, true, check_words(typed))
         ),
-    ["{ type t === 1 }", "type { module x : === y = 1 }"],
+    [
+      "{ type t === 1 }",
+      "type { module x : === y = 1 }",
+      "x : M@<Int> .T",
+      "x\n: w Make@<Bool> .T",
+    ],
   );
 
 /* Programs with a few tokens changed, left out or put in (Mistyped). Of a
