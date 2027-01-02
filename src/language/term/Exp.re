@@ -366,7 +366,7 @@ let rec dot_entry = (e: t, l: TermBase.Label.t): option(t) => {
     };
   switch (strip_wrappers(e).term) {
   | Tuple(entries) => project(entries)
-  | Dot(row, names) when Label.is_many(names) =>
+  | Dot(row, names) =>
     Option.bind(dot_entry(row, names), ~f=selected => dot_entry(selected, l))
   | Invalid(_)
   | EmptyHole
@@ -379,7 +379,6 @@ let rec dot_entry = (e: t, l: TermBase.Label.t): option(t) => {
   | LabelLit(_)
   | ListLit(_)
   | TupleExtension(_)
-  | Dot(_)
   | Asc(_)
   | Parens(_)
   | Projector(_)
