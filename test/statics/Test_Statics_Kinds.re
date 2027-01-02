@@ -2795,6 +2795,12 @@ let tests = (
           "type X = abs a -> X in let x : X(Int)..a = ? in x",
           ["Type alias: TypOnlyItself"],
         ),
+        ("type (T) = T in 0", ["Type alias: TypOnlyItself"]),
+        ("type ((T)) = T in 0", ["Type alias: TypOnlyItself"]),
+        (
+          "type (T(a)) = T(a) in 0",
+          ["Parameterized type alias: TypOnlyItself"],
+        ),
       ],
     ),
     check_type_errors(

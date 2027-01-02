@@ -9210,7 +9210,8 @@ and utpat_to_info_map =
     | Invalid(_) => ([TPatNotAVar(NotCapitalized)], None)
     | MultiHole(_) => ([TPatNotAVar(Other)], None)
     };
-  let add = (~co_ctx, ~inner_message=None, m) => {
+  let add =
+      (~co_ctx, ~inner_message=None, ~definition_marks=definition_marks, m) => {
     let (marks, message) =
       List.is_empty(definition_marks)
         ? status_for_node() : (definition_marks, None);
@@ -9370,9 +9371,10 @@ and utpat_to_info_map =
       );
     add(~co_ctx=CoCtx.union(co_ctxs), m);
   | Parens(inner) =>
-    /* `Parens` is transparent — propagate `at_alias_head` and `alias_kind`
-       so e.g. `type (T(a)) = …` recognizes the inner `T(a)` as an alias
-       head with the right kind. */
+    /* `Parens` is transparent — propagate `at_alias_head`, `alias_kind`,
+       and `definition_marks` so e.g. `type (T(a)) = …` recognizes the
+       inner `T(a)` as an alias head with the right kind and keeps
+       definition errors on the inner binder. */
     let (inner, m) =
       utpat_to_info_map(
         ~pending,
@@ -9381,11 +9383,17 @@ and utpat_to_info_map =
         ~alias_kind?,
         ~ctx,
         ~ancestors=ancestors_inclusive,
+        ~definition_marks,
         ~duplicate_binders,
         inner,
         m,
       );
-    add(~co_ctx=inner.co_ctx, ~inner_message=inner.message, m);
+    add(
+      ~co_ctx=inner.co_ctx,
+      ~inner_message=inner.message,
+      ~definition_marks=[],
+      m,
+    );
   };
 }
 and variant_to_info_map =
