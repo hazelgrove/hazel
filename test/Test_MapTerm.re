@@ -1264,6 +1264,119 @@ let tests = (
       },
     ),
     Alcotest.test_case(
+      "Typ.all_ids_temp releases environments and TermTags.typ is per-call",
+      `Quick,
+      () => {
+        /* 1. Typ.all_ids_temp shares environments within one call, but must
+           not retain Environment.memo entries across calls. */
+        let env =
+          Environment.of_list([("x", Exp.fresh(Atom(Int(Bigint.one))))]);
+        let closure_exp = () =>
+          Grammar.Exp(Exp.fresh(Closure(env, Exp.fresh(EmptyHole))));
+        let env_of = (t: Typ.t) =>
+          switch (t.term) {
+          | Unknown(Hole(MultiHole([Exp({ term: Closure(e, _), _ })]))) => e
+          /* Built below as a MultiHole holding one Closure. */
+          | _ => Alcotest.fail("lost closure in type hole")
+          };
+        let envs_of_pair = (t: Typ.t) =>
+          switch (t.term) {
+          | Unknown(
+              Hole(
+                MultiHole([
+                  Exp({ term: Closure(e1, _), _ }),
+                  Exp({ term: Closure(e2, _), _ }),
+                ]),
+              ),
+            ) => (
+              e1,
+              e2,
+            )
+          /* Built below as a MultiHole holding two Closures. */
+          | _ => Alcotest.fail("lost closures in type hole")
+          };
+        let both =
+          Typ.fresh(
+            Unknown(Hole(MultiHole([closure_exp(), closure_exp()]))),
+          );
+        let (within1, within2) = envs_of_pair(Typ.all_ids_temp(both));
+        Alcotest.check(
+          Alcotest.bool,
+          "shared environment stays shared within one all_ids_temp call",
+          true,
+          phys_equal(within1, within2),
+        );
+        let first_env =
+          env_of(
+            Typ.all_ids_temp(
+              Typ.fresh(Unknown(Hole(MultiHole([closure_exp()])))),
+            ),
+          );
+        let second_env =
+          env_of(
+            Typ.all_ids_temp(
+              Typ.fresh(Unknown(Hole(MultiHole([closure_exp()])))),
+            ),
+          );
+        Alcotest.check(
+          Alcotest.bool,
+          "separate all_ids_temp calls do not retain Environment.memo",
+          false,
+          phys_equal(first_env, second_env),
+        );
+        /* 2. Partial application of TermTags.typ must not share per-call
+           memo tables across calls. */
+        let refresh =
+          TermTags.typ(~types=TypWalk.once, IdTagged.IdTag.replace_temp);
+        let temp_env = Environment.of_list([("x", Exp.temp(EmptyHole))]);
+        let cached = Some(Some(Typ.temp(Atom(Int))));
+        let ty =
+          Typ.temp(
+            Unknown(
+              Hole(
+                MultiHole([
+                  Exp(Exp.temp(Constructor("A", cached))),
+                  Exp(Exp.temp(Closure(temp_env, Exp.temp(EmptyHole)))),
+                ]),
+              ),
+            ),
+          );
+        let hidden_ids = (t: Typ.t) =>
+          switch (t.term) {
+          | Unknown(
+              Hole(
+                MultiHole([
+                  Exp({ term: Constructor(_, Some(Some(ct))), _ }),
+                  Exp({ term: Closure(e, _), _ }),
+                ]),
+              ),
+            ) =>
+            let x_id =
+              switch (Environment.lookup(e, "x")) {
+              | Some(v) => Exp.rep_id(v)
+              | None => Alcotest.fail("lost binding in closure")
+              };
+            (Typ.rep_id(ct), x_id);
+          /* Built above as a MultiHole holding a Constructor and a Closure. */
+          | _ => Alcotest.fail("lost constructor or closure in type hole")
+          };
+        let (ct1, x1) = hidden_ids(refresh(ty));
+        let (ct2, x2) = hidden_ids(refresh(ty));
+        Alcotest.check(
+          Alcotest.bool,
+          "distinct calls refresh cached constructor types independently",
+          false,
+          Id.equal(ct1, ct2),
+        );
+        Alcotest.check(
+          Alcotest.bool,
+          "distinct calls refresh captured bindings independently",
+          false,
+          Id.equal(x1, x2),
+        );
+      },
+    ),
+    Alcotest.test_case(
       "The term generator reaches every constructor",
       `Slow,
       Coverage.check,

@@ -32,6 +32,8 @@ let traversal =
       ~keep_singletons=false,
       ~value=false,
       ~syntax_only=false,
+      ~types_memoized=false,
+      ~env_memo=?,
       ~on_any=?,
       action,
     ) => {
@@ -260,7 +262,7 @@ let traversal =
   let hidden = ref(false);
   let cached = lazy(TypWalk.once_in_term(visit_type));
   let f_typ =
-    if (syntax_only) {
+    if (syntax_only || types_memoized) {
       visit_type;
     } else {
       (go, t) => hidden^ ? Lazy.force(cached, go, t) : visit_type(go, t);
@@ -268,13 +270,11 @@ let traversal =
   let runtime = (map, item) =>
     if (syntax_only) {
       item;
-    } else if (hidden^) {
+    } else if (types_memoized || hidden^) {
       map(item);
     } else {
       hidden := true;
-      let result = map(item);
-      hidden := false;
-      result;
+      Fun.protect(~finally=() => hidden := false, () => map(item));
     };
   let drv = DrvGrammar.map_any_annotation(change);
   let f_any = (continue, any: TermBase.Any.t) => {
@@ -319,10 +319,24 @@ let traversal =
      environments in this walk, including those of captured functions. */
   /* A serialized copy can carry the same environment id. Only a
      physically shared prefix has a single set of occurrences to copy. */
-  let memo = lazy(Environment.memo(~same=phys_equal));
+  let memo =
+    switch (env_memo) {
+    | Some(r) => r
+    | None => ref(None)
+    };
   let rec exp = e => apply(Exp.map_term, f_exp, f_pat, e)
   and typ = t => apply(Typ.map_term, f_exp, f_pat, t)
-  and environment = env => Environment.map(~memo=Lazy.force(memo), exp, env)
+  and environment = env => {
+    let m =
+      switch (memo^) {
+      | Some(m) => m
+      | None =>
+        let m = Environment.memo(~same=phys_equal);
+        memo := Some(m);
+        m;
+      };
+    Environment.map(~memo=m, exp, env);
+  }
   and f_exp = (continue, e: Exp.t): Exp.t => {
     let e =
       if (keep_singletons) {
@@ -446,8 +460,35 @@ let traversal =
 
 let exp = (~types, change, e) => traversal(~types, Change(change)).exp(e);
 
-let typ = (~types, ~keep_singletons=false, change) =>
-  traversal(~types, ~keep_singletons, Change(change)).typ;
+let typ = (~types, ~keep_singletons=false, change, ty) =>
+  traversal(~types, ~keep_singletons, Change(change)).typ(ty);
+
+let typ_by_object = change => {
+  /* VALID for good: [change] depends on the tag alone, and the table
+     holds no type that nothing else does. Environment copies stay
+     scoped to a single call so captured environments are never pinned. */
+  let table = ObjectTable.create();
+  let types = (f, continue, ty) =>
+    ObjectTable.find_or_add(table, ty, () => f(continue, ty));
+  let env_memo = ref(None);
+  let run =
+    traversal(~types, ~types_memoized=true, ~env_memo, Change(change)).typ;
+  ty =>
+    switch (ObjectTable.find(table, ty)) {
+    | Some(found) => found
+    | None =>
+      let result =
+        try(run(ty)) {
+        | exn =>
+          env_memo := None;
+          raise(exn);
+        };
+      if (Option.is_some(env_memo^)) {
+        env_memo := None;
+      };
+      result;
+    };
+};
 
 let iter = (~types, ~syntax_only=?, ~on_any=?, note, any) =>
   ignore(

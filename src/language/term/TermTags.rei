@@ -28,6 +28,11 @@ let typ:
   ) =>
   TermBase.Typ.t;
 
+/* A pure tag map over types, remembered by object for the life of the
+   returned function. Only for a [change] that depends on the tag alone. */
+let typ_by_object:
+  (IdTagged.IdTag.t => IdTagged.IdTag.t, TermBase.Typ.t) => TermBase.Typ.t;
+
 /* Observe the same tags starting at a term of any sort. For printing,
    [syntax_only] skips captured environments and cached constructor types. */
 let iter:

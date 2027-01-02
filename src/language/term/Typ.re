@@ -56,12 +56,7 @@ let unsettled: t = temp(Unknown(SynSwitch));
 let all_ids_temp = {
   let temporary = (tag: IdTagged.IdTag.t) =>
     IdTagged.IdTag.copy_value(tag, [Id.invalid]);
-  /* One object stays one object, wherever the type holds it, and whenever.
-     VALID for good: it depends on the type alone. */
-  let table = ObjectTable.create();
-  let types = (f, continue, ty) =>
-    ObjectTable.find_or_add(table, ty, () => f(continue, ty));
-  TermTags.typ(~types, temporary);
+  TermTags.typ_by_object(temporary);
 };
 
 let replace_temp = ty =>
