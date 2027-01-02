@@ -78,7 +78,7 @@ inc(1)
 - `3.0 *. 2.0` — multiplication
 - `6.0 /. 3.0` — division
 
-Float literals need a decimal point: `0.`, `1.0`, `3.14`
+Write Float literals with a decimal point: `0.`, `1.0`, `3.14`
 
 @hints
 Example gradebook mean should be 81.6

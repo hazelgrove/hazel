@@ -13,7 +13,7 @@ let students : [Student] = (
 
 # (benchmark) This version more closely matches the TableAPI and takes a string column, using only to_lvs — the values are grouped with a fold-style count. Given the lack of row polymorphism and first class labels no constraints are ensured #
 let requires = [
-  (enforced=("static"), "c is in header(t1)"),
+  (enforced=("no"), "c is in header(t1)"),
   (enforced=("no"), "schema(t1)[c] is a categorical sort")
 ] in
 let ensures = [
@@ -86,7 +86,7 @@ test
 
 # (idiomatic) Same as the benchmark version, but the group_by_label operation is a convenient way to group the categorical values. To work on numbers another method would need to be used. #
 let requires = [
-  (enforced=("static"), "c is in header(t1)"),
+  (enforced=("no"), "c is in header(t1)"),
   (enforced=("no"), "schema(t1)[c] is a categorical sort")
 ] in
 let ensures = [

@@ -32,7 +32,7 @@ leaderboard.player
 
 ## Tables in Evaluation Output
 
-Hazel can also show tables in evaluation output. Turn on **Tables** in the settings menu at the top left, then evaluate:
+Hazel can also show tables in evaluation output. Point at the logo at the top left and click the gear that appears. In the Settings panel that opens, turn on **Tables** under **Value display**. The result below then appears as a table:
 
 ```hazel
 let leaderboard = ^^table([

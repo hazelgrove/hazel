@@ -1579,6 +1579,203 @@ let capitalized_reference_case =
     )
   );
 
+/* What the sidebar says about the sub-term of `src` that prints as `at`. Links
+   carry fresh ids. Resolve them to the terms for comparisons, and keep them
+   intact when rendering the Markdown. */
+let explanation_of = (~resolve=true, src: string, at: string): option(string) => {
+  let info_map = info_map_of(src);
+  let resolve_links = (msg: string): string =>
+    Id.Map.fold(info_map, ~init=msg, ~f=(~key as id, ~data as _, msg) =>
+      String.substr_replace_all(
+        msg,
+        ~pattern=Id.to_string(id),
+        ~with_=canonical_id(info_map, id),
+      )
+    );
+  Id.Map.data(info_map)
+  |> List.find_map(~f=(info: Info.t) =>
+       switch (Info.any_of(info)) {
+       | Some(any) when String.equal(print_any(any), at) =>
+         switch (ET.decide(~docs, ~indicated=None, Some(info))) {
+         | ET.Prose(msg)
+         | ET.Markdown(msg) => Some(msg)
+         | ET.Doc(d) =>
+           Some(resolve ? resolve_links(d.explanation) : d.explanation)
+         | ET.NoDoc
+         | ET.DrvSyntax(_) => None
+         }
+       | _ => None
+       }
+     );
+};
+
+/* Read code and breaks in order. Node_helpers.inner_text trims spaces,
+   which would make a line with one space look like an empty line. */
+let rendered_literal = msg => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let (nodes, _) = ET.mk_translation(~globals, ~inject=_ => (), msg);
+  nodes
+  |> List.concat_map(~f=node =>
+       H.select(H.unsafe_convert_exn(node), ~selector="*")
+     )
+  |> List.map(~f=node =>
+       if (H.is_tag(node, ~tag="br")) {
+         "\n";
+       } else if (H.has_class(node, ~cls="code")) {
+         Test_CursorInspector.text_content(node);
+       } else {
+         "";
+       }
+     )
+  |> String.concat;
+};
+
+/* The literal must survive the Markdown parser in all three explanations. */
+let string_pattern_text = () => {
+  let literal = {|"more than twenty letters `a` and ``b``"|};
+  let check = (src, at, expected) => {
+    let msg = explanation_of(~resolve=false, src, at) |> Option.value_exn;
+    Alcotest.(check(string))(at, expected, rendered_literal(msg));
+  };
+  let fn = "fun " ++ literal ++ " -> 2";
+  let binding = "let " ++ literal ++ " = " ++ literal ++ " in 2";
+  check(fn, literal, literal ++ literal);
+  check(fn, fn, literal);
+  check(binding, binding, literal);
+  let lines = "\"first\n\n \nlast\"";
+  let multiline = "fun " ++ lines ++ " -> 2";
+  check(multiline, multiline, lines);
+};
+
+let string_literal_round_trip =
+  QCheck.Test.make(
+    ~name="a string in the sidebar reads back exactly as quoted",
+    QCheck.make(
+      ~print=QCheck.Print.string,
+      QCheck.Gen.(
+        string_size(
+          ~gen=oneof_list(['x', ' ', '`', '\n']),
+          int_range(0, 24),
+        )
+      ),
+    ),
+    s =>
+    String.equal(
+      rendered_literal(Web.Example.string_literal(s)),
+      Token.string_quote(s),
+    )
+  );
+
+/* (name, program, sub-term, explanation) */
+let explanations = [
+  (
+    "string containing a line break",
+    "\"a\nb\"",
+    "\"a\nb\"",
+    "A string literal. It can contain line breaks and any character except a double quote (`\"`).",
+  ),
+  (
+    "unit value",
+    "()",
+    "()",
+    "`()` is the only value of the type `()`. It carries no information.",
+  ),
+  (
+    "pattern hole",
+    "fun ? -> 1",
+    "?",
+    "This pattern is still empty. Use a name to bind the value, or write `_` to accept any value and ignore it.",
+  ),
+  (
+    "function of a pattern hole",
+    "fun ? -> 1",
+    "fun ? -> 1",
+    "This [*argument pattern*](?) is still empty. The function can still run, but this pattern binds no name for the argument in the [*body*](1). Use `_` to ignore the argument.",
+  ),
+  (
+    "let of a pattern hole",
+    "let ? = 1 in 2",
+    "let ? = 1 in 2",
+    "This [*pattern*](?) is still empty. The body can still run, but this pattern binds no name for the value of the [*definition*](1). Use `_` to ignore the value.",
+  ),
+  (
+    "bare `_` in a type",
+    "let x : (_, Int) = 1 in x",
+    "_",
+    "Not a type or type operator",
+  ),
+  (
+    "type extension",
+    "let x : (a=Int) ... (b=Int) = ? in x",
+    "(a=Int) ... (b=Int)",
+    "Combines two tuple types. Entries of the second replace entries of the first with the same label.",
+  ),
+  (
+    "float pattern",
+    "fun 1.5 -> 2",
+    "1.5",
+    "Only expressions with value `1.5` match the *`1.5` pattern*.",
+  ),
+  (
+    "function of a float pattern",
+    "fun 1.5 -> 2",
+    "fun 1.5 -> 2",
+    "The only value that matches the [*argument pattern*](1.5) is `1.5`. When applied to an argument which matches the [*argument pattern*](1.5), evaluates to the function [*body*](2).",
+  ),
+  (
+    "let of a float pattern",
+    "let 1.5 = 1.5 in 2",
+    "let 1.5 = 1.5 in 2",
+    "The only value for the [*definition*](1.5) that matches the [*pattern*](1.5) is `1.5`. The [*definition*](1.5) can't be referenced in the [*body*](2).",
+  ),
+  (
+    "string pattern",
+    {|fun "more than twenty letters" -> 2|},
+    {|"more than twenty letters"|},
+    {|Only expressions with value `"more than twenty letters"` match the *`"more than twenty letters"` pattern*.|},
+  ),
+  (
+    "function of a string pattern",
+    {|fun "more than twenty letters" -> 2|},
+    {|fun "more than twenty letters" -> 2|},
+    {|The only value that matches the [*argument pattern*]("more than twenty letters") is `"more than twenty letters"`. When applied to an argument which matches the [*argument pattern*]("more than twenty letters"), evaluates to the function [*body*](2).|},
+  ),
+  (
+    "let of a string pattern",
+    {|let "more than twenty letters" = "more than twenty letters" in 2|},
+    {|let "more than twenty letters" = "more than twenty letters" in 2|},
+    {|The only value for the [*definition*]("more than twenty letters") that matches the [*pattern*]("more than twenty letters") is `"more than twenty letters"`. The [*definition*]("more than twenty letters") can't be referenced in the [*body*](2).|},
+  ),
+  /* A projected term is explained like the term inside it. */
+  (
+    "folded pattern",
+    "fun ^^fold(1.5) -> 2",
+    "^^fold(1.5)",
+    "Only expressions with value `1.5` match the *`1.5` pattern*.",
+  ),
+  (
+    "function of a folded pattern",
+    "fun ^^fold(1.5) -> 2",
+    "fun ^^fold(1.5) -> 2",
+    "The only value that matches the [*argument pattern*](1.5) is `1.5`. When applied to an argument which matches the [*argument pattern*](1.5), evaluates to the function [*body*](2).",
+  ),
+  (
+    "folded type",
+    "let x : (^^fold(_), Int) = 1 in x",
+    "^^fold(_)",
+    "Not a type or type operator",
+  ),
+];
+
+let explanation_case = ((name, src, at, expected)) =>
+  Alcotest.test_case("explanation of a " ++ name, `Quick, () =>
+    Alcotest.(check(option(string)))(
+      name,
+      Some(expected),
+      explanation_of(src, at),
+    )
+  );
+
 /* `narrow_color_map` keeps one id's entry (or none, for an absent id) when
    the highlight setting names one, and harvests nothing when highlighting is
    off or the sidebar is collapsed. */
@@ -2021,6 +2218,15 @@ let tests = (
         )
       )
     ),
+    Alcotest.test_case(
+      "string patterns retain backticks and line breaks",
+      `Quick,
+      string_pattern_text,
+    ),
+    QCheck_alcotest.to_alcotest(
+      ~speed_level=`Quick,
+      string_literal_round_trip,
+    ),
     QCheck_alcotest.to_alcotest(qcheck_explainthis_does_not_crash),
     Alcotest.test_case(
       "a parenthesized binder is explained as what it holds",
@@ -2060,6 +2266,8 @@ let tests = (
     invalid_type_name,
     module_name_docs,
     signature_module_item,
-    ...type_name_cases @ List.map(~f=golden_case, corpus),
+    ...type_name_cases
+       @ List.map(~f=golden_case, corpus)
+       @ List.map(~f=explanation_case, explanations),
   ],
 );

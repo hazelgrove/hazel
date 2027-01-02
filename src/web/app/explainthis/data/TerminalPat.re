@@ -72,17 +72,20 @@ let boollit_pat = (b: bool): form => {
 };
 
 let strlit_pat = (s: string): form => {
-  id: StrPat,
-  syntactic_form: [s |> abbreviate |> Haz3lcore.Token.string_quote |> pat],
-  colorings: [],
-  expandable_id: None,
-  explanation:
-    sprintf(
-      "Only expressions with value `%s` match the *`%s` pattern*.",
-      s,
-      s,
-    ),
-  examples: [],
+  let literal = string_literal(s);
+  {
+    id: StrPat,
+    syntactic_form: [s |> abbreviate |> Haz3lcore.Token.string_quote |> pat],
+    colorings: [],
+    expandable_id: None,
+    explanation:
+      sprintf(
+        "Only expressions with value %s match the *%s pattern*.",
+        literal,
+        literal,
+      ),
+    examples: [],
+  };
 };
 
 let triv_pat: form = {

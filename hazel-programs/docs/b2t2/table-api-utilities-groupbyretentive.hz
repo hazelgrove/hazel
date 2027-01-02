@@ -73,8 +73,7 @@ test
 # (idiomatic) This is the more idiomatic way and takes a function to project out the group #
 let requires = [
   (enforced=("static"), "c is in header(t1)"),
-  (enforced=("static"), "schema(t1)[c] is a categorical sort")
-  # Verifies it's a string column #
+  (enforced=("no"), "schema(t1)[c] is a categorical sort")
 ] in
 let ensures = [
   (enforced=("static"), "header(t2) == [key, groups]"),
@@ -98,10 +97,24 @@ let group_by_retentive
           let grouped = group_by_retentive@<row>@<key>(xs, c) in
           case find_opt(grouped, fun g -> g.key == key)
           | Some(g) =>
-            ((key= g.key) ... (groups= g.groups @ [x]))
+            ((key= g.key) ... (groups= x :: g.groups))
             :: filter(grouped, fun g -> g.key != key)
           | None => ((key= key) ... (groups= [x])) :: grouped
           end
         end in
 test
-  group_by_retentive@<Student>@<String>(students, fun r -> r.favorite_color) == expected end
+  group_by_retentive@<Student>@<String>(students, fun r -> r.favorite_color) == expected end;
+# Rows with the same key stay in their original order #
+test
+  group_by_retentive@<Student>@<String>(
+    students @ [("Carol", 14, "blue")],
+    fun r -> r.favorite_color
+  )
+  == (
+    [
+      (key="blue", groups=[("Bob", 12, "blue"), ("Carol", 14, "blue")]),
+      (key="green", groups=[("Alice", 17, "green")]),
+      (key="red", groups=[("Eve", 13, "red")])
+    ]
+    : [(key= String, groups= [Student])]
+  ) end

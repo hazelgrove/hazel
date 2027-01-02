@@ -8,7 +8,7 @@ let empty_hole = ¿ in
 let non_empty_hole : Int = true in
 
 let warnings = (
-  # Warnings are orange boxes around unused variables #
+  # Warnings mark, for example, unused variables #
   (let x = 0 in 1),
   # Prefixing a variable name with an underscore disables the warning... #
   (let _x = 0 in 1),
@@ -64,7 +64,7 @@ let (a, b, (c, d)) = tuple in
 let y : (Int, Int, Int) -> Int =
   fun (m, x, b) -> m * x + b in
 
-# Recursive Functions (Arrow type annotation required) #
+# Recursive Functions (a type annotation is optional) #
 let double_recursively : Int -> Int =
   fun n ->
     if n == 0
@@ -149,4 +149,3 @@ test 2 + 2 == 5 end;
 
 # The value of the program is shown at the bottom #  
 ¿
-

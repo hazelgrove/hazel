@@ -59,9 +59,10 @@ test
   == expected end;
 
 # (idiomatic) Idiomatic way to do this which gives better type feedback#
-map(
-  students,
-  fun r ->
-    (`first name`= r.name, `preferred color`= r.favorite_color)
-    ... omit_labels(r, `favorite_color`, `name`)
-)
+test
+  map(
+    students,
+    fun r ->
+      (`first name`= r.name, age= r.age, `preferred color`= r.favorite_color)
+  )
+  == expected end

@@ -23,7 +23,7 @@ let labelled_sum_typ: form = {
 };
 
 let sum_typ_nullary_constructor_def = (c: string): form => {
-  let explanation = "This specifies one possible way of constructing the parent sum type.";
+  let explanation = "One possible way of making a value of the sum type.";
   {
     id: SumTypNullaryConstructorDef,
     syntactic_form: [c |> abbreviate |> typ],

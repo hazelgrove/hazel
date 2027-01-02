@@ -37,7 +37,7 @@ let schemaTooShort : [(name= String, age= Int)] = [
   (name= "Eve", age= 13, `favorite color`= "red")
 ] in
 
-# Error marks are added onto the tuples showing the inconsistency. The last row uses explicit labels which makes the inconsistency easier to identity #
+# Error marks are added onto the tuples showing the inconsistency. The last row uses explicit labels which makes the inconsistency easier to identify #
 let schemaTooLong
 : [
   (

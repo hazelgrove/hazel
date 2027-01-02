@@ -5,15 +5,15 @@ Basics / The Tylr Parser and Backpack
 wrapper show_report version=3 id=a0000002-0002-0002-0002-000000000002
 
 @prompt
-Hazel uses a tile-based parser called Tylr. When you type a multi-token form like `let`, Tylr automatically tracks the remaining delimiters that are needed to complete the syntactic form. These obligations are held in the *backpack*, shown in yellow above the cursor.
+When you type a multi-token form like `let`, Hazel keeps track of the tokens still needed to complete it. They are held in the *backpack*: each missing token appears in a small yellow bubble where it can go. At the caret the bubble is pale, and `Tab` types the token.
 
 ## Task
 
-The editor below already contains `let x =` with a hole automatically placed after the `=`. Notice that the `in` delimiter is in the backpack — it still needs to be *dropped* into the program.
+The editor below already contains `let x =` with a hole automatically placed after the `=`. Notice the small yellow `in` bubble — the `in` delimiter still needs to be put into the program.
 
 Complete the expression step by step:
 1. Type `1` to fill in the value for `x`.
-2. Add a space, then press `Tab` (or type `in`) to drop the `in` delimiter from the backpack, followed by another space.
+2. Add a space, then press `Tab` (or type `in`) to add the missing `in`, followed by another space.
 3. Type `x + 1` as the body of the `let` expression.
 
 The result should evaluate to **2**.

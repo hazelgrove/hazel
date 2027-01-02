@@ -2,7 +2,7 @@ open Example;
 open ExplainThisForm;
 open Haz3lcore;
 let empty_hole_pat: form = {
-  let explanation = "Expressions are not matched against the *empty hole pattern* until it is filled.";
+  let explanation = "This pattern is still empty. Use a name to bind the value, or write `_` to accept any value and ignore it.";
   {
     id: EmptyHolePat,
     syntactic_form: [Grout(Grout.mk(Convex))],
@@ -14,7 +14,7 @@ let empty_hole_pat: form = {
 };
 
 let multi_hole_pat: form = {
-  let explanation = "Expressions are not matched against the invalid pattern until it is corrected.";
+  let explanation = "This pattern is not valid. Use a name to bind the value, or write `_` to accept any value and ignore it.";
   {
     id: MultiHolePat,
     syntactic_form: [pat("Invalid")],

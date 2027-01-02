@@ -56,7 +56,7 @@ let tuple2_typ = (~elem1_id: Id.t, ~elem2_id: Id.t): form => {
     )),
   explanation:
     sprintf(
-      "This tuple type classifies 2-tuples with the first element of the [first element type](%s) and second element of the [second element type](%s).",
+      "This tuple type classifies 2-tuples with the first element of type [first element type](%s) and second element of type [second element type](%s).",
       Id.to_string(elem1_id),
       Id.to_string(elem2_id),
     ),
@@ -93,7 +93,7 @@ let tuple3_typ = (~elem1_id: Id.t, ~elem2_id: Id.t, ~elem3_id: Id.t): form => {
     )),
   explanation:
     sprintf(
-      "This tuple type classifies 3-tuples with the first element of the [first element type](%s), second element of the [second element type](%s), and third element of the [third element type](%s).",
+      "This tuple type classifies 3-tuples with the first element of type [first element type](%s), second element of type [second element type](%s), and third element of type [third element type](%s).",
       Id.to_string(elem1_id),
       Id.to_string(elem2_id),
       Id.to_string(elem3_id),

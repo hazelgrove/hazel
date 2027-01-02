@@ -45,7 +45,7 @@ let cons_exp_coloring_ids = (~hd_id: Id.t, ~tl_id: Id.t): list((Id.t, Id.t)) => 
 let cons_exp = (~hd_id: Id.t, ~tl_id: Id.t): form => {
   let explanation =
     sprintf(
-      "Creates a list with [*head element*](%s) and [*tail element*](%s).",
+      "Creates a list with the [*head element*](%s) first, followed by the elements of the list [*tail*](%s).",
       Id.to_string(hd_id),
       Id.to_string(tl_id),
     );

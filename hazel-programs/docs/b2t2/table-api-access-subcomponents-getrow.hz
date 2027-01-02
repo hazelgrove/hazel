@@ -3,7 +3,7 @@ let requires = [
   (enforced=("no"), "n is in range(nrows(t))")
 ] in
 let ensures = [] in
-# Tables are just lists so nth is just list nth #
+# Tables are just lists, so get_row is nth_opt: None if the row is missing #
 let get_row = nth_opt in
 test
   get_row([(name="Bob", age=12)], 0)

@@ -28,7 +28,7 @@ let gradebook : [GradebookEntry] = (
   ]
 ) in
 
-# (benchmark) This version works by dynamically building the schema from the first row of each table. It closely matches the Table API but does not gurantee many constraints. #
+# (benchmark) This version works by dynamically building the schema from the first row of each table. It closely matches the Table API but does not guarantee many constraints. #
 let requires = [
   (enforced=("no"), "cs has no duplicates"),
   (enforced=("no"), "for all c in cs, c is in header(t1)"),

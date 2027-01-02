@@ -16,7 +16,7 @@ https://github.com/brownplt/B2T2/blob/fd227efadf532a20aefd25c7a8580978c2d684a2/D
 2025-11-05
 
 > Q. If you are not using the latest benchmark available on that date, please explain why not.
-Yes
+N/A; we use the latest.
 
 ## Example Tables
 
@@ -66,7 +66,7 @@ is the encoding?
 
 > Q. Are there consistent changes made to the way the operations are represented?
 The operations are mostly presented as depicted, but here are a few variations:
-- Some operations utilize explicity polymorphism in Hazel using the `typfun` keyword to require explicit type
+- Some operations utilize explicit polymorphism in Hazel using the `typfun` keyword to require explicit type
   application as implicit polymorphism has not been added to Hazel as of 2025-07-08
 - Hazel tables are represented using lists of labeled tuples so there is no runtime schema available for operations.
   For certain operations, such as `leftJoin`, this requires looking at the head element to determine the schema and
@@ -154,8 +154,8 @@ None
 
 > Q. For each error situation that is at least partially expressible, what is the quality of feedback to the programmer?
 * Malformed Tables
-  * For missing schemas, rows, and cells they are represented by syntactic holes in the program. These are easily
-    visible in the editor and can be filled in by the programmer.
+  * Missing rows and cells are represented by holes. These are easily visible in the editor and can be filled in
+    by the programmer. A table without a schema is a list of unlabeled tuples.
   * For tables where the schema is the incorrect length static errors are added onto each row showing the type
     inconsistency between the schema type and the row type.
     * If extraneous columns are present, the error is localized to the column label and an error is placed 
@@ -175,9 +175,9 @@ localization and message.
   * Message: 
 ```Label `black and white` not found in tuple's labels: get_acne red black white green yellow brown orange pink purple```
 * `pieCount`
-  * Localizes the error to the column selection `true` and `get_count` in the editor.`
+  * Localizes the error to the column selection `true` and `get_acne` in the editor.
   * The error messages are similar to above
-* `brownAndGetAcne`
+* `brownGetAcne`
   * Localizes the error to the column selection `brown and get acne` in the editor.
   * The error messages are similar to above
 * `favoriteColor`
@@ -188,9 +188,10 @@ localization and message.
   * The second version localizes the error to the column selection, `color` with an error message similar to above.
 * `employee_to_department`
   * Localizes an error to the column selection `last_name` in the editor
-  * Localizes another error to the tuple extension saying the resulting row's type is inconsistent since `last_name` is
-    a `Int` but the expected type is `String`
-  * The error message: `Label department not found in tuple's labels: name age department salary`
+  * Localizes another error to the tuple extension saying the resulting row's type is inconsistent since
+    `department_name` is an `Int` but the expected type is `String`
+  * The error messages: `Label last_name not found in tuple's labels: department_id department_name` and
+    `(last_name=String, department_id=OptInt, department_name=Int) inconsistent with expected type (last_name=String, department_id=OptInt, department_name=String)`
 
 
 > Q. For each error situation that is prevented from being constructed, what is the quality of feedback to the programmer?

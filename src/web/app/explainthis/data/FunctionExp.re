@@ -142,10 +142,9 @@ let function_empty_hole_exp = (~pat_id: Id.t, ~body_id: Id.t): form => {
   expandable_id: Some((Piece.id(p), [function_empty_hole_exp_expandable])),
   explanation:
     sprintf(
-      "When applied to an argument that matches the [*argument pattern*](%s), evaluates to the function [*body*](%s), after the [empty hole pattern](%s) is filled.",
+      "This [*argument pattern*](%s) is still empty. The function can still run, but this pattern binds no name for the argument in the [*body*](%s). Use `_` to ignore the argument.",
       Id.to_string(pat_id),
       Id.to_string(body_id),
-      Id.to_string(pat_id),
     ),
   examples: [basic_fun_ex],
 };
@@ -166,10 +165,9 @@ let function_multi_hole_exp = (~pat_id: Id.t, ~body_id: Id.t): form => {
   expandable_id: Some((Piece.id(p), [pat("INVALID")])),
   explanation:
     sprintf(
-      "When applied to an argument that matches the [*argument pattern*](%s), evaluates to the function [*body*](%s), after the [invalid argument pattern](%s) is corrected.",
+      "This [*argument pattern*](%s) is not valid. The function can still run, but this pattern binds no name for the argument in the [*body*](%s). Use `_` to ignore the argument.",
       Id.to_string(pat_id),
       Id.to_string(body_id),
-      Id.to_string(pat_id),
     ),
   examples: [basic_fun_ex],
 };
@@ -310,9 +308,9 @@ let function_strlit_exp = (~pat_id: Id.t, ~body_id: Id.t, ~s: string): form => {
   expandable_id: Some((Piece.id(p), [pat("StringLit")])),
   explanation:
     sprintf(
-      "The only value that matches the [*argument pattern*](%s) is `%s`. When applied to an argument which matches the [*argument pattern*](%s), evaluates to the function [*body*](%s).",
+      "The only value that matches the [*argument pattern*](%s) is %s. When applied to an argument which matches the [*argument pattern*](%s), evaluates to the function [*body*](%s).",
       Id.to_string(pat_id),
-      s,
+      string_literal(s),
       Id.to_string(pat_id),
       Id.to_string(body_id),
     ),
@@ -381,9 +379,10 @@ let function_listlit_exp = (~pat_id: Id.t, ~body_id: Id.t, ~n: int): form => {
   expandable_id: Some((Piece.id(p), [function_listlit_exp_expandable])),
   explanation:
     sprintf(
-      "The only values that match the [*argument pattern*](%s) are lists with %d-elements, each matching the corresponding element pattern. When applied to an argument which matches the [*argument pattern*](%s), evaluates to the function [*body*](%s).",
+      "The only values that match the [*argument pattern*](%s) are lists with %d %s, each matching the corresponding element pattern. When applied to an argument which matches the [*argument pattern*](%s), evaluates to the function [*body*](%s).",
       Id.to_string(pat_id),
       n,
+      n == 1 ? "element" : "elements",
       Id.to_string(pat_id),
       Id.to_string(body_id),
     ),

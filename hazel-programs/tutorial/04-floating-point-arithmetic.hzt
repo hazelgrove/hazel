@@ -11,7 +11,7 @@ Hazel distinguishes between integer and floating-point arithmetic. Floating-poin
 - `*.` multiplication
 - `/.` division
 
-Float literals must include a decimal point, e.g. `3.14`, `1.0`, or `1.`. This distinction ensures type safety — you can't accidentally mix integer and float operations.
+Write Float literals with a decimal point, e.g. `3.14`, `1.0` or `1.`. Where a `Float` is expected, Hazel also accepts `3`, but a variable of type `Int` is never converted.
 
 **Note:** a digit must appear before the decimal point (`0.5`, not `.5`).
 
@@ -35,7 +35,7 @@ Remember: float operators end with `.`
 - `3.0 *. 2.0` — multiplication
 - `6.0 /. 3.0` — division
 
-Float literals need a decimal point: `0.`, `1.0`, `3.14`
+Write Float literals with a decimal point: `0.`, `1.0`, `3.14`
 
 @hints
 Use `3.0 *. 2.0` with the float multiplication operator `*.`.

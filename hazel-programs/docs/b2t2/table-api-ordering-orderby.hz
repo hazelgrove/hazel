@@ -42,24 +42,24 @@ let order_by =
             end
           end in
       sort(compare(_,_,comparators), t1) : [row] in
+let average =
+  fun ns -> fold_left(ns, int_plus, 0) / length(ns) in
+let midtermAndFinal =
+  fun (r : GradebookEntry) -> [r.midterm, r.final] in
+let comp_int = fun a, b -> if a > b then Gt else if a < b then Lt else Eq in
+let desc =
+  fun f ->
+    fun (a, b) ->
+      case f(a, b)
+      | Eq => Eq
+      | Gt => Lt
+      | Lt => Gt
+      end in
+let compare_grade =
+  fun (g1, g2) -> comp_int(average(g1), average(g2)) in
+let name_length =
+  fun (r : GradebookEntry) -> string_length(r.name) in
 test
-  let average =
-    fun ns -> fold_left(ns, int_plus, 0) / length(ns) in
-  let midtermAndFinal =
-    fun (r : GradebookEntry) -> [r.midterm, r.final] in
-  let comp_int = fun a, b -> if a > b then Gt else Lt in
-  let desc =
-    fun f ->
-      fun (a, b) ->
-        case f(a, b)
-        | Eq => Eq
-        | Gt => Lt
-        | Lt => Gt
-        end in
-  let compare_grade =
-    fun (g1, g2) -> comp_int(average(g1), average(g2)) in
-  let name_length =
-    fun (r : GradebookEntry) -> string_length(r.name) in
   order_by@<GradebookEntry>(
     gradebook,
     [
@@ -71,5 +71,20 @@ test
     ("Alice", 17, 6, 8, 88, 8, 7, 85),
     ("Eve",   13, 7, 9, 84, 8, 8, 77),
     ("Bob", 12, 8, 9, 77, 7, 9, 87)
+  ]
+  : [GradebookEntry] end;
+# Bob and Eve have names of the same length, so the second key orders them #
+test
+  order_by@<GradebookEntry>(
+    gradebook,
+    [
+      (name_length, desc(comp_int)),
+      (midtermAndFinal, desc(compare_grade))
+    ]
+  )
+  == [
+    ("Alice", 17, 6, 8, 88, 8, 7, 85),
+    ("Bob", 12, 8, 9, 77, 7, 9, 87),
+    ("Eve",   13, 7, 9, 84, 8, 8, 77)
   ]
   : [GradebookEntry] end
