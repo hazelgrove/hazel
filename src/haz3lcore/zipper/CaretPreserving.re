@@ -2,6 +2,71 @@ open Util;
 open Zipper;
 open Language;
 
+let matches = (a: Piece.t, b: Piece.t) =>
+  Id.equal(Piece.id(a), Piece.id(b))
+  && (
+    switch (a, b) {
+    | (Tile(a), Tile(b)) => List.equal(Int.equal, a.shards, b.shards)
+    | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) => true
+    }
+  );
+
+/* Keep the offset in the last surviving piece of the paste. Reading
+   the suffix can extend a token or consume the opener of a trigger. */
+let return_to_paste = (before: Zipper.t, after: Zipper.t) => {
+  let code = Zipper.zip(after);
+  let pieces = Reassociate.taken_apart(code);
+  let locate = p => List.findi(pieces, ~f=(_, q) => matches(p, q));
+  /* A new token can absorb the last key, as when `(` becomes `()`.
+     Look for that key only beside its immediate predecessor. */
+  let boundary = (index, missing) =>
+    switch (
+      missing,
+      Option.bind(List.nth(pieces, index), ~f=Piece.token_of),
+    ) {
+    | (Some(prefix), Some(token)) when String.is_prefix(token, ~prefix) => (
+        index,
+        Token.length(prefix),
+      )
+    | _ => (index, 0)
+    };
+  let rec preceding = (rs, ~at_end=true, missing) =>
+    switch (Relatives.pop(Left, rs)) {
+    | None => boundary(0, missing)
+    | Some((p, rest)) =>
+      switch (locate(p), Piece.token_of(p)) {
+      | (Some((i, _)), Some(t)) when at_end => (i, Token.length(t))
+      | (Some((i, _)), _) => boundary(i + 1, missing)
+      | (None, token) =>
+        preceding(rest, ~at_end=false, at_end ? token : None)
+      }
+    };
+  let (index, offset) =
+    switch (before.caret, Zipper.generalized_neighbor(Right, before)) {
+    | (Inner(n), Some(p)) =>
+      switch (locate(p)) {
+      | Some((i, _)) => (i, n + 1)
+      | None => preceding(before.relatives, None)
+      }
+    | _ => preceding(before.relatives, None)
+    };
+  let siblings = Segment.split_tokens(index, code);
+  let relatives =
+    Relatives.reassemble({
+      siblings,
+      ancestors: [],
+    });
+  Zipper.move_over(
+    Right,
+    offset,
+    {
+      ...after,
+      caret: Outer,
+      relatives,
+    },
+  );
+};
+
 /* Layout can replace whitespace, but the selected tokens still have
    their ids, shard numbers and inner offsets. Track those tokens
    directly. A neighbor outside the selection may have disappeared. */
@@ -10,14 +75,6 @@ let restore_selection = (~before: t, seg, z: t) => {
   let kept =
     List.filter(before.selection.content, ~f=p =>
       Id.Set.mem(ids, Piece.id(p))
-    );
-  let matches = (a: Piece.t, b: Piece.t) =>
-    Id.equal(Piece.id(a), Piece.id(b))
-    && (
-      switch (a, b) {
-      | (Tile(a), Tile(b)) => List.equal(Int.equal, a.shards, b.shards)
-      | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) => true
-      }
     );
   let rec seek = (first, last, rs, acc) => {
     open OptUtil.Syntax;
