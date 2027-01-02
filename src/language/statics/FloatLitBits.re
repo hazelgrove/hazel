@@ -348,7 +348,29 @@ let ctx_entry = (acc, entry: Ctx.entry) =>
     typ(typ(exp(typ(acc, model_t), model_default), expansion_t), action_t)
   };
 
-let ctx = (acc, ctx: Ctx.t) => list(ctx_entry, acc, ctx.entries);
+/* VALID for the lifetime of this immutable list. Remember only walks
+   that did nothing. Every float adds a bit pattern and every visit to a
+   shared environment or tracked type adds an envs entry, even on a hit.
+   So an unchanged accumulator means the walk does nothing for *any*
+   incoming sharing state. Only the identical list is found again: one
+   more entry makes a new list, and all of it is walked once. The builtin
+   list is reused across statics misses. An empty list cannot be a WeakMap key. */
+let inert_contexts: ObjectTable.t(list(Ctx.entry), unit) =
+  ObjectTable.create();
+let ctx = (acc, ctx: Ctx.t) =>
+  switch (ctx.entries) {
+  | [] => acc
+  | [_, ..._] as entries =>
+    switch (ObjectTable.find(inert_contexts, entries)) {
+    | Some () => acc
+    | None =>
+      let after = list(ctx_entry, acc, entries);
+      if (phys_equal(acc, after)) {
+        ObjectTable.set(inert_contexts, entries, ());
+      };
+      after;
+    }
+  };
 
 let of_key = (~ana: TermBase.typ_t, ~ctx as c: Ctx.t, e: TermBase.exp_t): t => {
   let init = {

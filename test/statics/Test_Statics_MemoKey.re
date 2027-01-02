@@ -10,16 +10,17 @@ open Language;
 
 let bits_testable = testable(Fmt.int64, Int64.equal);
 
+let hole_with = (~ann=?, e) =>
+  IdTagged.FreshGrammar.Typ.unknown(~ann?, Hole(MultiHole([Exp(e)])));
+
 /* `type_hole(x)`, with the same ids for every `x`. */
 let type_hole: float => Typ.t = {
   let typ_tag = IdTagged.IdTag.fresh();
   let exp_tag = IdTagged.IdTag.fresh();
   x =>
-    IdTagged.FreshGrammar.(
-      Typ.unknown(
-        ~ann=typ_tag,
-        Hole(MultiHole([Exp(Exp.float(~ann=exp_tag, x))])),
-      )
+    hole_with(
+      ~ann=typ_tag,
+      IdTagged.FreshGrammar.Exp.float(~ann=exp_tag, x),
     );
 };
 
@@ -67,6 +68,64 @@ let ana_signed_zero = (~from, ~to_) =>
         "second run",
         Util.FloatUtil.bits(to_),
         hole_bits(run(to_)),
+      );
+    },
+  );
+
+let context_of = ty =>
+  Ctx.extend_alias(Ctx.empty, TyVar.of_written("T"), Id.mk(), ty);
+
+/* A context must still contribute its literal after a walk where the
+   expected type already supplied that same object. */
+let ctx_after_shared_type =
+  test_case(
+    "context keeps its signed zero after sharing with the expected type",
+    `Quick,
+    () => {
+      let ty = hole_with(IdTagged.FreshGrammar.Exp.float(-0.0));
+      let ctx = context_of(ty);
+      let e = IdTagged.FreshGrammar.Exp.empty_hole();
+      let walk = ana => FloatLitBits.of_key(~ana, ~ctx, e).bits;
+      let expected = [Util.FloatUtil.bits(-0.0)];
+      check(list(bits_testable), "shared", expected, walk(ty));
+      check(
+        list(bits_testable),
+        "context alone",
+        expected,
+        walk(IdTagged.FreshGrammar.Typ.unknown(Internal)),
+      );
+    },
+  );
+
+/* A fresh list forces the full walk while keeping the same sharing
+   between the expected type, the binding and the expression. */
+let ctx_history =
+  test_case(
+    "the float key is independent of earlier walks of the context",
+    `Quick,
+    () => {
+      module E = IdTagged.FreshGrammar.Exp;
+      let plain = Typ.fresh_atom(Int);
+      let marker = hole_with(E.int(1));
+      let zero = hole_with(E.float(-0.0));
+      let types = [plain, marker, zero];
+      List.iter(
+        types,
+        ~f=ty => {
+          let ctx = context_of(ty);
+          let e = E.asc(E.empty_hole(), ty);
+          let walk = (ctx, ana) => FloatLitBits.of_key(~ctx, ~ana, e);
+          List.iter(
+            types,
+            ~f=ana => {
+              let fresh = Ctx.of_entries(List.map(ctx.entries, ~f=Fn.id));
+              let expected = walk(fresh, ana);
+              let actual = walk(ctx, ana);
+              check(list(bits_testable), "bits", expected.bits, actual.bits);
+              check(list(int), "sharing", expected.envs, actual.envs);
+            },
+          );
+        },
       );
     },
   );
@@ -483,6 +542,8 @@ let tests = (
     reuse_index_through_mk,
     ana_signed_zero(~from=0.0, ~to_=-0.0),
     ana_signed_zero(~from=-0.0, ~to_=0.0),
+    ctx_after_shared_type,
+    ctx_history,
     ctx_signed_zero(~from=0.0, ~to_=-0.0),
     ctx_signed_zero(~from=-0.0, ~to_=0.0),
   ],
