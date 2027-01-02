@@ -41,6 +41,7 @@ type slide_meta = {
 
 /* The modes that show slides. Each has a deck of its own. Users' slides are
    saved under these prefixes, so they are to stay as they are. */
+[@deriving sexp]
 type mode =
   | Scratch
   | Documentation;
@@ -357,9 +358,10 @@ let same_opt = Option.equal(String.equal);
 
 /* The one union-by-id merge for slide lists (Rule 4). Slides added by another
    tab are kept; a deleted slide comes back only if this transaction writes it,
-   or if a conflicting deletion was protected. */
+   or if a conflicting deletion was protected. If the stored list is a newer one
+   of this tab ([superseded]), it only gets what this transaction adds. */
 let merge_index =
-    (~protected=_ => false, mode, requested, value, ~writing, before, found) => {
+    (~superseded, ~protected, mode, requested, ~writing, before, found) => {
   let changed = id =>
     writing(program_key(mode, id)) || writing(chat_key(mode, id));
   /* Only the initial deck can introduce unopened built-ins. Later
@@ -370,11 +372,13 @@ let merge_index =
     && String.equal(id, name);
   let before_idx = decode(mode, before);
   let old = Option.value_map(before_idx, ~default=[], ~f=m => m.slots);
-  if (Option.equal(String.equal, before, found)
+  if (!superseded
+      && List.is_empty(protected)
+      && Option.equal(String.equal, before, found)
       && List.for_all(requested.slots, ~f=s =>
            has(old, fst(s)) || supplies(s)
          )) {
-    value;
+    encode(requested);
   } else {
     let disk =
       Option.value(
@@ -387,8 +391,9 @@ let merge_index =
     let active = List.nth_exn(requested.slots, requested.selected) |> fst;
     let kept =
       List.filter(disk.slots, ~f=((id, _)) =>
-        has(requested.slots, id)
-        || protected(program_key(mode, id))
+        superseded
+        || has(requested.slots, id)
+        || List.mem(protected, program_key(mode, id), ~equal=String.equal)
         || !has(old, id)
         && !changed(id)
       );
@@ -415,7 +420,7 @@ let merge_index =
     let disk_active =
       List.nth(disk.slots, disk.selected) |> Option.map(~f=fst);
     let want =
-      Option.equal(String.equal, before_active, Some(active))
+      superseded || Option.equal(String.equal, before_active, Some(active))
         ? Option.first_some(disk_active, Some(active)) : Some(active);
     let selected =
       Option.first_some(Option.bind(want, ~f=position), position(active))
@@ -494,144 +499,129 @@ let recover_conflict = (~get, ~writer, ~seq, ~anchor, ~label, entries) => {
   Some([(meta_key(mode), Some(encode(idx))), ...writes]);
 };
 
-/* Close-journal payload for a slide and/or slide list (Rule 3). */
+/* One save: a slide that is written, slides that are deleted, and the list as
+   this tab has it. Each slide comes with the stamp that this tab last knew. It
+   is also what the close journal holds (Rule 3). */
 [@deriving sexp]
-type journal_entry = {
+type save = {
   writer: string,
   seq: int,
   slide: option((string, string, option(HazelDB.stamp))),
+  deleted: list((string, option(HazelDB.stamp))),
   ops: list((string, option(string))),
+  /* The whole written slide. Left out of the journal if it has no room. */
   full: option(list((string, option(string)))),
-  meta: option((string, option(string), string)),
+  mode,
+  before: option(string),
+  index,
 };
 
-let is_anchor_del = (ops, anchor) =>
-  Option.exists(
-    List.Assoc.find(ops, anchor, ~equal=String.equal),
-    ~f=Option.is_none,
+/* The slides that [ops] deletes, which takes both keys of each */
+let deleted_slides = ops => {
+  let gone = k =>
+    Option.exists(
+      List.Assoc.find(ops, k, ~equal=String.equal),
+      ~f=Option.is_none,
+    );
+  List.filter_map(ops, ~f=((k, _)) =>
+    switch (parse_slide_key(k)) {
+    | Some((mode, id)) when gone(k) && gone(chat_key(mode, id)) => Some(k)
+    | Some(_)
+    | None => None
+    }
   );
+};
 
-/* Decide the IndexedDB writes for one slide and/or slide-list transaction.
-   Live saves overwrite on conflict with the whole slide (Rule 2); close
-   journals keep a conflicting edit as a slide of its own (Rule 3). */
-let plan_tx =
-    (
-      ~live,
-      ~writer,
-      ~seq,
-      ~next_seq,
-      ~find,
-      ~base_slide,
-      ~base_meta,
-      ~slide,
-      ~ops,
-      ~full,
-      ~meta,
-    )
-    : list(HazelDB.write_op) => {
-  let stamp = (writer, seq);
+/* Decide the IndexedDB writes for one save. Live saves overwrite on conflict
+   with the whole slide (Rule 2); close journals keep a conflicting edit as a
+   slide of its own, and do not delete what another tab has edited (Rule 3). */
+let plan_save = (~live, ~next_seq, ~find, save): list(HazelDB.write_op) => {
+  let { writer, seq, mode, ops, index, _ } = save;
+  let full = () => Option.value(save.full, ~default=ops);
   let writes = ref(Maps.StringMap.empty);
-  let writing = ref(Maps.StringMap.empty);
-  let protected = ref(Maps.StringMap.empty);
+  let writing = Hash_set.create((module String));
   let get = k =>
     switch (Maps.StringMap.find(writes^, k)) {
     | Some((_, v)) => v
     | None => Option.map(find(k), ~f=snd)
     };
-  let emit = (~at=stamp, ~track=true, k, v) => {
+  let emit = (~at=(writer, seq), ~track=true, (k, v)) => {
     writes := Maps.StringMap.set(writes^, ~key=k, ~data=(at, v));
     if (track) {
-      writing := Maps.StringMap.set(writing^, ~key=k, ~data=());
+      Hash_set.add(writing, k);
     };
   };
-  let find_st = k => Option.map(find(k), ~f=fst);
-  switch (slide) {
-  | None => List.iter(ops, ~f=((k, v)) => emit(k, v))
-  | Some((anchor, label)) =>
-    let f_st = find_st(anchor);
-    let is_del = is_anchor_del(ops, anchor);
-    if (HazelDB.is_own_newer(~writer, ~seq, f_st)) {
-      ();
-    } else if (Option.equal(HazelDB.stamp_equal, f_st, base_slide)
-               || Option.is_none(f_st)
-               && is_del) {
-      List.iter(ops, ~f=((k, v)) => emit(k, v));
-    } else if (live || HazelDB.is_own_earlier(~writer, ~seq, f_st)) {
-      let chosen = is_del ? ops : full();
-      List.iter(chosen, ~f=((k, v)) => emit(k, v));
-    } else if (is_del) {
-      protected := Maps.StringMap.set(protected^, ~key=anchor, ~data=());
-    } else {
-      Option.iter(
-        recover_conflict(~get, ~writer, ~seq, ~anchor, ~label, full()),
-        ~f=List.iter(~f=((k, v)) => emit(~track=false, k, v)),
-      );
-    };
+  let stamp_of = k => Option.map(find(k), ~f=fst);
+  let superseded = k => HazelDB.is_own_newer(~writer, ~seq, stamp_of(k));
+  let unchanged = (k, base) =>
+    Option.equal(HazelDB.stamp_equal, stamp_of(k), base);
+  let (deleted, protected) =
+    List.partition_tf(save.deleted, ~f=((k, base)) =>
+      !superseded(k)
+      && (
+        live
+        || unchanged(k, base)
+        || Option.is_none(stamp_of(k))
+        || HazelDB.is_own_earlier(~writer, ~seq, stamp_of(k))
+      )
+    );
+  /* As stored. A definition can be shared by both tabs' versions. */
+  let keys_of =
+    List.concat_map(~f=((k, _)) =>
+      [k, ...item_keys(~get, k)]
+      @ (
+        parse_slide_key(k)
+        |> Option.map(~f=((mode, id)) => chat_key(mode, id))
+        |> Option.to_list
+      )
+    );
+  let mem = (keys, (k, _)) => List.mem(keys, k, ~equal=String.equal);
+  let deletions = List.filter(ops, ~f=mem(keys_of(deleted)));
+  let ops = List.filter(ops, ~f=op => !mem(keys_of(protected), op));
+  switch (save.slide) {
+  | None => List.iter(ops, ~f=emit)
+  | Some((key, _, _)) when superseded(key) => List.iter(deletions, ~f=emit)
+  | Some((key, _, base)) when unchanged(key, base) =>
+    List.iter(ops, ~f=emit)
+  | Some((key, _, _))
+      when live || HazelDB.is_own_earlier(~writer, ~seq, stamp_of(key)) =>
+    List.iter(ops @ full(), ~f=emit)
+  | Some((anchor, label, _)) =>
+    List.iter(deletions, ~f=emit);
+    Option.iter(
+      recover_conflict(~get, ~writer, ~seq, ~anchor, ~label, full()),
+      ~f=List.iter(~f=emit(~track=false)),
+    );
   };
-  Option.iter(
-    meta,
-    ~f=((mode, idx, value)) => {
-      let mkey = meta_key(mode);
-      let f_st = find_st(mkey);
-      if (!(List.is_empty(ops) && HazelDB.is_own_newer(~writer, ~seq, f_st))) {
-        let current = get(mkey);
-        let merged =
-          merge_index(
-            ~protected=Maps.StringMap.mem(protected^),
-            mode,
-            idx,
-            value,
-            ~writing=Maps.StringMap.mem(writing^),
-            base_meta,
-            current,
-          );
-        if (!same_opt(current, Some(merged))) {
-          let at =
-            HazelDB.is_own_newer(~writer, ~seq, f_st)
-              ? live ? (writer, next_seq()) : Option.value_exn(f_st) : stamp;
-          emit(~at, ~track=false, mkey, Some(merged));
-        };
+  let mkey = meta_key(mode);
+  let current = get(mkey);
+  let merged =
+    merge_index(
+      ~superseded=superseded(mkey),
+      ~protected=List.map(protected, ~f=fst),
+      mode,
+      index,
+      ~writing=Hash_set.mem(writing),
+      save.before,
+      current,
+    );
+  if (!same_opt(current, Some(merged))) {
+    let at =
+      switch (stamp_of(mkey)) {
+      | Some(newer) when superseded(mkey) =>
+        live ? (writer, next_seq()) : newer
+      | Some(_)
+      | None => (writer, seq)
       };
-    },
-  );
+    emit(~at, ~track=false, (mkey, Some(merged)));
+  };
   Maps.StringMap.to_alist(writes^)
   |> List.map(~f=((k, (s, v))) => (k, s, v));
 };
 
-let replay_journal = (find, raw): list(HazelDB.write_op) => {
-  let { writer, seq, slide, ops, full, meta } =
-    raw |> Sexplib.Sexp.of_string |> journal_entry_of_sexp;
-  let (slide_info, base_slide) =
-    switch (slide) {
-    | Some((a, l, b)) => (Some((a, l)), b)
-    | None => (None, None)
-    };
-  let (meta_info, base_meta) =
-    switch (meta) {
-    | Some((mkey, bef, value)) =>
-      let mode =
-        List.find_exn([Scratch, Documentation], ~f=m =>
-          String.equal(meta_key(m), mkey)
-        );
-      (
-        Some((mode, index_of_sexp(Sexplib.Sexp.of_string(value)), value)),
-        bef,
-      );
-    | None => (None, None)
-    };
-  plan_tx(
-    ~live=false,
-    ~writer,
-    ~seq,
-    ~next_seq=() => seq,
-    ~find,
-    ~base_slide,
-    ~base_meta,
-    ~slide=slide_info,
-    ~ops,
-    ~full=() => Option.value(full, ~default=ops),
-    ~meta=meta_info,
-  );
+let replay_journal = (find, raw) => {
+  let save = raw |> Sexplib.Sexp.of_string |> save_of_sexp;
+  plan_save(~live=false, ~next_seq=() => save.seq, ~find, save);
 };
 
 let load_store = callback =>
@@ -641,87 +631,62 @@ let load_store = callback =>
     callback,
   );
 
-/* Submit one slide and/or slide-list transaction (Rules 1, 2, 4). */
-let commit_tx =
-    (
-      ~mode,
-      ~slide: option((string, string, string)),
-      ~ops: list((string, option(string))),
-      ~meta: option((option(string), index)),
-      (),
-    ) => {
+/* Submit one save, of a slide or only of the list (Rules 1, 2, 4). */
+let commit = (~slide=?, mode, index, ops) => {
   let mkey = meta_key(mode);
-  let meta_encoded =
-    Option.map(meta, ~f=((before, idx)) => (before, idx, encode(idx)));
-  let meta_changed =
-    Option.exists(meta_encoded, ~f=((before, _, v)) =>
-      !same_opt(before, Some(v)) || HazelDB.kv_dirty(mkey)
-    );
-  if (!List.is_empty(ops) || meta_changed) {
-    let id =
-      switch (slide) {
-      | Some((anchor, _, _)) => anchor
-      | None => mkey
-      };
-    let read =
-      (
-        switch (slide) {
-        | Some((anchor, _, _)) => [anchor]
-        | None => []
-        }
-      )
-      @ (Option.is_some(meta_encoded) ? [mkey] : []);
-    let apply = (c: HazelDB.tx_ctx) =>
-      plan_tx(
-        ~live=true,
-        ~writer=c.writer,
-        ~seq=c.seq,
-        ~next_seq=c.next_seq,
-        ~find=c.found,
-        ~base_slide=
-          Option.bind(slide, ~f=((a, _, _)) =>
-            Option.map(c.base(a), ~f=fst)
+  let value = Some(encode(index));
+  if (!List.is_empty(ops)
+      || !same_opt(HazelDB.kv_get(mkey), value)
+      || HazelDB.kv_dirty(mkey)) {
+    let save = (c: HazelDB.tx_ctx) => {
+      let known = k => Option.map(c.base(k), ~f=fst);
+      {
+        writer: c.writer,
+        seq: c.seq,
+        slide: Option.map(slide, ~f=((k, name, _)) => (k, name, known(k))),
+        deleted: List.map(deleted_slides(c.ops), ~f=k => (k, known(k))),
+        ops: c.ops,
+        full:
+          Option.map(slide, ~f=((k, _, chat)) =>
+            full_slide(k, chat, ~get=c.view)
           ),
-        ~base_meta=Option.bind(meta_encoded, ~f=((bef, _, _)) => bef),
-        ~slide=Option.map(slide, ~f=((a, lbl, _)) => (a, lbl)),
-        ~ops=c.ops,
-        ~full=
-          () =>
-            switch (slide) {
-            | Some((a, _, ch)) => full_slide(a, ch, ~get=c.view)
-            | None => c.ops
-            },
-        ~meta=Option.map(meta_encoded, ~f=((_, idx, v)) => (mode, idx, v)),
-      );
-    let journal = (c: HazelDB.tx_ctx) => {
-      let encode_entry = include_full =>
-        sexp_of_journal_entry({
-          writer: c.writer,
-          seq: c.seq,
-          slide:
-            Option.map(slide, ~f=((a, lbl, _)) =>
-              (a, lbl, Option.map(c.base(a), ~f=fst))
-            ),
-          ops: c.ops,
-          full:
-            include_full
-              ? Option.map(slide, ~f=((a, _, ch)) =>
-                  full_slide(a, ch, ~get=c.view)
-                )
-              : None,
-          meta:
-            Option.map(meta_encoded, ~f=((bef, _, v)) => (mkey, bef, v)),
-        })
-        |> Sexplib.Sexp.to_string;
-      Option.is_some(slide)
-        ? [encode_entry(true), encode_entry(false)]
-        : [encode_entry(false)];
+        mode,
+        before: c.before(mkey),
+        index: Option.value(decode(mode, c.view(mkey)), ~default=index),
+      };
     };
-    let cache =
-      Option.value_map(meta_encoded, ~default=[], ~f=((_, _, v)) =>
-        [(mkey, Some(v))]
+    let journal = c => {
+      let save = save(c);
+      let text = save => Sexplib.Sexp.to_string(sexp_of_save(save));
+      [text(save)]
+      @ (
+        Option.is_some(slide)
+          ? [
+            text({
+              ...save,
+              full: None,
+            }),
+          ]
+          : []
       );
-    HazelDB.kv_tx(~id, ~read, ~ops, ~cache, ~apply, ~journal, ());
+    };
+    let id = Option.value_map(slide, ~default=mkey, ~f=((k, _, _)) => k);
+    HazelDB.kv_tx(
+      ~id,
+      ~read=[id, mkey, ...deleted_slides(ops)],
+      ~ops,
+      ~cache=[(mkey, value)],
+      ~apply=
+        c =>
+          plan_save(
+            ~live=true,
+            ~next_seq=c.next_seq,
+            ~find=c.found,
+            save(c),
+          ),
+      ~journal,
+      (),
+    );
   };
 };
 
@@ -734,27 +699,21 @@ let forget_slide_ops = (mode, id) => {
   Hashtbl.remove(content, key);
   Hashtbl.remove(last_saved_agent, chat);
   Hashtbl.remove(last_agent_save_ts, chat);
-  (key, chat, ops);
+  ops;
 };
 
-/* Compute the updated index and any slides removed from the deck. */
+/* The updated index, and what deletes the slides it no longer has. */
 let plan_index = (~initial=?, mode, meta: slide_meta) => {
-  let mkey = meta_key(mode);
-  let before_raw = HazelDB.kv_get(mkey);
-  let before = decode(mode, before_raw);
+  let before = read_index(mode);
   let old = Option.value_map(before, ~default=[], ~f=m => m.slots);
   let (slots, deleted) =
     if (List.equal(String.equal, labels(old), meta.names)) {
       (old, []);
     } else {
       let deleted =
-        List.filter_map(old, ~f=((id, name)) =>
+        List.concat_map(old, ~f=((id, name)) =>
           List.mem(meta.names, name, ~equal=String.equal)
-            ? None
-            : {
-              let (k, c, ops) = forget_slide_ops(mode, id);
-              Some((k, name, c, ops));
-            }
+            ? [] : forget_slide_ops(mode, id)
         );
       /* Two tabs can open the same built-in deck before its first save. */
       let original = Option.is_none(before);
@@ -771,25 +730,12 @@ let plan_index = (~initial=?, mode, meta: slide_meta) => {
     selected: meta.current,
     slots,
   };
-  (before_raw, index, deleted);
+  (index, deleted);
 };
 
 let save_meta = (mode, meta) => {
-  let (before_raw, index, deleted) = plan_index(mode, meta);
-  let del_ops = List.concat_map(deleted, ~f=((_, _, _, ops)) => ops);
-  let slide =
-    switch (deleted) {
-    | [(k, name, c, _)] => Some((k, name, c))
-    | []
-    | [_, _, ..._] => None
-    };
-  commit_tx(
-    ~mode,
-    ~slide,
-    ~ops=del_ops,
-    ~meta=Some((before_raw, index)),
-    (),
-  );
+  let (index, deleted) = plan_index(mode, meta);
+  commit(mode, index, deleted);
 };
 
 /* The next autosave can show the name assigned by the previous commit.
@@ -816,20 +762,13 @@ let sync_names = (mode, deck: SlideDeck.t) =>
         || !distinct_keys(mode, labels(slots))) {
       deck;
     } else {
-      let before_raw = HazelDB.kv_get(meta_key(mode));
-      commit_tx(
-        ~mode,
-        ~slide=None,
-        ~ops=[],
-        ~meta=
-          Some((
-            before_raw,
-            {
-              ...local,
-              slots,
-            },
-          )),
-        (),
+      commit(
+        mode,
+        {
+          ...local,
+          slots,
+        },
+        [],
       );
       {
         ...deck,
@@ -936,125 +875,64 @@ let plan_slide = (~autosave: bool, ~key, ~chat, sp: Slide.t) =>
     };
   };
 
-let save_one_slide = (~autosave, mode, sp: Slide.t) => {
-  let key = slide_key(mode, sp.name);
-  let chat = agent_key(mode, sp.name);
-  let (ops, after) = plan_slide(~autosave, ~key, ~chat, sp);
-  if (!List.is_empty(ops)) {
-    commit_tx(
-      ~mode,
-      ~slide=Some((key, sp.name, chat)),
-      ~ops,
-      ~meta=None,
-      (),
-    );
-    after();
-  };
-};
-
-let save_selected =
-    (~initial=?, ~autosave: bool, mode: mode, model: SlideDeck.t): unit => {
-  let names = SlideDeck.names(model);
-  let (before_raw, index, deleted) =
+/* Save the list of [deck] and, of its slides, [sp]. */
+let save_slide = (~initial=?, ~autosave, mode, deck: SlideDeck.t, sp: Slide.t) => {
+  let (index, deleted) =
     plan_index(
       ~initial?,
       mode,
       {
-        current: model.current,
-        names,
+        current: deck.current,
+        names: SlideDeck.names(deck),
       },
     );
-  let sp = SlideDeck.current(model);
   let id = Option.value(id_of(index.slots, sp.name), ~default=sp.name);
   let key = program_key(mode, id);
   let chat = chat_key(mode, id);
-  let (slide_ops, after) = plan_slide(~autosave, ~key, ~chat, sp);
-  let del_ops = List.concat_map(deleted, ~f=((_, _, _, ops)) => ops);
-  let ops = del_ops @ slide_ops;
-  let slide =
-    if (!List.is_empty(slide_ops)) {
-      Some((key, sp.name, chat));
-    } else {
-      switch (deleted) {
-      | [(k, name, c, _)] => Some((k, name, c))
-      | []
-      | [_, _, ..._] => None
-      };
-    };
-  commit_tx(~mode, ~slide, ~ops, ~meta=Some((before_raw, index)), ());
+  let (ops, after) = plan_slide(~autosave, ~key, ~chat, sp);
+  let slide = List.is_empty(ops) ? None : Some((key, sp.name, chat));
+  commit(~slide?, mode, index, deleted @ ops);
   after();
 };
 
-let save_current = (~autosave, mode, model) =>
-  save_selected(~autosave, mode, model);
+let save_current = (~autosave, mode, deck) =>
+  save_slide(~autosave, mode, deck, SlideDeck.current(deck));
 
 let save_left = (mode: mode, ~from: SlideDeck.t, to_: SlideDeck.t): unit => {
   let left = SlideDeck.current(from);
+  let save = (~initial=?) => save_slide(~initial?, ~autosave=false, mode);
   let left_unsaved =
     Store.off_screen_unsaved(
       ~from=(from.current, from.slides),
       (to_.current, to_.slides),
     );
-  let changed =
-    !
-      List.equal(
-        (a: Slide.t, b: Slide.t) => String.equal(a.name, b.name),
-        from.slides,
-        to_.slides,
+  if (!List.equal(String.equal, SlideDeck.names(from), SlideDeck.names(to_))) {
+    /* A slide carried unchanged into the new deck can have an edit
+       awaiting autosave. Save it in its own transaction first. */
+    let (carried, left_unsaved) =
+      List.partition_tf(left_unsaved, ~f=phys_equal(left));
+    List.iter(carried, ~f=save(from));
+    save(~initial=SlideDeck.names(from), to_, SlideDeck.current(to_));
+    List.iter(left_unsaved, ~f=save(to_));
+  } else if (List.is_empty(left_unsaved)) {
+    if (from.current != to_.current) {
+      save_meta(
+        mode,
+        {
+          current: to_.current,
+          names: SlideDeck.names(to_),
+        },
       );
-  /* A slide carried unchanged into the new deck can have an edit
-     awaiting autosave. Save it in its own transaction first. */
-  let left_unsaved =
-    if (changed && List.mem(left_unsaved, left, ~equal=phys_equal)) {
-      save_current(~autosave=false, mode, from);
-      List.filter(left_unsaved, ~f=s => !phys_equal(s, left));
-    } else {
-      left_unsaved;
     };
-  if (changed) {
-    save_selected(
-      ~initial=SlideDeck.names(from),
-      ~autosave=false,
-      mode,
-      to_,
-    );
-    List.iter(left_unsaved, ~f=save_one_slide(~autosave=false, mode));
   } else {
-    switch (left_unsaved) {
-    | [] =>
-      if (from.current != to_.current) {
-        save_meta(
-          mode,
-          {
-            current: to_.current,
-            names: SlideDeck.names(to_),
-          },
-        );
-      }
-    | [first, ...rest] =>
-      let (before_raw, index, _) =
-        plan_index(
-          mode,
-          {
-            current: to_.current,
-            names: SlideDeck.names(to_),
-          },
-        );
-      let key = slide_key(mode, first.name);
-      let chat = agent_key(mode, first.name);
-      let (ops, after) = plan_slide(~autosave=false, ~key, ~chat, first);
-      let slide = List.is_empty(ops) ? None : Some((key, first.name, chat));
-      commit_tx(~mode, ~slide, ~ops, ~meta=Some((before_raw, index)), ());
-      after();
-      List.iter(rest, ~f=save_one_slide(~autosave=false, mode));
-    };
+    List.iter(left_unsaved, ~f=save(to_));
   };
   /* Undo can go back to before the slide was first opened: its placeholder
      will be hydrated from the store. */
   if (List.exists(to_.slides, ~f=sp =>
         sp.dormant && String.equal(sp.name, left.name)
       )) {
-    save_one_slide(~autosave=false, mode, left);
+    save(to_, left);
   };
 };
 
@@ -1275,25 +1153,16 @@ let import_all = (mode: mode, data: string): unit =>
     if (!valid_roster(mode, meta)) {
       failwith("no selected slide, or overlapping slide keys");
     };
-    let (_, index, deleted) = plan_index(mode, meta);
+    let (index, deleted) = plan_index(mode, meta);
     HazelDB.kv_batch(() => {
-      List.iter(deleted, ~f=((_, _, _, ops)) =>
-        List.iter(ops, ~f=((k, v)) =>
-          switch (v) {
-          | Some(v) => HazelDB.kv_save(k, v)
-          | None => HazelDB.kv_remove(k)
-          }
-        )
-      );
+      List.iter(deleted, ~f=((k, _)) => HazelDB.kv_remove(k));
       HazelDB.kv_save(meta_key(mode), encode(index));
       /* Even a placeholder replaces everything at its name. */
-      List.iter(
-        index.slots,
-        ~f=((id, _)) => {
-          let (_, _, ops) = forget_slide_ops(mode, id);
-          List.iter(ops, ~f=((k, _)) => HazelDB.kv_remove(k));
-        },
-      );
+      List.iter(index.slots, ~f=((id, _)) => {
+        List.iter(forget_slide_ops(mode, id), ~f=((k, _)) =>
+          HazelDB.kv_remove(k)
+        )
+      });
       List.iter(
         slides,
         ~f=({ name, kind }) => {

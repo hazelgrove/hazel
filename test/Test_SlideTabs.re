@@ -968,9 +968,9 @@ let collect = () =>
     let final = Work.type_key(Work.act(Move(End), Work.load()));
     Work.save(final);
     DB.drain();
-    /* Rule 2 writes the whole slide on conflict, leaving both the other tab's
-       replacement and this tab's superseded definition until startup GC. */
-    Alcotest.(check(int, "two superseded definitions", size + 2, count()));
+    /* Rule 2 writes the whole slide on conflict, leaving the other tab's
+       replacement until startup GC. */
+    Alcotest.(check(int, "one superseded definition", size + 1, count()));
     let read = DB.load;
     DB.reset_count();
     read();
@@ -978,7 +978,7 @@ let collect = () =>
       check(int, "one read and cleanup transaction", 1, DB.pending())
     );
     DB.abort();
-    Alcotest.(check(int, "no independent removal", size + 2, count()));
+    Alcotest.(check(int, "no independent removal", size + 1, count()));
     read();
     DB.commit();
     Alcotest.(check(int, "live items only", size, count()));
@@ -2343,7 +2343,9 @@ module TwoTabLifecycle = {
             ~actual_name=aft_sel,
           );
         };
-        if (String.equal(aft_sel, slide_names[p.selected])) {
+        /* An earlier switch can still be queued if this one wrote nothing. */
+        if (!String.equal(bef_sel, aft_sel)
+            && String.equal(aft_sel, slide_names[p.selected])) {
           p.sel_committed = true;
         };
         /* A live commit of tab i wins over another tab's edit on any slide
@@ -2714,6 +2716,206 @@ module TwoTabLifecycle = {
     );
 };
 
+/* Slides a, b, c in the store, and a tab opened on them with a held queue. */
+let with_queue = test =>
+  DB.run(() => {
+    let slides =
+      List.mapi(["a", "b", "c"], ~f=(i, name) =>
+        DeckHistory.fresh(name, i)
+      );
+    let save = (current, slides) =>
+      SlideStore.save_current(
+        ~autosave=false,
+        Scratch,
+        {
+          current,
+          slides,
+        },
+      );
+    List.iteri(slides, ~f=(i, _) => save(i, slides));
+    save(0, slides);
+    DB.drain();
+    let commit = () => {
+      DB.start(0);
+      DB.commit();
+    };
+    let refuse = () => {
+      DB.start(0);
+      DB.abort();
+    };
+    let edit = (s: Slide.t) => {
+      ...Work.type_key(Work.act(Move(End), s)),
+      name: s.name,
+    };
+    let stored = () =>
+      another_tab(() => {
+        let { current, names }: SlideStore.slide_meta =
+          Option.value_exn(SlideStore.load_meta(Scratch));
+        (
+          List.nth_exn(names, current),
+          List.map(
+            names,
+            ~f=SlideStore.load_slide(~settings=DeckHistory.settings, Scratch),
+          ),
+        );
+      });
+    HazelDB.tab := another_tab(() => HazelDB.tab^);
+    /* As the page does, load each slide before saving it. */
+    let deck = (current): SlideDeck.t => {
+      current,
+      slides:
+        List.map(["a", "b", "c"], ~f=name =>
+          SlideStore.load_slide(~settings=DeckHistory.settings, Scratch, name)
+        ),
+    };
+    DB.hold(0);
+    test(~deck, ~edit, ~commit, ~refuse, ~stored);
+  });
+let drain_queue = commit =>
+  while (DB.count("opens[0].length") > 0) {
+    commit();
+  };
+let check_deck = (label, names, (_, slides)) =>
+  Alcotest.(
+    check(
+      list(string),
+      label,
+      names,
+      List.map(slides, ~f=(s: Slide.t) => s.name),
+    )
+  );
+
+/* A refused save that is tried again after a later switch was saved keeps the
+   later selection, and its edit. */
+let refused_edit_keeps_later_switch = () =>
+  with_queue((~deck, ~edit, ~commit, ~refuse, ~stored) => {
+    let from = deck(0);
+    let a = edit(SlideDeck.current(from));
+    let edited = SlideDeck.replace_current(from, a);
+    SlideStore.save_left(
+      Scratch,
+      ~from=edited,
+      {
+        ...edited,
+        current: 1,
+      },
+    );
+    refuse();
+    SlideStore.save_meta(
+      Scratch,
+      {
+        current: 2,
+        names: ["a", "b", "c"],
+      },
+    );
+    /* The older one is tried first: refuse it again. */
+    refuse();
+    commit();
+    HazelDB.kv_batch(() => ());
+    drain_queue(commit);
+    DB.hold(-1);
+    let (selected, slides) = stored();
+    Alcotest.(check(string, "selected", "c", selected));
+    same_slide("edit", a, List.hd_exn(slides));
+  });
+
+/* A save of a slide that takes the place of a refused one also brings the
+   change of the list that came with that. */
+let replaced_save_keeps_switch = () =>
+  with_queue((~deck, ~edit, ~commit, ~refuse, ~stored) => {
+    let from = deck(0);
+    let a = edit(SlideDeck.current(from));
+    let edited = SlideDeck.replace_current(from, a);
+    let left = {
+      ...edited,
+      current: 1,
+    };
+    SlideStore.save_left(Scratch, ~from=edited, left);
+    refuse();
+    /* A background change of a slide that is off screen */
+    let again = edit(a);
+    SlideStore.save_left(
+      Scratch,
+      ~from=left,
+      {
+        ...left,
+        slides: [again, ...List.tl_exn(left.slides)],
+      },
+    );
+    drain_queue(commit);
+    DB.hold(-1);
+    let (selected, slides) = stored();
+    Alcotest.(check(string, "selected", "b", selected));
+    same_slide("edit", again, List.hd_exn(slides));
+  });
+
+let rename_a = (deck: SlideDeck.t) =>
+  SlideDeck.replace_current(
+    deck,
+    {
+      ...SlideDeck.current(deck),
+      name: "x",
+    },
+  );
+
+/* A refused edit of a slide that is then renamed does not bring the old slide
+   back. */
+let refused_edit_then_rename = () =>
+  with_queue((~deck, ~edit, ~commit, ~refuse, ~stored) => {
+    let from = deck(0);
+    let edited =
+      SlideDeck.replace_current(from, edit(SlideDeck.current(from)));
+    SlideStore.save_current(~autosave=true, Scratch, edited);
+    refuse();
+    let renamed = rename_a(edited);
+    SlideStore.save_left(Scratch, ~from=edited, renamed);
+    /* The oldest save in the queue fails once more. */
+    refuse();
+    drain_queue(commit);
+    HazelDB.kv_batch(() => ());
+    drain_queue(commit);
+    DB.hold(-1);
+    let (_, slides) as all = stored();
+    check_deck("one slide, renamed", ["x", "b", "c"], all);
+    same_slide("edit", SlideDeck.current(renamed), List.hd_exn(slides));
+    Alcotest.(
+      check(int, "old keys", 0, DB.count("disk.has('scratch:a') ? 1 : 0"))
+    );
+  });
+
+/* A tab closes while it renames a slide that another tab then edits: both the
+   renamed slide and the edited one are there. */
+let rename_journal_keeps_other_edit = () =>
+  with_queue((~deck, ~edit, ~commit as _, ~refuse as _, ~stored) => {
+    let from = deck(0);
+    let renamed = rename_a(from);
+    HazelDB.kv_journal(() => SlideStore.save_left(Scratch, ~from, renamed));
+    /* Put the journal aside until the other tab is done. */
+    DB.js(
+      {|
+      globalThis.aside = Array.from({length: localStorage.length}, (_, i) => localStorage.key(i))
+        .map(k => [k, localStorage.getItem(k)]);
+      localStorage.clear();
+      |},
+    );
+    DB.hold(-1);
+    let a = edit(SlideDeck.current(from));
+    another_tab(() => {
+      SlideStore.save_current(
+        ~autosave=true,
+        Scratch,
+        SlideDeck.replace_current(deck(0), a),
+      );
+      DB.drain();
+    });
+    DB.js("aside.forEach(([k, v]) => localStorage.setItem(k, v))");
+    let (_, slides) = stored();
+    let find = name =>
+      List.find_exn(slides, ~f=(s: Slide.t) => String.equal(s.name, name));
+    same_slide("the other tab's edit", a, find("a"));
+    same_slide("the renamed slide", SlideDeck.current(renamed), find("x"));
+  });
+
 let tests = (
   "SlideTabs",
   [
@@ -2860,6 +3062,26 @@ let tests = (
       "F19: retried earlier slide switch does not regress selection",
       `Quick,
       f19_retried_switch_does_not_regress,
+    ),
+    Alcotest.test_case(
+      "a refused edit keeps a later switch",
+      `Quick,
+      refused_edit_keeps_later_switch,
+    ),
+    Alcotest.test_case(
+      "a save that replaces a refused one keeps its switch",
+      `Quick,
+      replaced_save_keeps_switch,
+    ),
+    Alcotest.test_case(
+      "a refused edit does not undo a rename",
+      `Quick,
+      refused_edit_then_rename,
+    ),
+    Alcotest.test_case(
+      "closing on a rename keeps another tab's edit",
+      `Quick,
+      rename_journal_keeps_other_edit,
     ),
   ]
   @ history

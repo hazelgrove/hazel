@@ -7,12 +7,16 @@ let stamp_equal: (stamp, stamp) => bool;
 let is_own_newer: (~writer: string, ~seq: int, option(stamp)) => bool;
 let is_own_earlier: (~writer: string, ~seq: int, option(stamp)) => bool;
 
-/* Context handed to a transaction's `apply` and `journal` callbacks. */
+/* Context handed to a transaction's `apply` and `journal` callbacks. `base` is
+   the record this tab last wrote or loaded, and `before` the value the key had
+   in this tab then, without what was merged in from other tabs. `view` is the
+   value to save: the newest one, if a later transaction was saved first. */
 type tx_ctx = {
   writer: string,
   seq: int,
   next_seq: unit => int,
   base: string => option((stamp, string)),
+  before: string => option(string),
   found: string => option((stamp, string)),
   view: string => option(string),
   ops: list((string, option(string))),
@@ -25,8 +29,8 @@ let kv_remove: string => unit;
 let kv_save: (string, string) => unit;
 
 /* One stamped IndexedDB transaction (used by SlideStore for a slide or list).
-   `id` identifies the unit so a newer save merges its `ops` over an
-   uncommitted one. `ops` and `cache` apply immediately to the cache.
+   `id` identifies the unit, a key, so a newer save merges its `ops` over an
+   uncommitted one. So does a save that deletes that key. `ops` and `cache` apply immediately to the cache.
    `journal` returns candidate localStorage encodings (largest to smallest). */
 let kv_tx:
   (

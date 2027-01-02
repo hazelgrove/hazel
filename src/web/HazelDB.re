@@ -71,6 +71,7 @@ type tx_ctx = {
   seq: int,
   next_seq: unit => int,
   base: string => option((stamp, string)),
+  before: string => option(string),
   found: string => option((stamp, string)),
   view: string => option(string),
   ops: list((string, option(string))),
@@ -90,6 +91,10 @@ type tab = {
   mutable counter: int,
   mutable cache: KV.t(string),
   mutable committed: KV.t((stamp, string)),
+  /* For each key, the newest transaction of this tab that the store took, and
+     the value the key had in this tab then. Another tab's changes that were
+     merged into the record are only in [committed]. */
+  mutable taken: KV.t((int, option(string))),
   mutable staged: option(KV.t(option(string))),
   mutable inflight: option(tx),
   mutable unsaved: KV.t(tx),
@@ -104,6 +109,7 @@ let new_tab = () => {
   counter: 0,
   cache: KV.empty,
   committed: KV.empty,
+  taken: KV.empty,
   staged: None,
   inflight: None,
   unsaved: KV.empty,
@@ -175,13 +181,32 @@ let ordered = t =>
     Int.compare(a.seq, b.seq)
   );
 let merge_ops = (a, b) => KV.add_all(a, b, ~combine=(~key as _, _, v) => v);
-let mk_ctx = (t, b: tx, seq, found) => {
+/* A newer transaction can be taken before an older one is tried again. */
+let take = (b: tx, taken) =>
+  List.fold(b.read, ~init=taken, ~f=(a, k) =>
+    KV.change(
+      a,
+      k,
+      ~f=
+        fun
+        | Some((seq, _)) as newer when seq > b.seq => newer
+        | Some(_)
+        | None => Some((b.seq, KV.find(b.view, k))),
+    )
+  );
+let mk_ctx = (~taken, t, b: tx, seq, found) => {
   writer: t.writer,
   seq,
   next_seq: () => next_seq(t),
   base: KV.find(t.committed),
+  before: k => Option.bind(KV.find(taken, k), ~f=snd),
   found,
-  view: KV.find(b.view),
+  view: k =>
+    switch (KV.find(taken, k)) {
+    | Some((seq, v)) when seq > b.seq => v
+    | Some(_)
+    | None => KV.find(b.view, k)
+    },
   ops: KV.to_alist(b.ops),
 };
 
@@ -190,7 +215,7 @@ let run_tx = (t, st, b: tx, written) => {
   let rec fetch = acc =>
     fun
     | [] => {
-        let ws = b.apply(mk_ctx(t, b, b.seq, KV.find(acc)));
+        let ws = b.apply(mk_ctx(~taken=t.taken, t, b, b.seq, KV.find(acc)));
         write_ops(st, ws);
         written := ws;
       }
@@ -218,6 +243,7 @@ let rec flush = (t, todo) =>
           let keep = Option.filter(~f=c => c.seq != b.seq);
           t.unsaved = KV.change(t.unsaved, b.id, ~f=keep);
           t.committed = apply_ops(written^, t.committed);
+          t.taken = take(b, t.taken);
           let still_dirty = Option.filter(~f=j => b.seq < j);
           t.journaled =
             List.fold(b.read, ~init=t.journaled, ~f=(a, k) =>
@@ -251,12 +277,29 @@ let enqueue = (t, id, read, ops, plain, apply, journal) => {
   if (!t.journaling && !Util.JsUtil.page_hidden()) {
     drop_entries(t);
   };
+  /* This one also stands for what is still unsaved of its own unit and of the
+     units that it deletes: saved later, those would come back. */
+  let stands_for = (o: tx) =>
+    !plain
+    && !o.plain
+    && (
+      String.equal(o.id, id)
+      || Option.exists(KV.find(ops, o.id), ~f=Option.is_none)
+    );
+  let (older, rest) = KV.partition_tf(t.unsaved, ~f=stands_for);
+  t.unsaved = rest;
+  let older =
+    List.sort(KV.data(older), ~compare=(a, b) => Int.compare(a.seq, b.seq));
   let ops =
-    switch (KV.find(t.unsaved, id)) {
-    | Some(p) when !plain => merge_ops(p.ops, ops)
-    | Some(_)
-    | None => ops
-    };
+    merge_ops(
+      List.fold(older, ~init=KV.empty, ~f=(a, o) => merge_ops(a, o.ops)),
+      ops,
+    );
+  let read =
+    List.dedup_and_sort(
+      List.concat_map(older, ~f=o => o.read) @ read,
+      ~compare=String.compare,
+    );
   let data = {
     id,
     seq: next_seq(t),
@@ -416,12 +459,15 @@ let kv_journal = save => {
     submit_plain(snap, extra);
   };
   drop_entries(t);
+  /* The entries are replayed in this order, each on top of those before. */
+  let taken = ref(t.taken);
   let write = ls => {
     let group = journal_prefix ++ Util.Id.to_string(Util.Id.mk());
     let one = (i, b) => {
       let key = group ++ Printf.sprintf(" %08d", i);
       let jseq = next_seq(t);
-      let cs = b.journal(mk_ctx(t, b, jseq, _ => None));
+      let cs = b.journal(mk_ctx(~taken=taken^, t, b, jseq, _ => None));
+      taken := take(b, taken^);
       if (put_journal(ls, key, cs)) {
         t.entries = [key, ...t.entries];
         let mark =
@@ -486,6 +532,7 @@ let kv_load_all = (~unreferenced, ~replay, callback) => {
   let ready = view => {
     t.cache = KV.map(view, ~f=snd);
     t.committed = view;
+    t.taken = KV.map(t.cache, ~f=v => (0, Some(v)));
     callback(KV.to_alist(t.cache));
   };
   let rec load = (db, journal) => {
