@@ -2313,6 +2313,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
     | ([(_, (F(f), []))], []) when is_empty_tuple_form(f) =>
       switch (l) {
       | Typ(t) => ret(TypParamAp(t, Typ.implicit_unit_arg()))
+      /* Only a type can be applied here; any other sort falls back to a hole. */
       | _ => ret(hole(tm))
       }
     | ([(_, (F(Compound(ApExpTyp)), [Typ(arg)]))], []) =>
