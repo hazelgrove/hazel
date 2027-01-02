@@ -39,6 +39,7 @@ let is_escape = (dir: Util.Direction.t, d: CodeEditable.View.key_dispatch) =>
   | Copy
   | Cut
   | Paste
+  | NothingSelected
   | Action(_)
   | Ignore => false
   };
@@ -68,6 +69,7 @@ let not_collapsing = (z: Zipper.t) => {
     | Copy
     | Cut
     | Paste
+    | NothingSelected
     | Ignore => Some("is no move")
     };
 };
@@ -197,6 +199,102 @@ let tests = (
       },
     ),
     test_case(
+      "dispatch_key copies and cuts only what is selected",
+      `Quick,
+      () => {
+        let clipboard_key = (name, sys: Util.Key.sys): Util.Key.t =>
+          switch (sys) {
+          | Mac => {
+              ...plain_key(name),
+              sys,
+              meta: Down,
+            }
+          | PC => {
+              ...plain_key(name),
+              sys,
+              ctrl: Down,
+            }
+          };
+        let dispatch_name = (d: CodeEditable.View.key_dispatch) =>
+          switch (d) {
+          | Copy => "Copy"
+          | Cut => "Cut"
+          | NothingSelected => "NothingSelected"
+          | Escape(_) => "Escape"
+          | Paste => "Paste"
+          | Action(_) => "Action"
+          | Ignore => "Ignore"
+          };
+        let expect = (label, z, copy, cut) =>
+          List.iter(
+            ~f=
+              sys =>
+                List.iter(
+                  ~f=
+                    ((name, expected)) =>
+                      check(
+                        string,
+                        label ++ ": " ++ name,
+                        dispatch_name(expected),
+                        dispatch_name(
+                          CodeEditable.View.dispatch_key(
+                            model_of(z),
+                            clipboard_key(name, sys),
+                          ),
+                        ),
+                      ),
+                  [("c", copy), ("x", cut)],
+                ),
+            [Util.Key.Mac, PC],
+          );
+        List.iter(
+          ~f=
+            program => {
+              let z = zipper(program);
+              expect(program, z, NothingSelected, NothingSelected);
+              expect(
+                program ++ ", all selected",
+                Test_Editing.perform(z, [Select(All)]),
+                Copy,
+                Cut,
+              );
+            },
+          ["¦678", "6¦78", "678¦", "(1, ¦2)", "1 +¦ 2"],
+        );
+        let (z_tydi_base, ci) =
+          Test_TyDi.loaded_with_ci("let foo = 1 in (fo¦, 2)");
+        let tydi_z = TyDi.set_buffer(~ci, z_tydi_base) |> Option.value_exn;
+        check(
+          bool,
+          "TyDi suggestion occupies selection buffer",
+          true,
+          !Selection.is_empty(tydi_z.selection)
+          && Selection.is_buffer(tydi_z.selection),
+        );
+        expect(
+          "TyDi completion buffer",
+          tydi_z,
+          NothingSelected,
+          NothingSelected,
+        );
+        let llm_z =
+          Test_Editing.perform(zipper("¦ + 2"), [Buffer(Set(LLM("1")))]);
+        check(
+          bool,
+          "LLM suggestion occupies selection buffer",
+          true,
+          !Selection.is_empty(llm_z.selection)
+          && Selection.is_buffer(llm_z.selection),
+        );
+        expect(
+          "LLM completion buffer",
+          llm_z,
+          NothingSelected,
+          NothingSelected,
+        );
+      },
+    ),
+    test_case(
       "dispatch_key collapses a selected whole buffer on any arrow", `Quick, () => {
       List.iter(
         ~f=
@@ -255,6 +353,7 @@ let tests = (
           | Copy
           | Cut
           | Paste
+          | NothingSelected
           | Ignore => false;
 
         /* Selection immediately right of a TextArea projector: plain
@@ -359,6 +458,7 @@ let tests = (
           | Copy
           | Cut
           | Paste
+          | NothingSelected
           | Ignore => false;
         /* Bare caret at end of line with a manual probe on the row still
          * bounces into the probe on Cmd+Right (Mac) and End (PC). */
