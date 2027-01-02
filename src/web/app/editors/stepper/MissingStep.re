@@ -570,6 +570,7 @@ module View = {
                           "inline-editor-wrapper",
                           [
                             CodeEditable.View.view(
+                              ~label="Replacement expression",
                               ~globals,
                               ~shown=false,
                               ~signal=

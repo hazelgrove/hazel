@@ -188,17 +188,18 @@ let with_fake_dom = f => {
   );
 };
 
-let view_page = (m: History.Model.t): unit =>
+let render_page =
+    (~inject=_ => Virtual_dom.Vdom.Effect.Ignore, m: History.Model.t) =>
   with_fake_dom(() =>
-    ignore(
-      Page.View.view(
-        ~log_model=empty_log_model,
-        ~get_log_and=_ => (),
-        ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
-        m.current,
-      ),
+    Page.View.view(
+      ~log_model=empty_log_model,
+      ~get_log_and=_ => (),
+      ~inject,
+      m.current,
     )
   );
+
+let view_page = m => ignore(render_page(m));
 
 let scratch_cell = (m: History.Model.t): option(CellEditor.Model.t) =>
   switch (m.current.editors) {
@@ -340,7 +341,15 @@ let action = (clipboard, m: History.Model.t, key): Page.Update.t => {
   };
 };
 
-let step = (~evaluate=?, clipboard, m: History.Model.t, key) => {
+let step =
+    (
+      ~evaluate=?,
+      ~defer=false,
+      ~on_edit=?,
+      clipboard,
+      m: History.Model.t,
+      key,
+    ) => {
   let action = action(clipboard, m, key);
   let after =
     switch (
@@ -355,14 +364,19 @@ let step = (~evaluate=?, clipboard, m: History.Model.t, key) => {
     /* The UI's two ways of declining an action (e.g. no undo left). */
     | exception (Action.Failure.Exception(_) | Updated.InvalidAction) => m
     | u when u.recalculate =>
-      CodeWithStatics.StaticsDebounce.force_on_next := true;
-      History.Update.calculate(
-        ~schedule_action=_ => (),
-        ~is_edited=u.is_edit,
-        ~dynamics=false,
-        u.model,
-      )
-      |> Option.value(evaluate, ~default=Fn.id);
+      CodeWithStatics.StaticsDebounce.force_on_next := !defer;
+      let after =
+        History.Update.calculate(
+          ~schedule_action=_ => (),
+          ~is_edited=u.is_edit,
+          ~dynamics=false,
+          u.model,
+        )
+        |> Option.value(evaluate, ~default=Fn.id);
+      if (u.is_edit) {
+        Option.iter(on_edit, ~f=notify => notify(after.current));
+      };
+      after;
     | u => u.model
     };
   check_caret(zipper(after));

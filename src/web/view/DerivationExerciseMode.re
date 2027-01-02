@@ -1088,6 +1088,15 @@ module View = {
         ) => {
       CellEditor.View.view(
         ~globals,
+        ~label=Option.value(caption, ~default="Judgment"),
+        ~read_only=
+          !
+            Model.is_editable(
+              this_pos,
+              ~instructor_mode=globals.settings.instructor_mode,
+              ~scratch_mode,
+              ~trees=eds.trees,
+            ),
         ~signal=
           fun
           | MakeActive(a) => signal(MakeActive(InCell(this_pos, a))),

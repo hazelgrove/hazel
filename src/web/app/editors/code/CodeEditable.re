@@ -811,6 +811,7 @@ module View = {
         ~globals: Globals.t,
         ~signal: event => Ui_effect.t(unit),
         ~edit_mode: EditMode.t(Update.t, unit),
+        ~label: string,
         ~overlays: list(Node.t)=[],
         ~lines: bool,
         /* Reserve a cell's left margin when there are no line numbers.
@@ -1312,6 +1313,15 @@ module View = {
         ),
         /* always focusable so a click gives DOM focus (caret/accent gated on :focus) */
         Attr.tabindex(0),
+        /* Tab can focus another editor with no pointer press. Its key
+           listener and caret belong to the selection. */
+        selected
+          ? Attr.empty : Attr.on_focus_js_of_ocaml(_ => signal(MakeActive)),
+        Attr.create("role", "textbox"),
+        Attr.create("aria-label", label),
+        Attr.create("aria-multiline", "true"),
+        read_only || edit_mode == ReadOnly
+          ? Attr.create("aria-readonly", "true") : Attr.empty,
         /* Tag the active cell so a sidebar jump can move DOM focus to it
            (see JsUtil.active_cell_id / FocusEffect). */
         selected ? Attr.id(JsUtil.active_cell_id) : Attr.empty,
