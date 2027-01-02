@@ -2731,11 +2731,16 @@ let tests = (
         };
         let in_type = r =>
           Exp.asc(Exp.empty_hole(), Typ.unknown(Hole(MultiHole([r]))));
+        let in_signature = r =>
+          Exp.asc(
+            Exp.empty_hole(),
+            Typ.sig_([Language.Sig.fresh(MultiHole([r]))]),
+          );
         let in_expression = r => Language.Exp.fresh(MultiHole([r]));
         let env =
           Environment.of_list([("x", Exp.int(42)), ("y", Exp.var("x"))]);
         List.iter(
-          [in_expression, in_type],
+          [in_expression, in_type, in_signature],
           ~f=wrap => {
             let hole = wrap(piece("x", "y"));
             check(
@@ -2752,6 +2757,31 @@ let tests = (
               Substitution.in_exp(env, hole),
             );
           },
+        );
+        let after_member = r =>
+          Exp.asc(
+            Exp.empty_hole(),
+            Typ.sig_([
+              Language.Sig.val_item("z", Typ.int()),
+              Language.Sig.fresh(MultiHole([r])),
+            ]),
+          );
+        let hole = after_member(piece("x", "y"));
+        check(
+          list(string),
+          "both the signature member z and the rule pattern x are bound",
+          ["y"],
+          Language.Exp.free_vars(hole),
+        );
+        Rules.free_vars_agree(QCheck_Util.show_core_exp, hole);
+        check(
+          named,
+          "earlier signature member shields z while the rule pattern binds x",
+          after_member(piece("x'", "x")),
+          Substitution.in_exp(
+            Environment.extend(env, ("z", Exp.int(99))),
+            hole,
+          ),
         );
       },
     ),
