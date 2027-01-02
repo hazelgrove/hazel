@@ -1426,12 +1426,13 @@ let gen_lifted_param_case = {
     | Used_mod_body => "{ let v : Int }"
     | Used_mod_sibling => "{ type T = Int }"
     };
+  /* A parameter pattern only lifts into a singleton labeled tuple when its
+     written name matches the sole label. */
   let rec lift = (n, ty) =>
     if (n == 0) {
       ty;
     } else {
-      let label = Printf.sprintf("l%d", n);
-      lift(n - 1, Printf.sprintf("(%s=%s)", label, ty));
+      lift(n - 1, Printf.sprintf("(%s=%s)", name, ty));
     };
   let entry_ty = lift(depth, base_ty);
   let (param_ty, pat_src, body_src) =
@@ -1485,7 +1486,7 @@ let gen_lifted_param_case = {
 
 let lifted_param_law =
   QuickAndSlow.law(
-    ~quick=5,
+    ~quick=15,
     ~count=200,
     "lifted parameters keep their written site for navigation, highlights and warnings",
     QCheck.make(~print=((src, _, _)) => src, gen_lifted_param_case),
