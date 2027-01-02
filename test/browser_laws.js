@@ -57,21 +57,9 @@ function caret() {
   };
 }
 
-// #4182 moves a visible row just inside a ten-percent vertical margin.
-// Keep checking visibility, and catch movement anywhere else.
-function margin4182(before, after) {
-  if (!before || !omitKnown) return false;
-  const margin = before.pane / 10;
-  return before.y < margin && after.scroll < before.scroll &&
-      (after.scroll === 0 || Math.abs(after.y - margin) <= 1) ||
-    before.y + before.height > before.pane - margin - 1 && after.scroll > before.scroll &&
-      Math.abs(after.pane - after.y - after.height - margin) <= 2;
-}
-
 function afterKey(key, before, after) {
   caretVisible(after);
-  if ((key.length === 1 || key === "Space") && !margin4182(before, after))
-    typingStays(before, after);
+  if (key.length === 1 || key === "Space") typingStays(before, after);
 }
 
 // Read every editor separately, including repeated and empty results. Shards
