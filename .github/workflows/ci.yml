@@ -1,23 +1,23 @@
-# Checks every branch push (draft PR or not), except to the working branches
-# listed below, and every merge-queue entry. Fork PRs go through fork-ci.yml.
+# Checks ordinary branch pushes, working-branch PRs and every merge-queue
+# entry. Fork PRs go through fork-ci.yml.
 # The queue reports checks only from `merge_group` runs, so its pushed
 # gh-readonly-queue/** branches are ignored here. No `paths` filter: every commit
-# of a PR must report the required checks, or it stalls. A PR opened after its
-# last push gets Coverage from coverage-pr.yml.
+# of a PR must report the required checks, or it stalls. For ordinary branches,
+# coverage-pr.yml supplies Coverage when a PR opens after the last push.
 name: CI
 
 on:
   push:
     branches-ignore:
       - "gh-readonly-queue/**"
-      # Working branches: no run, so a pull request whose head is one of these
-      # (in this repository) would never get its required checks. Keep the list
-      # in step with deploy.yml.
+      # Working branches. Static checks compare this list with plan-checks.js.
       - "finish/**"
       - "**.partial-*"
       - "mm/suggested/**"
       - "tyvars*"
       - "small-merge-*"
+  pull_request:
+    types: [opened, synchronize, reopened]
   merge_group:
 
 concurrency:
@@ -26,10 +26,11 @@ concurrency:
   # one that waited before (it shows as cancelled, not as failed). If a run on
   # dev fails, start pre-land-full-tests.yml on the landings since the last green
   # one, each from a branch that points at it: a manual run takes no commit.
-  # Queue runs each get their own group, so they are never cancelled.
+  # Queue and PR runs each get their own group. An old PR event can arrive
+  # late, so only jobs that pass the planner may cancel earlier checks.
   group: >-
     ${{
-    github.event_name == 'merge_group'
+    (github.event_name == 'merge_group' || github.event_name == 'pull_request')
     && format('ci-{0}', github.run_id)
     || format('ci-{0}', github.ref)
     }}
@@ -56,7 +57,15 @@ jobs:
   # GitHub's machines.
   plan:
     name: Plan checks
-    if: ${{ !startsWith(github.ref, 'refs/heads/mm/queue/') }}
+    # Avoid starting a runner for ordinary PRs. Actions ignores case, so
+    # plan-checks.js checks the exact push patterns and the live head.
+    if: >-
+      ${{ !startsWith(github.ref, 'refs/heads/mm/queue/') &&
+          (github.event_name != 'pull_request' ||
+           github.event.pull_request.head.repo.full_name == github.repository &&
+           (startsWith(github.head_ref, 'finish/') || contains(github.head_ref, '.partial-') ||
+            startsWith(github.head_ref, 'mm/suggested/') || startsWith(github.head_ref, 'tyvars') ||
+            startsWith(github.head_ref, 'small-merge-'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -64,6 +73,7 @@ jobs:
       checks: read
       pull-requests: read
     outputs:
+      working: ${{ steps.plan.outputs.working }}
       run-static: ${{ steps.plan.outputs.run-static }}
       run-fast: ${{ steps.plan.outputs.run-fast }}
       run-full: ${{ steps.plan.outputs.run-full }}
@@ -198,9 +208,11 @@ jobs:
   # for some minutes. That is better than ever stopping the wrong one.
   cancel-superseded:
     name: Cancel full tests of older commits
+    needs: plan
     if: >-
-      ${{ github.event_name == 'push' && github.run_attempt == 1
-          && github.ref != 'refs/heads/dev' && !startsWith(github.ref, 'refs/heads/mm/queue/') }}
+      ${{ !cancelled() && github.run_attempt == 1 &&
+          (github.event_name == 'push' && github.ref != 'refs/heads/dev' && !startsWith(github.ref, 'refs/heads/mm/queue/') ||
+           needs.plan.result == 'success' && needs.plan.outputs.working == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -217,17 +229,28 @@ jobs:
           script: |
             await require('./.github/scripts/cancel-superseded.js').run({ github, context, core });
 
-  # Reports "checks / Static checks", "checks / Fast checks", "checks / Full
-  # tests". Always called, even when the plan reuses every check, so every run's
-  # check suite carries all three names; reused checks show as skipped. If `plan`
-  # fails or is left out, every wanted check runs; if no runner was chosen,
-  # Static and Fast run on `ubuntu-24.04-arm`. pre-land-full-tests.yml runs
-  # `Full tests` on demand under the same name.
+  # Guard the call, not the individual checks. A skipped call reports only
+  # "checks". Skipping inside checks.yml would give an ordinary PR two
+  # passing required names even if its push never ran. On a planner failure
+  # pushes and the queue still run both checks, but a PR must opt in.
   checks:
     needs: plan
-    if: ${{ always() && !cancelled() }}
+    if: >-
+      ${{ !cancelled() && (github.event_name != 'pull_request' ||
+          needs.plan.result == 'success' && needs.plan.outputs.working == 'true') }}
+    # Only heads that the planner accepted get here, so on a PR a newer push
+    # cancels the older checks. A re-run can reuse an old plan: it is alone.
+    concurrency:
+      group: >-
+        ${{
+        github.event_name == 'pull_request' && github.run_attempt == 1
+        && format('ci-checks-pr-{0}', github.event.pull_request.number)
+        || format('ci-checks-{0}', github.run_id)
+        }}
+      cancel-in-progress: true
     uses: ./.github/workflows/checks.yml
     with:
+      ref: ${{ github.event.pull_request.head.sha }}
       run-static: ${{ needs.plan.outputs.run-static != 'false' }}
       run-fast: ${{ needs.plan.outputs.run-fast != 'false' }}
       run-full: >-
@@ -241,7 +264,8 @@ jobs:
         startsWith(github.ref, 'refs/heads/mm/queue/own-') && vars.LANDING_RUNNER ||
         '["ubuntu-24.04-arm"]'
         }}
-    secrets: inherit
+    secrets:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
   # Reports "checks / Coverage", or `checks` alone when skipped. If `plan` fails
   # it runs only on dev, as the PR lookup is the plan's.
@@ -254,8 +278,20 @@ jobs:
       (needs.plan.result == 'success' && needs.plan.outputs.run-coverage == 'true' ||
       needs.plan.result != 'success' && github.ref == 'refs/heads/dev')
       }}
+    # As for `checks`.
+    concurrency:
+      group: >-
+        ${{
+        github.event_name == 'pull_request' && github.run_attempt == 1
+        && format('ci-coverage-pr-{0}', github.event.pull_request.number)
+        || format('ci-coverage-{0}', github.run_id)
+        }}
+      cancel-in-progress: true
     uses: ./.github/workflows/coverage.yml
-    secrets: inherit
+    with:
+      ref: ${{ github.event.pull_request.head.sha }}
+    secrets:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
   # What the quick tests cost beside dev's stored numbers (docs/performance.md,
   # "Test times"): a check run of its own, which is never red. A job of its own,
@@ -263,7 +299,7 @@ jobs:
   test-times:
     name: Compare test times
     needs: checks
-    if: ${{ !cancelled() && github.event_name == 'push' }}
+    if: ${{ !cancelled() && github.event_name != 'merge_group' && needs.checks.result != 'skipped' && needs.checks.result != 'cancelled' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

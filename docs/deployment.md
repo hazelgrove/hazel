@@ -9,7 +9,7 @@ Actions secrets and in the Cloudflare dashboard.
 | What | Where it's served | Where it comes from |
 |---|---|---|
 | The main site, `hazel.org` (and `www`) | Cloudflare Pages project `hazel-org` | `hazelgrove/hazelgrove.github.io`, branch `master`, deployed as-is on every push (no build step) |
-| Branch previews, `build.hazel.org/<branch>/` | R2 bucket `hazel-build` (location hint: eastern North America) | `.github/workflows/deploy.yml`, on every push to this repo except to working branches (its `branches-ignore`) |
+| Branch previews, `build.hazel.org/<branch>/` | R2 bucket `hazel-build` (location hint: eastern North America) | `.github/workflows/deploy.yml` on ordinary branch pushes and [by dispatch](#branch-previews) |
 | Old preview URLs, `hazel.org/build/<branch>/` and `hazel.org/build-pre-july2024/<branch>/` | 301 redirect to `build.hazel.org/<branch>/` | Cloudflare redirect rules (below) |
 
 ## Account and DNS
@@ -24,6 +24,11 @@ Actions secrets and in the Cloudflare dashboard.
   and MX records are leftovers from Hover's (unused) email.
 
 ## Branch previews
+
+For [working branches](../CONTRIBUTING.md#continuous-integration),
+`working-branch.yml` dispatches Deploy when a same-repository PR opens,
+reopens or gets a new head. Anyone with write access can also start Deploy
+manually on a branch, including `dev`. Deploy rejects tags and merge queue refs.
 
 `deploy.yml` builds the release bundle and runs `aws s3 sync --delete` from
 `_build/default/src/web/www` to `s3://hazel-build/<branch>/` through R2's
