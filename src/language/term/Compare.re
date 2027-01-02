@@ -244,6 +244,7 @@ let same_steps = (s, ~branching, p: path, q: path): option(list(question)) => {
     | (The(x), The(y)) => when_(equal_unknown(x, y), [])
     | (Literal(a), Literal(b)) => when_(Atom.equal(a, b), [])
     | (Nobody, Nobody) => Some([])
+    /* Root equality requires matching constructors; all roots appear on the left. */
     | (
         Module(_) | Ended(_) | The(_) | Literal(_) | Tuple(_) | Unfinished(_) |
         Nobody,

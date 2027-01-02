@@ -215,6 +215,7 @@ let needs_closing =
     | Sig(Open(_))
     | Path(Call(_))
     | Path(Literal(Int(_))) => true
+    /* Only open signatures, calls, and integer literals need closing; children are walked separately. */
     | _ => false
     }
   );
@@ -223,17 +224,16 @@ let rec argument = (ctx: Ctx.t, input, x) => {
   switch (term) {
   | Parens(a) => wrap(Parens(argument(ctx, input, a)))
   | Projector(d, a) => wrap(Projector(d, argument(ctx, input, a)))
+  /* Only transparent wrappers pass the expectation through; check every other argument as a whole. */
   | _ =>
     let lift =
-      switch (
-        LabeledTupleStaticsHelpers.sole_labeled_field(ctx, input),
-        term,
-      ) {
-      | (Some((field, name, ty)), _) =>
+      switch (LabeledTupleStaticsHelpers.sole_labeled_field(ctx, input)) {
+      | Some((field, name, ty)) =>
         let supplied =
           switch (term) {
           | Prod(es) => Some(es)
           | Path(Literal(_)) => Some([])
+          /* For any other reference, only its value type tells which entries it supplies. */
           | _ =>
             Typ.path_value_type(ctx, x)
             |> Option.bind(~f=t =>
@@ -245,17 +245,14 @@ let rec argument = (ctx: Ctx.t, input, x) => {
                )
           };
         switch (supplied) {
-        | Some([entry])
+        | Some(entries)
             when
-              TupleEntry.may_line_up(
-                Typ.label_claim(field),
-                TupleEntry.term_claim(entry),
-              ) =>
+              LabeledTupleStaticsHelpers.sole_entry_lines_up(field, entries) =>
           None
         | Some(_) => Some((name, ty))
         | None => None
         };
-      | _ => None
+      | None => None
       };
     switch (lift) {
     | Some((name, ty)) =>
@@ -288,6 +285,7 @@ let rec argument = (ctx: Ctx.t, input, x) => {
         /* The expression judgement reports an unrepresentable integer. */
         | Error(_) => x
         };
+      /* Only tuple syntax and integer literals take information from the parameter; other paths keep their own types. */
       | _ => x
       }
     };

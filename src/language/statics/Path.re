@@ -794,6 +794,7 @@ and join_members = (~join, ~joined, ~branching, ctx, typ, ks): Known.t => {
                     ys,
                   ) =>
               Some(List.map(ys, ~f=TupleEntry.value))
+            /* Every row must be a tuple with matching labels to form a common tuple. */
             | _ => None
             };
           Option.all(List.map(xs, ~f=entries))
@@ -801,6 +802,7 @@ and join_members = (~join, ~joined, ~branching, ctx, typ, ks): Known.t => {
                Option.all(List.map(List.transpose_exn(rows), ~f=argument))
              )
           |> Option.map(~f=tuple_argument(es));
+        /* Only a tuple argument joins entry by entry; other arguments join as paths. */
         | _ => path(xs)
         };
       Option.map2(path(fs), argument(xs), ~f=(f, x) =>
