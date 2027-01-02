@@ -113,34 +113,97 @@ let same_type = (~on_closed_hole, ctx, before, after) =>
     false;
   };
 
-/* Only a loss of precision at or around an actual label builtin call
-   can be the known fault. Naming the function alone is insufficient. */
-let loses_label_information = (exp, before, after) => {
-  let found = ref(false);
-  let reads_labels = fn =>
-    switch (Exp.strip_wrappers(fn).term) {
-    | Var(name)
-    | BuiltinFun(name) =>
-      Option.exists(Ctx.lookup_var(Builtins.ctx_init(None), name), ~f=entry =>
-        Option.is_some(entry.custom_statics)
-      )
-    | _ => false
-    };
-  let f_exp = (continue, e: Exp.t) => {
-    switch (e.term) {
-    | Ap(_, fn, _)
-    | DeferredAp(fn, _) => found := found^ || reads_labels(fn)
-    | _ => ()
-    };
-    continue(e);
+/* Synthesize the elaborated part alone, in its lexical context with
+   no expected type or numeric mode to decide its operators again. */
+let fresh_type = (ctx, elab_term) => {
+  let (m, _) =
+    Statics.mk(CoreSettings.on, Ctx.set_use_mode(ctx, None), elab_term);
+  switch (Statics.Map.lookup_exp(Exp.rep_id(elab_term), m)) {
+  | None =>
+    Alcotest.fail("missing root info for a sub-expression's elaboration")
+  | Some({ elab_syn_ty, ctx, _ }) =>
+    Typ.normalize(ctx, elab_syn_ty) |> Typ.all_ids_temp
   };
-  ignore(Exp.map_term(~f_exp, exp));
-  found^ && Typ.is_more_precise(Ctx.empty, before, after);
 };
 
+/* Only a loss of precision at or around a label builtin call that itself
+   lost precision on recheck can be the known fault. Naming the function
+   or calling a local shadow of the same name is insufficient. */
+let loses_label_information = (info_map: Statics.Map.t, exp, before, after) =>
+  Typ.is_more_precise(Ctx.empty, before, after)
+  && {
+    let found = ref(false);
+    let call_loses_precision = (e: Exp.t, fn: Exp.t) =>
+      switch (Statics.Map.lookup_exp(Exp.rep_id(e), info_map)) {
+      | None => false
+      | Some({ ana, elab_syn_ty, ctx, elab_term, _ }) =>
+        Option.is_some(Statics.custom_statics_of_head(ctx, fn))
+        && {
+          let call_before =
+            Typ.match_synswitch(ana, elab_syn_ty)
+            |> Typ.normalize(ctx)
+            |> Typ.all_ids_temp;
+          let call_after = fresh_type(ctx, elab_term);
+          !same_type(~on_closed_hole=() => (), ctx, call_before, call_after)
+          && Typ.is_more_precise(ctx, call_before, call_after);
+        }
+      };
+    let f_exp = (continue, e: Exp.t) => {
+      switch (e.term) {
+      | Ap(_, fn, _)
+      | DeferredAp(fn, _) => found := found^ || call_loses_precision(e, fn)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | DynamicErrorHole(_)
+      | Deferral(_)
+      | Undefined
+      | Atom(_)
+      | DrvQuote(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Fun(_)
+      | TypFun(_)
+      | Tuple(_)
+      | LabelLit(_)
+      | Dot(_)
+      | LivelitName(_)
+      | Var(_)
+      | Let(_)
+      | Theorem(_)
+      | Forall(_)
+      | FixF(_)
+      | TyAlias(_)
+      | Use(_)
+      | TypAp(_)
+      | If(_)
+      | Seq(_)
+      | Test(_)
+      | HintedTest(_)
+      | Filter(_)
+      | Closure(_)
+      | Cons(_)
+      | ListConcat(_)
+      | UnOp(_)
+      | BinOp(_)
+      | BuiltinFun(_)
+      | Match(_)
+      | TupleExtension(_)
+      | Asc(_)
+      | Module(_)
+      | ModuleExp(_)
+      | Parens(_)
+      | Projector(_) => ()
+      };
+      found^ ? e : continue(e);
+    };
+    ignore(Exp.map_term(~f_exp, exp));
+    found^;
+  };
+
 /* A disagreement about such a program's own type is excused, and counted. */
-let for_a_label_builtin = (aim, exp, before, after) => {
-  let excused = loses_label_information(exp, before, after);
+let for_a_label_builtin = (aim, info_map, exp, before, after) => {
+  let excused = loses_label_information(info_map, exp, before, after);
   if (excused) {
     QuickAndSlow.reach(aim);
   };
@@ -154,7 +217,7 @@ let check_elaboration_preserves_type =
       ~exactly=false,
       ~on_closed_hole=() => (),
       ~on_elab=_ => (),
-      ~excused=(_, _, _) => false,
+      ~excused=(_, _, _, _) => false,
       exp,
     )
     : bool => {
@@ -169,7 +232,7 @@ let check_elaboration_preserves_type =
       ? Typ.equal_up_to_aliases(Ctx.empty, before, after)
       : same_type(~on_closed_hole, Ctx.empty, before, after);
   holds
-  || excused(exp, before, after)
+  || excused(m_user, exp, before, after)
   || Alcotest.failf(
        "Elaboration preserves type: the program has type %s, its elaboration %s",
        QCheck_Util.show_core_typ(before),
@@ -246,31 +309,22 @@ let show_syn_disagreement = ({ sub, parent_ty, fresh_ty }: syn_disagreement) =>
   );
 
 /* The disagreements that no label builtin accounts for: a part that does not
-   hold the call is excused nothing. */
+   hold a losing call is excused nothing. */
 let beside_label_builtins =
-    (~on_excused=() => (), found: list(syn_disagreement))
+    (
+      ~on_excused=() => (),
+      info_map: Statics.Map.t,
+      found: list(syn_disagreement),
+    )
     : list(syn_disagreement) => {
   let (excused, reported) =
     List.partition_tf(found, ~f=({ sub, parent_ty, fresh_ty }) =>
-      loses_label_information(sub, parent_ty, fresh_ty)
+      loses_label_information(info_map, sub, parent_ty, fresh_ty)
     );
   if (!List.is_empty(excused)) {
     on_excused();
   };
   reported;
-};
-
-/* Synthesize the elaborated part alone, in its lexical context with
-   no expected type or numeric mode to decide its operators again. */
-let fresh_type = (ctx, elab_term) => {
-  let (m, _) =
-    Statics.mk(CoreSettings.on, Ctx.set_use_mode(ctx, None), elab_term);
-  switch (Statics.Map.lookup_exp(Exp.rep_id(elab_term), m)) {
-  | None =>
-    Alcotest.fail("missing root info for a sub-expression's elaboration")
-  | Some({ elab_syn_ty, ctx, _ }) =>
-    Typ.normalize(ctx, elab_syn_ty) |> Typ.all_ids_temp
-  };
 };
 
 /* A label has a type, its own name, only as the argument of a builtin that reads
@@ -338,7 +392,7 @@ let check_subexp_synthesis_agrees =
       ~only=?,
       ~on_closed_hole=?,
       ~on_implicit_poly=?,
-      ~excuse=Fn.id,
+      ~excuse=(_, found) => found,
       exp: Language.Exp.t,
     )
     : unit => {
@@ -356,7 +410,7 @@ let check_subexp_synthesis_agrees =
       list(string),
       "Sub-expression synthesis agrees with a fresh run",
       [],
-      List.map(excuse(found), ~f=show_syn_disagreement),
+      List.map(excuse(info_map, found), ~f=show_syn_disagreement),
     )
   );
 };
@@ -1003,6 +1057,8 @@ f|},
         let second =
           switch (Exp.strip_wrappers(exp).term) {
           | Tuple([_, Unlabeled(entry)]) => entry
+          /* This fixture needs the unlabeled second entry of the parsed pair
+             to plant an independent mismatch; any other shape must fail. */
           | _ => Alcotest.fail("expected a pair")
           };
         let plant = (info_map, e) => {
@@ -1024,7 +1080,7 @@ f|},
         let planted = plant(plant(statics_unchecked(exp), second), exp);
         let (root, rest) =
           differing_subs(planted, exp)
-          |> beside_label_builtins
+          |> beside_label_builtins(planted)
           |> List.partition_tf(~f=({ sub, _ }) =>
                Id.equal(Exp.rep_id(sub), Exp.rep_id(exp))
              );
@@ -1035,6 +1091,72 @@ f|},
             "beside the call",
             ["2: parent String, fresh Int"],
             List.map(rest, ~f=show_syn_disagreement),
+          )
+        );
+        /* A correct label selection must not excuse a more precise error
+           planted in the unrelated slot of the enclosing tuple. */
+        let pair_with_hole = parse_exp("(select_labels((x=1), `x`), ?)");
+        let bad_pair_ty = parse_typ("((x=Int), String)");
+        let pair_map = statics_unchecked(pair_with_hole);
+        let planted_pair =
+          switch (
+            Statics.Map.lookup_exp(Exp.rep_id(pair_with_hole), pair_map)
+          ) {
+          | Some(info) =>
+            Id.Map.set(
+              pair_map,
+              ~key=Exp.rep_id(pair_with_hole),
+              ~data=
+                Info.InfoExp({
+                  ...info,
+                  elab_syn_ty: bad_pair_ty,
+                }),
+            )
+          | None => Alcotest.fail("missing info for pair_with_hole")
+          };
+        let pair_root =
+          differing_subs(planted_pair, pair_with_hole)
+          |> beside_label_builtins(planted_pair)
+          |> List.filter(~f=({ sub, _ }) =>
+               Id.equal(Exp.rep_id(sub), Exp.rep_id(pair_with_hole))
+             );
+        Alcotest.(
+          check(
+            int,
+            "wrong type in unrelated slot",
+            1,
+            List.length(pair_root),
+          )
+        );
+        /* A local function shadowing a builtin name is not a label builtin. */
+        let shadowed =
+          parse_exp(
+            "let select_labels = fun (x : Int) -> x in select_labels(1)",
+          );
+        Alcotest.(
+          check(
+            bool,
+            "shadowed local select_labels is not excused",
+            false,
+            loses_label_information(
+              statics_unchecked(shadowed),
+              shadowed,
+              IdTagged.FreshGrammar.Typ.int(),
+              IdTagged.FreshGrammar.Typ.unknown(Internal),
+            ),
+          )
+        );
+        /* A genuine label-builtin precision loss is still excused. */
+        let genuine = parse_exp("(select_labels((?, 1), `x`), 1)");
+        let genuine_map = statics_unchecked(genuine);
+        Alcotest.(
+          check(
+            list(string),
+            "genuine label builtin loss is excused",
+            [],
+            differing_subs(genuine_map, genuine)
+            |> beside_label_builtins(genuine_map)
+            |> List.map(~f=show_syn_disagreement),
           )
         );
       },
