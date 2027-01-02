@@ -523,6 +523,30 @@ let test_shadowing = () => {
       (concl, [jdmt("[C] |- B")]),
     );
   check(bool, "fixed assumption", true, grade(result) == `Wrong);
+  check(
+    bool,
+    "blank antecedent may duplicate A",
+    true,
+    grade(
+      RuleVerify.verify(
+        RuleSpec.of_spec(Implies_I),
+        (concl, [jdmt("[A] |- B")]),
+      ),
+    )
+    == `Partial,
+  );
+  check(
+    bool,
+    "blank antecedent may add C beside A",
+    true,
+    grade(
+      RuleVerify.verify(
+        RuleSpec.of_spec(Implies_I),
+        (concl, [jdmt("[A, C] |- B")]),
+      ),
+    )
+    == `Partial,
+  );
 };
 
 let test_missing_binder = () => {
@@ -640,16 +664,11 @@ let fills_to = (context: list(assumption), entries: list(assumption)) => {
   go(context, entries);
 };
 
-/* The body is the context with x : Num in place of every other x. */
-let extends = (context, body) => {
-  let num = (Some("x"), Some(Num: Drv.Typ.term));
-  let extended = [
-    num,
-    ...List.filter(context, ~f=((x, _)) => x != Some("x")),
-  ];
-  List.for_all(extended, ~f=List.mem(body, ~equal=(==)))
-  && List.for_all(body, ~f=List.mem(extended, ~equal=(==)));
-};
+/* The context with x : Num in place of every other x. */
+let extended = context => [
+  (Some("x"), Some(Num: Drv.Typ.term)),
+  ...List.filter(context, ~f=((x, _)) => x != Some("x")),
+];
 
 let let_judgements =
   lazy({
@@ -727,16 +746,47 @@ let test_repeated_outer = () => {
     "a hidden x still needs a place alongside y and z",
     `Wrong,
   );
+  /* Partial hypotheses in the body must fit the same outer filling. */
+  forced([x, (None, boolean)], "partial body cannot take x's Bool", `Wrong);
+  forced([x, (None, num)], "partial body fits the forced Num", `Partial);
+  step(
+    [(Some("x"), None), (Some("x"), None), blank],
+    [(Some("x"), None), (None, num), (Some("y"), Some(Unit))],
+    [z_blank, blank, (Some("x"), None)],
+    "one outer blank cannot cover both y : Unit and z : _",
+    `Wrong,
+  );
+  step(
+    [z_blank, blank],
+    [(Some("z"), Some(Unit)), (Some("x"), None)],
+    [blank, (Some("x"), None)],
+    "outer blank can be shadowed by x while body is partial",
+    `Partial,
+  );
+  step(
+    [blank, z_blank, z_blank],
+    [(Some("x"), None), blank, (Some("z"), boolean)],
+    [(None, boolean), (None, num), z_blank],
+    "duplicate partial z entries can fill to one z : Bool",
+    `Partial,
+  );
+  step(
+    [z_blank, z_blank],
+    [z_blank],
+    [x, z_blank],
+    "two partial entries can fill to the same assumption as one",
+    `Partial,
+  );
 };
 
 /* A let with blanks in both outer contexts gets partial credit if and only if
-   one context fills both and the body extends it. */
+   one context fills both and its extension fills the body. */
 let one_outer_filling = ((outer, outer', body)) => {
   let possible =
     List.exists(outer_sets, ~f=context =>
-      extends(context, body)
-      && fills_to(context, outer)
+      fills_to(context, outer)
       && fills_to(context, outer')
+      && fills_to(extended(context), body)
     );
   let_grade(outer, outer', body) == (possible ? `Partial : `Wrong);
 };
@@ -756,10 +806,9 @@ let outer_law = {
       | [] => []
       };
     let base = bool(st) ? context : some(st);
-    let body = [
-      (Some("x"), Some(Num: Drv.Typ.term)),
-      ...List.filter(base, ~f=((x, _)) => x != Some("x")),
-    ];
+    let body = extended(base);
+    let body =
+      (bool(st) ? body : List.map(body, ~f=hide)) |> shuffle_list(_, st);
     (occurrence(), occurrence(), body);
   };
   let show = ps =>

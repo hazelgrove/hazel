@@ -44,9 +44,10 @@ type failure =
 
 exception Unreachable;
 
-/* Whether each of [ps] can have one of [qs] for itself that it fits: a
+/* Whether at least [List.length(ps) - blanks] of [ps] can each have one of
+   [qs] for itself that it fits (leaving the rest for whole blanks): a maximum
    matching in a bipartite graph, found by augmenting paths. */
-let each_has_own = (~fits, ps, qs): bool => {
+let each_has_own = (~fits, ~blanks=0, ps, qs): bool => {
   let qs = Array.of_list(qs);
   let owner = Array.create(~len=Array.length(qs), None);
   /* Gives [p] a free one, or one whose owner can move to another. */
@@ -67,137 +68,528 @@ let each_has_own = (~fits, ps, qs): bool => {
         is_free;
       }
     );
-  List.for_all(ps, ~f=p =>
-    place(Array.create(~len=Array.length(qs), false), p)
-  );
+  let rec go = (spare, ps) =>
+    switch (ps) {
+    | [] => true
+    | [p, ...rest] =>
+      if (place(Array.create(~len=Array.length(qs), false), p)) {
+        go(spare, rest);
+      } else if (spare > 0) {
+        go(spare - 1, rest);
+      } else {
+        false;
+      }
+    };
+  go(blanks, ps);
 };
 
 let is_complete = p => !DrvTerm.Any.contains_hole(Exp(p));
-let distinct = (ctx: list(Drv.Exp.t)) =>
-  List.fold(ctx, ~init=[], ~f=(ctx, p) =>
-    Drv.Exp.mem_ctx(p, ctx) ? ctx : [p, ...ctx]
-  );
 
 let shadowed = (~added, ~skip_hole, p) =>
   List.exists(added, ~f=q => Drv.Exp.eq_key(~skip_hole, q, p));
 
-/* Whether filling the holes can make two contexts equal as sets. Any number
-   of hypotheses can be filled to be the same as one without holes in the
-   other context. Each of the rest needs a partner of its own there. (If each
-   side can be matched into the other, one matching does both.)
-
-   A yes is always right. A no is right unless both contexts have hypotheses
-   with holes; then two of one context might be filled to be the same as one
-   with a hole in the other, as in [?, ?] and [?], and this says no. */
-let fillable_ctx =
-    (~added, ctx1: list(Drv.Exp.t), ctx2: list(Drv.Exp.t)): bool => {
-  let fits = Drv.Exp.eq(~skip_hole=true);
-  let (ctx1, ctx2) = (distinct(ctx1), distinct(ctx2));
-  let fits_in = (ctx, ctx') => {
-    let complete = List.filter(ctx', ~f=is_complete);
-    ctx
-    |> List.filter(~f=p => !List.exists(complete, ~f=fits(p)))
-    |> each_has_own(~fits, _, ctx');
+let is_keyed = (p: Drv.Exp.t): bool =>
+  switch (p.term) {
+  | HasType(k, _)
+  | Syn(k, _)
+  | Ana(k, _) => is_complete(k)
+  /* Only typing-judgement hypotheses with a complete key are shadowed by
+     key in cons_ctx; any other proposition is replaced only when equal. */
+  | _ => false
   };
-  /* An outer assumption can disappear by taking a newly bound key.
-     It remains available for matching a different key in the body.
-     Only the new binding can supply a body entry at its own key. */
-  let shadowed = shadowed(~added);
-  let required =
-    List.filter(ctx2, ~f=p =>
-      is_complete(p)
-      || !shadowed(~skip_hole=true, p)
-      || shadowed(~skip_hole=false, p)
-    );
-  List.for_all(ctx1, ~f=p =>
-    !shadowed(~skip_hole=false, p) || List.exists(added, ~f=fits(p))
-  )
-  && fits_in(ctx1, ctx2)
-  && fits_in(required, ctx1);
+
+let key_shadowed_by = (a: Drv.Exp.t, p: Drv.Exp.t): bool =>
+  switch (a.term, p.term) {
+  | (HasType(k, _), HasType(e, _))
+  | (Syn(k, _), Syn(e, _))
+  | (Ana(k, _), Ana(e, _)) =>
+    is_complete(k) && Drv.Exp.eq(~skip_hole=true, k, e)
+  /* Only matching typing-judgement forms shadow by key. */
+  | _ => false
+  };
+
+type slot_kind =
+  | Surviving
+  | Shadowed
+  | Added({
+      in_outer: bool,
+      keyed: bool,
+    });
+
+type slot = {
+  kind: slot_kind,
+  members: list(Drv.Exp.t),
+  seen: list(int),
 };
 
-/* A slot represents one hypothesis of the common set. Record which
-   contexts already supply it. A whole blank can supply any missing slot,
-   but a structured hypothesis must agree with every member of its slot. */
-let common_slots = (contexts, required) => {
+let equal_slot_kind = (a, b) =>
+  switch (a, b) {
+  | (Surviving, Surviving)
+  | (Shadowed, Shadowed) => true
+  | (Added({ in_outer: o1, keyed: k1 }), Added({ in_outer: o2, keyed: k2 })) =>
+    Bool.equal(o1, o2) && Bool.equal(k1, k2)
+  | (Surviving | Shadowed | Added(_), _) => false
+  };
+
+let add_seen = (i: int, seen: list(int)): list(int) => {
+  let rec go =
+    fun
+    | [] => [i]
+    | [x, ...xs] as l =>
+      if (Int.equal(i, x)) {
+        l;
+      } else if (i < x) {
+        [i, ...l];
+      } else {
+        [x, ...go(xs)];
+      };
+  go(seen);
+};
+
+/* Whether one common set [S] fills every context in [outers], and (when
+   [extension = Some((added, body))]) [extends(added, S)] fills [body].
+
+   Every hypothesis of [S] or [extends(added, S)] occupies one slot:
+   - [Surviving]: in [S] and not shadowed by [added] (required in every outer
+     context and in [body]);
+   - [Shadowed]: in [S] and key-shadowed by [added] (required in every outer
+     context, absent from [body]);
+   - [Added]: introduced by [added] (required in [body], and in every outer
+     context if a non-keyed outer entry coincides with it). */
+let common_slots = (~extension=?, outers: list(list(Drv.Exp.t))): bool => {
   let blank = p => DrvTerm.Any.is_hole(Exp(p));
-  let blanks = List.map(contexts, ~f=List.filter(~f=blank));
-  let slots =
-    List.map(
-      required,
-      ~f=p => {
-        let present =
-          List.filter_mapi(contexts, ~f=(i, ctx) =>
-            Drv.Exp.mem_ctx(p, ctx) ? Some(i) : None
-          );
-        ([p], present);
-      },
-    );
-  let partial =
-    List.concat_mapi(contexts, ~f=(i, ctx) =>
-      List.filter_map(ctx, ~f=p =>
-        is_complete(p) || blank(p) ? None : Some((i, p))
-      )
-    );
   let fits = (members, p) =>
     List.for_all(members, ~f=Drv.Exp.eq(~skip_hole=true, p));
-  /* A flexible entry might have taken the only slot another entry can
-     fill. Before continuing, match the missing slots of each context
-     to distinct remaining entries, including its whole blanks. */
-  let covered = (slots, remaining) =>
-    List.for_alli(
-      blanks,
-      ~f=(i, holes) => {
-        let missing =
-          List.filter_map(slots, ~f=((members, seen)) =>
-            List.mem(seen, i, ~equal=Int.equal) ? None : Some(members)
-          );
-        List.length(missing) <= List.length(holes)
-        || {
-          let available =
-            List.filter_map(remaining, ~f=((j, p)) =>
-              Int.equal(i, j) ? Some(p) : None
-            )
-            @ holes;
-          List.length(missing) <= List.length(available)
-          && each_has_own(~fits, missing, available);
-        };
-      },
-    );
-  let rec place = (slots, remaining) =>
-    switch (remaining) {
-    | [] => covered(slots, [])
-    | [(i, p), ...rest] =>
-      let rec choose = (before, after) =>
-        switch (after) {
-        | [] =>
-          List.for_all(contexts, ~f=ctx =>
-            List.length(slots) < List.length(ctx)
-          )
-          && place([([p], [i]), ...slots], rest)
-        | [(members, seen) as slot, ...others] =>
-          fits(members, p)
-          && place(
-               [
-                 ([p, ...members], [i, ...seen]),
-                 ...List.rev_append(before, others),
-               ],
-               rest,
-             )
-          || choose([slot, ...before], others)
-        };
-      covered(slots, remaining) && choose([], slots);
+  let (added, body_opt) =
+    switch (extension) {
+    | None => ([], None)
+    | Some((added, body)) => (added, Some(body))
     };
-  /* The matching precheck already covers every required hypothesis.
-     If the remaining entries can all duplicate one of them, no new
-     slot is needed and there is no reason to enumerate assignments. */
-  let (flexible, extra) =
-    List.partition_tf(partial, ~f=((_, p)) =>
-      List.exists(required, ~f=Drv.Exp.eq(~skip_hole=true, p))
+  let n_outers = List.length(outers);
+  let body_idx = Option.map(body_opt, ~f=_ => n_outers);
+  let is_body = i => Option.exists(body_idx, ~f=Int.equal(i));
+  /* Split each context once into deduplicated complete entries, partial
+     structured entries, and whole blanks. Duplicate partial entries stay
+     distinct because they may be filled differently. */
+  let classify = ctx =>
+    List.fold(ctx, ~init=([], [], 0), ~f=((comp, part, blanks), p) =>
+      if (blank(p)) {
+        (comp, part, blanks + 1);
+      } else if (is_complete(p)) {
+        Drv.Exp.mem_ctx(p, comp)
+          ? (comp, part, blanks) : ([p, ...comp], part, blanks);
+      } else {
+        (comp, [p, ...part], blanks);
+      }
     );
-  /* Reserve space for entries that cannot fit any required hypothesis
-     before trying permutations of those that can. */
-  List.is_empty(extra) || place(slots, extra @ flexible);
+  let outer_info = List.map(outers, ~f=classify);
+  let body_info = Option.map(body_opt, ~f=classify);
+  let size = ((comp, part, blanks)) =>
+    List.length(comp) + List.length(part) + blanks;
+  let outer_cap =
+    List.map(outer_info, ~f=size)
+    |> List.min_elt(~compare=Int.compare)
+    |> Option.value(~default=0);
+  let body_cap = Option.map(body_info, ~f=size);
+  let all_blanks =
+    List.map(outer_info, ~f=((_, _, b)) => b)
+    @ Option.value_map(body_info, ~default=[], ~f=((_, _, b)) => [b]);
+  let outer_blanks = List.map(outer_info, ~f=((_, _, b)) => b);
+  let body_blanks =
+    Option.value_map(body_info, ~default=0, ~f=((_, _, b)) => b);
+  let required_in_outer = slot =>
+    switch (slot.kind) {
+    | Surviving
+    | Shadowed
+    | Added({ in_outer: true, _ }) => true
+    | Added({ in_outer: false, _ }) => false
+    };
+  let required_in_body = slot =>
+    switch (slot.kind) {
+    | Surviving
+    | Added(_) => true
+    | Shadowed => false
+    };
+  let required_in = (i, slot) =>
+    is_body(i) ? required_in_body(slot) : required_in_outer(slot);
+  let key_shadowable = p => List.exists(added, ~f=a => key_shadowed_by(a, p));
+  let can_join = (~outer_slots, i, p, slot) =>
+    fits(slot.members, p)
+    && (
+      switch (slot.kind) {
+      | Surviving => !shadowed(~added, ~skip_hole=false, p)
+      | Shadowed =>
+        !is_body(i)
+        && List.exists(added, ~f=a =>
+             key_shadowed_by(a, p)
+             && List.for_all(slot.members, ~f=key_shadowed_by(a))
+           )
+      | Added({ in_outer, keyed }) =>
+        is_body(i) || !keyed && (in_outer || outer_slots < outer_cap)
+      }
+    );
+  let join = (i, p, slot) => {
+    let kind =
+      switch (slot.kind) {
+      | Surviving => Surviving
+      | Shadowed => Shadowed
+      | Added({ in_outer, keyed }) =>
+        Added({
+          in_outer: in_outer || !is_body(i),
+          keyed,
+        })
+      };
+    {
+      kind,
+      members: [p, ...slot.members],
+      seen: add_seen(i, slot.seen),
+    };
+  };
+  let merge_exact = (kind, i, p, slots) => {
+    let rec go =
+      fun
+      | [] => [
+          {
+            kind,
+            members: [p],
+            seen: [i],
+          },
+        ]
+      | [slot, ...rest]
+          when
+            equal_slot_kind(slot.kind, kind)
+            && List.exists(slot.members, ~f=Drv.Exp.eq(~skip_hole=false, p)) => [
+          {
+            ...slot,
+            seen: add_seen(i, slot.seen),
+          },
+          ...rest,
+        ]
+      | [slot, ...rest] => [slot, ...go(rest)];
+    go(slots);
+  };
+  /* Place all [added] slots and every complete entry whose slot kind is
+     uniquely determined. Complete body entries that could fit an incomplete
+     non-keyed [added] entry stay in [remaining] for the search. */
+  let init_slots =
+    List.map(added, ~f=a =>
+      {
+        kind:
+          Added({
+            in_outer: false,
+            keyed: is_keyed(a),
+          }),
+        members: [a],
+        seen: [],
+      }
+    );
+  let (init_slots, outer_comp_rem) =
+    List.foldi(
+      outer_info, ~init=(init_slots, []), ~f=(i, acc, (comp, _, _)) =>
+      List.fold(comp, ~init=acc, ~f=((slots, rem), p) =>
+        if (!shadowed(~added, ~skip_hole=false, p)) {
+          /* A complete outer entry that fits an incomplete non-keyed
+             [added] entry may either survive or coincide with it. */
+          if (List.exists(added, ~f=a =>
+                !is_keyed(a) && Drv.Exp.eq(~skip_hole=true, a, p)
+              )) {
+            (slots, [(i, p), ...rem]);
+          } else {
+            (merge_exact(Surviving, i, p, slots), rem);
+          };
+        } else if (key_shadowable(p)) {
+          (merge_exact(Shadowed, i, p, slots), rem);
+        } else {
+          /* Complete non-keyed outer entry equal to an [added] entry. */
+          let slots =
+            List.map(slots, ~f=slot =>
+              switch (slot.kind) {
+              | Added({ keyed: false, _ })
+                  when
+                    List.exists(
+                      slot.members,
+                      ~f=Drv.Exp.eq(~skip_hole=false, p),
+                    ) =>
+                join(i, p, slot)
+              | Surviving
+              | Shadowed
+              | Added(_) => slot
+              }
+            );
+          (slots, rem);
+        }
+      )
+    );
+  let body_setup =
+    switch (body_info, body_idx) {
+    | (Some((comp, part, _)), Some(bi)) =>
+      let rec go = (slots, rem, cs) =>
+        switch (cs) {
+        | [] => Some((slots, rem))
+        | [p, ...rest] =>
+          if (shadowed(~added, ~skip_hole=false, p)) {
+            let matching =
+              List.filter_mapi(slots, ~f=(idx, slot) =>
+                switch (slot.kind) {
+                | Added(_) when fits(slot.members, p) => Some(idx)
+                | Surviving
+                | Shadowed
+                | Added(_) => None
+                }
+              );
+            switch (matching) {
+            | [] => None
+            | [idx] =>
+              let slots =
+                List.mapi(slots, ~f=(j, slot) =>
+                  Int.equal(j, idx) ? join(bi, p, slot) : slot
+                );
+              go(slots, rem, rest);
+            | [_, _, ..._] => go(slots, [(bi, p), ...rem], rest)
+            };
+          } else if (!List.exists(added, ~f=Drv.Exp.eq(~skip_hole=true, p))) {
+            go(merge_exact(Surviving, bi, p, slots), rem, rest);
+          } else {
+            go(slots, [(bi, p), ...rem], rest);
+          }
+        };
+      go(init_slots, List.map(part, ~f=p => (bi, p)), comp);
+    | (None, _)
+    | (_, None) => Some((init_slots, []))
+    };
+  switch (body_setup) {
+  | None => false
+  | Some((slots, body_rem)) =>
+    let remaining =
+      outer_comp_rem
+      @ List.concat_mapi(outer_info, ~f=(i, (_, part, _)) =>
+          List.map(part, ~f=p => (i, p))
+        )
+      @ body_rem;
+    let count_outer = List.count(~f=required_in_outer);
+    let count_body = List.count(~f=required_in_body);
+    let within_cap = slots =>
+      count_outer(slots) <= outer_cap
+      && Option.for_all(body_cap, ~f=cap => count_body(slots) <= cap);
+    /* Every context must be able to cover its currently missing slots with
+       distinct remaining structured entries and whole blanks. */
+    let covered = (slots, remaining) => {
+      let outer_slots = count_outer(slots);
+      List.for_alli(
+        all_blanks,
+        ~f=(i, n_blanks) => {
+          let missing =
+            List.filter(slots, ~f=slot =>
+              required_in(i, slot)
+              && !List.mem(slot.seen, i, ~equal=Int.equal)
+            );
+          let n_missing = List.length(missing);
+          n_missing <= n_blanks
+          || {
+            let available =
+              List.filter_map(remaining, ~f=((j, p)) =>
+                Int.equal(i, j) ? Some(p) : None
+              );
+            n_missing <= List.length(available)
+            + n_blanks
+            && each_has_own(
+                 ~fits=(slot, p) => can_join(~outer_slots, i, p, slot),
+                 ~blanks=n_blanks,
+                 missing,
+                 available,
+               );
+          };
+        },
+      );
+    };
+    let blanks_ok = slots => {
+      let has_outer = List.exists(slots, ~f=required_in_outer);
+      let any_outer_blank = List.exists(outer_blanks, ~f=b => b > 0);
+      let all_outer_blank = List.for_all(outer_blanks, ~f=b => b > 0);
+      let outer_ok =
+        has_outer
+        || !any_outer_blank
+        || all_outer_blank
+        && (
+          Option.is_none(body_opt)
+          || !List.is_empty(added)
+          || body_blanks > 0
+        );
+      let body_ok =
+        switch (body_opt) {
+        | None => true
+        | Some(_) =>
+          List.exists(slots, ~f=required_in_body)
+          || body_blanks == 0
+          || all_outer_blank
+        };
+      outer_ok && body_ok;
+    };
+    let rec place = (slots, remaining) =>
+      covered(slots, remaining)
+      && (
+        switch (remaining) {
+        | [] => blanks_ok(slots)
+        | [_, ..._] =>
+          let outer_slots = count_outer(slots);
+          let can_new_outer = outer_slots < outer_cap;
+          let can_new_surv =
+            can_new_outer
+            && Option.for_all(body_cap, ~f=cap => count_body(slots) < cap);
+          /* Choose the remaining entry with the fewest valid moves (MRV),
+             breaking ties toward entries with the fewest compatible partners
+             in another context. Zero fails immediately; one propagates. */
+          let choices_of = (i, p) => {
+            let existing =
+              List.filter_mapi(slots, ~f=(idx, slot) =>
+                can_join(~outer_slots, i, p, slot) ? Some(idx) : None
+              );
+            let new_surv =
+              can_new_surv && !shadowed(~added, ~skip_hole=false, p);
+            let new_shad = !is_body(i) && can_new_outer && key_shadowable(p);
+            let deg =
+              List.length(existing) + (new_surv ? 1 : 0) + (new_shad ? 1 : 0);
+            (deg, existing, new_surv, new_shad);
+          };
+          let tightness = (i, p) =>
+            List.foldi(all_blanks, ~init=Int.max_value, ~f=(j, acc, n_blanks) =>
+              Int.equal(i, j)
+                ? acc
+                : {
+                  let matches =
+                    n_blanks
+                    + List.count(remaining, ~f=((k, q)) =>
+                        Int.equal(k, j) && Drv.Exp.eq(~skip_hole=true, p, q)
+                      );
+                  Int.min(acc, matches);
+                }
+            );
+          let rec pick = (best, before, after) =>
+            switch (after) {
+            | [] => best
+            | [(i, p) as entry, ...tl] =>
+              let (deg, existing, new_surv, new_shad) = choices_of(i, p);
+              let rest = List.rev_append(before, tl);
+              if (deg <= 1) {
+                Some((deg, 0, entry, rest, existing, new_surv, new_shad));
+              } else {
+                let tight =
+                  switch (best) {
+                  | Some((bdeg, _, _, _, _, _, _)) when bdeg < deg => Int.max_value
+                  | None
+                  | Some(_) => tightness(i, p)
+                  };
+                let better =
+                  switch (best) {
+                  | None => true
+                  | Some((bdeg, btight, _, _, _, _, _)) =>
+                    deg < bdeg || deg == bdeg && tight < btight
+                  };
+                let best =
+                  better
+                    ? Some((
+                        deg,
+                        tight,
+                        entry,
+                        rest,
+                        existing,
+                        new_surv,
+                        new_shad,
+                      ))
+                    : best;
+                pick(best, [entry, ...before], tl);
+              };
+            };
+          switch (pick(None, [], remaining)) {
+          | None => false
+          | Some((0, _, _, _, _, _, _)) => false
+          | Some((_, _, (i, p), rest, existing, new_surv, new_shad)) =>
+            /* Two slots with the same kind, seen set, and compatibility
+               against [rest] before and after joining [p] are symmetric. */
+            let slots_arr = Array.of_list(slots);
+            let (seen_already, unseen) =
+              List.partition_tf(existing, ~f=idx =>
+                List.mem(slots_arr[idx].seen, i, ~equal=Int.equal)
+              );
+            let try_slots = idxs => {
+              let rec go = (tried, idxs) =>
+                switch (idxs) {
+                | [] => false
+                | [idx, ...more] =>
+                  let slot = slots_arr[idx];
+                  let next = join(i, p, slot);
+                  let next_outer =
+                    outer_slots
+                    + (
+                      !required_in_outer(slot) && required_in_outer(next)
+                        ? 1 : 0
+                    );
+                  let symmetric =
+                    List.exists(tried, ~f=((prev, prev_next)) =>
+                      equal_slot_kind(slot.kind, prev.kind)
+                      && List.equal(Int.equal, slot.seen, prev.seen)
+                      && List.for_all(rest, ~f=((j, q)) =>
+                           Bool.equal(
+                             can_join(~outer_slots, j, q, slot),
+                             can_join(~outer_slots, j, q, prev),
+                           )
+                           && Bool.equal(
+                                can_join(~outer_slots=next_outer, j, q, next),
+                                can_join(
+                                  ~outer_slots=next_outer,
+                                  j,
+                                  q,
+                                  prev_next,
+                                ),
+                              )
+                         )
+                    );
+                  if (symmetric) {
+                    go(tried, more);
+                  } else {
+                    let updated =
+                      List.mapi(slots, ~f=(k, s) =>
+                        Int.equal(k, idx) ? next : s
+                      );
+                    place(updated, rest)
+                    || go([(slot, next), ...tried], more);
+                  };
+                };
+              go([], idxs);
+            };
+            /* Cover an unseen slot before opening a new one, and try
+               duplicating an already-covered slot last. */
+            try_slots(unseen)
+            || new_surv
+            && place(
+                 [
+                   {
+                     kind: Surviving,
+                     members: [p],
+                     seen: [i],
+                   },
+                   ...slots,
+                 ],
+                 rest,
+               )
+            || new_shad
+            && place(
+                 [
+                   {
+                     kind: Shadowed,
+                     members: [p],
+                     seen: [i],
+                   },
+                   ...slots,
+                 ],
+                 rest,
+               )
+            || try_slots(seen_already);
+          };
+        }
+      );
+    within_cap(slots) && place(slots, remaining);
+  };
 };
 
 let concrete_contexts = (group: list(specced)) =>
@@ -210,15 +602,6 @@ let concrete_contexts = (group: list(specced)) =>
       | _ => None,
   );
 
-let cover_required = (contexts, required) =>
-  List.for_all(
-    contexts,
-    ~f=each_has_own(~fits=Drv.Exp.eq(~skip_hole=true), required),
-  );
-
-let fixed_hypotheses = contexts =>
-  List.concat_map(contexts, ~f=List.filter(~f=is_complete)) |> distinct;
-
 /* With three or more incomplete occurrences, different pairs can use
    the same blank for different hypotheses. Check the whole group. */
 let conflicting_context = (group: list(specced)) => {
@@ -226,65 +609,21 @@ let conflicting_context = (group: list(specced)) => {
   switch (contexts) {
   | [(matched, _), _, _, ..._] =>
     let contexts = List.map(contexts, ~f=snd);
-    let required = fixed_hypotheses(contexts);
-    cover_required(contexts, required) && common_slots(contexts, required)
-      ? None : Some(FailMatch(matched));
+    common_slots(contexts) ? None : Some(FailMatch(matched));
   | []
   | [_]
   | [_, _] => None
   };
 };
 
-/* A typing assumption absent from the body must have been shadowed.
-   A unique possible binder fixes its key, even when its type is blank. */
-let forced_key = (~added, inherited, p: Drv.Exp.t): Drv.Exp.t =>
-  switch (p.term) {
-  | HasType(_, t)
-      when !List.exists(inherited, ~f=Drv.Exp.eq(~skip_hole=true, p)) =>
-    switch (List.filter(added, ~f=Drv.Exp.eq_key(~skip_hole=true, p))) {
-    | [{ term: HasType(key, _), _ }] => {
-        ...p,
-        term: HasType(key, t),
-      }
-    /* Only a single typing binder determines the key. */
-    | _ => p
-    }
-  /* All other hypotheses retain their original constraints. */
-  | _ => p
-  };
-
-/* Inherited body entries and hidden outer entries need distinct places
-   in every occurrence of the outer context. */
-let shared_extension = (~added, contexts, body) => {
-  let inherited =
-    List.filter(body, ~f=p => !shadowed(~added, ~skip_hole=false, p));
-  let constrained =
-    List.map(contexts, ~f=List.map(~f=forced_key(~added, inherited)));
-  let required = fixed_hypotheses([inherited, ...constrained]);
-  /* Partial hypotheses can duplicate one another. Each that cannot
-     duplicate a fixed hypothesis needs room beside the fixed ones. */
-  let has_room = p =>
-    List.exists(required, ~f=Drv.Exp.eq(~skip_hole=true, p))
-    || cover_required(constrained, [p, ...required]);
-  cover_required(constrained, required)
-  && List.for_all(constrained, ~f=ctx =>
-       fillable_ctx(
-         ~added,
-         body,
-         List.fold(added, ~init=ctx, ~f=Drv.Exp.cons_ctx),
-       )
-       && List.for_all(ctx, ~f=has_room)
-     );
-};
-
-let agree_ctx = (~skip_hole, ~added, a, b) =>
-  skip_hole ? fillable_ctx(~added, a, b) : Drv.Exp.eq_ctx(a, b);
+let shared_extension = (~added, contexts, body) =>
+  common_slots(~extension=(added, body), contexts);
 
 /* Whether two occurrences of a spec-side variable matched the same thing. */
 let agree = (~skip_hole, syntax: Drv.Any.t, syntax': Drv.Any.t): bool =>
   switch (syntax, syntax') {
   | (Exp({ term: Ctx(ctx), _ }), Exp({ term: Ctx(ctx'), _ })) =>
-    agree_ctx(~skip_hole, ~added=[], ctx, ctx')
+    skip_hole ? common_slots([ctx, ctx']) : Drv.Exp.eq_ctx(ctx, ctx')
   | (Exp(_) | Pat(_) | Typ(_) | TPat(_), _) =>
     Drv.Any.eq(syntax, syntax', ~skip_hole)
   };
@@ -683,7 +1022,11 @@ let rec check_test =
     | SubstPair((v1, v2), (x, y), e) =>
       Drv.Exp.subst_pair((go(v1), go(v2)), (go(x), go(y)), go(e))
     | Ctx(e) => Ctx(go(e)) |> Drv.Exp.fresh
-    | Cons(_) => fst(extension(formula))
+    | Cons(_) =>
+      let (base, added) = extension(formula);
+      List.fold_right(added, ~init=base, ~f=(binding, ctx) =>
+        Drv.Exp.cons_ctx(ctx, binding)
+      );
     | Neg(e) => Bigint.neg(go(e))
     | Plus(e1, e2) => Bigint.(go(e1) + go(e2))
     | Minus(e1, e2) => Bigint.(go(e1) - go(e2))
@@ -701,11 +1044,20 @@ let rec check_test =
     | NotEq(a, b) => !Bigint.equal(go(a), go(b))
     | EqExp(a, b) => Drv.Exp.eq(go(a), go(b), ~skip_hole=false)
     | EqCtx(a, b) =>
-      let (ctx, added) = extension(b);
+      let (base, added) = extension(b);
       let body = go(a);
-      switch (contexts) {
-      | [] => agree_ctx(~skip_hole, ~added, body, ctx)
-      | [_, ..._] => shared_extension(~added, contexts, body)
+      if (skip_hole) {
+        let outers =
+          switch (contexts) {
+          | [] => [base]
+          | [_, ..._] => contexts
+          };
+        shared_extension(~added, outers, body);
+      } else {
+        let ctx =
+          added
+          @ List.filter(base, ~f=p => !shadowed(~added, ~skip_hole=false, p));
+        Drv.Exp.eq_ctx(body, ctx);
       };
     | EqTyp(a, b) => Drv.Typ.eq(go(a), go(b), ~skip_hole=false)
     | Mem(a, b) => Drv.Exp.mem_ctx(go(a), go(b))
@@ -717,9 +1069,17 @@ let rec check_test =
       formula =>
     switch (formula.term) {
     | Cons(e, rest) =>
-      let (ctx, added) = extension(rest);
+      let (base, added) = extension(rest);
       let binding = go(e);
-      (Drv.Exp.cons_ctx(ctx, binding), Drv.Exp.cons_ctx(added, binding));
+      (
+        base,
+        [
+          binding,
+          ...List.filter(added, ~f=p =>
+               !Drv.Exp.eq_key(~skip_hole=false, binding, p)
+             ),
+        ],
+      );
     | UnboxCtx(_) => (go(formula), [])
     | UnboxNumLit(_)
     | Neg(_)
