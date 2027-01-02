@@ -454,6 +454,219 @@ let poly_wrapper_descends_to_differing_member = () => {
   check(int, "agreeing member inside Poly is folded", 1, pair.agree);
 };
 
+let core_type_forms_coverage = () => {
+  open Alcotest;
+  let int_ty = Typ.fresh(Atom(Int));
+  let bool_ty = Typ.fresh(Atom(Bool));
+  let str_ty = Typ.fresh(Atom(String));
+
+  /* Signature alias expanded via Typ.head_sig, plus type member and empty hole item. */
+  let api_sig =
+    Typ.fresh(
+      Sig(
+        Open([
+          Sig.type_item(~id=Id.mk(), "T", int_ty),
+          Sig.val_item("x", int_ty),
+          Sig.fresh(EmptyHole),
+        ]),
+      ),
+    )
+    |> TypeDecl.close(Ctx.empty);
+  let ctx =
+    Ctx.extend_alias(Ctx.empty, TyVar.of_written("API"), Id.mk(), api_sig);
+  let actual_api =
+    Typ.fresh(
+      Sig(
+        Open([
+          Sig.type_item(~id=Id.mk(), "T", bool_ty),
+          Sig.val_item("x", int_ty),
+        ]),
+      ),
+    )
+    |> TypeDecl.close(Ctx.empty);
+  let alias_pair =
+    Haz3lcore.OutlineDifference.compare(
+      ~ctx,
+      ~expected=Typ.fresh(Var(TyVar.of_written("API"))),
+      ~actual=actual_api,
+    );
+  check(
+    string,
+    "alias signature locates differing type member",
+    "T",
+    Haz3lcore.OutlineDifference.location(alias_pair),
+  );
+  check(int, "alias signature folds agreeing member", 1, alias_pair.agree);
+  check(
+    bool,
+    "signature comparison uses Member noun",
+    true,
+    switch (alias_pair.noun) {
+    | Member => true
+    | Entry => false
+    },
+  );
+
+  /* Unlabeled and labeled tuples. */
+  let unlabeled_pair =
+    Haz3lcore.OutlineDifference.compare(
+      ~ctx=Ctx.empty,
+      ~expected=Typ.fresh(Prod([Unlabeled(int_ty), Unlabeled(bool_ty)])),
+      ~actual=Typ.fresh(Prod([Unlabeled(int_ty), Unlabeled(str_ty)])),
+    );
+  check(
+    string,
+    "unlabeled tuple locates by 1-based entry index",
+    "entry 2",
+    Haz3lcore.OutlineDifference.location(unlabeled_pair),
+  );
+  check(int, "unlabeled tuple folds agreeing entry", 1, unlabeled_pair.agree);
+  check(
+    bool,
+    "tuple comparison uses Entry noun",
+    true,
+    switch (unlabeled_pair.noun) {
+    | Entry => true
+    | Member => false
+    },
+  );
+
+  let labeled_pair =
+    Haz3lcore.OutlineDifference.compare(
+      ~ctx=Ctx.empty,
+      ~expected=
+        Typ.fresh(
+          Prod([
+            TupleEntry.labeled("a", int_ty),
+            TupleEntry.labeled("b", bool_ty),
+          ]),
+        ),
+      ~actual=
+        Typ.fresh(
+          Prod([
+            TupleEntry.labeled("a", int_ty),
+            TupleEntry.labeled("b", str_ty),
+          ]),
+        ),
+    );
+  check(
+    string,
+    "labeled tuple locates by label name",
+    "b",
+    Haz3lcore.OutlineDifference.location(labeled_pair),
+  );
+  check(int, "labeled tuple folds agreeing entry", 1, labeled_pair.agree);
+
+  /* Sum with BadEntry and payload variants. */
+  let mk_var = (~payload=?, name) =>
+    ConstructorMap.Variant(
+      name,
+      ConstructorMap.mk_variant_ann(~ids=[Id.mk()], ()),
+      payload,
+    );
+  let sum_pair =
+    Haz3lcore.OutlineDifference.compare(
+      ~ctx=Ctx.empty,
+      ~expected=
+        Typ.fresh(
+          Sum([
+            mk_var(~payload=bool_ty, "Ok"),
+            mk_var(~payload=int_ty, "Err"),
+          ]),
+        ),
+      ~actual=
+        Typ.fresh(
+          Sum([
+            mk_var(~payload=bool_ty, "Ok"),
+            mk_var(~payload=str_ty, "Err"),
+            BadEntry(int_ty),
+          ]),
+        ),
+    );
+  check(
+    string,
+    "sum locates differing payload variant",
+    "Err",
+    Haz3lcore.OutlineDifference.location(sum_pair),
+  );
+  check(int, "sum folds agreeing variant beside BadEntry", 1, sum_pair.agree);
+  check(
+    bool,
+    "sum comparison uses Entry noun",
+    true,
+    switch (sum_pair.noun) {
+    | Entry => true
+    | Member => false
+    },
+  );
+
+  /* Parens and List, plus OutlineType compare mode with parenthesized tuple. */
+  let list_pair =
+    Haz3lcore.OutlineDifference.compare(
+      ~ctx=Ctx.empty,
+      ~expected=Typ.fresh(Parens(Typ.fresh(List(int_ty)))),
+      ~actual=Typ.fresh(Parens(Typ.fresh(List(bool_ty)))),
+    );
+  check(
+    string,
+    "parens around list locates element",
+    "element",
+    Haz3lcore.OutlineDifference.location(list_pair),
+  );
+
+  let paren_tuple_view =
+    Web.TypeComparisonView.draw(
+      ~place=Panel("paren-tuple", 72, 6),
+      ~globals=Test_ContextInspector.globals,
+      ~ctx=Ctx.empty,
+      ~expected=
+        Typ.fresh(
+          Parens(
+            Typ.fresh(Prod([Unlabeled(int_ty), Unlabeled(bool_ty)])),
+          ),
+        ),
+      ~actual=
+        Typ.fresh(
+          Parens(Typ.fresh(Prod([Unlabeled(int_ty), Unlabeled(str_ty)]))),
+        ),
+      () =>
+      []
+    )
+    |> List.hd_exn
+    |> H.unsafe_convert_exn;
+  check(
+    list(string),
+    "parenthesized tuple comparison highlights differing entries",
+    ["Bool", "String"],
+    texts(paren_tuple_view, ".mismatch-part"),
+  );
+
+  /* Fallback to actual.location when expected has no differing members. */
+  let subset_pair =
+    Haz3lcore.OutlineDifference.compare(
+      ~ctx=Ctx.empty,
+      ~expected=Typ.fresh(Sig(Open([Sig.val_item("a", int_ty)]))),
+      ~actual=
+        Typ.fresh(
+          Sig(
+            Open([Sig.val_item("a", int_ty), Sig.val_item("b", bool_ty)]),
+          ),
+        ),
+    );
+  check(
+    string,
+    "expected location is empty",
+    "",
+    subset_pair.expected.location,
+  );
+  check(
+    string,
+    "location falls back to actual.location",
+    "b",
+    Haz3lcore.OutlineDifference.location(subset_pair),
+  );
+};
+
 let tests = (
   "OutlineDifference",
   Alcotest.[
@@ -487,6 +700,7 @@ let tests = (
       `Quick,
       poly_wrapper_descends_to_differing_member,
     ),
+    test_case("core type forms coverage", `Quick, core_type_forms_coverage),
   ]
   @ QuickAndSlow.law(~quick=2, ~count=40, "mismatch", examples, mismatch),
 );
