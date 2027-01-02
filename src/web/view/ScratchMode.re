@@ -553,15 +553,8 @@ module Persist = {
       };
     let scratchpads =
       if (List.length(m.scratchpads) == List.length(present)) {
-        let present = Array.of_list(present);
-        let i = ref(0);
-        Model.Slides.map_caches(
-          m.scratchpads,
-          ~f=s => {
-            let now = present[i^];
-            incr(i);
-            restore(s, Some(now));
-          },
+        List.map2_exn(m.scratchpads, present, ~f=(s, now) =>
+          Model.Slides.same_version(s, restore(s, Some(now)))
         );
       } else {
         let by_name =
