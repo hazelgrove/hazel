@@ -11,6 +11,7 @@ type t = {
 let mk: (~id: Util.Id.t=?, ~spaces: int=?, shape) => t;
 let equal: (t, t) => bool;
 let id: t => Util.Id.t;
+let is_protected_operand: (~protect: Util.Id.t => bool, t) => bool;
 let shapes: t => (Nib.Shape.t, Nib.Shape.t);
 let shape_fitting: Nib.Shape.t => shape;
 let mk_fits_shape: (~id: Util.Id.t=?, Nib.Shape.t) => t;

@@ -20,7 +20,7 @@ let split_by_matching:
 let reassemble: t => t;
 let rescan: t => option(t);
 let regrout:
-  t =>
+  (~protect: Util.Id.t => bool, t) =>
   (
     (Segment.t, Nib.Shape.t, Segment.Trim.t),
     (Segment.Trim.t, Nib.Shape.t, Segment.t),
