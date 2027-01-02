@@ -882,6 +882,18 @@ let tests = (
   "TypeProj",
   [
     test_case(
+      "a hole's alias definition explains its single reading", `Quick, () =>
+      check(
+        bool,
+        "linked type in both modes",
+        true,
+        projector_shows_what_the_inspector_shows((
+          false,
+          AtOnce.exp("type t = Int in let x : t = ? in x"),
+        )),
+      )
+    ),
+    test_case(
       "The sidebar renders and copies holes separately from names", `Quick, () =>
       List.iter(
         [
