@@ -2402,11 +2402,7 @@ and uexp_to_info_map_core =
       );
     let recv_ctx =
       Ctx.note_known(
-        Ctx.TyVarMap.set(
-          Ctx.TyVarMap.empty,
-          ~key=recv_var,
-          ~data=info.known,
-        ),
+        Ctx.TyVarMap.set(Ctx.TyVarMap.empty, ~key=recv_var, ~data=info.known),
         recv_ctx,
       );
     let leave_recv = leaving(~inner=recv_ctx);
@@ -5966,7 +5962,9 @@ and uexp_to_info_map_core =
                 ~ancestors,
                 ~avoid=
                   lazy(
-                    Exp.free_vars(Exp.fresh(Module(List.map(rest, ~f=fst))))
+                    Exp.free_vars(
+                      Exp.fresh(Module(List.map(rest, ~f=fst))),
+                    )
                   ),
                 source,
                 m,

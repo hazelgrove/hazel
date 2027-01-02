@@ -2670,5 +2670,27 @@ let y : O.I.T = ? in y|},
         );
       },
     ),
+    test_case(
+      "a value-only import does not hide a free type variable from quantification",
+      `Quick,
+      () => {
+        check(
+          list(string),
+          "value-only import keeps type variable free",
+          [],
+          messages(
+            "module M = {let a = 1; let b = 2} in let f : a -> a = if (import M.(a) in ((? : a) == ?)) then fun x -> x else fun x -> x in f",
+          ),
+        );
+        check(
+          list(string),
+          "type import still binds the type name locally",
+          [],
+          messages(
+            "module M = {type a = Int} in let f = import M.(a) in fun (x : a) -> x + 1 in f(1)",
+          ),
+        );
+      },
+    ),
   ],
 );

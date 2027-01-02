@@ -609,7 +609,29 @@ let equality_with =
     | (Module(items1), Module(items2)) =>
       mod_items(alphas_exp, alphas_typ, items1, items2)
     | (Module(_), _) => false
-    | (Import(s, b), Import(t, c)) => exp'(s, t) && exp'(b, c)
+    | (Import(s, b), Import(t, c)) =>
+      if (exp'(s, t)) {
+        let names =
+          switch (s.term) {
+          | Dot(_, { term: Many(labels), _ }) =>
+            List.filter_map(labels, ~f=Label.name)
+          /* Only a dot with a member list imports names. */
+          | _ => []
+          };
+        let alphas_exp' = List.map(names, ~f=x => (x, x));
+        let alphas_typ' =
+          List.map(names, ~f=x =>
+            (TyVar.of_written(x), TyVar.of_written(x))
+          );
+        exp(
+          Alphas.combine(alphas_exp', alphas_exp),
+          Alphas.combine(alphas_typ', alphas_typ),
+          b,
+          c,
+        );
+      } else {
+        false;
+      }
     | (Import(_), _) => false
     | (ModuleExp(mp1, def1, body1), ModuleExp(mp2, def2, body2)) =>
       let (mp1, def1) =
@@ -839,7 +861,27 @@ let equality_with =
            (alphas_exp, Alphas.combine(alphas_typ', alphas_typ))
          )
     | (ModType(_, _), _) => None
-    | (ModImport(e1), ModImport(e2)) => binds_nothing(exp'(e1, e2))
+    | (ModImport(e1), ModImport(e2)) =>
+      if (exp'(e1, e2)) {
+        let names =
+          switch (e1.term) {
+          | Dot(_, { term: Many(labels), _ }) =>
+            List.filter_map(labels, ~f=Label.name)
+          /* Only a dot with a member list imports names. */
+          | _ => []
+          };
+        let alphas_exp' = List.map(names, ~f=x => (x, x));
+        let alphas_typ' =
+          List.map(names, ~f=x =>
+            (TyVar.of_written(x), TyVar.of_written(x))
+          );
+        Some((
+          Alphas.combine(alphas_exp', alphas_exp),
+          Alphas.combine(alphas_typ', alphas_typ),
+        ));
+      } else {
+        None;
+      }
     | (ModImport(_), _) => None
     | (ModExp(e1), ModExp(e2)) => binds_nothing(exp'(e1, e2))
     | (ModExp(_), _) => None
