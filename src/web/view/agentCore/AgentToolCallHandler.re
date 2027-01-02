@@ -64,7 +64,8 @@ let apply_overlay_action =
     /* A preceding structural edit in the same reply leaves editor.syntax stale
        until Editor.Update.calculate runs; otherwise reuse the current cache. */
     let syntax =
-      editor.editor.pending_edit || editor.editor.syntax.old
+      Poly.equal(editor.editor.pending_edit, `Edited)
+      || editor.editor.syntax.old
         ? CachedSyntax.init(z) : editor.editor.syntax;
     let (new_z, paths_to_expand, n_changed, unresolved) =
       List.fold_left(
@@ -172,6 +173,51 @@ let update =
       chat_id: Id.t,
     )
     : Result.t((Model.t, CodeWithStatics.Model.t)) => {
+  let full_statics = (z: Zipper.t): CachedStatics.t =>
+    CachedStatics.init(
+      ~settings=settings.core,
+      ~is_dynamic_term=false,
+      ~stitch=Fn.id,
+      ~root=Exp,
+      z,
+    );
+  /* A later tool in this same turn can reuse a deleted name before the
+     next send. Check expansions against the final, formatted program. */
+  let after_edit = (updated: CodeWithStatics.Model.t) => {
+    CodeWithStatics.StaticsDebounce.force_on_next := true;
+    let chat = ChatSystem.Utils.find_chat(chat_id, agent.chat_system);
+    let agent =
+      if (List.is_empty(chat.agent_view.expanded_paths)) {
+        agent;
+      } else {
+        let z = updated.editor.state.zipper;
+        let info_map =
+          switch (CachedStatics.offered_for(~settings=settings.core, z)) {
+          | _ when !settings.core.statics =>
+            CompositionGo.Public.mk_statics(z)
+          | Some(statics) => statics.info_map
+          | None =>
+            let statics = full_statics(z);
+            CachedStatics.offer(~settings=settings.core, z, statics);
+            statics.info_map;
+          };
+        let nodes = AgentContext.Utils.nodes(z, info_map);
+        let (agent_view, _) =
+          AgentContext.Utils.freshen_paths(chat.agent_view, nodes);
+        {
+          ...agent,
+          chat_system:
+            ChatSystem.Utils.update_chat(
+              {
+                ...chat,
+                agent_view,
+              },
+              agent.chat_system,
+            ),
+        };
+      };
+    Ok((agent, updated));
+  };
   switch (action) {
   | EditorAction(agent_editor_action) =>
     let action = Action.Structural(agent_editor_action);
@@ -185,16 +231,10 @@ let update =
       );
     switch (updated_editor) {
     | Ok(updated_editor) =>
-      CodeWithStatics.StaticsDebounce.force_on_next := true;
-      Ok((
-        agent,
-        CodeWithStatics.Model.{
-          editor: updated_editor,
-          statics: editor.statics,
-          dynamics: editor.dynamics,
-          context_menu: editor.context_menu,
-        },
-      ));
+      after_edit({
+        ...editor,
+        editor: updated_editor,
+      })
     | Error(err) =>
       switch (err) {
       | Action.Failure.Composition_action_failure(msg) =>
@@ -219,14 +259,6 @@ let update =
     let z = editor.editor.state.zipper;
     /* the editor's statics for this program when it has them; the new
        program's statics computed once, the editor's way, and offered to it */
-    let full_statics = (z: Zipper.t): CachedStatics.t =>
-      CachedStatics.init(
-        ~settings=settings.core,
-        ~is_dynamic_term=false,
-        ~stitch=Fn.id,
-        ~root=Exp,
-        z,
-      );
     let initial_info_map =
       switch (
         CachedStatics.for_zipper(~settings=settings.core, z, editor.statics)
@@ -278,12 +310,11 @@ let update =
             ~before=z,
             Materialize.all(new_z, ~root=Exp),
           )
-          |> LocalReformat.go_region(~before_pieces);
+          |> LocalReformat.go(~before=None, ~before_pieces);
         let new_editor_model = Editor.Model.mk(final_z, ~root=Exp);
         let new_code_with_statics =
           CodeWithStatics.Model.mk(new_editor_model);
-        CodeWithStatics.StaticsDebounce.force_on_next := true;
-        Ok((agent, new_code_with_statics));
+        after_edit(new_code_with_statics);
       };
     };
   | WorkbenchAction(workbench_action) =>

@@ -14,7 +14,7 @@ let statics_and_elab = (exp: Exp.t): (Statics.Map.t, Exp.t) =>
 
 let eval_info = (info_map: Statics.Map.t): EvalInfo.t =>
   EvalInfo.of_info_map(
-    ~probe_all=CoreSettings.on.probe_all,
+    ~probe_all=CoreSettings.(probing_all(on)),
     ~targets=Id.Map.empty,
     info_map,
   );

@@ -1,5 +1,5 @@
-# Evaluator benchmark: binder-heavy recursion, list traversal, case matches. #
-# Used by `hazel bench-eval` (parse+statics run once; evaluation is timed).  #
+# Evaluator benchmark: binder-heavy recursion, list traversal, case matches. 
+# Used by `hazel bench-eval` (parse+statics run once; evaluation is timed).  
 let fib : Int -> Int =
   fun n -> if n < 2 then n else fib(n - 1) + fib(n - 2)
 in

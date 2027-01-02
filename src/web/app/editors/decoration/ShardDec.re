@@ -99,6 +99,7 @@ let simple =
     (
       { font_metrics, tips: (l, r), measurement }: shard_dims,
       ~absolute=true,
+      ~path_attrs=[],
       ~attr=[],
       classes,
     )
@@ -108,6 +109,7 @@ let simple =
     ~measurement,
     ~base_cls=["shard"] @ classes,
     ~path_cls=[],
+    ~path_attrs,
     ~absolute,
     ~attr,
     path(

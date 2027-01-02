@@ -8,7 +8,14 @@ let by_first_name = (ctx, path) =>
   TypWalk.holds_this(path) ? path : Typ.canonical_path(ctx, path);
 
 /* What is known of the thing [this], as it is known of a thing without a name. */
-let relative = (~this: TyVar.t) =>
+let relative = (~this: TyVar.t) => {
+  let replace =
+    TypWalk.map_roots(path =>
+      switch (Typ.written_term(path)) {
+      | Var(x) when TyVar.equal(x, this) => Typ.temp(Path(This))
+      | _ => path
+      }
+    );
   Known.map_members(
     ~through=
       parts =>
@@ -17,14 +24,14 @@ let relative = (~this: TyVar.t) =>
           this,
           ~equal=TyVar.equal,
         ),
+    /* A chain of calls can share an arbitrarily long argument path.
+       Its free names are already known, as for the members above. */
     ~f=
-      TypWalk.map_roots(path =>
-        switch (path.term) {
-        | Var(x) when TyVar.equal(x, this) => Typ.temp(Path(This))
-        | _ => path
-        }
-      ),
+      path =>
+        List.mem(TypWalk.mentioned_vars(path), this, ~equal=TyVar.equal)
+          ? replace(path) : path,
   );
+};
 
 let of_var = ({ name, known, _ }: Ctx.var_entry): Known.t => {
   ...known,
@@ -61,14 +68,16 @@ let given = (ctx, fn, path): Known.t => {
 };
 /* The argument has already been checked. Its entries and their types
    are in parameter order, with the labels inferred there. */
-let call = (ctx, fn: Known.t, ty, arg: Known.t) =>
+let call = (ctx, fn: Known.t, ty, arg: Known.t) => {
+  let tuple = es => Typ.temp(Prod(es));
   given(
     ctx,
     fn,
-    Option.map2(fn.at, Definition.argument(ctx, ty, arg), ~f=(p, q) =>
+    Option.map2(fn.at, Definition.argument(~tuple, ctx, ty, arg), ~f=(p, q) =>
       Typ.temp(Path(Call(p, q)))
     ),
   );
+};
 let instantiate = (ctx, fn: Known.t, ty) =>
   given(
     ctx,
@@ -77,13 +86,13 @@ let instantiate = (ctx, fn: Known.t, ty) =>
   );
 
 let entries_of = (ctx, ty) =>
-  switch (Typ.term_of(Typ.head(ctx, ty))) {
+  switch (Typ.view(ctx, ty)) {
   | Prod(entries) => Some(List.map(entries, ~f=TupleEntry.value))
   /* Only tuples have entries. */
   | _ => None
   };
 let result_in = (ctx, ty) =>
-  switch (Typ.term_of(Typ.head(ctx, ty))) {
+  switch (Typ.view(ctx, ty)) {
   | Arrow(_, ty) => Some((ctx, ty))
   | Poly(params, ty) =>
     let (ctx, _, ty) = Typ.under_binder(ctx, params, ty);
@@ -95,7 +104,7 @@ let entry_in = (i, ctx, ty) =>
   Option.bind(entries_of(ctx, ty), ~f=List.nth(_, i))
   |> Option.map(~f=ty => (ctx, ty));
 let element_in = (ctx, ty) =>
-  switch (Typ.term_of(Typ.head(ctx, ty))) {
+  switch (Typ.view(ctx, ty)) {
   | List(ty) => Some((ctx, ty))
   /* No other type has elements. */
   | _ => None
@@ -109,7 +118,7 @@ let entry = (ctx, ty, k: Known.t, i): Known.t => {
   switch (k.at, it.at) {
   | (Some(this), None) =>
     let label =
-      switch (Typ.term_of(Typ.head(ctx, ty))) {
+      switch (Typ.view(ctx, ty)) {
       | Prod(entries) =>
         Option.bind(List.nth(entries, i), ~f=TupleEntry.known_label_name)
       /* Only tuples have entries. */
@@ -264,7 +273,7 @@ let speaks_of = (own, ty) =>
 
 /* Whether a path is made from others. */
 let rec is_made = (path: Typ.t) =>
-  switch (path.term) {
+  switch (Typ.written_term(path)) {
   | Path(Call(_) | Instantiate(_)) => true
   | Path(Select(p, _, _)) => is_made(p)
   /* A name. */
@@ -518,11 +527,12 @@ let rec forget =
   if (!is_gone(ty)) {
     ty;
   } else {
-    switch (Typ.head_and_args(ty)) {
-    | ({ term: Path(_), _ } as path, _) when is_gone(path) => left(path)
+    let (path, args) = Typ.head_and_args(ty);
+    switch (Typ.written_term(path), args) {
+    | (Path(_), _) when is_gone(path) => left(path)
     /* What is made of it can have a head that has nothing of it. */
     | (_, [_, ..._])
-    | ({ term: ProdExtension(_) | ProdProjection(_), _ }, []) =>
+    | (ProdExtension(_) | ProdProjection(_), []) =>
       let head = Typ.folded_head(ctx, ty);
       Typ.fast_equal(head, ty) ? TypWalk.map_parts(go, ty) : go(head);
     | (_, []) => TypWalk.map_parts(go, ty)
@@ -561,7 +571,7 @@ let rec join =
     let has_hidden = List.exists(paths, ~f=is_hidden);
     let has_no_type = path =>
       Typ.path_value_type(ctx, path)
-      |> Option.exists(~f=ty => Typ.is_unknown(Typ.head(ctx, ty)));
+      |> Option.exists(~f=ty => Typ.is_unknown(ctx, ty));
     let is_a_gap = path =>
       Known.is_a_hole(path)
       || Typ.is_some_hidden(path)
@@ -673,7 +683,7 @@ and join_members = (~join, ~joined, ~branching, ctx, typ, ks): Known.t => {
     };
   /* Those that a path speaks of, which can be first ones that say nothing. */
   let rec place_of = (path: Typ.t): option(place) =>
-    switch (path.term) {
+    switch (Typ.written_term(path)) {
     | Var(x) when TyVar.equal(x, self) => Some([])
     | Path(Select(p, ModuleStep, { term: Label(name), _ })) =>
       Option.map(place_of(p), ~f=place => place @ [name])
@@ -755,14 +765,14 @@ and join_members = (~join, ~joined, ~branching, ctx, typ, ks): Known.t => {
       List.exists(parts, ~f=Known.is_a_hole) ? hole : Typ.temp(Path(step));
     let calls =
       step(p =>
-        switch (p.term) {
+        switch (Typ.written_term(p)) {
         | Path(Call(f, x)) => Some((f, x))
         | _ => None
         }
       );
     let members =
       step(p =>
-        switch (p.term) {
+        switch (Typ.written_term(p)) {
         | Path(Select(p, kind, { term: Label(l), _ } as name)) =>
           Some((p, (kind, name, l)))
         | _ => None
@@ -774,10 +784,10 @@ and join_members = (~join, ~joined, ~branching, ctx, typ, ks): Known.t => {
       /* A tuple cannot itself be a member path. Join its corresponding
          entries, each of which can have a place of its own. */
       let rec argument = (xs: list(Typ.t)) =>
-        switch (xs) {
-        | [{ term: Prod(es), _ }, ..._] =>
+        switch (Option.map(List.hd(xs), ~f=Typ.written_term)) {
+        | Some(Prod(es)) =>
           let entries = (x: Typ.t) =>
-            switch (x.term) {
+            switch (Typ.written_term(x)) {
             | Prod(ys)
                 when
                   List.equal(
@@ -915,7 +925,7 @@ let outside = (ctx, ~branching, ~of_, ~hidden, place, ty): Typ.leaving => {
     speaks_of(hidden, ty)
       ? TypWalk.map_roots(
           path =>
-            switch (path.term) {
+            switch (Typ.written_term(path)) {
             | Path(Hidden(it))
                 when List.mem(hidden, it.name, ~equal=TyVar.equal) =>
               at_place(it)
@@ -936,7 +946,7 @@ let outside = (ctx, ~branching, ~of_, ~hidden, place, ty): Typ.leaving => {
       path;
     };
   let known = k =>
-    Known.is_nothing(k) && Typ.is_unknown(Typ.head(ctx, ty))
+    Known.is_nothing(k) && Typ.is_unknown(ctx, ty)
       ? unfinished(~typ=ty) : known(k);
   {
     typ,
@@ -977,7 +987,12 @@ let bind = (~ctx, ~scope, names) =>
     switch (Ctx.lookup_var_named(scope, x)) {
     | Some({ name, _ }: Ctx.var_entry) =>
       let k =
-        Known.map(k, ~f=path => Some(by_first_name(ctx, path)))
+        /* A module held by two names has the same first names in both.
+           Writing them relative to the new binder is particular to it. */
+        Known.map_in(
+          k, ~made=Definition.first_in_parts(Definition.scope(ctx)), ~f=path =>
+          Some(by_first_name(ctx, path))
+        )
         |> relative(~this=name);
       Known.is_nothing(k) ? map : Ctx.TyVarMap.set(map, ~key=name, ~data=k);
     | None => map
@@ -1008,9 +1023,7 @@ let bind = (~ctx, ~scope, names) =>
    members stand for these. */
 let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
   let head_at = (part, place) =>
-    Option.map(typ_in(part, place), ~f=ty =>
-      Typ.term_of(Typ.head(part.scope, ty))
-    );
+    Option.map(typ_in(part, place), ~f=ty => Typ.view(part.scope, ty));
   let same = Typ.same_path(~same_type=Typ.equal_up_to_aliases(ctx));
   /* Whether what is known at a place is the thing. One that is `•` can be it, or one
      with a gap. */
@@ -1051,7 +1064,7 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
       Option.value_map(known.at, ~default=Is_not, ~f=p =>
         is_thing(path, by_first_name(ctx, p))
       );
-    switch (itself, path.term, way) {
+    switch (itself, Typ.written_term(path), way) {
     | (
         Is_not,
         Path(Select(p, ModuleStep, { term: Label(name), _ })),
@@ -1089,7 +1102,7 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
       List.exists(Lazy.force(things), ~f=it => Option.is_some(is_there(it)))
         ? Sequence.filter_map(places, ~f=is_there) : Sequence.empty;
     let below =
-      switch (path.term) {
+      switch (Typ.written_term(path)) {
       | Path(Select(p, ModuleStep, { term: Label(name), _ })) =>
         let members =
           Sequence.filter_map(places_of(namer, p), ~f=((below, is)) =>
@@ -1114,17 +1127,20 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
       };
     Sequence.append(itself, below);
   };
-  let takes_argument = (fn, indices, { scope, _ } as part, place) => {
-    let expected =
-      Typ.path_value_type(scope, fn)
-      |> Option.bind(~f=MatchedTyp.arrow(scope))
-      |> Option.map(~f=fst);
-    let expected =
-      List.fold_right(indices, ~init=expected, ~f=(i, ty) =>
-        Option.bind(ty, ~f=ty =>
-          Option.bind(entries_of(scope, ty), ~f=List.nth(_, i))
-        )
-      );
+  /* The same argument can occur at different parameter types. Keep the
+     expected type at each candidate scope as we descend the tuple. */
+  let inputs_of = (around, fn) =>
+    List.filter_map(around.namers, ~f=({ at: { part, _ }, _ }) =>
+      Typ.path_value_type(part.scope, fn)
+      |> Option.bind(~f=MatchedTyp.arrow(part.scope))
+      |> Option.map(~f=((input, _)) => (part, input))
+    );
+  let at_entry = (inputs, i) =>
+    List.filter_map(inputs, ~f=((part, ty)) =>
+      entry_in(i, part.scope, ty) |> Option.map(~f=((_, ty)) => (part, ty))
+    );
+  let takes_argument = (inputs, { scope, _ } as part, place) => {
+    let expected = List.Assoc.find(inputs, part, ~equal=phys_equal);
     switch (expected, typ_in(part, place)) {
     | (Some(expected), Some(given)) =>
       let (fit, by_a_hole) =
@@ -1142,10 +1158,9 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
     };
   };
   /* `σ′@ζ.K` shows T if T is abstract in `σ′`. One that comes back to itself
-     through its module is a definition, and is shown by the same one. A `?` can be T. */
+     through its module is a definition, and is shown by the same one. A gradual type can be T. */
   let shows = (path, name, { scope, _ } as part, place) => {
     let member = Typ.project(path_in(part, place), [name]);
-    let is_hole = ty => Typ.is_unknown(Typ.head(scope, ty));
     switch (head_at(part, place)) {
     | Some(Unknown(_)) => Open
     | Some(Sig(s)) when !Sig.has_type(Sig.members(Sig.items(s)), name) =>
@@ -1156,7 +1171,7 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
         Typ.folded_member(scope, path),
         Typ.member_definition(scope, member),
       ) {
-      | (_, Some(definition)) when is_hole(definition) => Open
+      | (_, Some(definition)) when Typ.is_unknown(scope, definition) => Open
       | (Some(_), Some(definition))
           when
             !speaks_of(own, definition)
@@ -1222,7 +1237,7 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
           ~f=in_type(~found, around, None),
           ty,
         );
-      switch (ty.term) {
+      switch (Typ.written_term(ty)) {
       | Path(Select(owner, TypeStep, { term: Label(name), _ }))
           when speaks_of(own, thing(owner)) =>
         let owner = thing(owner);
@@ -1257,65 +1272,47 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
             };
           Sig.map_typ(in_type(~found, around, spot), item);
         };
-        {
-          ...ty,
-          term: Sig(Closed(ClosedSig.map(of_item, items))),
-        };
+        Typ.with_term(ty, Sig(Closed(ClosedSig.map(of_item, items))));
       | Parens(_)
       | Projector(_) => TypWalk.map_parts(in_type(~found, around, spot), ty)
       /* The parts that a thing of this type has: in them it goes on. */
-      | Arrow(argument, result) => {
-          ...ty,
-          term:
-            Arrow(
-              in_type(~found, around, None, argument),
-              in_part(
-                ~found,
-                around,
-                spot,
-                result_in,
-                Known.result_of,
-                result,
-              ),
+      | Arrow(argument, result) =>
+        Typ.with_term(
+          ty,
+          Arrow(
+            in_type(~found, around, None, argument),
+            in_part(~found, around, spot, result_in, Known.result_of, result),
+          ),
+        )
+      | Poly(params, result) =>
+        Typ.with_term(
+          ty,
+          Poly(
+            params,
+            in_part(~found, around, spot, result_in, Known.result_of, result),
+          ),
+        )
+      | List(element) =>
+        Typ.with_term(
+          ty,
+          List(
+            in_part(
+              ~found,
+              around,
+              spot,
+              element_in,
+              Known.element_of,
+              element,
             ),
-        }
-      | Poly(params, result) => {
-          ...ty,
-          term:
-            Poly(
-              params,
-              in_part(
-                ~found,
-                around,
-                spot,
-                result_in,
-                Known.result_of,
-                result,
-              ),
-            ),
-        }
-      | List(element) => {
-          ...ty,
-          term:
-            List(
-              in_part(
-                ~found,
-                around,
-                spot,
-                element_in,
-                Known.element_of,
-                element,
-              ),
-            ),
-        }
+          ),
+        )
       | Prod(entries) =>
         let of_entry = i =>
           in_part(~found, around, spot, entry_in(i), Known.entry(_, i));
-        {
-          ...ty,
-          term:
-            Prod(List.mapi(entries, ~f=i => TupleEntry.map(of_entry(i)))),
-        };
+        Typ.with_term(
+          ty,
+          Prod(List.mapi(entries, ~f=i => TupleEntry.map(of_entry(i)))),
+        );
       /* No thing of another type has a part with a type that is written in it. */
       | _ => TypWalk.map_parts(in_type(~found, around, None), ty)
       };
@@ -1336,10 +1333,7 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
     let go = of_path(around);
     /* `P(•) = •`, and so on, and what is made of `[·]` is one that is not known. */
     let rebuilt = (near, ~is_open, step): (nearness, Typ.t) => {
-      let made: Typ.t = {
-        ...path,
-        term: Path(step),
-      };
+      let made = Typ.with_term(path, Path(step));
       (
         near,
         is_open ? hole : Typ.has_a_gap(made) ? some_hidden(path) : made,
@@ -1352,29 +1346,45 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
     } else {
       nearer(
         Option.bind(takes, ~f=is => nearest(around, ~is, path)),
-        switch (path.term) {
+        switch (Typ.written_term(path)) {
         /* A member of what has a place itself was looked at already. */
         | Path(Select(p, kind, name)) =>
           let (near, p) = go(~takes=None, p);
           rebuilt(near, ~is_open=Known.is_a_hole(p), Select(p, kind, name));
         | Path(Call(f, x)) =>
           let (near_f, new_f) = go(f);
-          let rec argument = (indices, x: Typ.t) =>
-            switch (x.term) {
+          /* VALID for this call. A shared tuple needs one name for each
+             set of input types, regardless of the routes to it. */
+          let seen = ObjectTable.create();
+          let equal =
+            List.equal(((p, t), (q, u)) =>
+              phys_equal(p, q) && phys_equal(t, u)
+            );
+          let rec argument = (inputs, x: Typ.t) =>
+            switch (Typ.written_term(x)) {
             | Prod(es) =>
-              let (near, xs) =
-                List.mapi(es, ~f=(i, e) =>
-                  argument([i, ...indices], TupleEntry.value(e))
-                )
-                |> List.unzip;
-              (
-                List.fold(near, ~init=not_named, ~f=Int.max),
-                List.exists(xs, ~f=Known.is_a_hole)
-                  ? hole : Typ.temp(Prod(TupleEntry.with_values(es, xs))),
-              );
-            | _ => go(~takes=Some(takes_argument(f, indices)), x)
+              let names = ObjectTable.find_or_add(seen, x, () => ref([]));
+              switch (List.Assoc.find(names^, inputs, ~equal)) {
+              | Some(result) => result
+              | None =>
+                let (near, xs) =
+                  List.mapi(es, ~f=(i, e) =>
+                    argument(at_entry(inputs, i), TupleEntry.value(e))
+                  )
+                  |> List.unzip;
+                let result = (
+                  List.fold(near, ~init=not_named, ~f=Int.max),
+                  List.exists(xs, ~f=Known.is_a_hole)
+                    ? hole : Typ.temp(Prod(TupleEntry.with_values(es, xs))),
+                );
+                names := [(inputs, result), ...names^];
+                result;
+              };
+            | _ => go(~takes=Some(takes_argument(inputs)), x)
             };
-          let (near_x, x) = argument([], x);
+          /* No candidate will be tried for a path that needs no new name. */
+          let inputs = speaks_of(own, x) ? inputs_of(around, f) : [];
+          let (near_x, x) = argument(inputs, x);
           rebuilt(
             Int.max(near_f, near_x),
             ~is_open=Known.is_a_hole(new_f) || Known.is_a_hole(x),
@@ -1409,7 +1419,7 @@ let of_members = (ctx, ~siblings, k: Known.t, ty) => {
     List.exists(Typ.free_vars(ty), ~f=Ctx.TyVarMap.mem(siblings))
       ? TypWalk.map_roots(
           path =>
-            switch (path.term) {
+            switch (Typ.written_term(path)) {
             | Var(x) =>
               switch (Ctx.TyVarMap.find(siblings, x)) {
               | Some(Grammar.ValueRoot(label)) =>
@@ -1444,9 +1454,17 @@ type ending = {
 };
 
 let result =
-    (~ctx, ~only_type, ~ana, ~expected, ~typ as typ_of_all, k: Known.t)
+    (
+      ~ctx,
+      ~inner=ctx,
+      ~only_type,
+      ~ana,
+      ~expected,
+      ~typ as typ_of_all,
+      k: Known.t,
+    )
     : ending => {
-  let from_inside = from_inside(ctx, ~ana);
+  let from_inside = from_inside(inner, ~ana);
   let own_in = tys =>
     List.concat_map(tys, ~f=TypWalk.hidden_in) |> names |> from_inside;
   let typ = (~left=?, ty) => {
@@ -1501,7 +1519,7 @@ let result =
   /* A type that is lost is `?`, as it has an error. Where only the type is asked for no
      error is kept, and a recursive function gets that type: so it stays hidden. */
   let hidden = (path: Typ.t) =>
-    switch (path.term) {
+    switch (Typ.written_term(path)) {
     | Path(Select(owner, TypeStep, { term: Label(name), _ })) =>
       Typ.project(
         Typ.some_hidden(

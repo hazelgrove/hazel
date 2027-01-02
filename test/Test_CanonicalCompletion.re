@@ -531,7 +531,7 @@ f(1)|},
 /* === PHASE 4 TESTS: Linebreak Sensitivity ===
  *
  * Partition heuristics:
- * 1. BLANK LINE: Two consecutive linebreaks always partition (if incomplete before)
+ * 1. BLANK LINE: split unless a rule or an indented member continues below
  * 2. RELATIVE INDENT: After a linebreak, if content's indent is ≤ the incomplete
  *    tile's indent, partition there (if incomplete before)
  *
@@ -599,7 +599,7 @@ next|},
 next|},
   ),
   /* === Blank line tests (existing behavior preserved) === */
-  /* Blank line (two consecutive linebreaks) - always partitions */
+  /* A blank line ends an unfinished let. */
   test(
     ~name="let then blank line then var",
     ~input={|let x = 1
@@ -789,6 +789,72 @@ let run_completion_tests = (tests: list(completion_test)) =>
        );
      });
 
+/* A blank line may separate a case from its arms or two members of an
+   open body. A line belonging to neither still ends the partition. */
+let blank_cases =
+  [
+    Test_TypingOrder.has_value(
+      ~typed=true,
+      ("case 1\n\n| 1 => 7\n| _ => 3", "7"),
+    ),
+  ]
+  @ run_completion_tests([
+      test(
+        ~name="an empty line before the only rule",
+        ~input="case 1\n\n|1=>7",
+        ~expected="case 1\n\n|1=>7end",
+      ),
+      test(
+        ~name="suggested indentation and several empty lines between arms",
+        ~input="case 1\n  \n|1=>7\n\n\n|_=>3",
+        ~expected="case 1\n  \n|1=>7\n\n\n|_=>3end",
+      ),
+      test(
+        ~name="a dedented rule goes back to its outer case",
+        ~input="case 1\n| 1 =>\n  case 2\n\n  | 3 => 4\n\n| _ => 5",
+        ~expected="case 1\n| 1 =>\n  case 2\n\n  | 3 => 4end\n\n| _ => 5end",
+      ),
+      test(
+        ~name="the inner case starts beside its parent rule",
+        ~input="case 1\n| 1 => case 2\n  | 3 => 4\n\n| _ => 5",
+        ~expected="case 1\n| 1 => case 2\n  | 3 => 4end\n\n| _ => 5end",
+      ),
+      test(
+        ~name="the same dedent without a blank",
+        ~input="case 1\n| 1 => case 2\n  | 3 => 4\n| _ => 5",
+        ~expected="case 1\n| 1 => case 2\n  | 3 => 4end\n| _ => 5end",
+      ),
+      test(
+        ~name="no outer case to take a less indented rule",
+        ~input="case 1\n  | 1 => 7\n\n| _ => 3",
+        ~expected="case 1\n  | 1 => 7\n\n| _ => 3end",
+      ),
+      test(
+        ~name="ordinary content after the blank stays outside",
+        ~input="case 1\n| _ => 1\n\nx",
+        ~expected="case 1\n| _ => 1\nend~\nx",
+      ),
+    ]);
+
+let blank_members =
+  run_completion_tests([
+    test(
+      ~name="an indented member after a blank line belongs to the open module",
+      ~input="{\n  let x = 1;\n\n  let y = 2",
+      ~expected="{\n  let x = 1;\n\n  let y = 2}",
+    ),
+    test(
+      ~name="an indented specification belongs to the open signature",
+      ~input="1 : {\n  let x : Int;\n  \n  let y : Int",
+      ~expected="1 : {\n  let x : Int;\n  \n  let y : Int}",
+    ),
+    test(
+      ~name="a line at the left edge ends the open module",
+      ~input="{ let x=1\n\n0",
+      ~expected="{ let x=1}~\n\n0",
+    ),
+  ]);
+
 /* === Phase 5 golden tests: leading, middle, wraps, interplay ===
  * These document the completion heuristics:
  * - leading openers insert at the start of the closer's left-operand
@@ -826,6 +892,80 @@ let leading_tests = [
     ~name="leading and trailing interplay",
     ~input="(1, 2]",
     ~expected="([1, 2])",
+  ),
+  /* #2820: the maximal span `map : Int, Int -> Int` crosses the `:`,
+     and a paren there would make the pattern `(map : ...)` with the
+     trailing `-> Int` dangling. The largest WELL-FORMED placement is
+     after the `:`. */
+  test(
+    ~name="deleted annotation paren restores after the colon",
+    ~input="let map : Int, Int -> Int) -> Int = 1 in map",
+    ~expected="let map : (Int, Int -> Int) -> Int = 1 in map",
+  ),
+  /* The annotation ends at this closer, so the maximal span wins. */
+  test(
+    ~name="deleted pattern paren still wraps the annotation",
+    ~input="let map : Int, Int -> Int) = 1 in map",
+    ~expected="let (map : Int, Int -> Int) = 1 in map",
+  ),
+  /* the clamp is not `)`-specific: a `]` closer restores after the `:` */
+  test(
+    ~name="deleted annotation bracket restores after the colon",
+    ~input="let map : Int, Int -> Int] -> Int = 1 in map",
+    ~expected="let map : [Int, Int -> Int] -> Int = 1 in map",
+  ),
+  /* ...and in a case-rule pattern annotation */
+  test(
+    ~name="deleted annotation paren restores after the colon in case rule",
+    ~input="case 1 | x : Int, Int -> Int) -> Int => 1 end",
+    ~expected="case 1 | x : (Int, Int -> Int) -> Int => 1 end",
+  ),
+  test(
+    ~name="second annotated pattern",
+    ~input="let x:?,?)->?,y:?=? in x",
+    ~expected="let x:(?,?)->?,y:?=? in x",
+  ),
+  test(
+    ~name="cons pattern",
+    ~input="case [] | x:Int,Int)->Int::xs => 1 | _ => 0 end",
+    ~expected="case [] | x:(Int,Int)->Int::xs => 1 | _ => 0 end",
+  ),
+  test(
+    ~name="folded binder",
+    ~input="let ^^fold(x):A,B)->C=0 in x",
+    ~expected="let ^^fold(x):(A,B)->C=0 in x",
+  ),
+  test(
+    ~name="folded type",
+    ~input="let x:^^fold(A),B)->C=0 in x",
+    ~expected="let x:(^^fold(A),B)->C=0 in x",
+  ),
+  test(
+    ~name="implicit type hole",
+    ~input="let x:,B)->C=0 in x",
+    ~expected="let x:(?,B)->C=0 in x",
+  ),
+  test(
+    ~name="arrow before a literal pattern",
+    ~input="case ? | x:Int,Int)->Int,0 => 1 | _ => 0 end",
+    ~expected="case ? | x:(Int,Int)->Int,0 => 1 | _ => 0 end",
+  ),
+  test(
+    ~name="list domain before a boolean pattern",
+    ~input="case ? | x:Int,Int]->Int,true => 1 | _ => 0 end",
+    ~expected="case ? | x:[Int,Int]->Int,true => 1 | _ => 0 end",
+  ),
+  test(
+    ~name="second annotation keeps its binder",
+    ~input="let x:Int,y:Int,Int)->Int=? in x",
+    ~expected="let x:Int,y:(Int,Int)->Int=? in x",
+  ),
+  /* negative: no inner start makes the tail well-formed, so the maximal
+     placement is kept */
+  test(
+    ~name="deleted annotation paren keeps maximal span when none fits",
+    ~input="let map : Int, Int) + 1 = 1 in map",
+    ~expected="let (map : Int, Int) + 1 = 1 in map",
   ),
 ];
 
@@ -966,6 +1106,12 @@ let frontier_tests = [
    sort-legal junctions; closers excluded; ambiguity falls back) === */
 let trailing_junction_tests = [
   test_sep(
+    ~name="semicolon on the outside of an unfinished test",
+    ~input="test 1 == 1 ;\n2",
+    ~expected="test 1 == 1 end ;\n2",
+    ~expected_no_sep="test 1 == 1end ;\n2",
+  ),
+  test_sep(
     ~name="deleted else restored at junction",
     ~input="if true then 1 2",
     ~expected="if true then 1 else 2",
@@ -1039,6 +1185,18 @@ let edit_complete = (acts: list(Action.t)): string => {
 let edit_case = (~name, ~acts, ~expected) =>
   test_case(name, `Quick, () =>
     check(string_testable, name, expected, edit_complete(acts))
+  );
+
+/* A suggestion can leave an extra hole to the right of its closer.
+   The skeleton can attach that hole as the closer's left operand. */
+let suggested_closers =
+  List.map(
+    [(")", "(?)"), ("]", "[?]"), ("}", "{?}")], ~f=((closer, expected)) =>
+    edit_case(
+      ~name="opener before a suggested " ++ closer,
+      ~acts=[Buffer(Set(LLM(closer)))],
+      ~expected,
+    )
   );
 
 /* `case fun in |` leaves an orphan `|` at a sort where Rule has no row.
@@ -1849,6 +2007,12 @@ let tab_case = (~name, ~acts, ~tabs=1, ~expected, ()) =>
 
 let tab_dispatch_tests = [
   tab_case(
+    ~name="Finish after the matched closer when its operand is full",
+    ~acts=Test_Editing.mk("¦x)"),
+    ~expected="(x)¦",
+    (),
+  ),
+  tab_case(
     ~name="Tab puts then at the focus of the wrapped selection",
     ~acts=Test_Editing.mk("if a¦") @ [Action.Select(All), Insert("(")],
     ~expected="(if a then ¦?)",
@@ -1885,14 +2049,14 @@ let tab_dispatch_tests = [
     ~name="multi-delimiter chip: second tab takes the next",
     ~acts=Test_Editing.mk("let _: (Int, Bool) ¦"),
     ~tabs=2,
-    ~expected="let _: (Int, Bool) = ? in ¦?",
+    ~expected="let _: (Int, Bool) = ¦? in ?",
     (),
   ),
   tab_case(
     ~name="witness: tab completes the arrow like typing",
     ~acts=
       Test_Editing.mk("case x | 1 =¦") @ [move_l, move_l, move_r, move_r],
-    ~expected="case x | 1 =>¦?",
+    ~expected="case x | 1 => ¦?",
     (),
   ),
   tab_case(
@@ -1904,7 +2068,7 @@ let tab_dispatch_tests = [
   tab_case(
     ~name="coalesced end+paren: innermost only, symbolic spacing",
     ~acts=Test_Editing.mk("(case x | 1 => 2¦"),
-    ~expected="(case x | 1 => 2 end¦",
+    ~expected="(case x | 1 => 2 end ¦",
     (),
   ),
 ];
@@ -1926,7 +2090,8 @@ let tabs_vs_materialize = (~name, ~acts, ()) =>
         CanonicalCompletion.materialize_all(
           ~sort=Sort.Exp,
           Zipper.unselect_and_zip(~erase_buffer=true, z0),
-        )
+        ).
+          completed_seg
         |> print_seg;
       let rec tab_out = (z, fuel) =>
         fuel <= 0
@@ -2065,8 +2230,9 @@ let entry_stability_tests = [
   edit_case(
     ~name="bar alone: end stays after the rule",
     ~acts=Test_Editing.mk("let new_fun =\nfun foo ->\ncase foo\n|¦\n2"),
+    /* the line after a bare `|` is in its pattern (`=>` pending) */
     ~expected=
-      "let new_fun =\n  fun foo ->\n    case foo\n    |\n    2=>?endin?",
+      "let new_fun =\n  fun foo ->\n    case foo\n    |\n      2=>?endin?",
   ),
   edit_case(
     ~name="bar pattern arrow: end stays after the rule",
@@ -2122,6 +2288,118 @@ let placement_guard_tests = [
 /* Inline deleted form heads: the sort clamp lands a restored head
    at the nearest span fitting its interior slot (clippable sorts),
    while Exp-slot wrappers keep their maximal span. */
+/* Deleting the opening bracket of an arrow domain preserves both
+   parts of a tuple pattern when the editor completes it. */
+let restores_domain = ((((left, right), (before, tail)), a, b)) => {
+  let after = a ++ "," ++ b ++ right ++ "->Int" ++ tail;
+  let actual =
+    edit_complete(
+      Test_Editing.mk(before ++ left ++ "¦" ++ after) @ [destruct_l],
+    );
+  String.equal(actual, before ++ left ++ after)
+  || QCheck.Test.fail_reportf("restores_domain: got %s", actual);
+};
+
+let domain_law = {
+  let atom = QCheck.oneof_list(["Int", "Bool", "?"]);
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=20,
+    "restores_domain",
+    QCheck.triple(
+      QCheck.pair(
+        QCheck.oneof_list([("(", ")"), ("[", "]")]),
+        QCheck.oneof_list([
+          ("let x:", ",y:Int=? in x"),
+          ("let x:Int,y:", "=? in x"),
+          ("case ? | x:", ",0 => 1 | _ => 0 end"),
+        ]),
+      ),
+      atom,
+      atom,
+    ),
+    restores_domain,
+  );
+};
+
+/* A partial edit can leave adjacent pieces molded at different sorts.
+   Keep the pattern and type molds of x:A while changing one shard. */
+let placement_after_edit = (name, change, expected) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let seg = Option.value_exn(Parser.to_segment(~root=Pat, "x:A,B)->C"));
+      let edited =
+        List.map(seg, ~f=p =>
+          switch (p) {
+          | Piece.Tile(t) => Piece.Tile(change(t))
+          | Secondary(_)
+          | Grout(_)
+          | Projector(_) => p
+          }
+        );
+      let result =
+        CanonicalCompletion.complete_segment_deep(~sort=Pat, edited);
+      check(
+        string_testable,
+        name,
+        expected,
+        print_seg(result.completed_seg),
+      );
+    },
+  );
+
+let continuation_guards = [
+  edit_case(
+    ~name="qualified constructor before an annotated binder",
+    ~acts=
+      Test_Editing.mk("case ? | (M.C,x:(¦Int,Int)->Int) => 1 | _ => 0 end")
+      @ [destruct_l],
+    ~expected="case ? | (M.C,x:(Int,Int)->Int) => 1 | _ => 0 end",
+  ),
+  edit_case(
+    ~name="qualified constructor inside a labeled field",
+    ~acts=
+      Test_Editing.mk(
+        "case ? | (a=M.C,b=x:(¦Int,Int)->Int) => 1 | _ => 0 end",
+      )
+      @ [destruct_l],
+    ~expected="case ? | (a=M.C,b=x:(Int,Int)->Int) => 1 | _ => 0 end",
+  ),
+  edit_case(
+    ~name="labeled pattern keeps the arrow inside its annotation",
+    ~acts=
+      Test_Editing.mk("case ? | (a=x:(¦Int,Int)->Int,b=y) => 1 | _ => 0 end")
+      @ [destruct_l],
+    ~expected="case ? | (a=x:(Int,Int)->Int,b=y) => 1 | _ => 0 end",
+  ),
+  placement_after_edit(
+    "a type comma cannot start the wrapped operand",
+    t =>
+      Tile.has_label(t, [":"])
+        ? {
+          ...t,
+          form: Compound(Comma),
+          sort: Typ,
+        }
+        : t,
+    "x,(A,B)->C",
+  ),
+  placement_after_edit(
+    "a function arrow opens a body",
+    t =>
+      Tile.is_paren_shaped(t)
+        ? {
+          ...t,
+          form: Compound(Fun),
+          sort: Exp,
+        }
+        : t,
+    "funx:A,B->?->C",
+  ),
+];
+
 let head_restoration_tests = [
   edit_case(
     ~name="inline second let head restores at its pattern",
@@ -2210,7 +2488,7 @@ let clippable_guard_tests = {
            families still missing, patterns remain clippable. Module names
            take parameter groups and fact names take identifiers. Neither
            accepts anything close to the expression frontier. */
-        "Exp 68/90 | Pat 13/90 | Typ 19/90 | TPat 7/90 | Rul 1/90 | MPat 7/90 | Hyp 3/90",
+        "Exp 69/91 | Pat 14/91 | Typ 20/91 | TPat 8/91 | Rul 1/91 | MPat 8/91 | Hyp 4/91",
         table,
       )
     ),
@@ -2334,7 +2612,86 @@ let depth_count_tests = [
   ),
 ];
 
+/* === Projected content ===
+   A projector piece (a slider on a literal, say) is an operand like any
+   tile, so it counts as content on either side of a junction. Each test
+   parses `input`, then replaces every tile spelled `projected` with a
+   slider projector over it before completing. */
+let project_token = (token: string, seg: Segment.t): Segment.t => {
+  let (module S) = ProjectorInit.to_module(Slider);
+  let model =
+    switch (S.init(Exp(Language.IdTagged.FreshGrammar.Exp.int(1)))) {
+    | Some(m) => m
+    | None => fail("slider should init on an int")
+    };
+  List.map(
+    ~f=
+      Base.map_piece(~f_piece=(rec_call, p: Piece.t) =>
+        switch (p) {
+        | Tile(t) when List.equal(String.equal, Tile.label(t), [token]) =>
+          Piece.Projector(ProjectorCore.mk(Slider, p, model))
+        | _ => rec_call(p)
+        }
+      ),
+    seg,
+  );
+};
+
+let projected_junctions = {
+  let inputs =
+    List.map(junction_tests @ trailing_junction_tests, ~f=t => t.input);
+  let gen = rs => {
+    let input = Programs.pick(inputs, rs);
+    let token =
+      String.contains(input, '2') && QCheck.Gen.bool(rs) ? "2" : "1";
+    (
+      token,
+      QCheck_Util.fuzz_whitespace(QCheck_Util.gen_whitespace(rs), input),
+    );
+  };
+  QCheck.make(~print=QCheck.Print.(pair(string, string)), gen);
+};
+
+/* Putting a slider on an operand commutes with completing the delimiters. */
+let projection_commutes_with_completion = ((token, input)) => {
+  let seg = must_parse(input);
+  let project = project_token(token);
+  let complete = seg =>
+    CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg).
+      completed_seg;
+  let projected = project(seg);
+  let observe = seg => (print_seg(seg), count_incomplete_deep(seg));
+  print_seg(projected) != print_seg(seg)
+  && observe(complete(projected)) == observe(project(complete(seg)));
+};
+
+let projected_content_tests =
+  [
+    edit_case(
+      ~name="deleted first bar follows a projected scrutinee",
+      ~acts=Test_Editing.mk("case ^^slider(1) |¦ 2 => 3 end") @ [destruct_l],
+      ~expected="case ^^slider(1) | 2 => 3 end",
+    ),
+    test_case(
+      "a projected next line keeps the semicolon outside the test", `Quick, () =>
+      check(
+        bool,
+        "the slider follows the semicolon",
+        true,
+        projection_commutes_with_completion(("2", "test 1 == 1 ;\n2")),
+      )
+    ),
+  ]
+  @ QuickAndSlow.law(
+      ~quick=20,
+      ~count=1000,
+      "projecting an operand commutes with completion",
+      projected_junctions,
+      projection_commutes_with_completion,
+    );
+
 let tests: list((string, list(Alcotest.test_case(unit)))) = [
+  ("CanonicalCompletion: projected-content", projected_content_tests),
   (
     "CanonicalCompletion: depth",
     run_completion_tests(depth_tests) @ depth_count_tests,
@@ -2343,6 +2700,9 @@ let tests: list((string, list(Alcotest.test_case(unit)))) = [
     "CanonicalCompletion: closer-severance",
     run_completion_tests(severance_tests),
   ),
+  ("CanonicalCompletion: blank lines in a case", blank_cases),
+  ("CanonicalCompletion: blank lines between members", blank_members),
+  ("CanonicalCompletion: suggested closers", suggested_closers),
   ("CanonicalCompletion: head-restoration", head_restoration_tests),
   ("CanonicalCompletion: reassociation-guards", probe_tests),
   ("CanonicalCompletion: closer-vs-separator", probe2_tests),
@@ -2375,7 +2735,10 @@ let tests: list((string, list(Alcotest.test_case(unit)))) = [
     "CanonicalCompletion: multi-incomplete",
     run_completion_tests(multi_incomplete_tests),
   ),
-  ("CanonicalCompletion: leading", run_completion_tests(leading_tests)),
+  (
+    "CanonicalCompletion: leading",
+    run_completion_tests(leading_tests) @ domain_law @ continuation_guards,
+  ),
   ("CanonicalCompletion: middle", run_completion_tests(middle_tests)),
   ("CanonicalCompletion: junction", run_completion_tests(junction_tests)),
   ("CanonicalCompletion: frontier", run_completion_tests(frontier_tests)),

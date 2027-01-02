@@ -25,6 +25,8 @@ and seen = {
   at: value,
   calls: list(closure),
   stuck: option(stuck),
+  /* The extension whose labels may collide, if that is why the head is unknown. */
+  pending_extension: option(closure),
 }
 and stuck =
   | Needs_itself(need_of_itself)
@@ -191,6 +193,7 @@ let scope: (~casts: bool=?, Ctx.t) => scope = {
 type found = {
   of_part: ObjectTable.t(Part.t, facts),
   first_names: ObjectTable.t(Typ.t, unit),
+  first_in_parts: Known.made,
   of_ended: ObjectTable.t(Grammar.hidden(IdTagged.IdTag.t), path),
   mutable module_: option(path),
 };
@@ -198,6 +201,7 @@ let found_in: (scope, list(TyVar.t)) => found = {
   let make = () => {
     of_part: ObjectTable.create(),
     first_names: ObjectTable.create(),
+    first_in_parts: Known.made(),
     of_ended: ObjectTable.create(),
     module_: None,
   };
@@ -215,6 +219,9 @@ let found_in: (scope, list(TyVar.t)) => found = {
 
 let first_names = (s, path) =>
   found_in(s, TypWalk.free_vars(path)).first_names;
+
+let first_in_parts = (s, parts) =>
+  found_in(s, TypWalk.mentioned_vars_in_parts(parts)).first_in_parts;
 
 let no_args = (): at_args => {
   closures: ObjectTable.create(),
@@ -459,6 +466,7 @@ let made = head => {
   at: Made(head),
   calls: [],
   stuck: None,
+  pending_extension: None,
 };
 /* An error on the way, or a hole. */
 let nothing = Done(made(unknown));
@@ -576,6 +584,7 @@ let rec look = (s, v: value): seen =>
       at: v,
       calls: [],
       stuck: None,
+      pending_extension: None,
     }
   | Closure({ found: Some(seen), _ }) => seen
   | Closure(c) =>
@@ -700,6 +709,7 @@ and reduce = (s, { part, env, _ } as c: closure): outcome => {
       at: Closure(c),
       calls: [],
       stuck: None,
+      pending_extension: None,
     });
   /* What it is reduced to. */
   let then_ = outcome =>
@@ -824,6 +834,13 @@ and reduce = (s, { part, env, _ } as c: closure): outcome => {
     };
   | Extend(a, b) =>
     let (left, right) = (operand(a), operand(b));
+    let pending = () =>
+      then_(
+        Done({
+          ...made(unknown),
+          pending_extension: Some(c),
+        }),
+      );
     switch (left.head, right.head) {
     | (Prod(l), Prod(r)) =>
       let product =
@@ -841,8 +858,17 @@ and reduce = (s, { part, env, _ } as c: closure): outcome => {
       switch (product) {
       | Some(tuple) => give(Prod(tuple))
       /* A label that is a hole could be one of the other's. */
-      | None => nothing
+      | None => pending()
       };
+    | (Unknown(_), Prod(_)) when Option.is_some(left.pending_extension) =>
+      pending()
+    | (Prod(_), Unknown(_)) when Option.is_some(right.pending_extension) =>
+      pending()
+    | (Unknown(_), Unknown(_))
+        when
+          Option.is_some(left.pending_extension)
+          && Option.is_some(right.pending_extension) =>
+      pending()
     /* Only tuples extend each other: an error where it is written
        (Mark.TypWantProduct). */
     | _ => nothing_of([left, right])
@@ -954,6 +980,7 @@ and member = (s, { env, _ } as c: closure, p: path, name): outcome => {
       at: Closure(c),
       calls: [],
       stuck: None,
+      pending_extension: None,
     });
   let nothing = then_(nothing);
   switch (signature_at(s, p)) {
@@ -1268,24 +1295,13 @@ and known_of_field = (s, p: path, name) =>
   | Nothing => Known.member(p.about, name)
   };
 
-let argument = (ctx, ty, k: Known.t) =>
+let argument = (~tuple, ctx, ty, k: Known.t) =>
   switch (k.at, k.parts) {
   | (None, Entries(parts)) =>
     let s = scope(ctx);
     switch (head_of(s, of_typ(s, ty))) {
     | Prod({ entries, _ }) =>
-      arguments(
-        s,
-        ~leaf=Option.some,
-        ~tuple=
-          es =>
-            {
-              term: Grammar.Prod(es),
-              annotation: IdTagged.IdTag.temp(),
-            },
-        entries,
-        parts,
-      )
+      arguments(s, ~leaf=Option.some, ~tuple, entries, parts)
     | _ => None
     };
   | _ => k.at
@@ -1435,6 +1451,7 @@ let in_one_order = (members: list((string, Part.member))) =>
    order. */
 let rec parts_of = (~casts, head: head): (string, list(child)) =>
   switch (head) {
+  | Unknown(Dynamic) => ("dynamic", [])
   | Unknown(_) => ("?", [])
   | Atom(c) => ("a" ++ Atom.show_cls(c), [])
   | DrvQuoteTy(q) => ("d" ++ DrvSort.show(q), [])
@@ -1466,7 +1483,8 @@ let rec parts_of = (~casts, head: head): (string, list(child)) =>
         | Named(name) => quoted(name)
         | NoLabel => ","
         /* When it runs, one that is written at one place is one label. */
-        | UnknownLabel => casts ? "=" ++ quoted(Label.show(l)) : "="
+        | UnknownLabel =>
+          casts ? "=" ++ quoted(Id.to_string(Label.site(l))) : "="
         }
       };
     (
@@ -1764,33 +1782,42 @@ let under = (s, ~at, body: Part.t, env) => {
    module in it that is a hole. An argument can be one object in many places, and is
    gone into once. */
 let types_in_path = (p: path): list(value) => {
+  /* Even flat bindings can nest a call in the next call's argument.
+     Visit each shared path once, root before steps, without a frame per call. */
   let seen = ObjectTable.create();
-  let rec go = p =>
-    switch (ObjectTable.find(seen, p)) {
-    | Some () => []
-    | None =>
-      ObjectTable.set(seen, p, ());
-      let root =
-        switch (p.root) {
-        | Unfinished(provenance) => [Made(Unknown(provenance))]
-        | Tuple(es) => List.concat_map(es, ~f=e => go(TupleEntry.value(e)))
-        | Module(_)
-        | Ended(_)
-        | The(_)
-        | Literal(_)
-        | Nobody => []
-        };
-      root
-      @ List.concat_map(
-          p.steps,
-          ~f=
-            fun
-            | Field(_) => []
-            | Argument(p, _) => go(p)
-            | Types(args) => args,
-        );
+  let push_step = (step, rest) =>
+    switch (step) {
+    | Field(_) => rest
+    | Argument(p, _) => [`Path(p), ...rest]
+    | Types(args) => [`Types(args), ...rest]
     };
-  go(p);
+  let rec go = (pending, rev) =>
+    switch (pending) {
+    | [] => List.rev(rev)
+    | [`Types(args), ...rest] => go(rest, List.rev_append(args, rev))
+    | [`Path(p), ...rest] when Option.is_some(ObjectTable.find(seen, p)) =>
+      go(rest, rev)
+    | [`Path(p), ...rest] =>
+      ObjectTable.set(seen, p, ());
+      let rest = List.fold_right(p.steps, ~init=rest, ~f=push_step);
+      switch (p.root) {
+      | Unfinished(provenance) =>
+        go(rest, [Made(Unknown(provenance)), ...rev])
+      | Tuple(es) =>
+        go(
+          List.fold_right(es, ~init=rest, ~f=(e, tail) =>
+            [`Path(TupleEntry.value(e)), ...tail]
+          ),
+          rev,
+        )
+      | Module(_)
+      | Ended(_)
+      | The(_)
+      | Literal(_)
+      | Nobody => go(rest, rev)
+      };
+    };
+  go([`Path(p)], []);
 };
 
 /* Whether a type with this head has a part that [is_here] holds of, in the tree
@@ -2176,7 +2203,7 @@ let needs = (s, v: value): list(need) => {
    end. It has no kind, and [on_endless] is told. [on_look]: is told each look. */
 let at_new =
     (
-      ~on_endless=() => (),
+      ~on_endless=_ => (),
       ~on_look=(_: seen) => (),
       s,
       ~params=0,
@@ -2185,6 +2212,13 @@ let at_new =
     )
     : (int, head) => {
   let rec go = (~opened=[], n, then_, { head, _ } as seen) => {
+    let repeats = id =>
+      switch (List.findi(opened, ~f=(_, p: Part.t) => p.id == id)) {
+      | None => false
+      | Some((i, _)) =>
+        on_endless(List.take(opened, i + 1));
+        true;
+      };
     on_look(seen);
     switch (then_) {
     | [name, ...then_] when n >= params =>
@@ -2195,14 +2229,11 @@ let at_new =
     | []
     | [_, ..._] =>
       switch (head) {
-      | Abs(Some(_), { id, _ }, _)
-          when List.mem(opened, id, ~equal=Int.equal) =>
-        on_endless();
-        (n, unknown);
+      | Abs(Some(_), { id, _ }, _) when repeats(id) => (n, unknown)
       | Abs(Some(k), body, env) =>
         let args = Array.init(k, ~f=i => Unknown_type(New(n + i)));
         go(
-          ~opened=[body.id, ...opened],
+          ~opened=[body, ...opened],
           n + k,
           then_,
           look(s, value(s, body, [Args(args), ...env])),
@@ -2210,13 +2241,9 @@ let at_new =
       /* A hole for the parameters: how many come here is not known, so none that
          comes later is counted, but it can come to itself as any other. */
       | Abs(None, body, env) =>
-        if (!List.mem(opened, body.id, ~equal=Int.equal)) {
+        if (!repeats(body.id)) {
           let under = look(s, value(s, body, [Args([||]), ...env]));
-          ignore(
-            go(~opened=[body.id, ...opened], n, [], under): (int, head),
-          );
-        } else {
-          on_endless();
+          ignore(go(~opened=[body, ...opened], n, [], under): (int, head));
         };
         (n, head);
       | _ => (n, head)
@@ -2250,15 +2277,28 @@ let on_the_way = (s, seen: seen): list(closure) => {
   of_seen(seen);
 };
 
-let circle = (s, v): list(Part.t) => {
+let head_circle = (s, v): list(Part.t) => {
   let found = ref([]);
-  let on_look = ({ stuck, _ }: seen) =>
+  /* An endless kind repeats an abstraction rather than getting stuck
+     looking for a head. Keep the parts so sibling starts agree on the
+     same cycle even when they encounter different abstractions first. */
+  let on_look = ({ stuck, _ }: seen) => {
     switch (stuck) {
     | Some(Needs_itself({ circle, _ })) => found := found^ @ circle
     | Some(Misapplied)
     | None => ()
     };
-  ignore(at_new(~on_look, s, v): (int, head));
+  };
+  ignore(
+    at_new(~on_look, ~on_endless=opened => found := opened, s, v): (
+                                                                    int,
+                                                                    head,
+                                                                  ),
+  );
+  found^;
+};
+
+let circle = (s, v) => {
   let rec taken = (part: Part.t) =>
     switch (part.form) {
     | Project(_)
@@ -2267,7 +2307,7 @@ let circle = (s, v): list(Part.t) => {
     /* An entry is taken by no other form. */
     | _ => []
     };
-  List.concat_map(found^, ~f=taken);
+  List.concat_map(head_circle(s, v), ~f=taken);
 };
 
 let is_unknown_applied = (s, v): bool => {
@@ -2275,7 +2315,7 @@ let is_unknown_applied = (s, v): bool => {
   let why = ref(None);
   let (_, head) =
     at_new(
-      ~on_endless=() => is_endless := true,
+      ~on_endless=_ => is_endless := true,
       ~on_look=({ stuck, _ }) => why := stuck,
       s,
       v,
@@ -2304,10 +2344,10 @@ let is_contractive = (ctx, ty: Typ.t): bool =>
       | None => ()
       };
     ignore(
-      at_new(~on_endless=not_, ~on_look, s, value(s, part, [])): (
-                                                                   int,
-                                                                   head,
-                                                                 ),
+      at_new(~on_endless=_ => not_(), ~on_look, s, value(s, part, [])): (
+                                                                    int,
+                                                                    head,
+                                                                    ),
     );
     is_contractive^;
   /* Only a definition comes back to itself. */
@@ -2478,16 +2518,16 @@ let labels_end = (s, v): bool => {
 /* RULE. A type is one of functions if it is an arrow, or a `?`, which can be one, or a
    `poly` whose body is. The least set: `type F = poly a -> F` is none, and
    `type F(b) = poly a -> F([b])`, which grows, is none either. */
-let is_function = (s, v): bool => {
+let function_form = (s, v) => {
   let says = ((), { head, at, _ }: seen) =>
     switch (head) {
-    | Unknown(_)
-    | Arrow(_) => [Here()]
+    | Unknown(_) => [Here(`Unknown)]
+    | Arrow(_) => [Here(`Arrow)]
     | Poly(_, body, env) => [In(None, (), under(s, ~at, body, env))]
     /* No other type is applied to a value. */
     | _ => []
     };
-  Option.is_some(nearest_that_says(s, ~says, (), v));
+  Option.map(nearest_that_says(s, ~says, (), v), ~f=snd);
 };
 
 /* A module that a path goes through is none of this type's. */

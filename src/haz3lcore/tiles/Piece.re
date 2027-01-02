@@ -131,6 +131,30 @@ let is_linebreak: t => bool =
 
 let is_whitespace = (p: t): bool => is_space(p) || is_linebreak(p);
 
+let is_multiline_comment: t => bool =
+  fun
+  | Secondary({ content: Comment(text), _ }) => String.contains(text, '\n')
+  | Secondary({ content: UnclosedComment(_) | Whitespace(_), _ })
+  | Grout(_)
+  | Tile(_)
+  | Projector(_) => false;
+
+let is_unclosed_comment: t => bool =
+  fun
+  | Secondary({ content: UnclosedComment(_), _ }) => true
+  | Secondary({ content: Comment(_) | Whitespace(_), _ })
+  | Grout(_)
+  | Tile(_)
+  | Projector(_) => false;
+
+/* A note and a recovered opener both extend up to a hard line break. */
+let ends_line: t => bool =
+  fun
+  | Secondary({ content, _ }) => Token.ends_line(content)
+  | Grout(_)
+  | Tile(_)
+  | Projector(_) => false;
+
 let is_grout: t => bool =
   fun
   | Grout(_) => true
@@ -140,6 +164,15 @@ let is_secondary: t => bool =
   fun
   | Secondary(_) => true
   | _ => false;
+
+/* Whether the piece is something the user wrote: a tile, or a projector
+   standing in for one. Grout and secondary (whitespace, comments) are not. */
+let is_content: t => bool =
+  fun
+  | Tile(_)
+  | Projector(_) => true
+  | Grout(_)
+  | Secondary(_) => false;
 
 let is_tile: t => option(Tile.t) =
   fun
@@ -160,6 +193,11 @@ let is_semi: t => bool =
   fun
   | Tile(t) => Tile.is_semi(t)
   | _ => false;
+
+let is_sequence_separator = (p: t): bool =>
+  Option.exists(is_tile(p), ~f=t =>
+    Sort.equal(t.sort, Exp) && Tile.is_semi(t)
+  );
 
 let is_dot: t => bool =
   fun

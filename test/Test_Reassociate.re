@@ -870,7 +870,7 @@ let wrap_reassociate_tests = [
    what is around the caret cannot put the two together. */
 
 let complete_count = (label, z: Zipper.t): int =>
-  Test_Editing.find_tiles_by_label(label, Zipper.zip(z))
+  Test_Editing.find_tiles_by_label(label, Zipper.unselect_and_zip(z))
   |> List.filter(~f=Tile.is_complete)
   |> List.length;
 
@@ -1087,7 +1087,7 @@ in
     () => {
       let z =
         perform_all(
-          Test_Editing.mk("[let a = ¦1 in a\n# in c#")
+          Test_Editing.mk("[let a = ¦1 in a\n# in c")
           @ Test_Editing.string_to_ltr_actions("let b = ")
           @ [Move(End), ToggleLineComment],
         );

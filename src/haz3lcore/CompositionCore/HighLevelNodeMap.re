@@ -1,7 +1,6 @@
 open Util;
 open Language;
 open Language.Statics;
-open OptUtil.Syntax;
 open Poly;
 
 module Utils = {
@@ -26,23 +25,20 @@ module Utils = {
     | UnOp(_, e)
     | Test(e)
     | Parens(e)
-    | Filter(_, e)
     | Closure(_, e)
     | Asc(e, _)
     | FixF(_, e, _)
-    | Use(_, e)
     | TypAp(e, _)
     | TypFun(_, e, _)
-    | DeferredAp(e, _)
     | Dot(e, _)
     | HintedTest(e, _) => [e]
-    | Let(_, e1, e2)
     | Seq(e1, e2)
     | Ap(_, e1, e2)
     | TupleExtension(e1, e2)
     | Cons(e1, e2, _)
     | ListConcat(e1, e2, _)
     | BinOp(_, e1, e2) => [e1, e2]
+    | DeferredAp(e, args) => [e, ...List.map(args, ~f=TupleEntry.value)]
     | Tuple(es) => List.map(~f=TupleEntry.value, es)
     | ListLit((es, _)) => es
     | If(e1, e2, e3) => [e1, e2, e3]
@@ -58,115 +54,20 @@ module Utils = {
     | Atom(_)
     | Constructor(_, _)
     | LivelitName(_)
-    | TyAlias(_)
-    | Theorem(_, _, _)
     | Forall(_, _)
     | Projector(_, _)
     | Var(_)
-    | Module(_) => []
-    | ModuleExp(_, def, body) => [def, body]
     | DrvQuote(_) => []
+    /* build_children handles these before asking for ordinary children.
+       The proposition of a theorem does not contribute outline nodes. */
+    | Module(_)
+    | Let(_)
+    | TyAlias(_)
+    | ModuleExp(_)
+    | Theorem(_)
+    | Use(_)
+    | Filter(_) => []
     };
-  };
-
-  let top_level_term_of =
-      (~start_point: Info.t, ~info_map: Id.Map.t(Info.t)): option(Info.t) => {
-    let initial_nominee =
-      switch (start_point) {
-      | InfoExp({ user_term: term, _ }) =>
-        switch (Exp.term_of(term)) {
-        | Let(_) => Some(start_point) // if it is a let binding, then this term is a nominee
-        | TyAlias(_) => Some(start_point) // if it is a type binding, then this term is a nominee
-        | ModuleExp(_) => Some(start_point) // if it is a module binding, then this term is a nominee
-        | Module(_) => Some(start_point)
-        | _ => None
-        }
-      | _ => None
-      };
-
-    let rec search_for_top_level_node =
-            (
-              ~candidates: list(Id.t),
-              ~departure_point: Info.t,
-              ~nominee: option(Info.t),
-            ) => {
-      switch (candidates) {
-      | [candidate, ...rest] =>
-        let candidate = Id.Map.find_exn(info_map, candidate);
-        let nominee =
-          switch (candidate) {
-          | InfoExp({ user_term: term, _ }) =>
-            switch (Exp.term_of(term)) {
-            | Let(pat, def, body) =>
-              let pat_id = Pat.rep_id(pat);
-              let def_id = Exp.rep_id(def);
-              let body_id = Exp.rep_id(body);
-              /* Fn-sugar lets desugar to Let(f, Fun(args, def), body) in
-                 statics, so the ancestor chain reaches this Let via the
-                 synthetic Fun wrapper rather than pat/def/body directly;
-                 any chain position is necessarily inside the binding. */
-              if (Option.is_some(SugaredLet.detect(pat))
-                  || Id.equal(def_id, Info.id_of(departure_point))
-                  || Id.equal(body_id, Info.id_of(departure_point))
-                  || Id.equal(pat_id, Info.id_of(departure_point))) {
-                // if it is, then set this is as the new nominee for the top-level node
-                Some(
-                  candidate,
-                );
-              } else {
-                nominee;
-              };
-            | TyAlias(tpat, tdef, body) =>
-              let tpat_id = TPat.rep_id(tpat);
-              let tdef_id = Typ.rep_id(tdef);
-              let body_id = Exp.rep_id(body);
-              if (Id.equal(tdef_id, Info.id_of(departure_point))
-                  || Id.equal(body_id, Info.id_of(departure_point))
-                  || Id.equal(tpat_id, Info.id_of(departure_point))) {
-                Some(candidate);
-              } else {
-                nominee;
-              };
-            /* A literal holds the items that build_children puts in the
-               outline. The caret may also be on the braces themselves. */
-            | Module(_) => Some(candidate)
-            | ModuleExp(mp, def, body) =>
-              let mp_id = MPat.rep_id(mp);
-              let def_id = Exp.rep_id(def);
-              let body_id = Exp.rep_id(body);
-              if (Option.is_some(SugaredLet.detect(MPat.to_pat(mp)))
-                  || Id.equal(def_id, Info.id_of(departure_point))
-                  || Id.equal(body_id, Info.id_of(departure_point))
-                  || Id.equal(mp_id, Info.id_of(departure_point))) {
-                Some(candidate);
-              } else {
-                nominee;
-              };
-            | _ => nominee
-            }
-          | _ => nominee
-          };
-        search_for_top_level_node(
-          ~candidates=rest,
-          ~departure_point=candidate,
-          ~nominee,
-        );
-      | [] => nominee
-      };
-    };
-
-    search_for_top_level_node(
-      ~candidates=Info.ancestors_of(start_point),
-      ~departure_point=start_point,
-      ~nominee=initial_nominee,
-    );
-  };
-
-  let get_oldest_ancestor =
-      (info: Info.t, info_map: Id.Map.t(Info.t)): Info.t => {
-    List.last(Info.ancestors_of(info))
-    |> Option.bind(~f=Id.Map.find(info_map))
-    |> Option.value(~default=info);
   };
 };
 
@@ -217,7 +118,7 @@ module Namer = {
     | Ap(pat1, _) => mk_name_from_pat(pat1)
     | Atom(_) => "{atom}"
     | Invalid(_) => "{invalid}"
-    | Projector(_, _) => "{projector}"
+    | Projector(_, p) => mk_name_from_pat(p)
     };
   };
 
@@ -225,6 +126,7 @@ module Namer = {
     switch (tpat.term) {
     | Var(name) => TyVar.written(name)
     | Invalid(name) => name
+    | Nonrec(head)
     | Param(head, _) => mk_name_from_tpat(head)
     | Tuple(tps) =>
       "("
@@ -248,19 +150,32 @@ module Namer = {
     };
   };
 
-  let mk_name = (info: Info.t): string => {
+  /* One label for all the variables a pattern binds, in written order.
+     The editor and the outline have different fallbacks for holes. */
+  let bound_name = pat =>
+    switch (Pat.bound_vars(pat)) {
+    | [] => None
+    | [name] => Some(name)
+    | names => Some("(" ++ String.concat(~sep=", ", names) ++ ")")
+    };
+
+  let name_with = (name_of_pat, info: Info.t): string => {
     switch (info) {
     | InfoExp({ user_term: term, _ }) =>
-      switch (Exp.term_of(term)) {
-      | Let(pat, _, _) => mk_name_from_pat(pat)
-      | TyAlias(tpat, _, _) => mk_name_from_tpat(tpat)
-      | ModuleExp(mp, _, _) => mk_name_from_mpat(mp)
-      | _ => raise(Failure("Not a valid expression to make a name from"))
+      switch (DefForm.binding(term)) {
+      | Some({ binder, _ }) =>
+        switch (binder) {
+        | Pat(p) => name_of_pat(p)
+        | TPat(p) => mk_name_from_tpat(p)
+        | MPat(p) => mk_name_from_mpat(p)
+        | Hyp(h) => Option.value(Hyp.name(h), ~default="{hypothesis hole}")
+        }
+      | None => raise(Failure("Expected a binding"))
       }
     | InfoMod({ user_term: item, _ }) =>
       switch (item.term) {
       | ModLet(pat, _)
-      | ModRenamed(_, pat, _) => mk_name_from_pat(pat)
+      | ModRenamed(_, pat, _) => name_of_pat(pat)
       | ModType(tpat, _) => mk_name_from_tpat(tpat)
       | ModuleMod(mp, _) => mk_name_from_mpat(mp)
       | ModVal(name, _) => name
@@ -272,6 +187,14 @@ module Namer = {
     | _ => raise(Failure("Not a valid term to make a name from"))
     };
   };
+
+  let mk_name = name_with(mk_name_from_pat);
+  let outline_name =
+    name_with(pat =>
+      Option.value_or_thunk(bound_name(SugaredLet.binder(pat)), ~default=() =>
+        mk_name_from_pat(pat)
+      )
+    );
 };
 
 /* The info of the nearest form that has parts, such as a `let` or an operator,
@@ -281,7 +204,7 @@ let rec nearest_form =
         (z: Zipper.t, info_map: Id.Map.t(Info.t), d: Direction.t)
         : option(Info.t) => {
   let has_parts = (p: Piece.t): bool =>
-    !Piece.is_secondary(p) && !Piece.is_grout(p) && !Piece.is_convex(p);
+    Piece.is_content(p) && !Piece.is_convex(p);
   let indicated =
     Indicated.for_index(z)
     |> Option.map(~f=(i: Indicated.piece) => i.piece)
@@ -348,6 +271,7 @@ let children_of = (node_map: t, node: node): list(node) => {
   List.map(~f=(id: Id.t) => find(node_map, id), node.children);
 };
 
+[@for_tests]
 let siblings_of = (node_map: t, node: node): list(node) => {
   List.map(~f=(id: Id.t) => find(node_map, id), node.siblings);
 };
@@ -411,43 +335,26 @@ let rec build_children =
   let exp_to_info = (term: Exp.t): Info.t =>
     Utils.exp_to_info(term, info_map);
 
-  let typ_to_info = (term: Typ.t): Info.t =>
-    Utils.typ_to_info(term, info_map);
-
   switch (candidate) {
   | InfoExp({ user_term: term, _ }) =>
-    switch (Exp.term_of(term)) {
-    | Let(_, def, body) =>
-      // Add this node to the node map
-      let new_path = path @ [Info.id_of(candidate)];
-      let node_map = init_node(candidate, new_path, node_map);
-      // 1. Find children
+    switch (DefForm.parts(term), term.term) {
+    | (Some({ binding, value, body, _ }), _) =>
       let node_map =
-        build_children(exp_to_info(def), new_path, node_map, info_map);
-      // 2. Find siblings
-      // use "old" path for siblings!!
+        switch (binding) {
+        | None => node_map
+        | Some(_) =>
+          let new_path = path @ [Info.id_of(candidate)];
+          let node_map = init_node(candidate, new_path, node_map);
+          /* Only evaluated definitions contain nested value bindings.
+             A theorem's proposition is part of its header. */
+          switch (value) {
+          | Some(def) =>
+            build_children(exp_to_info(def), new_path, node_map, info_map)
+          | None => node_map
+          };
+        };
       build_children(exp_to_info(body), path, node_map, info_map);
-    // It is also useful to add type defintions to the def-structured AST
-    | TyAlias(_, typ, body) =>
-      // Add this node to the node map
-      let new_path = path @ [Info.id_of(candidate)];
-      let node_map = init_node(candidate, new_path, node_map);
-      // 1. Find children (although, not sure if necessary for type defs)
-      let node_map =
-        build_children(typ_to_info(typ), new_path, node_map, info_map);
-      // 2. Find siblings
-      // use "old" path for siblings!!
-      build_children(exp_to_info(body), path, node_map, info_map);
-    | ModuleExp(_, def, body) =>
-      // Add this node to the node map (module M = def in body)
-      let new_path = path @ [Info.id_of(candidate)];
-      let node_map = init_node(candidate, new_path, node_map);
-      // 1. Find children (the module body)
-      let node_map =
-        build_children(exp_to_info(def), new_path, node_map, info_map);
-      // 2. Find siblings (continuation after "in")
-      build_children(exp_to_info(body), path, node_map, info_map);
-    | Module(items) =>
+    | (None, Module(items)) =>
       /* Module literal: the binding items are nodes at this path, siblings
          of one another like a binding chain, each with its definition's
          nodes as children. A bare expression item is its expression. */
@@ -470,7 +377,7 @@ let rec build_children =
                 let def_info =
                   switch (Mod.def(item)) {
                   | Some(Exp(def)) => Some(exp_to_info(def))
-                  | Some(Typ(typ)) => Some(typ_to_info(typ))
+                  | Some(Typ(typ)) => Some(Utils.typ_to_info(typ, info_map))
                   | Some(
                       Pat(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) |
                       Hyp(_) |
@@ -552,6 +459,7 @@ let build_siblings_and_trim = (node_map: t): t => {
   node_map;
 };
 
+[@for_tests]
 let gather_top_level = (node_map: t): list(Id.t) => {
   // If the node has no parent, then it is a top-level node
   // XXX: Hacky, cause it could be done more efficiently either on the fly or in
@@ -573,8 +481,9 @@ let split_path = (path: string): list(string) => {
   String.split_on_chars(path, ~on=['/', '.']);
 };
 
-let id_path_to_name_path = (id_path: list(Id.t), node_map: t): list(string) => {
-  List.map(~f=(id: Id.t) => id_to_name(node_map, id), id_path);
+let id_path_to_name_path =
+    (~name=id_to_name, id_path: list(Id.t), node_map: t): list(string) => {
+  List.map(~f=name(node_map), id_path);
 };
 
 /** Paths may carry a trailing `#k` (1-based) selecting the k-th binding, in
@@ -613,13 +522,20 @@ let sort_ids_in_program_order = (node_map: t, ids: list(Id.t)): list(Id.t) => {
 };
 
 let matches_for_path = (node_map: t, path_names: list(string)): list(Id.t) => {
-  // Convert each node's path (list of Ids) to a list of names and compare
-  // XXX: O(n) in bindings (not program size); fine until node maps get large.
-  Id.Map.to_alist(node_map)
-  |> List.filter_map(~f=((id: Id.t, node: node)) =>
-       id_path_to_name_path(node.path, node_map) == path_names
-         ? Some(id) : None
-     )
+  /* Keep existing edit addresses, including their #k numbering. If no
+     such address exists, accept the path as shown in the outline. */
+  let nodes = Id.Map.to_alist(node_map);
+  let matching = name =>
+    List.filter_map(nodes, ~f=((id, node: node)) =>
+      id_path_to_name_path(~name, node.path, node_map) == path_names
+        ? Some(id) : None
+    );
+  (
+    switch (matching(id_to_name)) {
+    | [] => matching((map, id) => Namer.outline_name(find(map, id).info))
+    | ids => ids
+    }
+  )
   |> sort_ids_in_program_order(node_map);
 };
 
@@ -649,7 +565,7 @@ let path_to_id_opt = (node_map: t, path: string): option(Id.t) => {
   };
 };
 
-/** Map nodes are keyed by the **binding** expression (Let / TyAlias / ModuleExp).
+/** Map nodes are keyed by the binding, including theorem and module items.
     [[Select.term]] + syntax projectors must target the **definition** (rhs), not the whole binding. */
 let binding_id_to_syntax_projector_target_id =
     (node_map: t, binding_id: Id.t): option(Id.t) => {
@@ -658,12 +574,7 @@ let binding_id_to_syntax_projector_target_id =
   | Some(node) =>
     switch (node.info) {
     | InfoExp({ user_term: term, _ }) =>
-      switch (Exp.term_of(term)) {
-      | Let(_, def, _) => Some(Exp.rep_id(def))
-      | TyAlias(_, typ, _) => Some(Typ.rep_id(typ))
-      | ModuleExp(_, def, _) => Some(Exp.rep_id(def))
-      | _ => None
-      }
+      Option.map(DefForm.binding(term), ~f=b => Any.rep_id(b.def))
     | InfoMod({ user_term: item, _ }) =>
       Mod.def(item) |> Option.map(~f=Any.rep_id)
     | InfoDrv(_)
@@ -877,16 +788,12 @@ let node_of_cursor =
 };
 
 let build = (zipper: Zipper.t, info_map: Id.Map.t(Info.t)): option(t) => {
-  // Move to a valid, non-secondary, non-grout, non-convex term
-  switch (
-    {
-      let* current_term = nearest_form(zipper, info_map, Left);
-      Utils.top_level_term_of(~start_point=current_term, ~info_map);
-    }
-  ) {
+  /* The caret can be outside every binding even when another branch
+     contains one. Use the same program root that statics checked. */
+  let root = MakeTerm.from_zip_for_sem(zipper, ~root=Exp).term;
+  switch (Id.Map.find(info_map, Exp.rep_id(root))) {
   | None => None
-  | Some(top_level_term) =>
-    let oldest_ancestor = Utils.get_oldest_ancestor(top_level_term, info_map);
+  | Some(oldest_ancestor) =>
     let dummy_root = Id.mk();
     // This info is NEVER used, just for the sake of the algorithm and
     // to avoid making this an optional type solely for the dummy root...

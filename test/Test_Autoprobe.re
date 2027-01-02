@@ -219,6 +219,51 @@ let tyalias_tests = [
   ),
 ];
 
+/* Putting a definition before a let preserves the caret probe in its RHS. */
+let continuation_probe = ((family, header)) =>
+  auto(
+    ~name=Form.show_family(family) ++ " preserves the continuation probe",
+    ~input=header ++ "let x = ¦5 in x + 1",
+    ~probed="5",
+  );
+
+let definition_form_tests =
+  List.map(Test_DefForm.def_families, ~f=continuation_probe)
+  @ [
+    auto(
+      ~name="theorem: cursor in body probes body",
+      ~input="theorem t = true in ¦x + 1",
+      ~probed="x + 1",
+    ),
+    auto(
+      ~name="theorem: cursor on keyword does not probe the whole program",
+      ~input="¦theorem t = true in x + 1",
+      ~probed="<none>",
+    ),
+    /* A cursor inside a header that is never evaluated probes nothing, as on
+       its keyword: it must not fall back to probing the cursor's subterm. */
+    auto(
+      ~name="theorem: cursor in proposition probes nothing",
+      ~input="let x = 1 in theorem t = ¦true in x",
+      ~probed="<none>",
+    ),
+    auto(
+      ~name="theorem: cursor in a let inside the proposition probes nothing",
+      ~input="theorem t = (let a = ¦true in a) in 1",
+      ~probed="<none>",
+    ),
+    auto(
+      ~name="filter: cursor in pattern probes nothing",
+      ~input="hide ¦1 in 2",
+      ~probed="<none>",
+    ),
+    auto(
+      ~name="use: cursor in type probes nothing",
+      ~input="use Fl¦oat in 2",
+      ~probed="<none>",
+    ),
+  ];
+
 /* fn-def sugar anchors the param pattern separately
  * (function_sugar_param_anchors) so params probe on the header line. */
 let param_anchor_tests = [
@@ -289,16 +334,13 @@ let param_anchor_tests = [
   ),
 ];
 
-/* Mirrors step_into_call_stack. Regression: sugar defs resolved to
-   "<no body>" because Pat.bindings dropped the function name. */
-let step_into_resolution = (~fn: string, program: string): (string, string) => {
+let head_program = (program: string) => {
   let zipper =
     switch (Parser.to_zipper(~root=Exp, program)) {
     | Some(z) => z
     | None => fail("parse: " ++ program)
     };
-  let root_segment = Zipper.unselect_and_zip(zipper);
-  let MakeTerm.{ term, _ } = MakeTerm.go(root_segment);
+  let MakeTerm.{ term, _ } = MakeTerm.go(Zipper.unselect_and_zip(zipper));
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   let syntax =
@@ -313,38 +355,45 @@ let step_into_resolution = (~fn: string, program: string): (string, string) => {
     | Some(seg) => Printer.of_segment(~holes=" ", seg)
     | None => "<not-in-syntax>"
     };
-  let binding_id =
-    Id.Map.fold(info_map, ~init=None, ~f=(~key as _id, ~data as info, acc) =>
-      switch (acc, info) {
-      | (Some(_), _) => acc
-      | (
-          None,
-          Info.InfoExp({ user_term: { term: Ap(_, fexpr, _), _ }, _ }),
-        ) =>
-        switch (IdTagged.term_of(fexpr)) {
-        | Var(n) when n == fn =>
-          Statics.Map.lookup(IdTagged.rep_id(fexpr), info_map)
-          |> Option.bind(~f=Info.get_binding_site)
-        | _ => None
+  let find = (pred: Exp.t => bool): Id.t =>
+    switch (
+      Id.Map.fold(info_map, ~init=None, ~f=(~key as id, ~data as info, acc) =>
+        switch (acc, info) {
+        | (None, Info.InfoExp({ user_term, _ })) when pred(user_term) =>
+          Some(id)
+        | _ => acc
         }
-      | _ => acc
+      )
+    ) {
+    | Some(id) => id
+    | None => fail("no matching term in: " ++ program)
+    };
+  (info_map, render, find);
+};
+
+/* Resolve through the same static lookup that stepping uses. */
+let step_into_resolution = (~fn: string, program: string): (string, string) => {
+  let (info_map, render, find) = head_program(program);
+  let ap_id =
+    find(e =>
+      switch (e.term) {
+      | Ap(_, f, _) =>
+        switch (Exp.strip_wrappers(f).term) {
+        | Var(n) => String.equal(n, fn)
+        | _ => false
+        }
+      | _ => false
       }
     );
-  switch (binding_id) {
-  | None => ("<no binding>", "<no binding>")
-  | Some(bid) =>
-    switch (
-      Statics.Map.enclosing_let_of_binding(~statics=info_map, ~binding_id=bid)
-    ) {
-    | None => ("<no body>", "<no body>")
-    | Some(body_id) =>
-      let param =
-        switch (ProbePerform.function_sugar_param_anchors(info_map, body_id)) {
-        | [] => "<none>"
-        | ps => ps |> List.map(~f=render) |> String.concat(~sep=" | ")
-        };
-      (render(body_id), param);
-    }
+  switch (ProbePerform.static_callee(info_map, ap_id)) {
+  | None => ("<no body>", "<no body>")
+  | Some((body_id, params)) =>
+    let param =
+      switch (params) {
+      | [] => "<none>"
+      | ps => ps |> List.map(~f=render) |> String.concat(~sep=" | ")
+      };
+    (render(body_id), param);
   };
 };
 
@@ -411,9 +460,9 @@ let step_into_tests = [
   ),
 ];
 
-/* The syntax that each call in [program] records as the definition of what it
-   calls, for all expressions probed. */
-let called_definitions = (program: string): list(string) => {
+/* Collect evaluator samples for all probed expressions and keep the syntax
+   and statics needed to step through the same frames. */
+let evaluated_probes = (program: string) => {
   let zipper =
     switch (Parser.to_zipper(~root=Exp, program)) {
     | Some(z) => z
@@ -427,7 +476,12 @@ let called_definitions = (program: string): list(string) => {
     Id.Map.filter_mapi(info_map, ~f=(~key as id, ~data as info) =>
       switch (info) {
       | InfoExp(_) =>
-        Some(Sample.{ refs: Statics.Map.refs_in(info_map, id) })
+        Some(
+          Sample.{
+            full: false,
+            refs: Statics.Map.refs_in(info_map, id),
+          },
+        )
       | InfoPat(_)
       | InfoTyp(_)
       | InfoTPat(_)
@@ -446,17 +500,24 @@ let called_definitions = (program: string): list(string) => {
       ~env=Builtins.env_init,
       elaborated,
     );
+  (zipper, syntax, info_map, EvaluatorState.get_probes(state));
+};
+
+let evaluated_calls = program => {
+  let (zipper, syntax, info_map, probes) = evaluated_probes(program);
+  let stacks =
+    Id.Map.fold(probes, ~init=[], ~f=(~key as _, ~data as samples, stacks) =>
+      List.map(samples, ~f=(sample: Sample.t) => sample.call_stack) @ stacks
+    );
+  (zipper, syntax, info_map, stacks);
+};
+
+let called_definitions = program => {
+  let (_, syntax, _, stacks) = evaluated_calls(program);
   let ids =
-    Id.Map.fold(
-      EvaluatorState.get_probes(state),
-      ~init=[],
-      ~f=(~key as _, ~data as samples, ids) =>
-      List.concat_map(samples, ~f=(sample: Sample.t) =>
-        List.filter_map(sample.call_stack, ~f=(frame: CallStack.frame) =>
-          frame.fn_def_id
-        )
-      )
-      @ ids
+    List.concat_map(
+      stacks,
+      ~f=List.filter_map(~f=(frame: CallStack.frame) => frame.fn_def_id),
     );
   List.map(ids, ~f=id =>
     switch (TermData.segment(id, syntax.term_data)) {
@@ -493,6 +554,177 @@ let called_definition_tests = [
     ~name="a written typfun and what is in it",
     ~program="let id = typfun a -> fun (x : a) -> x in id@<Int>(1)",
     ~definitions=["fun (x : a) -> x", "typfun a -> fun (x : a) -> x"],
+  ),
+];
+
+/* Function-position heads seen through Parens/Projector wrappers: probing the
+ * function name of `(f)(2)` probes the call, and step-into resolves the
+ * callee statically, as for a bare `f(2)`. */
+let head_target = (~name, ~fn, ~program, ~probed) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let (info_map, render, find) = head_program(program);
+      let var_id =
+        find(e =>
+          switch (IdTagged.term_of(e)) {
+          | Var(n) => n == fn
+          | _ => false
+          }
+        );
+      check(
+        list(string),
+        "probed",
+        probed,
+        ProbeTargets.target_subterm_ids(var_id, info_map)
+        |> List.map(~f=render),
+      );
+    },
+  );
+
+/* Stepping with a real frame reaches the parameter of the called function. */
+let step_through_alias = (definition, head) => {
+  let program = definition ++ " in let g = f in " ++ head ++ "(1)";
+  test_case(
+    program,
+    `Quick,
+    () => {
+      let (z, syntax, info_map, stacks) = evaluated_calls(program);
+      let (frame, rest) =
+        List.find_map_exn(
+          stacks,
+          ~f=
+            fun
+            | [{ fn_def_id: Some(_), _ } as frame, ...rest] =>
+              Some((frame, rest))
+            | _ => None,
+        );
+      let statics: CachedStatics.t = {
+        ...CachedStatics.empty,
+        info_map,
+      };
+      let info = Option.value_exn(Statics.Map.lookup(frame.id, info_map));
+      check(
+        bool,
+        "the probe can dispatch Step Into for this call",
+        true,
+        Option.exists(Sample.Focus.cur_var_ap(info), ~f=Id.equal(frame.id)),
+      );
+      let jumped =
+        ProbePerform.go(~syntax, ~statics, StepInto(rest, frame), z);
+      let id = Option.value_exn(Indicated.index(jumped));
+      switch (Statics.Map.lookup(id, info_map)) {
+      | Some(InfoPat({ user_term: { term: Var("x"), _ }, _ })) => ()
+      | _ => fail("Step Into missed parameter x")
+      };
+    },
+  );
+};
+
+/* Equal names in the two positions have distinct probe targets. */
+let call_positions =
+  test_case(
+    "only the head of (f)(f) probes the call",
+    `Quick,
+    () => {
+      let (info_map, _, find) = head_program("let f(x) = x in (f)(f)");
+      let call =
+        find(e =>
+          switch (e.term) {
+          | Ap(_) => true
+          | _ => false
+          }
+        );
+      switch (Statics.Map.lookup(call, info_map)) {
+      | Some(InfoExp({ user_term: { term: Ap(_, head, arg), _ }, _ })) =>
+        let target = (id, expected) =>
+          check(
+            list(string),
+            "target ids",
+            [Id.to_string(expected)],
+            List.map(
+              ProbeTargets.target_subterm_ids(id, info_map),
+              ~f=Id.to_string,
+            ),
+          );
+        let arg = Exp.rep_id(Exp.strip_wrappers(arg));
+        target(Exp.rep_id(Exp.strip_wrappers(head)), call);
+        target(arg, arg);
+      | _ => fail("no call")
+      };
+    },
+  );
+
+let wrapped_head_tests = [
+  call_positions,
+  head_target(
+    ~name=
+      "probing a wrapped head through a deferred application reaches the call",
+    ~fn="f",
+    ~program="let f(x, y) = x + y in ((f)(_, 2))(1)",
+    ~probed=["((f)(_, 2))(1)"],
+  ),
+  head_target(
+    ~name="a deferred application alone has no completed call to probe",
+    ~fn="f",
+    ~program="let f(x, y) = x + y in (f)(_, 2)",
+    ~probed=["f"],
+  ),
+  step_through_alias("let f(x) = x", "(g)"),
+  step_through_alias("let f = fun x -> x", "^^fold(g)"),
+  step_through_alias("let f(x) = x", "g"),
+  head_target(
+    ~name="probing f in f(2) probes the call",
+    ~fn="f",
+    ~program="let f(x: Int): Int = x + 1 in f(2)",
+    ~probed=["f(2)"],
+  ),
+  head_target(
+    ~name="probing f in (f)(2) probes the call",
+    ~fn="f",
+    ~program="let f(x: Int): Int = x + 1 in (f)(2)",
+    ~probed=["(f)(2)"],
+  ),
+  head_target(
+    ~name="probing f in ((f))(2) probes the call",
+    ~fn="f",
+    ~program="let f(x: Int): Int = x + 1 in ((f))(2)",
+    ~probed=["((f))(2)"],
+  ),
+  head_target(
+    ~name="probing f in ^^fold(f)(2) probes the call",
+    ~fn="f",
+    ~program="let f(x: Int): Int = x + 1 in ^^fold(f)(2)",
+    ~probed=["^^fold(f)(2)"],
+  ),
+  step_into(
+    ~fn="f",
+    ~param="x: Int",
+    ~name="static step-into: bare function position",
+    ~program="let f(x: Int): Int = x + 1 in f(2)",
+    ~body="x + 1",
+  ),
+  step_into(
+    ~fn="f",
+    ~param="x: Int",
+    ~name="static step-into: parenthesized function position",
+    ~program="let f(x: Int): Int = x + 1 in (f)(2)",
+    ~body="x + 1",
+  ),
+  step_into(
+    ~fn="f",
+    ~param="x: Int",
+    ~name="static step-into: nested-paren function position",
+    ~program="let f(x: Int): Int = x + 1 in ((f))(2)",
+    ~body="x + 1",
+  ),
+  step_into(
+    ~fn="f",
+    ~param="x: Int",
+    ~name="static step-into: projector-wrapped function position",
+    ~program="let f(x: Int): Int = x + 1 in ^^fold(f)(2)",
+    ~body="x + 1",
   ),
 ];
 
@@ -580,12 +812,21 @@ let probe_all_settings = probe_all => {
 };
 
 let calculate_cell =
-    (~probe_all=true, ~is_edited, ~statics_mode=Web.StaticsMode.Normal, cell) =>
+    (
+      ~probe_all=true,
+      ~is_edited,
+      ~statics_mode=Web.StaticsMode.Normal,
+      ~tail_probe=false,
+      ~queue_worker=None,
+      cell,
+    ) =>
   Web.CellEditor.Update.calculate(
     ~settings=probe_all_settings(probe_all).core,
+    ~tail_probe,
+    ~drawers=tail_probe,
     ~is_edited,
     ~statics_mode,
-    ~queue_worker=None,
+    ~queue_worker,
     ~stitch=Fn.id,
     cell,
   );
@@ -625,13 +866,28 @@ let perform_cell = (~probe_all=true, a: Action.t, cell) =>
     model;
 
 /* INPUT analyzed, then KEYS typed before the pause that statics waits for */
-let typed_and_waiting = (~probe_all=true, input: string, keys: list(string)) => {
-  let loaded = cell_of(input) |> calculate_cell(~probe_all, ~is_edited=true);
+let typed_and_waiting =
+    (
+      ~probe_all=true,
+      ~tail_probe=false,
+      ~queue_worker=None,
+      input: string,
+      keys: list(string),
+    ) => {
+  let loaded =
+    cell_of(input)
+    |> calculate_cell(~probe_all, ~tail_probe, ~is_edited=true);
   let waiting =
     List.fold(keys, ~init=loaded, ~f=(cell, key) =>
       cell
       |> perform_cell(~probe_all, Insert(key))
-      |> calculate_cell(~probe_all, ~is_edited=true, ~statics_mode=Defer)
+      |> calculate_cell(
+           ~probe_all,
+           ~tail_probe,
+           ~queue_worker,
+           ~is_edited=true,
+           ~statics_mode=Defer,
+         )
     );
   (loaded, waiting);
 };
@@ -673,35 +929,40 @@ let probe_on_new_term = (~probe_all, ()) => {
 };
 
 /* What the context menu shows */
-let menu_text = (cell: Web.CellEditor.Model.t): string => {
+let menu_view = (~inject_menu, cell: Web.CellEditor.Model.t) => {
   let { editor, statics, context_menu, _ }: Web.CodeWithStatics.Model.t =
     cell.editor;
   Web.ContextMenu.view(
     ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
-    ~inject_menu=_ => Virtual_dom.Vdom.Effect.Ignore,
+    ~inject_menu,
     ~syntax=editor.syntax,
     ~info_map=statics.info_map,
     ~elaborated=statics.elaborated,
     ~font_metrics=Web.FontMetrics.init,
     ~model=context_menu,
     editor.state.zipper,
-  )
+  );
+};
+
+let menu_text = cell =>
+  menu_view(~inject_menu=_ => Virtual_dom.Vdom.Effect.Ignore, cell)
   |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn
   |> Virtual_dom_test_helpers.Node_helpers.inner_text;
-};
+
+let toggle_menu = (~probe_all, cell) =>
+  Web.CellEditor.Update.update(
+    ~settings=probe_all_settings(probe_all),
+    MainEditor(ContextMenu(Toggle)),
+    cell,
+  ).
+    model;
 
 /* The right click toggles the menu. Opened on a term typed since statics
    last ran, it offers what it would after the pause. */
 let menu_on_new_term = (~probe_all, ()) => {
   let (_, waiting) =
     typed_and_waiting(~probe_all, "let x = 1 in x¦", ["+", "3"]);
-  let toggle = cell =>
-    Web.CellEditor.Update.update(
-      ~settings=probe_all_settings(probe_all),
-      MainEditor(ContextMenu(Toggle)),
-      cell,
-    ).
-      model;
+  let toggle = toggle_menu(~probe_all);
   let after_pause =
     waiting
     |> calculate_cell(~probe_all, ~is_edited=false, ~statics_mode=Force)
@@ -821,7 +1082,277 @@ let probe_all_tests = [
   ),
 ];
 
+/* CodeWithStatics records the first pass before cleanup can change the
+   probe set and legitimately trigger a second statics calculation. */
+let after_edit = (z, edit) => {
+  let settings = probe_all_settings(true).core;
+  let statics =
+    CachedStatics.init(
+      ~settings,
+      ~is_dynamic_term=false,
+      ~stitch=Fn.id,
+      ~root=Exp,
+      z,
+    );
+  let cell = Web.CellEditor.Model.mk(Editor.Model.mk(z, ~root=Exp));
+  let cell =
+    perform_cell(
+      edit,
+      {
+        ...cell,
+        editor: {
+          ...cell.editor,
+          statics,
+        },
+      },
+    );
+  module Metrics = Web.PerfMetrics;
+  let saved = Metrics.history^;
+  Fun.protect(
+    ~finally=
+      () => {
+        Metrics.sync(~enabled=false);
+        Metrics.history := saved;
+      },
+    () => {
+      Metrics.sync(~enabled=true);
+      let editor =
+        Metrics.time_frame(() =>
+          Web.CodeEditable.Update.calculate(
+            ~settings,
+            ~is_edited=true,
+            ~statics_mode=Defer,
+            ~stitch=Fn.id,
+            ~dynamics=Dynamics.Map.empty,
+            ~is_dynamic_term=false,
+            cell.editor,
+          )
+        );
+      check(
+        option(string),
+        "first statics pass",
+        Some("Deferred"),
+        Option.map(
+          List.hd_exn(Metrics.history^).statics_outcome,
+          ~f=Metrics.show_statics_outcome,
+        ),
+      );
+      editor.editor.state.zipper;
+    },
+  );
+};
+
+let check_fold_roundtrip = (z: Zipper.t) => {
+  let (id, entry) = List.hd_exn(z.refractors.manuals);
+  let step = (z, edit) => {
+    let z = after_edit(Test_Editing.perform(z, [Select(All)]), edit);
+    check(
+      bool,
+      "same probe",
+      true,
+      Refractors.RefractorList.equal([(id, entry)], z.refractors.manuals),
+    );
+    z;
+  };
+  let folded = step(z, Test_Editing.fold);
+  check(bool, "folded", true, Test_Editing.has_fold(folded));
+  let unfolded = step(folded, Project(RemoveIndicated));
+  check(bool, "unfolded", false, Test_Editing.has_fold(unfolded));
+};
+
+/* A comment has a measured position but no term. A saved probe on that
+   piece still belongs to the program. */
+let measured_probe = () => {
+  let z = Test_Editing.parse_zipper("1 + #( comment )# 2¦");
+  let comment =
+    List.find_exn(
+      Zipper.unselect_and_zip(z),
+      ~f=
+        fun
+        | Secondary(w) => Haz3lcore.Secondary.is_comment(w)
+        | Tile(_)
+        | Grout(_)
+        | Projector(_) => false,
+    );
+  let id = Piece.id(comment);
+  let z = Zipper.add_manual(id, Probe, z);
+  let syntax = CachedSyntax.init(z);
+  check(
+    bool,
+    "measured",
+    true,
+    Option.is_some(Measured.find_opt_by_id(id, syntax.measured)),
+  );
+  check(bool, "no term", false, Id.Map.mem(syntax.term_data, id));
+  let z = ProbePerform.remove_colliding_probes(~syntax, z);
+  check(bool, "probe still present", true, Zipper.has_manual(z, id));
+  check_fold_roundtrip(z);
+};
+
+/* The probe inside a fold has no row but still has its original target. */
+let folded_probe = () => {
+  let z =
+    PersistentZipper.parse_text(~source="fold", ~root=Exp, "^^probe(1) + 2")
+    |> Option.value_exn;
+  check_fold_roundtrip(z);
+};
+
+/* Deleting a target removes its probe even while statics waits for a pause. */
+let deleted_probes = (name, code, count, select, edit, expected) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let loaded =
+        PersistentZipper.parse_text(~source=name, ~root=Exp, code)
+        |> Option.value_exn;
+      let selected = Test_Editing.perform(loaded, [select]);
+      check(
+        int,
+        "placed before edit",
+        count,
+        List.length(selected.refractors.manuals),
+      );
+      let z = after_edit(selected, edit);
+      check(
+        string,
+        "remaining code",
+        expected,
+        Printer.of_segment(
+          ~holes="",
+          ~refractors=[],
+          Zipper.unselect_and_zip(z),
+        ),
+      );
+      check(int, "remaining probes", 0, List.length(z.refractors.manuals));
+    },
+  );
+
+/* A pending request can lose just one of its targets before samples arrive. */
+let pending_after_cut = line => {
+  let z =
+    PersistentZipper.parse_text(
+      ~source="pending",
+      ~root=Exp,
+      "let x = ^^probe(1) in\n^^probe(3)",
+    )
+    |> Option.value_exn;
+  let ids = List.map(z.refractors.manuals, ~f=fst);
+  check(int, "two pending probes", 2, List.length(ids));
+  let selected =
+    Test_Editing.perform(ProbePerform.set_pending_probe(ids, z), [line]);
+  let z = Test_Editing.perform(selected, [Cut]);
+  let z =
+    ProbeFocus.editor_effects(
+      ~is_edited=true,
+      ~syntax=CachedSyntax.init(z),
+      ~info_map=Statics.Map.empty,
+      ~dynamics=Dynamics.Map.empty,
+      z,
+    );
+  let live = Piece.id(List.last_exn(Zipper.unselect_and_zip(z)));
+  check(bool, "surviving probe", true, Zipper.has_manual(z, live));
+  check(
+    option(list(string)),
+    "only the surviving probe is pending",
+    Some([Id.show(live)]),
+    Option.map(z.refractors.pending_probe_cursor, ~f=List.map(~f=Id.show)),
+  );
+};
+
+/* Caret autoprobe must not keep a deleted definition id in autoprobe_target
+   when statics is deferred after deleting the definition body. */
+let caret_autoprobe_deleted_deferred = () => {
+  let at = (row, col) => Util.Point.mk(~row, ~col);
+  let settings = probe_all_settings(false).core;
+  let z =
+    Test_Indication.(mk("let x = ¦1 + 2 in\n3") |> perform(Zipper.init()));
+  let editor =
+    Web.CodeEditable.Model.mk(Editor.Model.mk(z, ~root=Exp))
+    |> Web.CodeEditable.Update.calculate(
+         ~settings,
+         ~autoprobe_mode=AutoProbe.Caret,
+         ~is_edited=true,
+         ~statics_mode=Normal,
+         ~stitch=Fn.id,
+         ~dynamics=Dynamics.Map.empty,
+         ~is_dynamic_term=false,
+       );
+  check(
+    int,
+    "autoprobe target placed",
+    1,
+    List.length(editor.editor.state.zipper.refractors.autoprobe_target),
+  );
+  let cell: Web.CellEditor.Model.t = {
+    editor,
+    result: Web.EvalResult.Model.init,
+  };
+  let cell =
+    cell
+    |> perform_cell(
+         ~probe_all=false,
+         Select(PointToPoint((at(0, 8), at(0, 13)))),
+       )
+    |> perform_cell(~probe_all=false, Destruct(Local(Left, ByChar)));
+  let after =
+    Web.CodeEditable.Update.calculate(
+      ~settings,
+      ~autoprobe_mode=AutoProbe.Caret,
+      ~is_edited=true,
+      ~statics_mode=Defer,
+      ~stitch=Fn.id,
+      ~dynamics=Dynamics.Map.empty,
+      ~is_dynamic_term=false,
+      cell.editor,
+    );
+  let r = after.editor.state.zipper.refractors;
+  let live_ids =
+    Segment.IDs.all(Zipper.unselect_and_zip(after.editor.state.zipper));
+  let dead =
+    List.filter(r.autoprobe_target, ~f=id =>
+      !List.mem(live_ids, id, ~equal=Id.equal)
+    );
+  check(int, "no dead autoprobe_target", 0, List.length(dead));
+  check(int, "no multis.ids", 0, Id.Map.length(r.multis.ids));
+};
+
+let deletion_tests = {
+  let at = (row, col) => Util.Point.mk(~row, ~col);
+  let line = Action.Select(PointToPoint((at(0, 0), at(1, 0))));
+  let backspace = Action.Destruct(Local(Left, ByChar));
+  [
+    test_case(
+      "caret autoprobe drops deleted target during deferred statics",
+      `Quick,
+      caret_autoprobe_deleted_deferred,
+    ),
+    test_case("cut one of two pending targets", `Quick, () =>
+      pending_after_cut(line)
+    ),
+    test_case("a measured piece survives", `Quick, measured_probe),
+    test_case("a folded probe survives", `Quick, folded_probe),
+    deleted_probes(
+      "delete a probed line",
+      "let x = ^^probe(1 + 2) in\n3",
+      1,
+      line,
+      backspace,
+      "3",
+    ),
+    deleted_probes(
+      "merge probed shards",
+      "xlet ^^probe(=)^^probe(in)",
+      2,
+      Move(Point(at(0, 1), None)),
+      backspace,
+      "let =in",
+    ),
+  ];
+};
+
 let tests = [
+  ("Autoprobe.Deletion", deletion_tests),
   ("Autoprobe.All", all_mode_tests),
   ("Autoprobe.ProbeAll", probe_all_tests),
   ("Autoprobe.Pause", pause_tests),
@@ -834,4 +1365,6 @@ let tests = [
   ("Autoprobe.FunctionSugar", function_sugar_tests),
   ("Autoprobe.BareExpression", bare_expression_tests),
   ("Autoprobe.TyAlias", tyalias_tests),
+  ("Autoprobe.DefinitionForms", definition_form_tests),
+  ("Autoprobe.WrappedHeads", wrapped_head_tests),
 ];

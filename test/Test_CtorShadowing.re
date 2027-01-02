@@ -55,5 +55,87 @@ let tests = (
         ),
       )
     ),
-  ],
+    test_case(
+      "an unfinished constructor payload keeps its opening parenthesis",
+      `Quick,
+      () => {
+        let e = AtOnce.exp("type V = + Int(Int in ?");
+        switch (e.term) {
+        | TyAlias(_, ty, _) =>
+          switch (Typ.written_term(ty)) {
+          | Sum([Variant("Int", { ids: [_, ap, ..._], _ }, Some(_))]) =>
+            check(
+              list(list(int)),
+              "only the opening shard is present",
+              [[0]],
+              List.map(
+                Grammar.written(ty).annotation.incomplete,
+                ~f=((id, mask)) => {
+                  check(
+                    bool,
+                    "the application owns the opener",
+                    true,
+                    Util.Id.equal(ap, id),
+                  );
+                  mask.present;
+                },
+              ),
+            )
+          | _ => fail("expected a single applied Int constructor")
+          }
+        /* Only this alias with one applied Int has the payload under test. */
+        | _ => fail("expected a single applied Int constructor")
+        };
+      },
+    ),
+    test_case("sum constructors named like base types", `Quick, () =>
+      check(
+        int,
+        "no static errors",
+        0,
+        error_count(
+          "type V = + Int(Int) + Bool(Bool) + Nil in\nlet v : V = Int(3) in\ncase v\n| Int(n) => n\n| Bool(_) => 0\n| Nil => 0\nend",
+        ),
+      )
+    ),
+  ]
+  /* Every base-type token (atoms, Void, Drv quote types) goes through
+     the same BaseAtom path, so pin them all, bare and applied. */
+  @ List.map(
+      ~f=
+        tok =>
+          test_case(
+            "sum constructor named " ++ tok,
+            `Quick,
+            () => {
+              check(
+                int,
+                "bare: no static errors",
+                0,
+                error_count(
+                  Printf.sprintf(
+                    "type V = + %s + Nil in\nlet v : V = %s in\nv == %s",
+                    tok,
+                    tok,
+                    tok,
+                  ),
+                ),
+              );
+              check(
+                int,
+                "applied: no static errors",
+                0,
+                error_count(
+                  Printf.sprintf(
+                    "type V = + %s(Int) + Nil in\nlet v : V = %s(3) in\ncase v\n| %s(n) => n\n| Nil => 0\nend",
+                    tok,
+                    tok,
+                    tok,
+                  ),
+                ),
+              );
+            },
+          ),
+      Language.BaseAtom.base_typs,
+    ),
 );

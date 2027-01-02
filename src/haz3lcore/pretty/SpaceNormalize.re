@@ -42,22 +42,19 @@ let tight_junction = (prev: Token.t, next: Token.t): bool =>
   List.mem(tight_after, prev, ~equal=String.equal)
   || List.mem(tight_before, next, ~equal=String.equal);
 
-/* An application/indexing opener: a `(`/`[` tile that takes a left
- * operand (concave left nib) hugs that operand: `f (x)` -> `f(x)`.
- * Safe because spacing is transparent to molding — the mold already
- * decided this is an Ap, so tightening can't change the parse. */
+/* The mold distinguishes f() from a unit literal and f(x) from
+   grouping. Only the opening shard hugs the function. */
 let is_ap_open = (p: Piece.t): bool =>
   switch (p) {
   | Tile(t) =>
-    switch (Tile.effective_label(t)) {
-    | ["(" | "[", ..._] =>
-      switch (fst(Tile.nibs(t)).shape) {
-      | Concave(_) => true
-      | Convex => false
-      }
-    | _ => false
-    }
-  | _ => false
+    Tile.has_end(Left, t)
+    && (
+      Form.equal(t.form, Compound(Ap))
+      || Form.equal(t.form, Compound(ApEmpty))
+    )
+  | Secondary(_)
+  | Grout(_)
+  | Projector(_) => false
   };
 
 /* Comma/semicolon tiles hug their left operand and take one space on
@@ -97,7 +94,9 @@ let joins = (prev, next) =>
  * to one). */
 let canonical_sep =
     (p1: Piece.t, a: Token.t, p2: Piece.t, b: Token.t): option(bool) =>
-  if (tight_junction(a, b)) {
+  /* A type application's closing > is tight. The comparison has the
+     same spelling but takes an operand on each side. */
+  if (tight_junction(a, b) && !(String.equal(b, ">") && is_infix_op(p2))) {
     Some(joins(a, b));
   } else if (is_ap_open(p2)) {
     Some(false);
@@ -174,6 +173,12 @@ and rev_go = (~canonicalize, ~repair_shard, done_: Segment.t, seg: Segment.t) =>
     let (holes, after) = List.split_while(rest, ~f=Piece.is_gap);
     let sep =
       switch (last_shard(p1), after) {
+      /* A materialized shard after a line note would disappear
+         on reload. A hole has no text and needs no such break. */
+      | (_, [p2, ..._]) when Piece.ends_line(p1) && !Piece.is_linebreak(p2) => [
+          Piece.secondary(Secondary.mk_newline(Util.Id.mk())),
+          ...run,
+        ]
       | _ when !List.is_empty(holes) && !List.is_empty(run) => run
       | (Some((t1, s1, a)), [p2, ..._]) =>
         switch (first_shard(p2)) {
@@ -271,6 +276,7 @@ and normalize_piece = (~canonicalize, ~repair_shard, p: Piece.t): Piece.t =>
           && joins(List.nth_exn(shards, i), List.nth_exn(shards, i + 1))
             ? [space(), ...child] : go(~canonicalize, ~repair_shard, child)
         )
+        |> Segment.before_close
         |> pad(~left=true, i)
         |> List.rev
         |> pad(~left=false, i + 1)

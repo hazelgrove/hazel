@@ -27,14 +27,13 @@ module Make =
     (acc, x);
   };
 
-  let rec req_all_final = (f, i, xs) =>
-    switch (xs) {
-    | [] => (M.empty, [])
-    | [x, ...xs] =>
-      let (acc, x) = req_final(f, x => x, x);
-      let (accs, xs) = req_all_final(f, i, xs);
-      (M.combine(acc, accs), [x, ...xs]);
-    };
+  let req_all_final = (f, _, xs) => {
+    let rev = List.rev_map(xs, ~f=x => fst(f(x)));
+    (
+      List.fold(rev, ~init=M.empty, ~f=(acc, next) => M.combine(next, acc)),
+      xs,
+    );
+  };
 
   let otherwise = (_, c) => (M.empty, (), c);
 

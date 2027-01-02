@@ -42,8 +42,8 @@ let corpus: list((string, string)) = [
   ),
 ];
 
-let build = (text: string): Zipper.t =>
-  switch (Parser.to_zipper(~root=Sort.Exp, text)) {
+let build = (~root=Sort.Exp, text: string): Zipper.t =>
+  switch (Parser.to_zipper(~root, text)) {
   | Some(z) => z
   | None => fail("corpus does not parse: " ++ text)
   };
@@ -135,12 +135,15 @@ let perform_soft = (z: Zipper.t, acts: list(Action.t)): option(Zipper.t) => {
   );
 };
 
-let completed_tokens = (z: Zipper.t): list(string) => {
+let completed_tokens = (~root, z: Zipper.t): list(string) => {
   let seg =
     z
     |> Zipper.clear_unparsed_buffer
     |> Zipper.unselect_and_zip(~erase_buffer=true);
-  let result = CanonicalCompletion.for_editor(seg);
+  let result =
+    Sort.equal(root, Exp)
+      ? CanonicalCompletion.for_editor(seg)
+      : CanonicalCompletion.complete_items(~sort=root, seg);
   tokens(result.completed_seg);
 };
 
@@ -174,8 +177,9 @@ let evidence_intact =
   go([], original);
 };
 
-let run_class = (~prefix_only: bool, name: string, text: string): outcome => {
-  let z0 = build(text);
+let run_class =
+    (~root, ~perform, ~prefix_only: bool, name: string, text: string): outcome => {
+  let z0 = build(~root, text);
   let original = tokens(Zipper.unselect_and_zip(z0));
   let shards = targets(z0);
   let shards =
@@ -189,7 +193,7 @@ let run_class = (~prefix_only: bool, name: string, text: string): outcome => {
         let acts =
           [Action.Move(Point(pt, None))]
           @ List.init(k, ~f=_ => Action.Destruct(Local(Left, ByChar)));
-        switch (perform_soft(z0, acts)) {
+        switch (perform(z0, acts)) {
         | None =>
           print_endline(
             Printf.sprintf(
@@ -230,7 +234,7 @@ let run_class = (~prefix_only: bool, name: string, text: string): outcome => {
               total: acc.total + 1,
             };
           } else {
-            let got = completed_tokens(z');
+            let got = completed_tokens(~root, z');
             let ok = got == original;
             if (!ok) {
               print_endline(
@@ -518,7 +522,8 @@ let run_accept = (name: string, text: string): accept_outcome => {
                  order, compare against materialize-all */
               let joint =
                 tokens(
-                  CanonicalCompletion.materialize_all(~sort=Sort.Exp, seg),
+                  CanonicalCompletion.materialize_all(~sort=Sort.Exp, seg).
+                    completed_seg,
                 );
               let order =
                 entries
@@ -671,32 +676,91 @@ let pins = [
   ("case-def-multiline", "9/0/9", "6/0/6"),
 ];
 
+let scoreboard = (~root, ~perform, text, name, full_pin, prefix_pin) =>
+  test_case(
+    name,
+    `Slow,
+    () => {
+      let full = run_class(~root, ~perform, ~prefix_only=false, name, text);
+      let prefix = run_class(~root, ~perform, ~prefix_only=true, name, text);
+      let show = o =>
+        Printf.sprintf("%d/%d/%d", o.restored, o.destroyed, o.total);
+      print_endline(
+        Printf.sprintf(
+          "SCORE %s: full %s, prefix %s",
+          name,
+          show(full),
+          show(prefix),
+        ),
+      );
+      check(string, name ++ " full", full_pin, show(full));
+      check(string, name ++ " prefix", prefix_pin, show(prefix));
+    },
+  );
+
 let scoreboard_tests =
   pins
-  |> List.map(~f=((name, full_pin, prefix_pin)) =>
-       test_case(
-         name,
-         `Slow,
-         () => {
-           let text = List.Assoc.find_exn(corpus, name, ~equal=String.equal);
-           let full = run_class(~prefix_only=false, name, text);
-           let prefix = run_class(~prefix_only=true, name, text);
-           let show = o =>
-             Printf.sprintf("%d/%d/%d", o.restored, o.destroyed, o.total);
-           print_endline(
-             Printf.sprintf(
-               "SCORE %s: full %s, prefix %s",
-               name,
-               show(full),
-               show(prefix),
-             ),
-           );
-           check(string, name ++ " full", full_pin, show(full));
-           check(string, name ++ " prefix", prefix_pin, show(prefix));
-         },
-       )
-     );
+  |> List.map(~f=((name, full, prefix)) => {
+       let text = List.Assoc.find_exn(corpus, name, ~equal=String.equal);
+       scoreboard(~root=Exp, ~perform=perform_soft, text, name, full, prefix);
+     });
+
+/* Delete every delimiter in turn, and then just its last character.
+   Require whole completion at every key in addition to recording which
+   deletions recover the original program. */
+let module_scores = {
+  let score = (root, text, name, full, prefix) => {
+    let perform = (z, actions) =>
+      Some(
+        List.fold(
+          actions,
+          ~init=z,
+          ~f=Test_CompletionBoundaries.press(~root),
+        ),
+      );
+    scoreboard(~root, ~perform, text, name, full, prefix);
+  };
+  let body = text =>
+    String.split_lines(text)
+    |> List.map(~f=line => String.is_empty(line) ? line : "  " ++ line)
+    |> String.concat(~sep="\n");
+  let kinds_members = "type T = Int;\nlet f = fun x -> x + 1;\nlet g = if true then 1 else 2;\nlet h = (1, 2);\nlet l = [1, 2];\ntest 1 == 1 end;\nlet c = case 1 | 1 => 2 | _ => 3 end;\nmodule N = {\n  let a = 1;\n  let b = 2\n};\nlet k = let a = 1 in a + 1;\nlet a = 1 in\nlet b = a + 2 in\na + b;\nlet z = 0";
+  let option_members = "# the type #\ntype t = None + Some(?);\n\nlet map : (Option, ? -> ?) -> ? = fun (opt, f) ->\n  case opt\n  | None => None\n  | Some(x) => Some(f(x))\n  end;\n\nlet to_list : Option -> [?] = fun opt ->\n  if Option.is_none(opt) then [] else [1]";
+  let option_chain = "# the type #\ntype t = None + Some(?) in\n\nlet map : (Option, ? -> ?) -> ? = fun (opt, f) ->\n  case opt\n  | None => None\n  | Some(x) => Some(f(x))\n  end in\n\nlet to_list : Option -> [?] = fun opt ->\n  if Option.is_none(opt) then [] else [1] in\nto_list(None)";
+  let kinds = "module M = {\n" ++ body(kinds_members) ++ "\n} in\nM.z";
+  let option_shaped =
+    "module Option = {\n"
+    ++ body(option_members)
+    ++ "\n};\nOption.to_list(None)";
+  /* On #3705 a bare = can stand alone. Without an opening keyword
+     the reader cannot infer which declaration to make. These pins
+     count those deletions among the misses. Recovering the opener
+     after the colon in map : (Option, ? -> ?) -> ? now restores one
+     more annotation in all three library examples. */
+  [
+    score(Exp, kinds, "in a module", "39/0/55", "17/0/30"),
+    score(Mod, kinds_members, "at a Mod root", "35/0/50", "15/0/28"),
+    score(
+      Mod,
+      option_shaped,
+      "in a library-style module",
+      "29/6/43",
+      "11/0/15",
+    ),
+    score(Mod, option_members, "library-style members", "26/5/37", "11/0/14"),
+    score(
+      Exp,
+      option_chain,
+      "library-style let-in control",
+      "33/6/42",
+      "16/0/17",
+    ),
+  ];
+};
 
 let tests = [
-  ("CompletionScoreboard", scoreboard_tests @ pair_tests @ accept_tests),
+  (
+    "CompletionScoreboard",
+    scoreboard_tests @ pair_tests @ accept_tests @ module_scores,
+  ),
 ];

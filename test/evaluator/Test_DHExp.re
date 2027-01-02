@@ -275,7 +275,10 @@ let neighbours_test =
         ~f=((what, first, second)) => {
           let body = Typ.arrow(var(TyVar.of_written("x")), var(second));
           let tp = TPat.tuple([binder(first), binder(second)]);
-          switch (Language.Typ.subst(free, x, Typ.poly(tp, body)).term) {
+          switch (
+            Grammar.written(Language.Typ.subst(free, x, Typ.poly(tp, body))).
+              term
+          ) {
           | Poly(tp, body) => check("poly " ++ what, tp, body)
           /* Substitution keeps the form. */
           | _ => fail("not a poly")
@@ -756,15 +759,21 @@ let ty_comparable_tests = [
     },
   ),
   test_case(
-    "ty_comparable: parens and ascriptions are transparent",
+    "ty_comparable: parentheses and projectors are transparent, casts must finish",
     `Quick,
     () => {
       comparable("(1)/2", true, Exp.parens(Exp.int(1)), Exp.int(2));
       comparable("1/(2)", true, Exp.int(1), Exp.parens(Exp.int(2)));
       comparable(
-        "(1 : Int)/2",
-        true,
+        "before the cast steps",
+        false,
         Exp.asc(Exp.int(1), Typ.int()),
+        Exp.int(2),
+      );
+      comparable(
+        "after the cast steps",
+        true,
+        Ascriptions.cast(Exp.int(1), Typ.int()),
         Exp.int(2),
       );
       comparable(
@@ -1032,15 +1041,21 @@ let poly_equal_tests = [
     },
   ),
   test_case(
-    "poly_equal: parens and ascriptions are transparent",
+    "poly_equal: parentheses and projectors are transparent, casts must finish",
     `Quick,
     () => {
       poly("(1) = 1", Some(true), Exp.parens(Exp.int(1)), Exp.int(1));
       poly("1 = (2)", Some(false), Exp.int(1), Exp.parens(Exp.int(2)));
       poly(
-        "(1 : Int) = 1",
-        Some(true),
+        "before the cast steps",
+        None,
         Exp.asc(Exp.int(1), Typ.int()),
+        Exp.int(1),
+      );
+      poly(
+        "after the cast steps",
+        Some(true),
+        Ascriptions.cast(Exp.int(1), Typ.int()),
         Exp.int(1),
       );
       poly("fold(1) = 1", Some(true), fold(Exp.int(1)), Exp.int(1));
@@ -1108,6 +1123,24 @@ let poly_equal_tests = [
         Exp.list_lit(~ty=Typ.unknown(Internal), [Exp.empty_hole()]),
         Exp.list_lit(~ty=Typ.unknown(Internal), [Exp.int(1)]),
       );
+      poly(
+        "[0, ?] = [1, 1]",
+        Some(false),
+        Exp.list_lit(
+          ~ty=Typ.unknown(Internal),
+          [Exp.int(0), Exp.empty_hole()],
+        ),
+        Exp.list_lit(~ty=Typ.unknown(Internal), [Exp.int(1), Exp.int(1)]),
+      );
+      poly(
+        "[?, 0] = [1, 1]",
+        Some(false),
+        Exp.list_lit(
+          ~ty=Typ.unknown(Internal),
+          [Exp.empty_hole(), Exp.int(0)],
+        ),
+        Exp.list_lit(~ty=Typ.unknown(Internal), [Exp.int(1), Exp.int(1)]),
+      );
     },
   ),
   test_case(
@@ -1125,6 +1158,49 @@ let poly_equal_tests = [
         Some(false),
         Exp.tuple([Exp.int(1), Exp.bool(true)]),
         Exp.tuple([Exp.int(1), Exp.bool(false)]),
+      );
+      poly(
+        "(?, 0) = (1, 1)",
+        Some(false),
+        Exp.tuple([Exp.empty_hole(), Exp.int(0)]),
+        Exp.tuple([Exp.int(1), Exp.int(1)]),
+      );
+    },
+  ),
+  test_case(
+    "poly_equal: modules",
+    `Quick,
+    () => {
+      let mod_of = bindings =>
+        Exp.module_(
+          List.map(bindings, ~f=((x, v)) =>
+            Language.Mod.fresh(ModVal(x, v))
+          ),
+        );
+      let ap = (c, d) => Exp.ap(Forward, Exp.constructor(c, None), d);
+      poly(
+        "{ a=0; b=1 } = { b=1; a=0 }",
+        Some(true),
+        mod_of([("a", Exp.int(0)), ("b", Exp.int(1))]),
+        mod_of([("b", Exp.int(1)), ("a", Exp.int(0))]),
+      );
+      poly(
+        "{ a=0; b=A(1) } = { a=1; b=A(true) }",
+        Some(false),
+        mod_of([("a", Exp.int(0)), ("b", ap("A", Exp.int(1)))]),
+        mod_of([("a", Exp.int(1)), ("b", ap("A", Exp.bool(true)))]),
+      );
+      poly(
+        "{ a=0; b=A(1) } = { b=A(true); a=1 }",
+        Some(false),
+        mod_of([("a", Exp.int(0)), ("b", ap("A", Exp.int(1)))]),
+        mod_of([("b", ap("A", Exp.bool(true))), ("a", Exp.int(1))]),
+      );
+      poly(
+        "{ a=0; b=A(1) } = { a=0; b=A(true) }",
+        None,
+        mod_of([("a", Exp.int(0)), ("b", ap("A", Exp.int(1)))]),
+        mod_of([("a", Exp.int(0)), ("b", ap("A", Exp.bool(true)))]),
       );
     },
   ),

@@ -4,31 +4,21 @@ module F = IdTagged.FreshGrammar;
 
 /* Only occurrence ids are fresh. A copied binder also remembers
    where it was written, as a reference to another occurrence. */
-let ids_of_exp = (e: Exp.t): list(Id.t) => {
+let ids_of_any = (term: Any.t): list(Id.t) => {
   let found = ref([]);
   let _ =
-    Grammar.map_exp_annotation(
+    Grammar.map_any_annotation(
       (a: IdTagged.IdTag.t) => {
         found := IdTagged.own_ids(a.ids) @ found^;
         a;
       },
-      e,
+      term,
     );
   found^;
 };
 
-let ids_of_typ = (t: Typ.t): list(Id.t) => {
-  let found = ref([]);
-  let _ =
-    Grammar.map_typ_annotation(
-      (a: IdTagged.IdTag.t) => {
-        found := IdTagged.own_ids(a.ids) @ found^;
-        a;
-      },
-      t,
-    );
-  found^;
-};
+let ids_of_exp = e => ids_of_any(Exp(e));
+let ids_of_typ = t => ids_of_any(Typ(t));
 
 let check_disjoint = (msg, original, copy) => {
   check(
@@ -78,6 +68,25 @@ let tests = (
           List.map(~f=Id.to_string, IdTagged.ids(e) @ eq.ids),
           List.map(~f=Id.to_string, Exp.info_ids(e)),
         );
+      },
+    ),
+    test_case(
+      "Two copies of a module own fresh type binders, even in a signature hole",
+      `Quick,
+      () => {
+        let check_copies = (ids, copy, original) => {
+          let source = ids(original);
+          let first = ids(copy(original));
+          let second = ids(copy(original));
+          check_disjoint("first copy and original", source, first);
+          check_disjoint("second copy and original", source, second);
+          check_disjoint("the two copies", first, second);
+        };
+        let e =
+          F.Exp.module_([F.Mod.mod_type(F.TPat.var("T"), F.Typ.int())]);
+        check_copies(ids_of_exp, Exp.replace_all_ids, e);
+        let t = Typ.fresh(Sig(Open([F.Sig.multi_hole([Exp(e)])])));
+        check_copies(ids_of_typ, Exp.replace_all_ids_typ, t);
       },
     ),
     test_case(
@@ -167,28 +176,33 @@ let tests = (
         );
       },
     ),
-    /* (a=(fun x -> x, fun y -> y), b=1).a holds the two functions of a,
-       not none for the tuple holding b=1 */
     test_case(
-      "A projection counts the functions of the entry it projects",
+      "Written and inferred labels bind the same function",
       `Quick,
       () => {
-        let e =
-          switch (
-            Haz3lcore.Parser.to_term(
-              "(a=(fun x -> x, fun y -> y), b=1).a",
-              ~root=Exp,
-            )
-          ) {
-          | Some(e) => e
-          | None => fail("parse failure")
-          };
-        check(
-          option(int),
-          "functions",
-          Some(2),
-          Exp.get_num_of_functions(e),
-        );
+        let source = "let (f,x) : (a=Int -> Int,b=Int) = (b=9,a=fun n -> f(n)) in f";
+        switch (AtOnce.exp(source).term) {
+        | Let(p, d, _) =>
+          let g = RecursiveBinding.group(p, d);
+          check(
+            list(string),
+            "recursive names",
+            ["f"],
+            List.map(g.functions, ~f=fst),
+          );
+        | _ => fail("expected a let")
+        };
+      },
+    ),
+    test_case(
+      "definition_head selects the projected entry",
+      `Quick,
+      () => {
+        let e = AtOnce.exp("(a=(1, 2), b=3, c=4).a");
+        switch (RecursiveBinding.definition_head(e).term) {
+        | Tuple([_, _]) => ()
+        | _ => fail("expected the pair in a")
+        };
       },
     ),
   ],

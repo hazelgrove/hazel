@@ -658,7 +658,91 @@ let use_law =
     },
   );
 
+/* pN shares both of its entries at every level. */
+let shared_tuple = (~labels, ~member, n) => {
+  let bindings =
+    Test_TypWalk.chain(n, (i, j) =>
+      fmt(
+        "let p%d=(%sp%d,%sp%d)",
+        i,
+        labels ? "a=" : "",
+        j,
+        labels ? "b=" : "",
+        j,
+      )
+    );
+  let p = fmt("p%d", n);
+  let (before, x) =
+    member ? (fmt("module M={let pair=%s} in ", p), "M.pair") : ("", p);
+  ("let p0=0 in " ++ bindings ++ before, x);
+};
+
+let shared_calls = (~labels, ~member, ~show, n) => {
+  let (pre, x) = shared_tuple(~labels, ~member, n);
+  let source =
+    pre
+    ++ (
+      show
+        ? fmt(
+            "fun (f:? -> {type T;let x:T}) -> let it=f(%s).x in let _:f(%s).T=it in 0",
+            x,
+            x,
+          )
+        : fmt("fun (f:? -> Int) -> f(%s)", x)
+    );
+  let exp = Test_ModuleDesign.read(source);
+  EditorWork.function_calls(() => {
+    let c = Laws.clean(~reader=_ => exp, source);
+    if (show) {
+      let (ctx, ty) = Laws.at_it(c);
+      let shown = Laws.inspect(ctx, ty);
+      Alcotest.(check(string))(
+        "name of the result",
+        fmt("f(%s).T", x),
+        shown,
+      );
+    };
+  });
+};
+
+/* Doubling the depth should roughly double the work, including naming the result. */
+let linear_work = run => {
+  let double = (n, previous) => {
+    let count = run(n);
+    Alcotest.(check(bool))(
+      fmt("%d calls at depth %d, up from %d", count, n, previous),
+      true,
+      count <= 3 * previous,
+    );
+    count;
+  };
+  let first = run(8);
+  ignore(double(16, first));
+};
+
+let sharing =
+  List.map(
+    [
+      ("plain", false, false, false),
+      ("labeled", true, false, false),
+      ("in a module", false, true, false),
+      ("comparing and showing", true, true, true),
+    ],
+    ~f=((name, labels, member, show)) =>
+    Alcotest.test_case("shared tuple argument, " ++ name, `Slow, () =>
+      linear_work(shared_calls(~labels, ~member, ~show))
+    )
+  );
+
 let tests = (
   "Statics: remembered questions",
-  List.concat([literals, signatures, meets, literal_law, type_laws, use_law]),
+  List.concat([
+    sharing,
+    literals,
+    signatures,
+    meets,
+    literal_law,
+    type_laws,
+    use_law,
+  ]),
 );

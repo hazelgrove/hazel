@@ -146,6 +146,79 @@ let marked = (code: string): list(string) =>
 let error_on = (term: string, message: string): string =>
   "Error in term:\n  " ++ term ++ "\nNature of error: " ++ message;
 
+let label_case = (name, code, message) =>
+  test_case(name, `Quick, () => says(code, message));
+
+/* Nested pairs may repeat a name elsewhere, even when it is missing here. */
+let tuple_columns = {
+  open QCheck.Gen;
+  let* height = int_range(2, 5);
+  let column = {
+    let* name = MenhirParser.AST.gen_ident;
+    let entry = oneof_list(["?", "(?)", "?=Int", name ++ "=Int"]);
+    let+ entries = list_size(return(height), entry);
+    (name, entries);
+  };
+  list_size(int_range(2, 4), column);
+};
+
+let rows = columns => List.map(columns, ~f=snd) |> List.transpose_exn;
+
+let tuple_types = columns =>
+  List.map(
+    rows(columns),
+    ~f=entries => {
+      let pair = e => "(" ++ e ++ ", Int)";
+      "(" ++ String.concat(~sep=", ", List.map(entries, ~f=pair)) ++ ")";
+    },
+  );
+
+/* A label is missing exactly when it meets a closed entry in its own column. */
+let conflicting_labels = columns => {
+  let conflict = ((name, entries)) => {
+    let has = List.mem(entries, ~equal=String.equal);
+    has("(?)") && has(name ++ "=Int") ? Some(name) : None;
+  };
+  let refused = List.filter_map(columns, ~f=conflict);
+  let label = e =>
+    List.find(refused, ~f=name => String.equal(e, name ++ "=Int"));
+  List.concat(rows(columns))
+  |> List.filter_map(~f=label)
+  |> List.stable_dedup(~compare=String.compare);
+};
+
+let read_tuple = src =>
+  switch (AtOnce.exp("? : " ++ src).term) {
+  | Asc(_, ty) => ty
+  | _ => failf("Not an ascription: %s", src)
+  };
+
+/* The hint gives each conflicting label once in written order, or is absent. */
+let names_only_conflicting_labels = columns => {
+  let expected =
+    switch (conflicting_labels(columns)) {
+    | [] => None
+    | [name] => Some("missing label " ++ name)
+    | names => Some("missing labels " ++ String.concat(~sep=", ", names))
+    };
+  let types = List.map(tuple_types(columns), ~f=read_tuple);
+  let hint =
+    LabeledTupleStaticsHelpers.hidden_label_message(Ctx.empty, types);
+  let actual = Option.map(hint, ~f=ErrorPrint.string_of_parts(Ctx.empty));
+  Option.equal(String.equal, expected, actual);
+};
+
+let label_law = {
+  let print = cols => String.concat(~sep="\n", tuple_types(cols));
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=300,
+    "names_only_conflicting_labels",
+    QCheck.make(~print, tuple_columns),
+    names_only_conflicting_labels,
+  );
+};
+
 /* An entry that takes no label shows as `?`, so a message says where a label
    does not fit it */
 let unknown_entry_tests = (
@@ -173,44 +246,42 @@ let unknown_entry_tests = (
         ++ "unexpected label a; no labels were expected",
       )
     ),
-    test_case("types with parameters", `Quick, () =>
-      List.iter(
-        ~f=((src, message)) => check_has(src, message),
-        [
-          (
-            "type R(a) = ((?), a) in type S(a) = (l=Int, a) in "
-            ++ "let x : R(Int) = ? in let y : S(Int) = x in y",
-            "Expecting type S(Int) but got inconsistent type R(Int); "
-            ++ "missing label l",
-          ),
-          (
-            "let x : Option(((?), Int)) = None in "
-            ++ "let y : Option((l=Int, Int)) = x in y",
-            "Expecting type Option((l=Int, Int)) but got inconsistent type "
-            ++ "Option((?, Int)); missing label l",
-          ),
-          /* A recursive family, at an argument and in its definition */
-          (
-            "type L(a) = + N + C(a, L(a)) in let x : L(((?), Int)) = N in "
-            ++ "let y : L((l=?, Int)) = N in [x, y]",
-            "Expecting elements to have consistent types but got types: "
-            ++ "L((?, Int)), L((l=?, Int)); missing label l",
-          ),
-          (
-            "type L(a) = + N + C((?), a, L(a)) in "
-            ++ "type K(a) = + N + C(l=?, a, K(a)) in "
-            ++ "let x : L(Int) = N in let y : K(Int) = x in y",
-            "Expecting type K(Int) but got inconsistent type L(Int); "
-            ++ "missing label l",
-          ),
-          (
-            "let f : poly a -> ((?), a) -> a = ? in "
-            ++ "let g : poly b -> (l=Int, b) -> b = f in g",
-            "Expecting type poly b -> (l=Int, b) -> b but got inconsistent "
-            ++ "type poly a -> (?, a) -> a; missing label l",
-          ),
-        ],
-      )
+    label_case(
+      "a label in an applied alias",
+      "type R(a) = ((?), a) in type S(a) = (l=Int, a) in "
+      ++ "let x : R(Int) = ? in let y : S(Int) = x in y",
+      "Expecting type S(Int) but got inconsistent type R(Int); "
+      ++ "missing label l",
+    ),
+    label_case(
+      "a label in an Option argument",
+      "let x : Option(((?), Int)) = None in "
+      ++ "let y : Option((l=Int, Int)) = x in y",
+      "Expecting type Option((l=Int, Int)) but got inconsistent type "
+      ++ "Option((?, Int)); missing label l",
+    ),
+    /* A recursive family, at an argument and in its definition */
+    label_case(
+      "a label in a recursive argument",
+      "type L(a) = + N + C(a, L(a)) in let x : L(((?), Int)) = N in "
+      ++ "let y : L((l=?, Int)) = N in [x, y]",
+      "Expecting elements to have consistent types but got types: "
+      ++ "L((?, Int)), L((l=?, Int)); missing label l",
+    ),
+    label_case(
+      "a label in a recursive definition",
+      "type L(a) = + N + C((?), a, L(a)) in "
+      ++ "type K(a) = + N + C(l=?, a, K(a)) in "
+      ++ "let x : L(Int) = N in let y : K(Int) = x in y",
+      "Expecting type K(Int) but got inconsistent type L(Int); "
+      ++ "missing label l",
+    ),
+    label_case(
+      "a label under a polymorphic binder",
+      "let f : poly a -> ((?), a) -> a = ? in "
+      ++ "let g : poly b -> (l=Int, b) -> b = f in g",
+      "Expecting type poly b -> (l=Int, b) -> b but got inconsistent "
+      ++ "type poly a -> (?, a) -> a; missing label l",
     ),
     test_case(
       "a mismatch of the types themselves says nothing more", `Quick, () =>
@@ -226,7 +297,161 @@ let unknown_entry_tests = (
         marked("let x : ((?), Bool) = ? in let z : (a=Int, Int) = x in z"),
       )
     ),
-  ],
+    label_case(
+      "a hidden conflict takes precedence over an apparent missing name",
+      "let x:(a=Int,?)=? in let y:((?),b=Int)=x in y",
+      "Unexpected label a; no label was expected there",
+    ),
+    label_case(
+      "the first entry's nested name precedes the next entry's name",
+      "let x:(((?),Int),(?))=? in let y:((a=Int,Int),b=Int)=x in y",
+      "Expecting type ((a=Int, Int), b=Int) but got inconsistent type ((?, Int), ?); missing labels a, b",
+    ),
+    label_case(
+      "a later list element still sees the other closed slot",
+      "let x:((?),(?))=? in let y:(a=Int,?)=? in let z:(?,b=Int)=? in [x,y,z]",
+      "Expecting elements to have consistent types but got types: (?, ?), (a=Int, ?), (?, b=Int); missing labels a, b",
+    ),
+    label_case(
+      "only the label at fault is named",
+      "let x : (((?), Int), (a=Int, Int), (b=Int, Int)) = ? in "
+      ++ "let y : ((a=Int, Int), (a=Int, Int), (?, Int)) = x in y",
+      "Expecting type ((a=Int, Int), (a=Int, Int), (?, Int)) but got "
+      ++ "inconsistent type ((?, Int), (a=Int, Int), (b=Int, Int)); "
+      ++ "missing label a",
+    ),
+    label_case(
+      "fault inside a list",
+      "let x : [(((?), Int), (a=Int, Int), (b=Int, Int))] = ? in "
+      ++ "let y : [((a=Int, Int), (a=Int, Int), (?, Int))] = x in y",
+      "Expecting type [((a=Int, Int), (a=Int, Int), (?, Int))] but got "
+      ++ "inconsistent type [((?, Int), (a=Int, Int), (b=Int, Int))]; "
+      ++ "missing label a",
+    ),
+    label_case(
+      "fault inside a function's argument",
+      "let f : (b=Int, Int) -> (a=Int, Int) = ? in "
+      ++ "let g : ((?), Int) -> (a=Int, Int) = f in g",
+      "Expecting type (?, Int) -> (a=Int, Int) but got "
+      ++ "inconsistent type (b=Int, Int) -> (a=Int, Int); "
+      ++ "unexpected label b; no label was expected there",
+    ),
+    label_case(
+      "fault inside a recursive type ends",
+      "type T = (((?), Int), T) in "
+      ++ "let x : T = ? in let y : ((a=Int, Int), T) = x in y",
+      "Expecting type ((a=Int, Int), T) but got inconsistent type T; missing label a",
+    ),
+    label_case(
+      "fault inside a polymorphic type",
+      "let f : poly T -> (b=T, a=T) = ? in "
+      ++ "let g : poly T -> ((?), a=T) = f in g",
+      "Expecting type poly T -> (?, a=T) but got "
+      ++ "inconsistent type poly T -> (b=T, a=T); "
+      ++ "unexpected label b; no label was expected there",
+    ),
+    label_case(
+      "fault inside a sum type",
+      "let x : + ? + Z + A((b=Int, a=Int)) = ? in "
+      ++ "let y : + ? + Z + A(((?), a=Int)) + B(Int) = x in y",
+      "Expecting type + ? + Z + A((?, a=Int)) + B(Int) but got "
+      ++ "inconsistent type + ? + Z + A((b=Int, a=Int)); "
+      ++ "unexpected label b; no label was expected there",
+    ),
+    label_case(
+      "fault inside two recursive types",
+      "type T = (((?), a=Int), T) in "
+      ++ "type U = ((b=Int, a=Int), U) in "
+      ++ "let x : ((?, a=Int), U) = ? in let y : T = x in y",
+      "Expecting type T but got inconsistent type ((?, a=Int), U); "
+      ++ "unexpected label b; no label was expected there",
+    ),
+    label_case(
+      "fault inside an expected recursive type",
+      "type T = (((?), a=Int), T) in "
+      ++ "let x : ((b=Int, a=Int), ?) = ? in let y : T = x in y",
+      "Expecting type T but got inconsistent type ((b=Int, a=Int), ?); "
+      ++ "unexpected label b; no label was expected there",
+    ),
+    label_case(
+      "fault inside an actual recursive type",
+      "type T = ((b=Int, a=Int), T) in "
+      ++ "let x : T = ? in let y : (((?), a=Int), ?) = x in y",
+      "Expecting type ((?, a=Int), ?) but got inconsistent type T; "
+      ++ "unexpected label b; no label was expected there",
+    ),
+    label_case(
+      "fault inside a recursive type that repeats",
+      "type T = ((a=Int, Int), (b=Int, Int), T) in "
+      ++ "let x : ((a=Int, Int), (?, Int), (((?), Int), (?, Int), ?)) = ? in "
+      ++ "let y : T = x in y",
+      "Expecting type T but got inconsistent type "
+      ++ "((a=Int, Int), (?, Int), ((?, Int), (?, Int), ?)); "
+      ++ "missing label a",
+    ),
+    label_case(
+      "fault between later elements of a list",
+      "let x : ((?, Int), (?, Int)) = ? in "
+      ++ "let y : (((?), Int), (b=Int, Int)) = ? in "
+      ++ "let z : ((a=Int, Int), (?, Int)) = ? in [x, y, z]",
+      "Expecting elements to have consistent types but got types: "
+      ++ "((?, Int), (?, Int)), ((?, Int), (b=Int, Int)), ((a=Int, Int), (?, Int)); "
+      ++ "missing label a",
+    ),
+    label_case(
+      "label at fault also present elsewhere",
+      "let x : (((?), Int), (a=Int, Int), ((?), Int)) = ? in "
+      ++ "let y : ((a=Int, Int), ((?), Int), (b=Int, Int)) = x in y",
+      "Expecting type ((a=Int, Int), (?, Int), (b=Int, Int)) but got "
+      ++ "inconsistent type ((?, Int), (a=Int, Int), (?, Int)); "
+      ++ "missing labels a, b",
+    ),
+    label_case(
+      "label at fault also present elsewhere in a list",
+      "let x : (((?), Int), (a=Int, Int), ((?), Int)) = ? in "
+      ++ "let y : ((a=Int, Int), ((?), Int), (b=Int, Int)) = ? in [x, y]",
+      "Expecting elements to have consistent types but got types: "
+      ++ "((?, Int), (a=Int, Int), (?, Int)), ((a=Int, Int), (?, Int), (b=Int, Int)); "
+      ++ "missing labels a, b",
+    ),
+    label_case(
+      "a list has another fault after the first",
+      "let x : (((?), Bool), (?, Bool)) = ? in "
+      ++ "let y : ((a=Int, Bool), ((?), Bool)) = ? in "
+      ++ "let z : ((?, Bool), (b=Int, Bool)) = ? in [x, y, z]",
+      "Expecting elements to have consistent types but got types: "
+      ++ "((?, Bool), (?, Bool)), ((a=Int, Bool), (?, Bool)), ((?, Bool), (b=Int, Bool)); "
+      ++ "missing labels a, b",
+    ),
+    label_case(
+      "a label hole gives an unlabeled entry a type",
+      "let x : ((?), Bool) = ? in let y : (?=Int, Bool) = ? in "
+      ++ "let z : (a=Int, Bool) = ? in [x, y, z]",
+      "Expecting elements to have consistent types but got types: "
+      ++ "(?, Bool), (?=Int, Bool), (a=Int, Bool); missing label a",
+    ),
+    label_case(
+      "a projection leaves the other fields out",
+      "type T = (x=((?), T..x), y=((?), Int)) in "
+      ++ "type U = (x=(tag=Int, U..x), y=(spare=Int, Int)) in "
+      ++ "let p : T..x = ? in let q : U..x = p in q",
+      "Expecting type U..x but got inconsistent type T..x; missing label tag",
+    ),
+    label_case(
+      "a projection from tuples of different widths",
+      "type T = (x=((?), T..x)) in type U = (x=(tag=Int, U..x), y=Int) in "
+      ++ "let p : T..x = ? in let q : U..x = p in q",
+      "Expecting type U..x but got inconsistent type T..x; missing label tag",
+    ),
+    label_case(
+      "constructor order stays as written",
+      "let x : + Z(((?), Bool)) + A(((?), Bool)) = ? in "
+      ++ "let y : + Z((z=Int, Bool)) + A((a=Int, Bool)) = x in y",
+      "Expecting type + Z((z=Int, Bool)) + A((a=Int, Bool)) but got "
+      ++ "inconsistent type + Z((?, Bool)) + A((?, Bool)); missing labels z, a",
+    ),
+  ]
+  @ label_law,
 );
 
 let hint_case = (name, code, expected) =>
@@ -413,6 +638,236 @@ let repeated_error_tests = (
     ],
   ),
 );
+
+/* --- A type argument that an error suggests can be given --- */
+
+/* The types of the law: enough for a variable to be in more than one place, also
+   in a type of the user's that is recursive or not. */
+type simple =
+  | S_unknown
+  | S_atom(Atom.cls)
+  | S_var(string)
+  | S_list(simple)
+  | S_pair(simple, simple)
+  | S_arrow(simple, simple)
+  /* + Nothing + Just(t) */
+  | S_maybe(simple)
+  /* rec r -> + End + More((t, r)) */
+  | S_many(simple);
+
+let rec typ_of_simple = (t: simple): Typ.t => {
+  let pair = (a, b) =>
+    Typ.temp(Prod([Grammar.Unlabeled(a), Grammar.Unlabeled(b)]));
+  let sum = (nothing, just, payload) => {
+    let variant = (name, payload) =>
+      ConstructorMap.Variant(
+        name,
+        ConstructorMap.mk_variant_ann(~ids=[Id.mk()], ()),
+        payload,
+      );
+    Typ.temp(Sum([variant(nothing, None), variant(just, Some(payload))]));
+  };
+  switch (t) {
+  | S_unknown => Typ.temp(Unknown(Internal))
+  | S_atom(cls) => Typ.temp(Atom(cls))
+  | S_var(a) => Typ.temp(Var(TyVar.of_written(a)))
+  | S_list(t) => Typ.temp(List(typ_of_simple(t)))
+  | S_pair(a, b) => pair(typ_of_simple(a), typ_of_simple(b))
+  | S_arrow(a, b) => Typ.temp(Arrow(typ_of_simple(a), typ_of_simple(b)))
+  | S_maybe(t) => sum("Nothing", "Just", typ_of_simple(t))
+  | S_many(t) =>
+    /* Fresh ids: where a definition is written tells it from others. */
+    let r = TyVar.of_written("r");
+    Typ.fresh(
+      Rec(
+        TPat.fresh(Var(r)),
+        sum("End", "More", pair(typ_of_simple(t), Typ.temp(Var(r)))),
+      ),
+    );
+  };
+};
+
+/* The type arguments [found] with [a] made to be [b], None if they cannot be. Only
+   [a] has variables, and a variable is given all that is wanted of it. */
+let rec solve = (found: String.Map.t(simple), a: simple, b: simple) => {
+  let both = (a1, b1, a2, b2) =>
+    Option.bind(solve(found, a1, b1), ~f=solve(_, a2, b2));
+  switch (a, b) {
+  | (S_var(x), _) =>
+    let met =
+      switch (Map.find(found, x)) {
+      | None => Some(b)
+      | Some(before) => meet_simple(before, b)
+      };
+    Option.map(met, ~f=met => Map.set(found, ~key=x, ~data=met));
+  | (S_unknown, _)
+  | (_, S_unknown) => Some(found)
+  | (S_atom(x), S_atom(y)) => Atom.equal_cls(x, y) ? Some(found) : None
+  | (S_list(a), S_list(b))
+  | (S_maybe(a), S_maybe(b))
+  | (S_many(a), S_many(b)) => solve(found, a, b)
+  | (S_pair(a1, a2), S_pair(b1, b2))
+  | (S_arrow(a1, a2), S_arrow(b1, b2)) => both(a1, b1, a2, b2)
+  | (
+      S_atom(_) | S_list(_) | S_maybe(_) | S_many(_) | S_pair(_) | S_arrow(_),
+      _,
+    ) =>
+    None
+  };
+}
+/* What two types without variables say together. */
+and meet_simple = (a, b) => {
+  let two = (a1, b1, a2, b2, make) =>
+    Option.map2(meet_simple(a1, b1), meet_simple(a2, b2), ~f=make);
+  switch (a, b) {
+  | (S_unknown, t)
+  | (t, S_unknown) => Some(t)
+  | (S_atom(x), S_atom(y)) => Atom.equal_cls(x, y) ? Some(a) : None
+  | (S_list(a), S_list(b)) =>
+    Option.map(meet_simple(a, b), ~f=t => S_list(t))
+  | (S_maybe(a), S_maybe(b)) =>
+    Option.map(meet_simple(a, b), ~f=t => S_maybe(t))
+  | (S_many(a), S_many(b)) =>
+    Option.map(meet_simple(a, b), ~f=t => S_many(t))
+  | (S_pair(a1, a2), S_pair(b1, b2)) =>
+    two(a1, b1, a2, b2, (x, y) => S_pair(x, y))
+  | (S_arrow(a1, a2), S_arrow(b1, b2)) =>
+    two(a1, b1, a2, b2, (x, y) => S_arrow(x, y))
+  | (
+      S_var(_) | S_atom(_) | S_list(_) | S_maybe(_) | S_many(_) | S_pair(_) |
+      S_arrow(_),
+      _,
+    ) =>
+    None
+  };
+};
+
+let gen_simple = (~vars): QCheck.Gen.t(simple) => {
+  open QCheck.Gen;
+  let leaf =
+    oneof_list(
+      [S_atom(Int), S_atom(Bool), S_unknown]
+      @ List.concat_map(vars, ~f=v => [S_var(v), S_var(v)]),
+    );
+  let rec go = fuel =>
+    if (fuel <= 0) {
+      leaf;
+    } else {
+      let part = go(fuel - 1);
+      oneof_weighted([
+        (3, leaf),
+        (1, map(t => S_list(t), part)),
+        (1, map(t => S_maybe(t), part)),
+        (1, map(t => S_many(t), part)),
+        (2, map2((a, b) => S_pair(a, b), part, part)),
+        (3, map2((a, b) => S_arrow(a, b), part, part)),
+      ]);
+    };
+  go(2);
+};
+
+/* A `poly` of one binder, of two at once, or of one inside another, its body, and a
+   type that is expected. Mostly that is the body with types for its variables, at
+   times one for each use. */
+type wanted = {
+  binders: list(list(string)),
+  body: simple,
+  ana: simple,
+  same_shape: bool,
+};
+let gen_wanted: QCheck.Gen.t(wanted) = {
+  open QCheck.Gen;
+  let* binders = oneof_list([[["a"]], [["a", "b"]], [["a"], ["b"]]]);
+  let* body = gen_simple(~vars=List.concat(binders));
+  let ground =
+    oneof_weighted([
+      (3, oneof_list([S_atom(Int), S_atom(Bool), S_unknown])),
+      (1, gen_simple(~vars=[])),
+    ]);
+  let rec filled = (t, st) =>
+    switch (t) {
+    | S_var(_) => ground(st)
+    | S_unknown
+    | S_atom(_) => t
+    | S_list(t) => S_list(filled(t, st))
+    | S_maybe(t) => S_maybe(filled(t, st))
+    | S_many(t) => S_many(filled(t, st))
+    | S_pair(a, b) => S_pair(filled(a, st), filled(b, st))
+    | S_arrow(a, b) => S_arrow(filled(a, st), filled(b, st))
+    };
+  let* same_shape = map(n => n != 0, int_bound(3));
+  let+ ana = same_shape ? filled(body) : gen_simple(~vars=[]);
+  {
+    binders,
+    body,
+    ana,
+    same_shape,
+  };
+};
+let poly_of = ({ binders, body, _ }) =>
+  List.fold_right(
+    binders,
+    ~init=typ_of_simple(body),
+    ~f=(names, body) => {
+      let vars =
+        List.map(names, ~f=v => TPat.temp(Var(TyVar.of_written(v))));
+      let tp =
+        switch (vars) {
+        | [tp] => tp
+        | _ => TPat.temp(Tuple(vars))
+        };
+      Typ.temp(Poly(tp, body));
+    },
+  );
+
+/* An error suggests type arguments exactly where some make the type fit. */
+let suggests_what_fits = (wanted, ~fits) => {
+  let is_suggested =
+    ImplicitQuantification.type_arguments_message(
+      Ctx.empty,
+      Exp.fresh(Var("f")),
+      ~with_subject=true,
+      ~ana=typ_of_simple(wanted.ana),
+      ~syn=poly_of(wanted),
+    )
+    |> Option.is_some;
+  Bool.equal(is_suggested, fits)
+  || QCheck.Test.fail_reportf("suggested: %b, fits: %b", is_suggested, fits);
+};
+
+let type_argument_suggestion_law = {
+  /* If independent fillings fit but no common filling does, some uses conflict. */
+  let conflicts =
+    QuickAndSlow.aim(~minimum=5, "conflicting uses of one variable");
+  let refused = QuickAndSlow.aim(~minimum=60, "without fitting arguments");
+  QuickAndSlow.law(
+    ~quick=60,
+    ~count=1000,
+    ~aims=[refused, conflicts],
+    "type arguments are suggested where some fit, and nowhere else",
+    QCheck.make(
+      ~print=
+        wanted =>
+          Printf.sprintf(
+            "%s where %s is expected",
+            Typ.pretty_print(poly_of(wanted)),
+            Typ.pretty_print(typ_of_simple(wanted.ana)),
+          ),
+      gen_wanted,
+    ),
+    wanted => {
+      let fits =
+        Option.is_some(solve(String.Map.empty, wanted.body, wanted.ana));
+      if (!fits) {
+        QuickAndSlow.reach(refused);
+        if (wanted.same_shape) {
+          QuickAndSlow.reach(conflicts);
+        };
+      };
+      suggests_what_fits(wanted, ~fits);
+    },
+  );
+};
 
 let tests = [
   unknown_entry_tests,
@@ -919,6 +1374,13 @@ let tests = [
           "(a~[0-9a-f][0-9a-f][0-9a-f], a~[0-9a-f][0-9a-f][0-9a-f], b~[0-9a-f][0-9a-f][0-9a-f])$",
         )
       ),
+      test_case("one type argument cannot be both Int and Bool", `Quick, () =>
+        says(
+          "let id : a -> a = fun x -> x in (id : Int -> Bool)",
+          "Expecting type Int -> Bool but got inconsistent type a -> a",
+        )
+      ),
+      ...type_argument_suggestion_law,
     ],
   ),
   (
@@ -1020,6 +1482,21 @@ let tests = [
         check_has(
           "type S = { let _ : Int } in 1",
           "Expected a variable name in a signature",
+        )
+      ),
+      test_case("a value before a type item", `Quick, () =>
+        List.iter(
+          [
+            "{ let x : Forest = 0; type Forest = Int }",
+            "type S = { let x : Forest; type Forest = Int } in 0",
+            "{ let x : Forest.T = 0; type Forest = { type T = Int } }",
+            "{ module M = { let x : Forest(Int) = 0 }; type Forest(a) = a }",
+          ],
+          ~f=program =>
+          check_has(
+            program,
+            "Forest is not in scope here. It is defined further down",
+          )
         )
       ),
       module_in_signature(

@@ -201,7 +201,15 @@
 
 /* Dropdown content (hidden by default) */
 .dropdown {
-  display: none;
+  display: flex;
+  visibility: hidden;
+  /* A hidden menu still counts for how far the page scrolls. Shrunk into the
+     corner at its label it takes no room. */
+  transform: scale(0);
+  transform-origin: bottom left;
+  /* Allow a brief slip off the menu before it closes. */
+  transition: 0s 300ms;
+  transition-property: visibility, transform;
   flex-direction: column;
   position: absolute;
   left: 0;
@@ -258,13 +266,10 @@
   color: var(--test-fail);
 }
 
-/* Show the dropdown menu on hover */
-/* .deduction-label-wrapper:hover {
-  filter: drop-shadow(0px 0px 4px var(--frame-4));
-} */
-
 .deduction-label-wrapper:hover .dropdown {
-  display: flex;
+  visibility: visible;
+  transform: none;
+  transition-delay: 0s;
 }
 
 .dropdown:hover::before {
@@ -352,7 +357,13 @@
   border-color: var(--cell-selected-accent);
 }
 
+/* Reserve the space above the rule palette for its active deduction. */
+:root {
+  --rule-palette-top: clamp(7rem, 30vh, 12rem);
+}
+
 .hover-rule-spec {
+  color: var(--text-default);
   background: var(--cell-active);
   border: solid var(--border-soft) 1px;
   padding: 0.5rem;
@@ -360,13 +371,23 @@
   display: block;
   position: fixed;
   z-index: 1000;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(100% - var(--rule-palette-top) + 0.5rem);
+  width: max-content;
+  max-width: calc(100vw - 1rem);
+  max-height: calc(var(--rule-palette-top) - 1rem);
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 
-#page .hover-rule-spec {
-  display: none;
+/* Keep the left edge of centered premises and conclusions reachable. */
+.hover-rule-spec > * {
+  min-width: max-content;
 }
 
 #ninja-keys-rules {
+  --ninja-top: var(--rule-palette-top);
   opacity: 0.8;
 }
 

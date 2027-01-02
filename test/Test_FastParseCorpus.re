@@ -30,8 +30,9 @@ let slide_keeps_indentation = () => {
 };
 
 /* Every editor of every bundled exercise (Exercises mode) and derivation
-   slide (Documentation › Derivations), as loaded. These ship as stored
-   zippers, so their indentation is whatever spaces were stored. */
+   slide (Documentation › Derivations), as loaded. Code and theorem
+   exercises load from .hzt text (hazel-programs/exercises/), while
+   derivation exercises and slides ship as stored zippers. */
 let bundled_exercise_editors = (): list((string, Zipper.t)) => {
   let drv = (title, s: Web.DerivationExercise.spec) => {
     let acc = ref([]);
@@ -47,7 +48,8 @@ let bundled_exercise_editors = (): list((string, Zipper.t)) => {
   };
   let named = (title, zs) =>
     List.mapi(zs, ~f=(i, z) => (title ++ " #" ++ Int.to_string(i), z));
-  List.concat_map(Web.ExerciseSettings_base.exercises, ~f=(e: Web.Exercise.t) =>
+  List.concat_map(
+    Web.ExerciseSettings_base.exercises(), ~f=(e: Web.Exercise.t) =>
     switch (e) {
     | Code(s) => named(s.title, Web.CodeExercise.editors(s))
     | Theorem(s) => named(s.title, [s.prelude, s.lemmas, s.theorem])
@@ -78,10 +80,16 @@ let exercises_keep_indentation = () => {
          indented_lines(z),
        )
      );
+  let id = Id.v("3335e34d-d211-4332-91e2-815e9e183885");
   let prelude =
-    switch (List.hd_exn(Web.ExerciseSettings_base.exercises)) {
+    switch (
+      List.find_exn(Web.ExerciseSettings_base.exercises(), ~f=e =>
+        Id.equal(Web.Exercise.id_of(e), id)
+      )
+    ) {
     | Code(s) => s.prelude
-    | _ => fail("expected Oddly Recursive first")
+    | Theorem(_)
+    | Derivation(_) => fail("expected Oddly Recursive to be a code exercise")
     };
   check(
     string,
@@ -95,8 +103,8 @@ let exercises_keep_indentation = () => {
    of the lesson's implementation, solution and hidden tests is a line of
    its source, leading spaces included. */
 let lesson_keeps_indentation = ((lesson: Web.Tutorial.spec, (rel, raw))) => {
-  let source_lines = String.split(raw, ~on='\n');
-  let check_editor = (part, z) =>
+  let (code, solution, tests) = Web.TutorialText.program_lines(~rel, raw);
+  let check_editor = (part, source_lines, z) =>
     MarkerParse.to_text(z)
     |> String.split(~on='\n')
     |> List.filter(~f=line => !String.is_empty(String.strip(line)))
@@ -108,14 +116,12 @@ let lesson_keeps_indentation = ((lesson: Web.Tutorial.spec, (rel, raw))) => {
            List.mem(source_lines, line, ~equal=String.equal),
          )
        );
-  check_editor("@code", lesson.your_impl);
+  check_editor("@code", code, lesson.your_impl);
   /* a lesson without @test gets a default one */
-  if (List.exists(source_lines, ~f=l =>
-        String.equal(String.strip(l), "@test")
-      )) {
-    check_editor("@test", lesson.hidden_tests.tests);
+  if (List.exists(tests, ~f=l => !String.is_empty(String.strip(l)))) {
+    check_editor("@test", tests, lesson.hidden_tests.tests);
   };
-  Option.iter(lesson.solution, ~f=check_editor("@solution"));
+  Option.iter(lesson.solution, ~f=check_editor("@solution", solution));
 };
 
 let tutorials_keep_indentation = (~only, ()) => {
@@ -133,6 +139,17 @@ let tutorials_keep_indentation = (~only, ()) => {
 let tests = (
   "FastParseCorpus",
   [
+    test_case(
+      "a lesson keeps escaped continuation lines",
+      `Quick,
+      () => {
+        let source = ("list.hzt", "@code\n[1]\n@@ [2]\n");
+        lesson_keeps_indentation((
+          Lazy.force(Web.TutorialText.lesson_of(0, source).spec),
+          source,
+        ));
+      },
+    ),
     /* Slow: it parses every .hz program in the repo */
     test_case(
       "a slide keeps its indentation",

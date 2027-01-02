@@ -38,7 +38,42 @@ let keeps_its_type = (src: string) => {
 module DeclaredTypes = {
   open Alcotest;
 
+  /* With no common field type, retain the declared dynamic payload. */
+  let dynamic_values = src =>
+    test_case(
+      src,
+      `Quick,
+      () => {
+        let e = parse_exp(src);
+        let (info, _) = StandaloneProgram.statics_and_elab(e);
+        check(
+          int,
+          "no static errors",
+          0,
+          List.length(Statics.Map.error_ids(info)),
+        );
+        let actual = elaborated_type(info, e);
+        let expected =
+          IdTagged.FreshGrammar.Typ.(
+            list(
+              prod_entries([
+                labeled("label", string()),
+                labeled("value", unknown(Dynamic)),
+              ]),
+            )
+          );
+        check(
+          testable(Fmt.using(Typ.pretty_print, Fmt.string), Typ.equal),
+          "call type",
+          expected,
+          actual,
+        );
+      },
+    );
+
   let tests = [
+    dynamic_values("to_lvs(())"),
+    dynamic_values("to_lvs((a=1,b=true))"),
     test_case("to_lvs of an empty tuple keeps its declared type", `Quick, () =>
       keeps_its_type("to_lvs(())")
     ),

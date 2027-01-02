@@ -42,10 +42,70 @@ An item can have any of these forms.
   to bind a module in a pattern.
 - An expression, which is run and is no member.
 
-An item sees the items before it. Where several bind one name the last is the
+A value sees the items before it. Where several bind one name the last is the
 member, and the items between them see the earlier one.
 
 In `{ let y = theorem t = true in 1 }`, the module exports `y` and the fact `t` stays local to the theorem’s body.
+
+### Types that refer to each other
+
+Type definitions in a module or signature can refer to one another in either order.
+
+```hazel
+module M = {
+  type Tree = + Node(Int, Forest);
+  type Forest = + Nil + Cons(Tree, Forest)
+} in
+let leaf : M.Tree = Node(1, Nil) in
+case leaf | Node(n, _) => n end
+```
+
+This returns `1`. The two types mean the same as the entries of this recursive tuple.
+
+```hazel
+type Both = (tree = + Node(Int, Both..forest),
+             forest = + Nil + Cons(Both..tree, Both..forest)) in
+let leaf : Both..tree = Node(1, Nil) in
+case leaf | Node(n, _) => n end
+```
+
+Following a cycle must reveal a type form. For example,
+`{ type A = B; type B = [A] }` works because following the definitions
+reaches a list. `{ type A = B; type B = A }` gives one error.
+Nested modules have their own declarations. Values and modules become
+available in order. A type alias can itself introduce constructors. In
+`{type A=B; let x=X; type B=+ X}`, A brings X into scope before x.
+
+In a type definition, if no preceding local type supplies a name, the
+first local definition further down wins over an outer one. Write
+`nonrec` to use only preceding items and outer names. A nonrec definition
+cannot participate in a cycle.
+
+```hazel
+type T = Int in
+module M = {
+  type A = T;
+  type nonrec B = T;
+  let x : T = 1;
+  type T = Bool
+} in
+((true : M.A), (M.x : M.B))
+```
+
+Here `M.A` is `Bool`, while `M.B` and `M.x` use the outer `Int`.
+A literal re-export `type T = T` also uses the previous `T`. So does
+`type T(a, b) = T(a, b)` with exactly the same parameters in order.
+Without an earlier binding, that `T` is unbound. A re-export leaves
+constructors unchanged. Like a nonrec definition, it cannot be part of
+a cycle. For example, `{type T=[A]; type T=T; type A=T}` gets an error
+because A names the re-export. Without the middle line A refers directly
+to the list type and the cycle is legal.
+
+The preceding-scope rule for a literal re-export also holds for
+`type … in` outside modules. Other definitions such as `type T = [T]`
+remain recursive. The word `nonrec` is reserved in type patterns, including a `typfun`
+parameter. If a program used `type nonrec = Int in (1 : nonrec)`, rename
+the type, for example to `N`. The word can still name a value, module or field.
 
 ### Using constructors outside a module
 
@@ -87,7 +147,7 @@ let y : M.Box(Int) = Box@<Int>(5) in
 
 The items of a signature are `let x : typ`, `type T`, `type T = typ` and
 `module M : typ`. The latter accepts any type, including a signature.
-An item may mention the types and modules before it. A value member without
+The same scope rules apply as in a module. A value member without
 an annotation has type `?`. A signature declares a name once. Values and modules
 share their names, and types have names of their own.
 
@@ -401,7 +461,7 @@ change the result.
 
 Two rules hold across the code:
 
-- **In a signature that has been read, an item names an earlier member by where it
+- **In a signature that has been read, an item names a sibling by where it
   is**, not by its name (`Grammar.member_ref`). So a signature can be copied, compared
   and substituted into, and no name is captured. `Sig.t` is `Open` as written and
   `Closed` once read; `ClosedSig.t` is abstract, and everything that needs a member's
@@ -418,6 +478,12 @@ definition of `x`. In `{ let x = 10 let y = 3 }`, completion recognizes
 both definitions and keeps the missing separator visible as a gap.
 `CanonicalCompletion.module_items` recognizes the openers and
 `CompositionGo.normalize_runs` handles whitespace between items.
+
+`TypeDecl` uses `Question.groups` to read mutually dependent equations together.
+Each group has one closed signature. A local type is a projection of it,
+so `Definition` can follow sibling references on demand and detect a cycle
+at the head. The exported signature keeps the individual equations.
+`Sig.read_in_order` leaves a recursive selection folded on a repeated lookup.
 
 Start with `Sig.re` for the members of a signature. `TypeDecl.close` reads a written
 one, and `Typ.path_sig` follows a path. The checker's cases are `Module`, `ModuleExp`

@@ -33,8 +33,21 @@ type opener_action =
   | Splice
   | ReplaceJunction
   | ReplaceWitness(Language.IdTagged.IdTag.shard_prefix);
+/* Keep open forms for indentation, split at the same declarations
+   as the completion pass. */
+let member_lines: (~sort: Sort.t, Segment.t) => list(Segment.t);
+/* The level beside a body's opening brace, shared with indentation. */
+let member_level: int => int;
+/* The continuation boundary of the first unfinished form on a line. */
+let opening_indent: (option(int), int, Tile.t) => int;
 let partition_segment:
-  (~use_indent_heuristic: bool=?, ~absorb_empty_lines: bool=?, Segment.t) =>
+  (
+    ~use_indent_heuristic: bool=?,
+    ~absorb_empty_lines: bool=?,
+    ~first: int=?,
+    ~ignore_indent: Util.Id.t => bool=?,
+    Segment.t
+  ) =>
   list((Segment.t, list(Tile.t)));
 /* Whether a line that starts with the segment goes on with the partition before
    it, whose unfinished tiles these are, whatever its indentation. */
@@ -50,12 +63,25 @@ let complete_segment_deep:
     Segment.t
   ) =>
   completion_result;
-let materialize_all: (~sort: Sort.t, Segment.t) => Segment.t;
+/* Complete just the unfinished block comments, leaving code as written. */
+let close_comments: (~only: Util.Id.t=?, Segment.t) => Segment.t;
+let materialize_all: (~sort: Sort.t, Segment.t) => completion_result;
 let materialize_one:
   (~sort: Sort.t, Segment.t, Util.Id.t) => option(completion_result);
 let synthesized_shards: (list(shard_record), Tile.t, int) => bool;
 type leaf =
   | LShard(Tile.t, int)
   | LPiece(Piece.t);
+/* The virtual reading. Only committing a completion redeems owed spaces.
+   Each reader starts empty. [on_read] sees each item read on a cache miss. */
+let make_completer:
+  (~on_read: Segment.t => unit=?, unit, ~sort: Sort.t, Segment.t) =>
+  completion_result;
+let complete_items: (~sort: Sort.t, Segment.t) => completion_result;
+let derive_insertions:
+  (~original: Segment.t, ~records: list(shard_record), Segment.t) =>
+  list(insertion);
 let for_make_term: Segment.t => completion_result;
 let for_editor: Core.Memo.fn(Segment.t, completion_result);
+/* Read-only. Equal pieces here need not be the current objects. */
+let for_query: Segment.t => completion_result;

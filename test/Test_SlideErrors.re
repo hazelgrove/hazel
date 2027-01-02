@@ -67,8 +67,8 @@ let meant: list(meant) = [
   },
   {
     slide: "reference/module-signatures.hz",
-    count: 11,
-    part: Some("# 2. SIGNATURE ERRORS #"),
+    count: 16,
+    part: Some("# 2. SIGNATURE ERRORS"),
   },
   {
     slide: "reference/modules.hz",
@@ -88,7 +88,7 @@ let meant: list(meant) = [
   {
     slide: "reference/tuples.hz",
     count: 14,
-    part: Some("# Static Errors #"),
+    part: Some("# Static Errors"),
   },
 ];
 
@@ -122,6 +122,7 @@ let errors_of = (src: string): list(error) => {
           sources: [
             {
               statics,
+              runtime_errors: Id.Map.empty,
               syntax: editor.syntax,
             },
           ],
@@ -164,7 +165,8 @@ let errors_of = (src: string): list(error) => {
     List.concat_map(group.problems_by_category, ~f=((category, problems)) =>
       switch (category) {
       | Syntax
-      | Static =>
+      | Static
+      | Runtime =>
         List.map(problems, ~f=located =>
           {
             line: line_of(located.problem.id),

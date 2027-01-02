@@ -112,13 +112,20 @@ let root: (Grammar.selection, string) => Grammar.member_root;
 let lookup:
   (~owner: TermBase.Typ.t=?, list(member), Grammar.member_root) => meaning;
 let definition: meaning => option(TermBase.Typ.t);
-/* Each item sees just its predecessors, even when read on demand. */
+/* Only type references can point forward. */
 type prefix = {
   items: Lazy.t(list(t)),
   lookup: Grammar.member_root => meaning,
 };
+/* [recursive] can keep a forward type reference folded. With None,
+   read the definition unless it is busy, in which case it is missing. */
 let read_in_order:
-  (list(t), ~f: (Grammar.member_root => meaning, t) => t) => prefix;
+  (
+    ~recursive: (~busy: bool, string) => option(meaning)=?,
+    list(t),
+    ~f: (Grammar.member_root => meaning, t) => t
+  ) =>
+  prefix;
 let find_value: (list(member), string) => option(TermBase.Typ.t);
 let find_type_def: (list(member), string) => option(TermBase.Typ.t);
 

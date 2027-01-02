@@ -358,6 +358,26 @@ let says =
       Errors(["v: Expecting type m.T but got inconsistent type Y~.T"]),
     ),
     row(
+      "the same list, split before an empty one",
+      s0
+      ++ "case (if true then "
+      ++ hides("X", hides("Y", "(X, [Y.x])"))
+      ++ " else "
+      ++ hides("X", "(X, [])")
+      ++ ") | (m, v :: []) => m.read(v) | _ => 0 end",
+      Errors(["v: Expecting type m.T but got inconsistent type Y~.T"]),
+    ),
+    row(
+      "the same list, split before any other",
+      s0
+      ++ "case (if true then "
+      ++ hides("X", hides("Y", "(X, [Y.x])"))
+      ++ " else "
+      ++ hides("X", "(X, [])")
+      ++ ") | (m, v :: _) => m.read(v) | _ => 0 end",
+      Errors(["v: Expecting type m.T but got inconsistent type Y~.T"]),
+    ),
+    row(
       "a list of the module that is beside it, and an empty one",
       s0
       ++ "case (if true then "
@@ -774,15 +794,12 @@ let with_holes = (places, e: Exp.t): (Exp.t, list(Any.t)) => {
           },
       ~f_typ=
         (continue, ty) =>
-          switch (ty.term) {
+          switch (Typ.written_term(ty)) {
           /* The arguments of an application are no type. */
           | TypTuple(_) => continue(ty)
           | _ when is_next() =>
             gone := [(Typ(ty): Any.t), ...gone^];
-            {
-              ...ty,
-              term: Unknown(Hole(EmptyHole)),
-            };
+            Typ.with_term(ty, Unknown(Hole(EmptyHole)));
           | _ => continue(ty)
           },
       e,
@@ -801,7 +818,7 @@ let with_holes = (places, e: Exp.t): (Exp.t, list(Any.t)) => {
 let is_of_what_went = (infos, gone: list(Any.t)) => {
   let undefined = ref([]);
   let rec is_open = (ctx, ana) =>
-    switch (Typ.term_of(Typ.head(ctx, ana))) {
+    switch (Typ.written_term(Typ.head(ctx, ana))) {
     | Unknown(_) => true
     /* It is applied. */
     | Arrow(_, sum) => is_open(ctx, sum)
@@ -832,7 +849,7 @@ let is_of_what_went = (infos, gone: list(Any.t)) => {
       Any.map_term(
         ~f_typ=
           (continue, ty) => {
-            switch (ty.term) {
+            switch (Typ.written_term(ty)) {
             | Sum(variants) =>
               List.iter(
                 variants,
@@ -927,6 +944,8 @@ let gen: Gen.t((string, list(int))) = {
   );
 };
 
+let counts_as_several = gone => List.length(gone) > 1;
+
 let law = {
   let holds = QuickAndSlow.aim(~minimum=300, "no error added");
   let several = QuickAndSlow.aim(~minimum=100, "by more than one hole");
@@ -954,7 +973,7 @@ let law = {
         switch (Haz3lcore.ErrorPrint.all(infos)) {
         | [] =>
           QuickAndSlow.reach(holds);
-          if (List.length(places) > 1) {
+          if (counts_as_several(gone)) {
             QuickAndSlow.reach(several);
           };
         | found =>
@@ -1018,11 +1037,28 @@ let known_inputs =
     },
   );
 
+let several_counts_replaced_holes =
+  Alcotest.test_case(
+    "several-hole aim counts actually replaced holes",
+    `Quick,
+    () => {
+      let e = read("1 + 2");
+      let check_places = (label, places, expected) => {
+        let (_, gone) = with_holes(places, e);
+        Alcotest.(check(bool))(label, expected, counts_as_several(gone));
+      };
+      check_places("duplicate index", [0, 0], false);
+      check_places("modulo collision", [0, 3], false);
+      check_places("root hides child", [0, 1], false);
+      check_places("two distinct operands", [1, 2], true);
+    },
+  );
+
 let tests = (
   "Module holes",
   List.map(rows @ by_a_name, ~f=test_row)
   @ List.map(says, ~f=test_says)
   @ List.map(undefined, ~f=test_undefined)
   @ law
-  @ [known_inputs],
+  @ [known_inputs, several_counts_replaced_holes],
 );

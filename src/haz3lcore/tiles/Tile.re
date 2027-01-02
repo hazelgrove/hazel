@@ -9,6 +9,11 @@ exception Empty_tile;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = tile;
 
+let same_header = (a: t, b: t): bool =>
+  (phys_equal(a.form, b.form) || Poly.equal(a.form, b.form))
+  && Sort.equal(a.sort, b.sort)
+  && List.equal(Int.equal, a.shards, b.shards);
+
 let label = (t: t): FormLabel.t => Form.label_of(t.form);
 let mold = (t: t): Mold.t => {
   TypingWork.add(1);
@@ -37,6 +42,11 @@ let is_comma = (t: t): bool => t.form == Form.Compound(Comma);
 let is_case_rule = (t: t): bool => t.form == Form.Compound(Rule);
 
 let is_case = (t: t): bool => t.form == Form.Compound(Case);
+
+let is_function = (t: t): bool =>
+  t.form == Form.Compound(Fun)
+  || t.form == Form.Compound(TypFun)
+  || t.form == Form.Compound(Fix);
 
 let is_semi = (t: t): bool => t.form == Form.Compound(CellJoin);
 
@@ -116,7 +126,7 @@ let has_end = (d: Direction.t, t) =>
   | Right => r_shard(t) == arity(t) - 1
   };
 
-let nibs = (t: t) => {
+let compute_nibs = (t: t) => {
   let mold = mold(t);
   switch (t.shards) {
   | [index] => Mold.nibs(~index, mold)
@@ -125,6 +135,16 @@ let nibs = (t: t) => {
     let (_, r) = Mold.nibs(~index=r_shard(t), mold);
     (l, r);
   };
+};
+
+/* A tile is immutable. Every change of form, sort or shards makes
+   a new key, even when it keeps the same id. */
+let nibs = {
+  let memo = PhysMemo.create();
+  t =>
+    TypingWork.incremental()
+      ? PhysMemo.find_or_add(memo, t, ~compute=() => compute_nibs(t))
+      : compute_nibs(t);
 };
 
 let shapes = (t: t) => {
@@ -208,6 +228,11 @@ let missing_shard_indices = (t: t): list(int) =>
 
 let missing_shards = (t: t): list(t) =>
   missing_shard_indices(t) |> split_shards(t.id, t.form, t.sort);
+
+/* The delimiters this tile's form has but it lacks, in label order:
+   `in` for `let x = 1`, `(` for an unmatched `)`. Empty iff complete. */
+let missing_tokens = (t: t): list(Token.t) =>
+  missing_shard_indices(t) |> List.map(~f=token(t));
 
 /* Index into t.children of the child preceding missing shard m
    (count of present shards < m, minus 1) */

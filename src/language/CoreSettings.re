@@ -54,6 +54,11 @@ type t = {
   assist: bool,
   dynamics: bool,
   probe_all: bool,
+  /* Reuse the previous evaluation's cache. Off forces every evaluation
+     from scratch. When on, the main thread offers the previous cache.
+     The worker considers reuse only for large or expensive programs (see
+     WorkerServer.wants_incremental). */
+  incremental_eval: bool,
   /* Completion-triggered local re-indentation (experimental) */
   auto_reindent: bool,
   format_shortcut: FormatShortcut.t,
@@ -84,6 +89,7 @@ let off: t = {
   assist: false,
   dynamics: false,
   probe_all: false,
+  incremental_eval: true,
   auto_reindent: false,
   format_shortcut: FormatShortcut.Spaces,
   indentation_ux: false,
@@ -100,6 +106,7 @@ let on: t = {
   assist: true,
   dynamics: true,
   probe_all: false, /* Off by default even in "on" config - opt-in feature */
+  incremental_eval: true,
   auto_reindent: true,
   format_shortcut: FormatShortcut.Spaces,
   indentation_ux: true,
@@ -109,6 +116,16 @@ let on: t = {
   selection_chunkiness: false,
   evaluation: Evaluation.init,
 };
+
+/* `dynamics`, `assist`, `elaborate`, `probe_all` and `display_warnings`
+   record the user's choice; each takes effect only while what it needs is
+   on. Turning Types off and on again therefore loses none of them. */
+let evaluating = (s: t): bool => s.statics && s.dynamics;
+let completing = (s: t): bool => s.statics && s.assist;
+let elaborating = (s: t): bool => s.statics && s.elaborate;
+let needs_elaboration = s => evaluating(s) || elaborating(s);
+let probing_all = (s: t): bool => s.probe_all && evaluating(s);
+let showing_warnings = (s: t): bool => s.statics && s.display_warnings;
 
 let eq_ignoring_stepper_modals = (a: t, b: t) =>
   Poly.(

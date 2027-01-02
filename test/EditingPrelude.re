@@ -3,30 +3,33 @@ open Haz3lcore;
 open Base;
 open Poly;
 
+let unindent = Util.StringUtil.(replace(regexp("\n *"), _, "\n"));
+
 let print_seg = Printer.of_segment(~holes="?", ~refractors=[]);
 
 /* The tokens of a text and where they start, as Menhir's lexer has them, and a
    character of which it makes none as it is. */
-let tokens_at = (text: string): list((int, string)) => {
+let tokens_with_projections = (text: string) => {
   open MenhirParser;
   Lexer.reset();
   let lexbuf = Lexing.from_string(text);
+  let current = () => (Lexing.lexeme_start(lexbuf), Lexing.lexeme(lexbuf));
   let rec go = tokens =>
     switch (Lexer.raw_token(lexbuf)) {
     | EOF => List.rev(tokens)
-    /* Every other token, one added later too, is kept as its text. */
-    | _
-    | exception (Failure(_)) =>
-      go([(Lexing.lexeme_start(lexbuf), Lexing.lexeme(lexbuf)), ...tokens])
+    /* Let the lexer track nested type arguments just as in Lexer.token. */
+    | token => go([(current(), Lexer.projects(token)), ...tokens])
+    | exception (Failure(_)) => go([(current(), false), ...tokens])
     };
   go([]);
 };
 
+let tokens_at = text => List.map(tokens_with_projections(text), ~f=fst);
+
 /* Where a hole stands among spaces is not part of what was typed, nor is
    whether it stands in for one of them: a space typed between two operators
    makes the hole there, and one typed before the second does not. */
-let rec holes_first_at = (sort, seg: Segment.t): Segment.t => {
-  let boundary = p => !(Piece.is_space(p) || Piece.is_grout(p));
+let rec holes_before = (~boundary, sort, seg: Segment.t): Segment.t => {
   /* Between two items either side of the line break denotes the
      very same missing semicolon. Keep its shape and all the secondary
      in order, and compare it before the whole run. */
@@ -65,51 +68,63 @@ let rec holes_first_at = (sort, seg: Segment.t): Segment.t => {
   |> List.group(~break=(p, q) => boundary(p) || boundary(q))
   |> List.concat_map(~f=run => {
        let (holes, rest) = List.partition_tf(run, ~f=Piece.is_grout);
-       holes @ List.map(rest, ~f=normalize_piece);
+       holes @ List.map(rest, ~f=normalize_piece(~boundary));
      });
 }
-and normalize_piece = (p: Piece.t) =>
+and normalize_piece = (~boundary, p: Piece.t) =>
   switch (p) {
   | Tile(t) =>
     Piece.Tile({
       ...t,
       children:
         List.map(Tile.sorted_children(t), ~f=((s, child)) =>
-          holes_first_at(s, child)
+          holes_before(~boundary, s, child)
         ),
     })
   | Projector(pr) =>
     Piece.Projector({
       ...pr,
-      syntax: normalize_piece(pr.syntax),
+      syntax: normalize_piece(~boundary, pr.syntax),
     })
   | Grout(_)
   | Secondary(_) => p
   };
 
+let holes_first_at =
+  holes_before(~boundary=p => !(Piece.is_space(p) || Piece.is_grout(p)));
 let holes_first = holes_first_at(Exp);
 
-// Id ignoring equality for tiles
-let rec equal_segment = (a: segment, b: segment) => {
-  List.equal(equal_piece, a, b);
+/* A hole may stand on either side of a comment or line break in the
+   same gap. Keep every secondary, in order, including its exact kind. */
+let holes_before_layout =
+  holes_before(~boundary=p => !Segment.skip_secondary_and_grout(p), Exp);
+
+/* Typing comparisons can disregard spaces held by holes. A saved
+   program must also restore them when the hole is filled. */
+let rec equal_segment_with = (~spaces, a: segment, b: segment) => {
+  List.equal(equal_piece_with(~spaces), a, b);
 }
-and equal_piece = (a: piece, b: piece) => {
+and equal_piece_with = (~spaces, a: piece, b: piece) => {
   switch (a, b) {
   | (Tile(t1), Tile(t2)) =>
     t1.form == t2.form
     && Tile.label(t1) == Tile.label(t2)
-    && List.equal(equal_segment, t1.children, t2.children)
+    && List.equal(equal_segment_with(~spaces), t1.children, t2.children)
     && Tile.mold(t1) == Tile.mold(t2)
     && t1.shards == t2.shards
-  | (Grout(g1), Grout(g2)) => g1.shape == g2.shape
+  | (Grout(g1), Grout(g2)) =>
+    g1.shape == g2.shape && (!spaces || g1.spaces == g2.spaces)
   | (Secondary(s1), Secondary(s2)) => s1.content == s2.content
   | (Projector(p1), Projector(p2)) =>
     p1.kind == p2.kind
     && String.equal(p1.model, p2.model)
-    && equal_piece(p1.syntax, p2.syntax)
+    && equal_piece_with(~spaces, p1.syntax, p2.syntax)
   | _ => false
   };
 };
+
+let equal_segment = equal_segment_with(~spaces=false);
+let equal_piece = equal_piece_with(~spaces=false);
 
 let segment = testable(Fmt.using(Segment.show, Fmt.string), equal_segment);
 

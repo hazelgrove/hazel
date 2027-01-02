@@ -1,7 +1,6 @@
 /* String helpers. Lengths and positions are in grapheme clusters where
    noted, otherwise in bytes. Regexps are JavaScript's. */
 
-let repeat: (int, string) => string;
 /** Truncates to that many grapheme clusters and appends "...". */
 let abbreviate: (int, string) => string;
 type regexp = Js_of_ocaml.Regexp.regexp;
@@ -28,7 +27,6 @@ let unescape_linebreaks: string => string;
     every line. */
 let trim_leading: string => string;
 let strip_final_newline: string => string;
-let isEmptyOrWhitespace: string => bool;
 /** URI-component encoding (`encodeURIComponent`); nothing is compressed. */
 let compress: string => string;
 /** Inverse of `compress`. */

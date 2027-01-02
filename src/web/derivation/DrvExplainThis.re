@@ -7,15 +7,12 @@ let exp_show =
     (syntax: Drv.Exp.t, ~color_map: ColorSteps.t, ~globals: Globals.t): Node.t => {
   let editor =
     Editor.Model.mk(
-      syntax
-      |> ExpToSegment.drv_exp_to_pretty(
-           ~settings=
-             ExpToSegment.Settings.of_core(
-               ~inline=true,
-               globals.settings.core,
-             ),
-           ~sort=Jdmt,
-         )
+      ExpToSegment.drv_to_segment(
+        Exp(syntax),
+        ~settings=
+          ExpToSegment.Settings.of_core(~inline=true, globals.settings.core),
+        ~sort=Jdmt,
+      )
       |> Zipper.unzip,
       ~root=Drv(Jdmt),
     );
@@ -56,7 +53,7 @@ let test_show =
   | _ =>
     let editor =
       Editor.Model.mk(
-        test |> ExpToSegment.drv_formula_to_pretty(_, Jdmt) |> Zipper.unzip,
+        test |> ExpToSegment.drv_formula_to_segment(_, Jdmt) |> Zipper.unzip,
         ~root=Drv(Jdmt),
       );
     let highlight_deco = [

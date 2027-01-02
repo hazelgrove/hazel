@@ -686,7 +686,7 @@ let pin_reuses_syntax_cache = () => {
     bool,
     "structural edit marks pending_edit",
     true,
-    snd(edited).editor.editor.pending_edit,
+    Poly.equal(snd(edited).editor.editor.pending_edit, `Edited),
   );
   let probed = probe(edited, "place_probe", "b");
   let manuals = zipper(probed).refractors.manuals;

@@ -35,11 +35,14 @@ let evaluated_is_self_typed_ctr = (src: string, name: string): (bool, Exp.t) => 
       | Constructor(c, ty) when String.equal(c, name) =>
         switch (ty) {
         | None
-        | Some(None)
-        | Some(Some({ term: Poly(_), _ })) => unspecialized := true
-        /* A type that is not a `Poly` is no longer quantified, so the
-           constructor is specialized. */
-        | Some(Some(_)) => found := true
+        | Some(None) => unspecialized := true
+        | Some(Some(ty)) =>
+          switch (Language.Typ.written_term(ty)) {
+          | Poly(_) => unspecialized := true
+          /* A type that is not a `Poly` is no longer quantified, so the
+             constructor is specialized. */
+          | _ => found := true
+          }
         }
       /* Only a constructor of that name can count. */
       | _ => ()
@@ -57,43 +60,67 @@ let steps_to = (expected: string, program: string) =>
   | StepLimitExceeded => fail("step limit exceeded: " ++ program)
   };
 
-/* The test results of a documentation slide, evaluated as the editor
-   runs it. */
-let slide_test_results = (name: string): TestResults.t => {
-  let slide =
-    List.Assoc.find_exn(
-      Docslides.Slides.all_slides,
-      name,
-      ~equal=String.equal,
+/* A signature hides P. Both specialization and the subsequent call
+   happen with a different P in scope. */
+let captured_member = route => {
+  let Programs.{ intro, view, impl, suffix, _ } =
+    Programs.computed_box(
+      ~argument="{ let read : poly a -> a -> (Int, Int, a) }",
+      ~body=
+        {|{ module P = { let x = 1 };
+                let read = typfun a -> let saved = P.x in
+                  fun (arg : a) -> case arg | y => (saved, P.x, y) end }|},
+      route,
     );
-  let exp = AtOnce.exp(ParsedCorpus.normalize(slide.backup_text));
-  let (_, elab) =
-    Statics.mk(
-      CoreSettings.on,
-      Builtins.ctx_init(Some(Operators.default_mode)),
-      exp,
-    );
-  let (_, state) = Evaluator.evaluate(~env=Builtins.env_init, elab);
-  TestResults.mk_results(EvaluatorState.get_tests(state));
+  intro
+  ++ Printf.sprintf(
+       {|module A : %s = %s in
+         module P = { let x = 2 } in
+         let f = A%s.read@<Int> in
+         module P = { let x = 3 } in f(P.x)|},
+       view,
+       Option.value_exn(~message="finite route without a module", impl),
+       suffix,
+     );
 };
 
-/* The slides documenting parameterized types (ADTs) and polymorphism
-   assert their claims with tests, all of which must pass. */
-let slide_tests_pass = (name: string) =>
-  test_case(
-    name ++ " slide passes all its tests",
-    `Quick,
-    () => {
-      let results = slide_test_results(name);
-      check(bool, "has tests", true, results.total > 0);
-      check(
-        int,
-        TestResults.test_summary_str(results),
-        results.total,
-        results.passing,
-      );
+/* A type function and its result read their defining module, and the argument reads the caller's. */
+let reads_defining_module = route => {
+  let program = captured_member(route);
+  let (info, elab) =
+    statics_with_probes(no_probes, Programs.parse(program));
+  check(
+    int,
+    "well-typed client",
+    0,
+    List.length(Statics.Map.error_ids(info)),
+  );
+  evaluation_test(
+    "defining module and caller",
+    parse_exp("(1, 1, 3)"),
+    elab,
+  );
+  true;
+};
+
+let captured_member_law = {
+  let routes = Programs.route_aims(~finite=true, ~minimum=1);
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=48,
+    ~aims=List.map(routes, ~f=snd),
+    "Specialization and application keep the private module of the definition",
+    QCheck.make(
+      ~print=captured_member,
+      ~shrink=Programs.shrink_route,
+      Programs.gen_finite_route,
+    ),
+    route => {
+      List.iter(Programs.drawn(routes, route), ~f=QuickAndSlow.reach);
+      reads_defining_module(route);
     },
   );
+};
 
 let tests = (
   "Evaluator.TypAp",
@@ -102,9 +129,9 @@ let tests = (
       switch (parse_and_evaluate(src).term, expected) {
       | (Atom(Bool(actual)), Some(value)) =>
         check(bool, src, value, actual)
-      | (BinOp(_), None) => ()
-      /* A case expects its boolean or, for incomparable values, a stuck
-         `BinOp`, so any other result is wrong. */
+      | (DynamicErrorHole({ term: BinOp(_), _ }, Incomparable), None) => ()
+      /* A case expects its boolean or, for incomparable values, an error
+         around the `BinOp`, so any other result is wrong. */
       | _ => fail("Unexpected equality result for " ++ src)
       }
     )
@@ -1283,6 +1310,23 @@ let g = fun (y : T) -> y in
     ),
     slide_tests_pass("ADTs"),
     slide_tests_pass("Polymorphism"),
+    /* Specialization names the function before it takes its environment. */
+    test_case(
+      "type application keeps the specialized function name",
+      `Quick,
+      () => {
+        let result =
+          parse_and_evaluate(
+            "let id = typfun a -> fun (x : a) -> x in id@<Int>",
+          );
+        check(
+          option(string),
+          "specialized name",
+          Some("id@<Int>"),
+          Exp.get_fn_name(result),
+        );
+      },
+    ),
     /* A typfun's environment can't mention its binder, so type application
        must not walk it: when it did, each len@<A> rewrote both 200-element
        lists, and this took tens of seconds (2493/F26). */
@@ -1311,5 +1355,6 @@ f(1) + f(2) + f(3) + f(4)|};
         );
       },
     ),
+    ...captured_member_law,
   ],
 );

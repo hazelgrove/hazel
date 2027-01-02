@@ -1,22 +1,22 @@
 === colors.hz
-# ══ Color scheme ══ Every color in the editor is decided here. ══ #
+# ══ Color scheme ══ Every color in the editor is decided here. ══ 
 
-# Turn on dark mode, or high contrast, or both -- they compose, so both #
-# gives a high-contrast dark scheme. #
+# Turn on dark mode, or high contrast, or both -- they compose, so both 
+# gives a high-contrast dark scheme. 
 let dark_mode = ^^check(false) in
 let high_contrast = ^^check(false) in
 
-# How far up the lightness scale each ramp step sits. Given per scheme #
-# because a light scheme's steps run darker and a dark scheme's lighter. #
+# How far up the lightness scale each ramp step sits. Given per scheme 
+# because a light scheme's steps run darker and a dark scheme's lighter. 
 type ColorRamp = ^^fold((
   `frame-2` = Float, `frame-3` = Float, `frame-4` = Float,
   `surface-2` = Float, `surface-3` = Float, `surface-4` = Float
 )) in
-# What a scheme decides for itself, where the shared derivation below #
-# is not the right answer -- plus the two flags it declares. #
+# What a scheme decides for itself, where the shared derivation below 
+# is not the right answer -- plus the two flags it declares. 
 type ColorOverrides = ^^fold((
   `dark` = Bool, `contrast` = Bool,
-  # one ramp step each, read by every role that wants that line weight #
+  # one ramp step each, read by every role that wants that line weight 
   `frame-mark` = ColorValue,
   `frame-seam` = ColorValue,
   `frame-border` = ColorValue,
@@ -29,14 +29,14 @@ type ColorOverrides = ^^fold((
   `chrome-faint-text` = ColorValue,
   `chrome-toggle-track` = ColorValue,
   `editor-cell` = ColorValue,
-  # hue of surface-1, shared with the high-contrast scheme #
+  # hue of surface-1, shared with the high-contrast scheme 
   `surface-hue` = Float,
-  # the sort plate's chroma factor, and the lightness it is pinned to #
+  # the sort plate's chroma factor, and the lightness it is pinned to 
   `cursor-tint` = Float, `cursor-level` = Float,
-  # the lightness the stepper's next-step plate is pinned to #
+  # the lightness the stepper's next-step plate is pinned to 
   `step-next-level` = Float,
-  # how much of the remaining way to the ink probe sample text is moved: #
-  # 0. keeps the shared placement, 1. is the ink itself #
+  # how much of the remaining way to the ink probe sample text is moved: 
+  # 0. keeps the shared placement, 1. is the ink itself 
   `probe-text-toward-ink` = Float,
   `hole-empty` = ColorValue,
   `projector-textarea-text` = ColorValue,
@@ -55,7 +55,7 @@ seed ... (
   `surface-4` = color_with_lightness(seed.`surface-1`, step.`surface-4`),
   `pattern` = pat,
   `type-pattern` = pat,
-  # 4-6 interleave with 1-3, for a longer run of distinct highlights #
+  # 4-6 interleave with 1-3, for a longer run of distinct highlights 
   `doc-2` = color_rotate(seed.`doc-1`, -120.),
   `doc-3` = color_rotate(seed.`doc-1`, -240.),
   `doc-4` = color_rotate(seed.`doc-1`, -60.),
@@ -68,31 +68,31 @@ let theme_of(p : ColorPalette, role : ColorOverrides) : ColorScheme =
 let text_l = color_lightness(p.`ink`) in
 let toward(base, c, t) =
   color_with_lightness(c, base +. (text_l -. base) *. t) in
-# at(c, t) places c on this scheme's OWN contrast axis: t = 0. is the #
-# page background's lightness, t = 1. the body text's. That is why one #
-# definition is correct in all four schemes, where a fixed lightness is #
-# right in light and invisible in dark. #
+# at(c, t) places c on this scheme's OWN contrast axis: t = 0. is the 
+# page background's lightness, t = 1. the body text's. That is why one 
+# definition is correct in all four schemes, where a fixed lightness is 
+# right in light and invisible in dark. 
 let at(c, t) = toward(bg_l, c, t) in
-# wash scales chroma too: a fill wants a wash of its hue, an accent #
-# the whole thing. #
+# wash scales chroma too: a fill wants a wash of its hue, an accent 
+# the whole thing. 
 let wash(c, t, sat) = at(color_saturate(c, sat), t) in
-# a fill must be placed against the surface it actually sits ON, and #
-# not every surface is the page: table rows sit on the code background, #
-# ten lightness points off the page in dark. Same span, same ink. #
+# a fill must be placed against the surface it actually sits ON, and 
+# not every surface is the page: table rows sit on the code background, 
+# ten lightness points off the page in dark. Same span, same ink. 
 let code_l = color_lightness(p.`code-background`) in
 let on_code(c, t, sat) =
   toward(code_l, color_saturate(c, sat), t) in
-# sample text: its shared place on the axis, moved on toward the ink by #
-# the scheme's own amount #
+# sample text: its shared place on the axis, moved on toward the ink by 
+# the scheme's own amount 
 let probe_text(c, t, sat) =
   wash(c, t +. (1. -. t) *. role.`probe-text-toward-ink`, sat) in
-# Add chroma even to a gray high-contrast surface. At the same hue and #
-# lightness, twice the chroma of a halfway mix is the sum. #
+# Add chroma even to a gray high-contrast surface. At the same hue and 
+# lightness, twice the chroma of a halfway mix is the sum. 
 let tint_surface(c, by) =
   let tint = Oklch(color_lightness(c), by, role.`surface-hue`) in
   color_saturate(color_mix(c, tint, 0.5), 2.) in
-# the plate behind an indicated tile: the sort's own hue, desaturated #
-# and pinned to one lightness. All three sorts share the pair. #
+# the plate behind an indicated tile: the sort's own hue, desaturated 
+# and pinned to one lightness. All three sorts share the pair. 
 let sort_plate(c) =
   color_with_lightness(
     color_saturate(c, role.`cursor-tint`), role.`cursor-level`) in
@@ -106,7 +106,7 @@ let sort_plate(c) =
       `divider` = p.`divider`,
       `shadow` = p.`overlay-shadow`
     ),
-    # the frame round the editor: toolbars, sidebars, status #
+    # the frame round the editor: toolbars, sidebars, status 
     chrome = (
       `background` = role.`chrome-background`,
       `heading` = role.`chrome-heading`,
@@ -114,9 +114,9 @@ let sort_plate(c) =
       `faint-text` = role.`chrome-faint-text`,
       `toggle-track` = role.`chrome-toggle-track`,
       `meter` = wash(p.`pattern`, 0.87, 1.),
-      # the zebra stripe deliberately stays on `surface-2`: a fraction #
-      # of a longer axis is a bigger step, right for a hover and wrong #
-      # for a stripe. #
+      # the zebra stripe deliberately stays on `surface-2`: a fraction 
+      # of a longer axis is a bigger step, right for a hover and wrong 
+      # for a stripe. 
       `table-row-hover` = on_code(p.`success`, 0.19, 0.35)
     ),
     editor = (
@@ -125,12 +125,11 @@ let sort_plate(c) =
       `buffer` = role.`frame-mark`,
       `derivation` = wash(p.`success`, 0.82, 0.67),
       `locked-cell` = role.`frame-border`,
-      # findable aliases; each defaults to its place in the ramp #
-      `string` = p.`attention-4`,
+      # findable aliases; each defaults to its place in the ramp 
       `comment` = p.`success-muted`,
       `selection` = p.`attention-2`,
-      # the hues a token cycles through while an LLM is filling it, at #
-      # the body text's lightness #
+      # the hues a token cycles through while an LLM is filling it, at 
+      # the body text's lightness 
       `waiting-1` = Oklch(text_l, 0.2, 265.),
       `waiting-2` = Oklch(text_l, 0.2, 300.),
       `waiting-3` = Oklch(text_l, 0.2, 355.),
@@ -138,7 +137,7 @@ let sort_plate(c) =
       `waiting-5` = Oklch(text_l, 0.2, 120.),
       `waiting-6` = Oklch(text_l, 0.2, 240.)
     ),
-    # the plate behind whatever the cursor is on, one per sort #
+    # the plate behind whatever the cursor is on, one per sort 
     cursor = (
       `connector` = role.`frame-seam`,
       `pattern` = sort_plate(p.`pattern`),
@@ -156,19 +155,19 @@ let sort_plate(c) =
       `error` = p.`error-hole`,
       `warning` = wash(p.`attention-3`, 0., 0.2),
       `warning-edge` = wash(p.`attention-3`, 0.82, 1.5),
-      # backings behind the simplified error/warning arms, drawn at 0.4 #
-      # opacity, so they sit a step OUTSIDE the page background (t < 0) #
+      # backings behind the simplified error/warning arms, drawn at 0.4 
+      # opacity, so they sit a step OUTSIDE the page background (t < 0) 
       `error-backing` = wash(color_rotate(p.`error-2`, -5.), -0.0667, 0.6667),
       `warning-backing` =
         wash(color_rotate(p.`attention-3`, -15.), -0.0667, 1.)
     ),
-    # rows in the problems sidebar #
+    # rows in the problems sidebar 
     problems = (
       `row` = wash(p.`pattern`, 0.11, 0.2),
       `row-edge` = wash(p.`pattern`, 0.82, 0.75),
       `row-active` = wash(p.`pattern`, 1.04, 1.)
     ),
-    # results, and the incremental evaluator's tints #
+    # results, and the incremental evaluator's tints 
     results = (
       `divider` = role.`frame-seam`,
       `reused` = Fade(wash(p.`pattern`, 0.13, 0.23), 55.),
@@ -176,10 +175,10 @@ let sort_plate(c) =
       `sweep` = Fade(wash(p.`ink`, -0.07, 0.), 56.),
       `pending` = Fade(p.`ink`, 11.),
       `pending-edge` = Fade(p.`ink`, 16.),
-      # the plate behind an expression the stepper can reduce next. Code #
-      # sits ON it, so each scheme pins the lightness rather than taking #
-      # a fraction of the axis: in high contrast the ink is at an #
-      # extreme, and a fraction of that axis lands on top of the text. #
+      # the plate behind an expression the stepper can reduce next. Code 
+      # sits ON it, so each scheme pins the lightness rather than taking 
+      # a fraction of the axis: in high contrast the ink is at an 
+      # extreme, and a fraction of that axis lands on top of the text. 
       `step-next` =
         color_with_lightness(p.`success`, role.`step-next-level`),
       `reused-glow` = Fade(wash(p.`pattern`, 0.2784, 0.41), 75.)
@@ -189,7 +188,7 @@ let sort_plate(c) =
       `text` = role.`inspector-text`,
       `separator` = role.`frame-border`
     ),
-    # probes: live values pinned to the program #
+    # probes: live values pinned to the program 
     probe = (
       `depth` = wash(p.`ink`, 0.49, 0.),
       `caller` = wash(p.`doc-1`, 0.09, 0.86),
@@ -203,54 +202,54 @@ let sort_plate(c) =
       `other-text` = wash(p.`success`, 1.01, 0.63),
       `other-edge` = wash(p.`success`, 0.3156, 0.9),
       `focus-text` = wash(p.`success`, 0.99, 0.87),
-      # the focused sample while the sample strip holds keyboard focus #
+      # the focused sample while the sample strip holds keyboard focus 
       `focus-keyboard` =
         color_with_lightness(
           color_saturate(p.`probe-value`, 1.764),
           color_lightness(p.`probe-value`) *. 0.96),
-      # samples off the cursor's call stack: the same green, stepped down #
-      # the axis so text, edge and fill stay apart in every scheme #
+      # samples off the cursor's call stack: the same green, stepped down 
+      # the axis so text, edge and fill stay apart in every scheme 
       `off` = wash(p.`success`, 0.0444, 0.2),
       `off-text` = probe_text(p.`success`, 0.5556, 0.6),
       `off-edge` = wash(p.`success`, 0.2667, 0.4),
-      # the expanded drawer: its top rule, and the fade over content #
-      # that runs past its height #
+      # the expanded drawer: its top rule, and the fade over content 
+      # that runs past its height 
       `drawer-edge` = wash(p.`frame-1`, 0.2222, 0.5714),
       `drawer-fade` = Fade(wash(p.`frame-1`, 1., 0.8571), 40.)
     ),
-    # completion chips: the page knocked out of the chip, and the #
-    # faded segments still to come, off the chip and on the caret's #
+    # completion chips: the page knocked out of the chip, and the 
+    # faded segments still to come, off the chip and on the caret's 
     completion = (
       `chip-text` = role.`editor-cell`,
       `later-text` = color_mix(role.`editor-cell`, p.`attention-4`, 0.22),
       `later-text-at-caret` =
         color_mix(p.`attention-4`, p.`attention-2`, 0.55)
     ),
-    # inline widgets: text areas, folds, the statics card #
+    # inline widgets: text areas, folds, the statics card 
     projector = (
       `textarea-text` = role.`projector-textarea-text`,
       `fold-background` = wash(p.`pattern`, 1.44, 0.17),
-      # the arm from an indicated term to its statics card #
+      # the arm from an indicated term to its statics card 
       `statics-arm` = wash(p.`statics-background`, 0.5533, 3.177)
     ),
-    # the agent workbench: the banner shown while history is compacted #
+    # the agent workbench: the banner shown while history is compacted 
     agent = (
       `banner` = Fade(wash(p.`pattern`, 0.9333, 0.4), 12.),
       `banner-edge` = Fade(wash(p.`pattern`, 0.9333, 0.4), 35.)
     )
   ),
-  # declared, not inferred -- low-contrast seeds could flip polarity #
-  # partway through a derivation, and nothing in the colors says #
-  # whether high contrast was ASKED for. #
+  # declared, not inferred -- low-contrast seeds could flip polarity 
+  # partway through a derivation, and nothing in the colors says 
+  # whether high contrast was ASKED for. 
   `is-dark` = role.`dark`,
   `is-high-contrast` = role.`contrast`
 )) in
 
-# ── light ── #
+# ── light ── 
 let light_roles(p : ColorPalette) : ColorOverrides = ^^fold((
   `dark` = false,
   `contrast` = false,
-  # one ramp step, read by every role that wants that line weight #
+  # one ramp step, read by every role that wants that line weight 
   `frame-mark` = p.`frame-1`,
   `frame-seam` = p.`frame-1`,
   `frame-border` = p.`frame-2`,
@@ -288,6 +287,7 @@ let light =
         `attention-2` = ^^color(Oklch(91., 0.11, 95.)),
         `attention-3` = ^^color(Oklch(88., 0.2, 95.)),
         `attention-4` = ^^color(Oklch(71., 0.2, 95.)),
+        `string` = ^^color(Oklch(74., 0.18, 72.)),
         `error-1` = ^^color(Oklch(85., 0.1, 30.)),
         `error-2` = ^^color(Oklch(60., 0.3, 30.)),
         `error-3` = ^^color(Oklch(40., 0.3, 30.)),
@@ -325,11 +325,11 @@ let light =
     ) in
   theme_of(p, light_roles(p)) in
 
-# ── dark ── #
+# ── dark ── 
 let dark_roles(p : ColorPalette) : ColorOverrides = ^^fold((
   `dark` = true,
   `contrast` = false,
-  # one ramp step, read by every role that wants that line weight #
+  # one ramp step, read by every role that wants that line weight 
   `frame-mark` = p.`frame-3`,
   `frame-seam` = p.`frame-2`,
   `frame-border` = p.`frame-3`,
@@ -338,10 +338,10 @@ let dark_roles(p : ColorPalette) : ColorOverrides = ^^fold((
   `menu-hover` = color_with_lightness(p.`code-background`, 95.),
   `chrome-background` = p.`surface-2`,
   `chrome-heading` = p.`frame-4`,
-  # frame-2 and frame-3 sit at 40 and 55 here, both too close to the #
-  # surface to read as text; muted is the ramp lifted, not stepped. #
+  # frame-2 and frame-3 sit at 40 and 55 here, both too close to the 
+  # surface to read as text; muted is the ramp lifted, not stepped. 
   `chrome-muted-text` = color_with_lightness(p.`frame-3`, 66.),
-  # frame-1 is as light as an active cell here #
+  # frame-1 is as light as an active cell here 
   `chrome-faint-text` = color_with_lightness(p.`frame-1`, 45.),
   `chrome-toggle-track` = p.`frame-3`,
   `editor-cell` =
@@ -365,13 +365,14 @@ let dark = ^^fold(let p = palette_of(
       `black` = ^^color(Oklch(0., 0., 0.)),
       `frame-1` = ^^color(Oklch(30., 0.04, 250.)),
       `surface-1` = ^^color(Oklch(15., 0.02, 250.)),
-      # chroma reads far stronger at 22 lightness than at the 95 the light #
-      # scheme states it on, where 0.05 is barely a tint; half of it here #
-      # is the same warmth without the olive cast. #
+      # chroma reads far stronger at 22 lightness than at the 95 the light 
+      # scheme states it on, where 0.05 is barely a tint; half of it here 
+      # is the same warmth without the olive cast. 
       `attention-1` = ^^color(Oklch(22., 0.03, 95.)),
       `attention-2` = ^^color(Oklch(32., 0.09, 169.5)),
       `attention-3` = ^^color(Oklch(45., 0.15, 95.)),
       `attention-4` = ^^color(Oklch(65., 0.18, 118.38)),
+      `string` = ^^color(Oklch(78., 0.18, 81.38)),
       `error-1` = ^^color(Oklch(40., 0.1, 30.)),
       `error-2` = ^^color(Oklch(55., 0.25, 30.)),
       `error-3` = ^^color(Oklch(70., 0.3, 30.)),
@@ -409,7 +410,7 @@ let dark = ^^fold(let p = palette_of(
   ) in
   theme_of(p, dark_roles(p))) in
 
-# ── high contrast ── for accessibility ── #
+# ── high contrast ── for accessibility ── 
 let contrast_light = ^^fold(let p = palette_of(
     (
       `none` = Transparent,
@@ -422,6 +423,8 @@ let contrast_light = ^^fold(let p = palette_of(
       `attention-2` = ^^color(Oklch(90., 0.14, 95.)),
       `attention-3` = ^^color(Oklch(85., 0.2, 95.)),
       `attention-4` = ^^color(Oklch(41.5, 0.2, 95.)),
+      # high contrast: darker than in the other schemes #
+      `string` = ^^color(Oklch(42., 0.18, 81.38)),
       `error-1` = ^^color(Oklch(90., 0.1, 30.)),
       `error-2` = ^^color(Oklch(35.5, 0.28, 30.)),
       `error-3` = ^^color(Oklch(28., 0.28, 30.)),
@@ -462,7 +465,7 @@ let contrast_light = ^^fold(let p = palette_of(
     `step-next-level` = 90.
   ))) in
 
-# ── high contrast, dark ── #
+# ── high contrast, dark ── 
 let contrast_dark = ^^fold(let p = palette_of(
     (
       `none` = Transparent,
@@ -475,6 +478,7 @@ let contrast_dark = ^^fold(let p = palette_of(
       `attention-2` = ^^color(Oklch(38., 0.13, 169.5)),
       `attention-3` = ^^color(Oklch(75., 0.16, 95.)),
       `attention-4` = ^^color(Oklch(88., 0.18, 118.38)),
+      `string` = ^^color(Oklch(78., 0.18, 81.38)),
       `error-1` = ^^color(Oklch(30., 0.14, 30.)),
       `error-2` = ^^color(Oklch(70., 0.2, 30.)),
       `error-3` = ^^color(Oklch(80., 0.15, 30.)),
@@ -493,8 +497,8 @@ let contrast_dark = ^^fold(let p = palette_of(
       `error-hole` = ^^color(Oklch(28., 0.06, 47.)),
       `divider` = Fade(^^color(Oklch(100., 0., 0.)), 55.),
       `probe-application` = ^^color(Oklch(58., 0.24, 292.96451)),
-      # sample text sits on these, so they stay near the page and their #
-      # edges go toward the ink, as in the light high-contrast scheme #
+      # sample text sits on these, so they stay near the page and their 
+      # edges go toward the ink, as in the light high-contrast scheme 
       `probe-value` = ^^color(Oklch(28., 0.07, 248.63699)),
       `probe-pattern` = ^^color(Oklch(26., 0.08, 275.36018)),
       `probe-value-edge` = ^^color(Oklch(80., 0.12, 230.)),
@@ -521,8 +525,8 @@ let contrast_dark = ^^fold(let p = palette_of(
     `cursor-tint` = 0.5,
     `cursor-level` = 28.,
     `step-next-level` = 27.,
-    # light text on a dark fill needs more lightness than dark text on a #
-    # light one to read as well, so the shared placement falls short here #
+    # light text on a dark fill needs more lightness than dark text on a 
+    # light one to read as well, so the shared placement falls short here 
     `probe-text-toward-ink` = 0.55
   ))) in
 
@@ -533,7 +537,7 @@ case (dark_mode, high_contrast)
 | (true, true) => contrast_dark
 end
 === errors-malformed-tables.hz
-# No type correlates to missing schema. There is no error as it's valid data without labels#
+# No type correlates to missing schema. There is no error as it's valid data without labels
 let missingSchema = [
   ("Bob", 12, "blue"),
   ("Alice", 17, "green"),
@@ -542,18 +546,18 @@ let missingSchema = [
 
 type Schema = [(name = String, age = Int, `favorite color` = String)] in
 
-# The missing row is represented as a hole. #
+# The missing row is represented as a hole. 
 let missingRow : Schema = [("Bob", 12, "blue"), ("Alice", 17, "green"), ?] in
 
-# The missing cell is represented as a hole#
+# The missing cell is represented as a hole
 let missingCell
   : Schema = [("Bob", 12, ?), ("Alice", 17, "green"), ("Eve", 13, "red")] in
 
-# The age/name columns are swapped. The error is added to every relevant cell and says which column it's for as well as the type error #
+# The age/name columns are swapped. The error is added to every relevant cell and says which column it's for as well as the type error 
 let swappedColumns
   : Schema = [(12, "Bob", "blue"), (17, "Alice", "green"), (13, "Eve", "red")] in
 
-# Error marks are added onto the tuples.  The last row uses explicit labels which makes the inconsistency easier to identify  by marking the unknown label.#
+# Error marks are added onto the tuples.  The last row uses explicit labels which makes the inconsistency easier to identify  by marking the unknown label.
 let schemaTooShort
   : [
     (name = String, age = Int)
@@ -563,7 +567,7 @@ let schemaTooShort
   (name = "Eve", age = 13, `favorite color` = "red")
 ] in
 
-# Error marks are added onto the tuples showing the inconsistency. The last row uses explicit labels which makes the inconsistency easier to identity #
+# Error marks are added onto the tuples showing the inconsistency. The last row uses explicit labels which makes the inconsistency easier to identity 
 let schemaTooLong
   : [
     (name = String, age = Int, `favorite number` = Int, `favorite color` = String)
@@ -603,8 +607,8 @@ let jellyAnon
     (false, true, false, false, false, true, true, false, true, false)
   ]
 ) in
-# Using alternative buildColumn that takes projection to new tuple #
-# The version taking a string can be used but it would give no static errors #
+# Using alternative buildColumn that takes projection to new tuple 
+# The version taking a string can be used but it would give no static errors 
 let build_column
   : poly r1 -> poly r2 -> poly r3 -> ([r1], r1 -> r2, (r1, r2) -> r3) -> [r3] =
   typfun r1 ->
@@ -615,8 +619,7 @@ let build_column
 let incorrect =
   let eat_black_and_white = fun r : JellyAnon -> r.`black and white` == true in
   build_column@<JellyAnon>@<(
-    `eat black and white` =
-    Bool
+    `eat black and white` = Bool
   )>@<(
     get_acne = Bool,
     red = Bool,
@@ -638,8 +641,7 @@ let correct =
   let eat_black_and_white = fun r : JellyAnon ->
     r.black == true && r.white == true in
   build_column@<JellyAnon>@<(
-    `eat black and white` =
-    Bool
+    `eat black and white` = Bool
   )>@<(
     get_acne = Bool,
     red = Bool,
@@ -660,10 +662,10 @@ let correct =
 ?
 === errors-using-tables-browngetacne.hz
 type Image = ? in
-# Representing column names as projection functions for better error localization since we don't do first-class labels #
+# Representing column names as projection functions for better error localization since we don't do first-class labels 
 let scatter_plot : poly row -> ([row], row -> Int, row -> Int) -> Image = ? in
-# Using ? for the categorical variables #
-let pie_chart : poly row -> ([row], row -> ?, row -> Int) -> Image = ? in
+# Using Any for the categorical variables 
+let pie_chart : poly row -> ([row], row -> Any, row -> Int) -> Image = ? in
 
 let brown_get_acne =
   type JellyNamed = (
@@ -704,7 +706,7 @@ let brown_get_acne =
           let go = fun (groups : [(value = v, count = Int)], row : row) ->
             case find_opt(groups, fun g -> g.value == proj(row))
             | None => (value = proj(row), count = 1) :: groups
-            | Some(value=v,count=c) =>
+            | Some(value = v, count = c) =>
               (value = proj(row), count = c + 1)
               :: filter(groups, fun g -> g.value != proj(row))
             end in
@@ -820,7 +822,7 @@ let jellyAnon
     (false, true, false, false, false, true, true, false, true, false)
   ]
 ) in
-# Version that uses string params for the column names gives no static errors #
+# Version that uses string params for the column names gives no static errors 
 let get_value = fun (r, c : String) ->
   (to_lvs(r) |> find_opt(_, fun label = l, value = v -> l == c))
   |> option_map(_, fun e -> e.value) in
@@ -841,7 +843,7 @@ let correct =
     nrows(tfilter(t, keep)) in
   count_participants(jellyAnon, "brown") in
 ?;
-# Version that uses higher order functions to get static errors #
+# Version that uses higher order functions to get static errors 
 let nrows = length in
 let tfilter = filter in
 let incorrect =
@@ -948,7 +950,7 @@ let students
     Student
   ] = ([("Bob", 12, "blue"), ("Alice", 17, "green"), ("Eve", 13, "red")]) in
 let incorrect =
-  # No static error. Dynamic error `undefined.favorite_color`#
+  # No static error. Dynamic error `undefined.favorite_color`
   nth(
     tfilter@<Student>(students, fun r -> r.name == "Alice"),
     1
@@ -961,7 +963,7 @@ let correct =
 test correct == "green" end
 === errors-using-tables-midfinal.hz
 type Image = ? in
-# Representing column names as projection functions for better error localization since we don't do first-class labels #
+# Representing column names as projection functions for better error localization since we don't do first-class labels 
 let scatter_plot : poly row -> ([row], row -> Int, row -> Int) -> Image = ? in
 
 let mid_final =
@@ -985,7 +987,7 @@ let mid_final =
       ("Eve", 13, 7, 9, 84, 8, 8, 77)
     ]
   ) in
-  # Currently requires explicit type application. Error message is localized to error and shows what possible labels are. #
+  # Currently requires explicit type application. Error message is localized to error and shows what possible labels are. 
   let incorrect =
     scatter_plot@<GradebookEntry>(gradebook, fun r -> r.mid, fun r -> r.final) in
   let correct =
@@ -998,8 +1000,8 @@ let mid_final =
 ?
 === errors-using-tables-piecount.hz
 type Image = ? in
-# Using ? for the categorical variables #
-let pie_chart : poly row -> ([row], row -> ?, row -> Int) -> Image = ? in
+# Using Any for the categorical variables 
+let pie_chart : poly row -> ([row], row -> Any, row -> Int) -> Image = ? in
 
 type JellyAnon = (
   get_acne = Bool,
@@ -1036,7 +1038,7 @@ let count = typfun row ->
       let go = fun (groups : [(value = v, count = Int)], row : row) ->
         case find_opt(groups, fun g -> g.value == proj(row))
         | None => (value = proj(row), count = 1) :: groups
-        | Some(value=v,count=c) =>
+        | Some(value = v, count = c) =>
           (value = proj(row), count = c + 1)
           :: filter(groups, fun g -> g.value != proj(row))
         end in
@@ -1082,7 +1084,7 @@ let gradebook
   ]
 ) in
 
-# (benchmark) Version with String Columns matching API #
+# (benchmark) Version with String Columns matching API 
 let get_value = fun (r, c) -> find(to_lvs(r), fun e -> e.label == c).value in
 let dot_product = fun (t1, c1 : String, c2 : String) ->
   fold_left(
@@ -1092,7 +1094,7 @@ let dot_product = fun (t1, c1 : String, c2 : String) ->
   ) in
 dot_product(gradebook, "quiz1", "quiz2");
 
-# (idiomatic) Version using function for column access #
+# (idiomatic) Version using function for column access 
 let dot_product = typfun R ->
   fun (t1 : [R], c1 : R -> Int, c2 : R -> Int) ->
     fold_left(map(t1, fun r -> (c1(r) * c2(r))), int_plus, 0) : Int in
@@ -1109,18 +1111,18 @@ let result =
   )>(gradebook, fun e -> e.quiz1, fun e -> e.quiz2) in
 result
 === example-programs-groupbyretentive.hz
-let get_value = fun (r : ?, label : String) ->
+let get_value = fun (r : Any, label : String) ->
   find(to_lvs(r), fun e -> e.label == label).value in
 let add_rows = typfun row -> fun (r : row, rs : [row]) -> rs @ [r] in
-let add_col = fun (t : [?], c : String, vs : [?]) ->
+let add_col = fun (t : [Any], c : String, vs : [Any]) ->
   zip(t, vs) |> map(_, fun (r, v) -> from_lvs(to_lvs(r) @ [(c, v)])) in
-let remove_duplicates = fun (xs : [?]) ->
+let remove_duplicates = fun (xs : [Any]) ->
   fold_left(xs, fun (seen, x) -> if mem(seen, x) then seen else seen @ [x], []) in
-let build_col = fun (t : [?], c : String, f : ? -> ?) ->
+let build_col = fun (t : [Any], c : String, f : Any -> Any) ->
   map(t, fun (r) -> from_lvs(to_lvs(r) @ [(c, f(r))])) in
 let empty_table : [()] = [] in
 let table_of_column = fun c, vs ->
-  let t1 = add_rows@<?>(empty_table, map(vs, fun _ -> ())) in
+  let t1 = add_rows@<Any>(empty_table, map(vs, fun _ -> ())) in
   add_col(t1, c, vs) in
 let get_col = fun (t, c : String) ->
   map(
@@ -1155,25 +1157,25 @@ let gradebook
 
 group_by_retentive(gradebook, "name")
 === example-programs-groupbysubtractive.hz
-let get_value = fun (r : ?, label : String) ->
+let get_value = fun (r : Any, label : String) ->
   find(to_lvs(r), fun e -> e.label == label).value in
 let add_rows = typfun row -> fun (r : row, rs : [row]) -> rs @ [r] in
-let add_col = fun (t : [?], c : String, vs : [?]) ->
+let add_col = fun (t : [Any], c : String, vs : [Any]) ->
   zip(t, vs) |> map(_, fun (r, v) -> from_lvs(to_lvs(r) @ [(c, v)])) in
-let remove_duplicates = fun (xs : [?]) ->
+let remove_duplicates = fun (xs : [Any]) ->
   fold_left(xs, fun (seen, x) -> if mem(seen, x) then seen else seen @ [x], []) in
-let drop_columns = fun (t : [?], c : [String]) ->
+let drop_columns = fun (t : [Any], c : [String]) ->
   map(
     t,
     fun row ->
       to_lvs(row) |> filter(_, fun entry -> ! any(c, fun col -> entry.label == col))
       |> from_lvs
   ) in
-let build_col = fun (t : [?], c : String, f : ? -> ?) ->
+let build_col = fun (t : [Any], c : String, f : Any -> Any) ->
   map(t, fun (r) -> from_lvs(to_lvs(r) @ [(c, f(r))])) in
 let empty_table : [()] = [] in
 let table_of_column = fun c, vs ->
-  let t1 = add_rows@<?>(empty_table, map(vs, fun _ -> ())) in
+  let t1 = add_rows@<Any>(empty_table, map(vs, fun _ -> ())) in
   add_col(t1, c, vs) in
 let get_col = fun (t, c : String) ->
   map(
@@ -1215,11 +1217,7 @@ let fisherTest = (
     let contigencyTable =
       fold_left(
         zipped,
-        fun (
-          ((a, b), (c, d)),
-          e
-          : (Bool, Bool)
-        ) ->
+        fun (((a, b), (c, d)), e : (Bool, Bool)) ->
           case e
           | (false, false) => ((a + 1, b), (c, d))
           | (false, true) => ((a, b + 1), (c, d))
@@ -1296,11 +1294,7 @@ let fisherTest = (
     let contigencyTable =
       fold_left(
         zipped,
-        fun (
-          ((a, b), (c, d)),
-          e
-          : (Bool, Bool)
-        ) ->
+        fun (((a, b), (c, d)), e : (Bool, Bool)) ->
           case e
           | (false, false) => ((a + 1, b), (c, d))
           | (false, true) => ((a, b + 1), (c, d))
@@ -1431,8 +1425,8 @@ map(
     ... (average_score = float_of_int(sum(scores)) /. float_of_int(length(scores)))
 )
 === example-tables.hz
-# Example Tables from B2T2 #
-# Tables copied from https://github.com/brownplt/B2T2/blob/main/ExampleTables.md #
+# Example Tables from B2T2 
+# Tables copied from https://github.com/brownplt/B2T2/blob/main/ExampleTables.md 
 type OptInt = + None + Some(Int) in
 type OptString = + None + Some(String) in
 type Student = (name = String, age = Int, favorite_color = String) in
@@ -1608,58 +1602,58 @@ let students
     Student
   ] = ([("Bob", 12, "blue"), ("Alice", 17, "green"), ("Eve", 13, "red")]) in
 
-# (benchmark) getColumn (by index) #
+# (benchmark) getColumn (by index) 
 let requires = [(enforced = ("no"), "n is in range(ncols(t))")] in
 let ensures = [
   (enforced = ("no"), "length(vs) is equal to nrows(t)"),
   (enforced = ("live"), "for all v in vs, v is of sort schema(t)[header(t)[n]]")
 ] in
-# We don't currently have positional projection on tuples as a builtin #
+# We don't currently have positional projection on tuples as a builtin 
 let get_column1 = fun (t, n : Int) ->
   map(t, fun r -> to_lvs(r) |> nth(_, n)).value in
-# Examples #
+# Examples 
 test get_column1(students, 0) == ["Bob", "Alice", "Eve"] end;
 test get_column1(students, 1) == [12, 17, 13] end;
 ?;
 
-# (benchmark) getColumn (by name) #
+# (benchmark) getColumn (by name) 
 let requires = [(enforced = ("no"), "c is in header(t)")] in
 let ensures = [
   (enforced = ("live"), "for all v in vs, v is of sort schema(t)[c]"),
   (enforced = ("no"), "length(vs) is equal to nrows(t)")
 ] in
-# This is just the projection operator `.` If you use it directly you get the non-length requires/ensures constraints #
+# This is just the projection operator `.` If you use it directly you get the non-length requires/ensures constraints 
 let get_column2 = fun (t, c : String) ->
   map(
     t,
     fun r -> to_lvs(r) |> find(_, fun label = l, value = v -> l == c)
   ).value in
-# Examples #
+# Examples 
 test get_column2(students, "name") == ["Bob", "Alice", "Eve"] end;
 test get_column2(students, "age") == [12, 17, 13] end;
-# Using projection #
+# Using projection 
 test students.name == ["Bob", "Alice", "Eve"] end;
 test students.age == [12, 17, 13] end
 === table-api-access-subcomponents-getrow.hz
-# (benchmark) getRow #
+# (benchmark) getRow 
 let requires = [(enforced = ("no"), "n is in range(nrows(t))")] in
 let ensures = [] in
-# Tables are just lists so nth is just list nth #
+# Tables are just lists so nth is just list nth 
 let get_row = nth_opt in
 test
   get_row([(name = "Bob", age = 12)], 0) == Some((name = "Bob", age = 12)) end
 === table-api-access-subcomponents-getvalue.hz
-# (benchmark) getValue #
+# (benchmark) getValue 
 let requires = [(enforced = ("no"), "c is in header(r)")] in
 let ensures = [(enforced = ("live"), "v is of sort schema(r)[c]")] in
-# This is just the projection operator `.` If you use it directly you get the requires/ensures constraints #
+# This is just the projection operator `.` If you use it directly you get the requires/ensures constraints 
 let get_value = fun (r, c : String) ->
   (to_lvs(r) |> find_opt(_, fun label = l, value = v -> l == c))
   |> option_map(_, fun e -> e.value) in
-# Examples #
+# Examples 
 test get_value((name = "Bob", age = 12), "name") == Some("Bob") end;
 test get_value((name = "Bob", age = 12), "age") == Some(12) end;
-# Using projection #
+# Using projection 
 test (name = "Bob", age = 12).name == "Bob" end;
 ?
 === table-api-aggregate-bin.hz
@@ -1684,7 +1678,7 @@ let gradebook
   ]
 ) in
 
-# (benchmark) This version takes a string column name and can't guarantee the column is a number #
+# (benchmark) This version takes a string column name and can't guarantee the column is a number 
 let requires = [
   (enforced = ("no"), "c is in header(t1)"),
   (enforced = ("no"), "schema(t1)[c] is Number")
@@ -1699,10 +1693,7 @@ let bin_int = fun (is : [Int], bin_size : Int) ->
   let grouped =
     fold_left(
       floored,
-      fun (
-        acc,
-        i
-      ) ->
+      fun (acc, i) ->
         case find_opt(acc, fun (i', count) -> i == i')
         | None => (i, 1) :: acc
         | Some((i, cnt)) => (i, cnt + 1) :: filter(acc, fun (i', count) -> i != i')
@@ -1710,7 +1701,7 @@ let bin_int = fun (is : [Int], bin_size : Int) ->
       []
     ) in
   map(grouped, fun (i, cnt) -> (group = (i, i + bin_size), count = cnt)) in
-let bin = fun (t1 : [?], c : String, n : Int) ->
+let bin = fun (t1 : [Any], c : String, n : Int) ->
   let entries = flat_map(t1, to_lvs) |> filter(_, fun e -> e.label == c) in
   let vals = entries.value in
   let bins = bin_int(vals, n) in
@@ -1734,7 +1725,7 @@ test
   ]
   : [(group = String, count = Int)] end;
 
-# (idiomatic) This version takes an explicit projection to gurantee the requires constraints #
+# (idiomatic) This version takes an explicit projection to gurantee the requires constraints 
 let requires = [
   (enforced = ("static"), "c is in header(t1)"),
   (enforced = ("static"), "schema(t1)[c] is Number")
@@ -1749,10 +1740,7 @@ let bin_int = fun (is : [Int], bin_size : Int) ->
   let grouped =
     fold_left(
       floored,
-      fun (
-        acc,
-        i
-      ) ->
+      fun (acc, i) ->
         case find_opt(acc, fun (i', count) -> i == i')
         | None => (i, 1) :: acc
         | Some((i, cnt)) => (i, cnt + 1) :: filter(acc, fun (i', count) -> i != i')
@@ -1790,7 +1778,7 @@ let students
     Student
   ] = ([("Bob", 12, "blue"), ("Alice", 17, "green"), ("Eve", 13, "red")]) in
 
-# (benchmark) This version more closely matches the TableAPI and takes a string column, using only to_lvs — the values are grouped with a fold-style count. Given the lack of row polymorphism and first class labels no constraints are ensured #
+# (benchmark) This version more closely matches the TableAPI and takes a string column, using only to_lvs — the values are grouped with a fold-style count. Given the lack of row polymorphism and first class labels no constraints are ensured 
 let requires = [
   (enforced = ("static"), "c is in header(t1)"),
   (enforced = ("no"), "schema(t1)[c] is a categorical sort")
@@ -1804,15 +1792,12 @@ let ensures = [
     "nrows(t2) is equal to length(removeDuplicates(getColumn(t1, c))) — Note: if there are missing values in the input, this constraint requires one row for missing values in the output."
   )
 ] in
-let count = fun (t1 : [?], c : String) ->
+let count = fun (t1 : [Any], c : String) ->
   (
     flat_map(t1, to_lvs) |> filter(_, fun e -> e.label == c)
     |> fold_left(
       _,
-      fun (
-        counts,
-        e
-      ) ->
+      fun (counts, e) ->
         case find_opt(counts, fun entry -> e.value == entry.value)
         | None => counts @ [(value = e.value, count = 1)]
         | Some(_) =>
@@ -1833,7 +1818,7 @@ test
   == [("blue", 1), ("green", 1), ("red", 1)]
   : [(value = String, count = Int)] end;
 
-# (idiomatic) This version is more idiomatic and uses a higher order function to project out the value. #
+# (idiomatic) This version is more idiomatic and uses a higher order function to project out the value. 
 let requires = [
   (enforced = ("static"), "c is in header(t1)"),
   (enforced = ("no"), "schema(t1)[c] is a categorical sort")
@@ -1847,7 +1832,7 @@ let ensures = [
     "nrows(t2) is equal to length(removeDuplicates(getColumn(t1, c))) — Note: if there are missing values in the input, this constraint requires one row for missing values in the output."
   )
 ] in
-# Plain structural recursion: accumulate (value, count) pairs, bumping the count when a key is seen again. #
+# Plain structural recursion: accumulate (value, count) pairs, bumping the count when a key is seen again. 
 let count = typfun row ->
   typfun key ->
     fun (t1 : [row], c : (row -> key)) ->
@@ -1858,9 +1843,8 @@ let count = typfun row ->
         let counts = count@<row>@<key>(tl, c) in
         case find_opt(counts, fun entry -> k == entry.value)
         | None => (value = k, count = 1) :: counts
-        | Some((value=key,count=c)) =>
-          (value = key, count = c + 1)
-          :: filter(counts, fun entry -> k != entry.value)
+        | Some((value = key, count = c)) =>
+          (value = key, count = c + 1) :: filter(counts, fun entry -> k != entry.value)
         end
       end
       : [(value = key, count = Int)] in
@@ -1869,7 +1853,7 @@ test
   == [("blue", 1), ("green", 1), ("red", 1)]
   : [(value = String, count = Int)] end;
 
-# (idiomatic) Same as the benchmark version, but the group_by_label operation is a convenient way to group the categorical values. To work on numbers another method would need to be used. #
+# (idiomatic) Same as the benchmark version, but the group_by_label operation is a convenient way to group the categorical values. To work on numbers another method would need to be used. 
 let requires = [
   (enforced = ("static"), "c is in header(t1)"),
   (enforced = ("no"), "schema(t1)[c] is a categorical sort")
@@ -1883,7 +1867,7 @@ let ensures = [
     "nrows(t2) is equal to length(removeDuplicates(getColumn(t1, c))) — Note: if there are missing values in the input, this constraint requires one row for missing values in the output."
   )
 ] in
-let count = fun (t1 : [?], c : String) ->
+let count = fun (t1 : [Any], c : String) ->
   (
     flat_map(t1, to_lvs) |> filter(_, fun e -> e.label == c)
     |> group_by_label(_, `value`) |> to_lvs
@@ -1915,7 +1899,7 @@ let gradebook
   ]
 ) in
 
-# (benchmark) groupBy #
+# (benchmark) groupBy 
 let requires = [] in
 let ensures = [
   (enforced = ("static"), "schema(r1) is equal to schema(t1)"),
@@ -1926,9 +1910,9 @@ let ensures = [
     "nrows(t2) is equal to length(removeDuplicates(ks)), where ks is the results of applying key to each row of t1. ks can be defined with select and getColumn."
   )
 ] in
-# group_by is benchmark-style higher-order: B2T2 itself passes the key, #
-# projection, and aggregation as functions, so it needs only projection and #
-# tuple construction at the callsite #
+# group_by is benchmark-style higher-order: B2T2 itself passes the key, 
+# projection, and aggregation as functions, so it needs only projection and 
+# tuple construction at the callsite 
 let group_by = typfun r1 ->
   typfun r3 ->
     typfun K ->
@@ -1961,7 +1945,7 @@ test
     then "kid"
     else
       if r.age <= 18 then "teenager" else "adult" in
-  group_by@<GradebookEntry>@<?>@<String>@<Int>(
+  group_by@<GradebookEntry>@<Any>@<String>@<Int>(
     gradebook,
     abstract_age,
     fun r -> r.final,
@@ -1975,7 +1959,7 @@ let students
     Student
   ] = ([("Bob", 12, "blue"), ("Alice", 17, "green"), ("Eve", 13, "red")]) in
 
-# (benchmark) pivotTable #
+# (benchmark) pivotTable 
 let requires = [
   (enforced = ("no"), "for all c in cs, c is in header(t1)"),
   (enforced = ("no"), "for all c in cs, schema(t1)[c] is a categorical sort"),
@@ -1995,7 +1979,7 @@ let ensures = [
   )
 ] in
 let pivot_table =
-  fun (t1 : [?], cs : [String], aggs : [(String, String, ? -> ?)]) ->
+  fun (t1 : [Any], cs : [String], aggs : [(String, String, Any -> Any)]) ->
     let groups =
       fold_left(
         t1,
@@ -2043,7 +2027,7 @@ let students
     Student
   ] = ([("Bob", 12, "blue"), ("Alice", 17, "green"), ("Eve", 13, "red")]) in
 
-# (benchmark) This version more closely matches the TableAPI and takes a string column. Given the lack of row polymorphism no constraints are ensured #
+# (benchmark) This version more closely matches the TableAPI and takes a string column. Given the lack of row polymorphism no constraints are ensured 
 let requires = [
   (enforced = ("no"), "c is not in header(t1)"),
   (enforced = ("no"), "length(vs) is equal to nrows(t1)")
@@ -2057,7 +2041,7 @@ let ensures = [
   (enforced = ("live"), "schema(t2)[c] is the sort of elements of vs"),
   (enforced = ("no"), "nrows(t2) is equal to nrows(t1)")
 ] in
-let add_column = fun (t : [?], c : String, vs : [?]) ->
+let add_column = fun (t : [Any], c : String, vs : [Any]) ->
   zip(t, vs) |> map(_, fun (r, v) -> from_lvs(to_lvs(r) @ [(c, v)])) in
 let notes = [
   ("Polymorphic type limitation stops most ensured constraints"),
@@ -2078,7 +2062,7 @@ test
     : [((name = String, age = Int, favorite_color = String, `hair-color` = String))]
   ) end;
 
-# (idiomatic) This version is more idiomatic but requires the caller to pass a function combining the rows explicitly thereby getting more type safety. #
+# (idiomatic) This version is more idiomatic but requires the caller to pass a function combining the rows explicitly thereby getting more type safety. 
 let requires = [
   (enforced = ("no"), "c is not in header(t1)"),
   (enforced = ("no"), "length(vs) is equal to nrows(t1)")
@@ -2087,15 +2071,15 @@ let ensures = [
   (
     enforced = ("static"),
     "header(t2) is equal to concat(header(t1), [c])"
-  ), # Assuming the higher order function provided is extension with the new column #
+  ), # Assuming the higher order function provided is extension with the new column 
   (
     enforced = ("static"),
     "for all c' in header(t1), schema(t2)[c'] is equal to schema(t1)[c']"
-  ), # Assuming the higher order function provided is extension with the new column #
+  ), # Assuming the higher order function provided is extension with the new column 
   (
     enforced = ("static"),
     "schema(t2)[c] is the sort of elements of vs"
-  ), # Assuming the higher order function provided is extension with the new column #
+  ), # Assuming the higher order function provided is extension with the new column 
   (enforced = ("no"), "nrows(t2) is equal to nrows(t1)")
 ] in
 let add_column = typfun r ->
@@ -2117,7 +2101,7 @@ test
     : [((name = String, age = Int, favorite_color = String, `hair-color` = String))]
   ) end
 === table-api-constructors-addrows.hz
-# (benchmark) addRows #
+# (benchmark) addRows 
 let requires = [
   (enforced = ("static"), "for all r in rs, schema(r) is equal to schema(t1)")
 ] in
@@ -2125,10 +2109,10 @@ let ensures = [
   (enforced = ("static"), "schema(t2) is equal to schema(t1)"),
   (enforced = ("no"), "nrows(t2) is equal to nrows(t1) + length(rs)")
 ] in
-#Hazel tables are lists; so add_rows is just list concatenation#
+#Hazel tables are lists; so add_rows is just list concatenation
 let add_rows = typfun row -> fun (rs : [row], rs' : [row]) -> rs @ rs' in
 
-# Examples #
+# Examples 
 type GradebookEntry = (
   name = String,
   age = Int,
@@ -2157,7 +2141,7 @@ let students
     Student
   ] = ([("Bob", 12, "blue"), ("Alice", 17, "green"), ("Eve", 13, "red")]) in
 
-# (benchmark) This version more closely matches the TableAPI and takes a string column. Given the lack of row polymorphism no constraints are ensured #
+# (benchmark) This version more closely matches the TableAPI and takes a string column. Given the lack of row polymorphism no constraints are ensured 
 let requires = [(enforced = ("no"), "c is not in header(t1)")] in
 let ensures = [
   (enforced = ("live"), "schema(r) is equal to schema(t1)"),
@@ -2169,10 +2153,10 @@ let ensures = [
   (enforced = ("live"), "schema(t2)[c] is equal to the sort of v"),
   (enforced = ("no"), "nrows(t2) is equal to nrows(t1)")
 ] in
-#Lack of first class labels requires writing this with from_lvs and to_lvs. With a known column the higher-order version should be used#
-let build_column = fun (t : [?], c : String, f : ? -> ?) ->
+#Lack of first class labels requires writing this with from_lvs and to_lvs. With a known column the higher-order version should be used
+let build_column = fun (t : [Any], c : String, f : Any -> Any) ->
   map(t, fun (r) -> from_lvs(to_lvs(r) @ [(c, f(r))])) in
-# Examples #
+# Examples 
 test
   build_column(
     students,
@@ -2188,22 +2172,22 @@ test
     : ([(name = String, age = Int, favorite_color = String, `is-teenager` = Bool)])
   ) end;
 
-# (idiomatic) This version is a higher order function that takes a function for constructing the resulting row offering more type safety #
+# (idiomatic) This version is a higher order function that takes a function for constructing the resulting row offering more type safety 
 let requires = [(enforced = ("no"), "c is not in header(t1)")] in
 let ensures = [
   (enforced = ("static"), "schema(r) is equal to schema(t1)"),
   (
     enforced = ("static"),
     "header(t2) is equal to concat(header(t1), [c])"
-  ), # Assuming user passes tuple extension #
+  ), # Assuming user passes tuple extension 
   (
     enforced = ("static"),
     "for all c' in header(t1), schema(t2)[c'] is equal to schema(t1)[c']"
-  ), # Assuming user passes tuple extension #
+  ), # Assuming user passes tuple extension 
   (
     enforced = ("static"),
     "schema(t2)[c] is equal to the sort of v"
-  ), # Assuming user passes tuple extension #
+  ), # Assuming user passes tuple extension 
   (enforced = ("no"), "nrows(t2) is equal to nrows(t1)")
 ] in
 let build_column = typfun r ->
@@ -2211,7 +2195,7 @@ let build_column = typfun r ->
     typfun r' ->
       fun (t : [r], c : ((r, v) -> r'), f : (r -> v)) ->
         map(t, fun r -> c(r, f(r))) : [r'] in
-# Examples #
+# Examples 
 test
   build_column@<Student>@<Bool>@<(
     (name = String, age = Int, favorite_color = String, `is-teenager` = Bool)
@@ -2237,7 +2221,7 @@ let students
 type Jelly = (get_acne = Bool, red = Bool, black = Bool) in
 let petiteJelly : [Jelly] = ([(true, false, false), (true, false, true)]) in
 
-# (benchmark) tuple extension (`r1 ... r2`) combines the rows directly. #
+# (benchmark) tuple extension (`r1 ... r2`) combines the rows directly. 
 let requires = [
   (enforced = ("no"), "concat(header(t1), header(t2)) has no duplicates")
 ] in
@@ -2245,9 +2229,9 @@ let ensures = [
   (enforced = ("live"), "schema(t3) is equal to concat(schema(t1), schema(t2))"),
   (enforced = ("no"), "nrows(t3) is equal to nrows(t1) * nrows(t2)")
 ] in
-let cross_join = fun (t1 : [?], t2 : [?]) ->
+let cross_join = fun (t1 : [Any], t2 : [Any]) ->
   flat_map(t1, fun r1 -> map(t2, fun r2 -> r1 ... r2)) in
-# Examples #
+# Examples 
 test
   cross_join(students, petiteJelly)
   == (
@@ -2273,8 +2257,8 @@ test
     )
   ) end;
 
-# (idiomatic) requires the caller to provide tuple extension via a higher #
-# order function, so more constraints are ensured. #
+# (idiomatic) requires the caller to provide tuple extension via a higher 
+# order function, so more constraints are ensured. 
 let requires = [
   (enforced = ("no"), "concat(header(t1), header(t2)) has no duplicates")
 ] in
@@ -2282,7 +2266,7 @@ let ensures = [
   (
     enforced = ("static"),
     "schema(t3) is equal to concat(schema(t1), schema(t2))"
-  ), # Assuming the higher order function provided is tuple extension #
+  ), # Assuming the higher order function provided is tuple extension 
   (enforced = ("no"), "nrows(t3) is equal to nrows(t1) * nrows(t2)")
 ] in
 let cross_join = typfun r1 ->
@@ -2290,7 +2274,7 @@ let cross_join = typfun r1 ->
     typfun r3 ->
       fun (t1 : [r1], t2 : [r2], combine : ((r1, r2) -> r3)) ->
         flat_map(t1, fun r1 -> map(t2, fun r2 -> combine(r1, r2))) : [r3] in
-# Examples #
+# Examples 
 test
   cross_join@<Student>@<Jelly>@<(
     (
@@ -2325,13 +2309,13 @@ test
     )
   ) end
 === table-api-constructors-emptytable.hz
-# (benchmark) emptyTable #
+# (benchmark) emptyTable 
 let requires = [] in
 let ensures = [
   (enforced = ("static"), "schema(t) is equal to []"),
   (enforced = ("no"), "nrows(t) is equal to 0")
 ] in
-# Hazel tables are lists; the empty table is the empty list of unit rows #
+# Hazel tables are lists; the empty table is the empty list of unit rows 
 let empty_table : [()] = [] in
 
 test empty_table == [] end;
@@ -2363,8 +2347,8 @@ let gradebook
   ]
 ) in
 
-# (benchmark) tuple extension (`r1 ... r2`) concatenates two rows directly. #
-# The row types are unknown, so fewer constraints are guaranteed statically. #
+# (benchmark) tuple extension (`r1 ... r2`) concatenates two rows directly. 
+# The row types are unknown, so fewer constraints are guaranteed statically. 
 let requires = [
   (enforced = ("no"), "concat(header(t1), header(t2)) has no duplicates"),
   (enforced = ("no"), "nrows(t1) is equal to nrows(t2)")
@@ -2373,9 +2357,9 @@ let ensures = [
   (enforced = ("live"), "schema(t3) is equal to concat(schema(t1), schema(t2))"),
   (enforced = ("no"), "nrows(t3) is equal to nrows(t1)")
 ] in
-let hcat = fun (t1 : [?], t2 : [?]) ->
+let hcat = fun (t1 : [Any], t2 : [Any]) ->
   zip(t1, t2) |> map(_, fun (r1, r2) -> r1 ... r2) in
-# Examples #
+# Examples 
 test
   hcat(students, gradebook)
   == (
@@ -2401,7 +2385,7 @@ test
     )
   ) end;
 
-# (idiomatic) version taking a function combining the rows. #
+# (idiomatic) version taking a function combining the rows. 
 let requires = [
   (enforced = ("no"), "concat(header(t1), header(t2)) has no duplicates"),
   (enforced = ("no"), "nrows(t1) is equal to nrows(t2)")
@@ -2410,7 +2394,7 @@ let ensures = [
   (
     enforced = ("static"),
     "schema(t3) is equal to concat(schema(t1), schema(t2))"
-  ), # Assuming the higher order function provided is tuple extension #
+  ), # Assuming the higher order function provided is tuple extension 
   (enforced = ("no"), "nrows(t3) is equal to nrows(t1)")
 ] in
 let hcat = typfun r1 ->
@@ -2418,7 +2402,7 @@ let hcat = typfun r1 ->
     typfun r3 ->
       fun (t1 : [r1], t2 : [r2], combine : (r1, r2) -> r3) ->
         (zip(t1, t2) |> map(_, combine)) : [r3] in
-# Examples #
+# Examples 
 test
   hcat@<Student>@<GradebookEntry>@<(
     (
@@ -2482,7 +2466,7 @@ let gradebook
   ]
 ) in
 
-# (benchmark) This version works by dynamically building the schema from the first row of each table. It closely matches the Table API but does not gurantee many constraints. #
+# (benchmark) This version works by dynamically building the schema from the first row of each table. It closely matches the Table API but does not gurantee many constraints. 
 let requires = [
   (enforced = ("no"), "cs has no duplicates"),
   (enforced = ("no"), "for all c in cs, c is in header(t1)"),
@@ -2511,9 +2495,9 @@ let ensures = [
     "nrows(t3) is equal to nrows(t1) if distinct(selectColumns(t2, cs)) is equal to selectColumns(t2, cs), otherwise each row of t1 may have several matches"
   )
 ] in
-# Since we don't have the schema as a runtime value there's no way to dynamically build up the right table columns unless there's at least one row. So we extract the columns from the first row. #
-# If there is no row we just return the lefthand table's columns #
-# All the columns of the right table are wrapped in an option type since they may be absent#
+# Since we don't have the schema as a runtime value there's no way to dynamically build up the right table columns unless there's at least one row. So we extract the columns from the first row. 
+# If there is no row we just return the lefthand table's columns 
+# All the columns of the right table are wrapped in an option type since they may be absent
 let left_join =
   let project_labels_str = fun (v, cs) ->
     to_lvs(v) |> filter(_, fun e -> mem(cs, e.label)) |> from_lvs in
@@ -2521,7 +2505,7 @@ let left_join =
     to_lvs(v) |> filter(_, fun e -> ! mem(cs, e.label)) |> from_lvs in
   let make_optional = fun (v) ->
     to_lvs(v) |> map(_, fun e -> e ... (value = Some(e.value))) |> from_lvs in
-  fun (t1 : [?], t2 : [?], cs : [String]) ->
+  fun (t1 : [Any], t2 : [Any], cs : [String]) ->
     let right_columns =
       case hd_opt(t2)
       | None => []
@@ -2551,7 +2535,7 @@ let left_join =
         | _ => map(matched, fun r2 -> r1 ... (make_optional(omit_labels_str(r2, cs))))
         end
     ) in
-# Examples #
+# Examples 
 test
   left_join(students, gradebook, ["name", "age"])
   == (
@@ -2566,36 +2550,36 @@ test
           name = String,
           age = Int,
           favorite_color = String,
-          quiz1 = Option(?),
-          quiz2 = Option(?),
-          midterm = Option(?),
-          quiz3 = Option(?),
-          quiz4 = Option(?),
-          final = Option(?)
+          quiz1 = Option(Any),
+          quiz2 = Option(Any),
+          midterm = Option(Any),
+          quiz3 = Option(Any),
+          quiz4 = Option(Any),
+          final = Option(Any)
         )
       ]
     )
   ) end;
 
-# (idiomatic) This version is idiomatic but is a higher order function requiring the caller to construct the resulting schema by passing in a function. #
-# In addition the right side of the table is wrapped in a single option type marking the whole row as present or absent. A future operation could turn a optional tuple into a tuple of optional values #
+# (idiomatic) This version is idiomatic but is a higher order function requiring the caller to construct the resulting schema by passing in a function. 
+# In addition the right side of the table is wrapped in a single option type marking the whole row as present or absent. A future operation could turn a optional tuple into a tuple of optional values 
 let requires = [
   (
     enforced = ("static"),
     "cs has no duplicates"
-  ), # Ensured by projection function #
+  ), # Ensured by projection function 
   (
     enforced = ("static"),
     "for all c in cs, c is in header(t1)"
-  ), # Ensured by projection function #
+  ), # Ensured by projection function 
   (
     enforced = ("static"),
     "for all c in cs, c is in header(t2)"
-  ), # Ensured by projection function #
+  ), # Ensured by projection function 
   (
     enforced = ("static"),
     "for all c in cs, schema(t1)[c] is equal to schema(t2)[c]"
-  ), # Ensured by projection function #
+  ), # Ensured by projection function 
   (
     enforced = ("no"),
     "concat(header(t1), removeAll(header(t2), cs)) has no duplicates"
@@ -2609,7 +2593,7 @@ let ensures = [
   (
     enforced = ("static"),
     "for all c in header(t1), schema(t3)[c] is equal to schema(t1)[c]"
-  ), # If combine function is just adding new column#
+  ), # If combine function is just adding new column
   (
     enforced = ("no"),
     "for all c in removeAll(header(t2), cs), schema(t3)[c] is equal to schema(t2)[c]"
@@ -2619,8 +2603,8 @@ let ensures = [
     "nrows(t3) is equal to nrows(t1) if distinct(selectColumns(t2, cs)) is equal to selectColumns(t2, cs), otherwise each row of t1 may have several matches"
   )
 ] in
-# We just require the caller to combine the resulting rows. The closest to leftJoin would be to just wrap the right row in a new column. #
-# The caller could also decide to flatten the option type into individual optional columns #
+# We just require the caller to combine the resulting rows. The closest to leftJoin would be to just wrap the right row in a new column. 
+# The caller could also decide to flatten the option type into individual optional columns 
 let left_join = typfun r1 ->
   typfun r2 ->
     typfun r3 ->
@@ -2642,7 +2626,7 @@ let left_join = typfun r1 ->
               end
           )
           : [r3] in
-# Examples #
+# Examples 
 test
   left_join@<Student>@<GradebookEntry>@<(
     name = String,
@@ -2674,7 +2658,7 @@ test
     )
   ) end
 === table-api-constructors-values.hz
-# (benchmark) values #
+# (benchmark) values 
 let requires = [
   (enforced = ("no"), "length(rs) is positive"),
   (enforced = ("static"), "for all r in rs, schema(r) is equal to schema(rs[0])")
@@ -2683,10 +2667,10 @@ let ensures = [
   (enforced = ("static"), "schema(t) is equal to schema(rs[0])"),
   (enforced = ("no"), "nrows(t) is equal to length(rs)")
 ] in
-# Hazel's tables are lists so this is just the identity function #
+# Hazel's tables are lists so this is just the identity function 
 let values = typfun row -> fun (rs : [row]) -> rs in
 
-# Examples #
+# Examples 
 test values@<(name = String)>([("Alexander")]) == [(name = "Alexander")] end
 === table-api-constructors-vcat.hz
 type Student = (name = String, age = Int, favorite_color = String) in
@@ -2695,20 +2679,20 @@ let students
     Student
   ] = ([("Bob", 12, "blue"), ("Alice", 17, "green"), ("Eve", 13, "red")]) in
 
-# (benchmark) vcat #
+# (benchmark) vcat 
 let requires = [(enforced = ("static"), "schema(t1) is equal to schema(t2)")] in
 let ensures = [
   (enforced = ("static"), "schema(t3) is equal to schema(t1)"),
   (enforced = ("no"), "nrows(t3) is equal to nrows(t1) + nrows(t2)")
 ] in
-#Hazel tables are lists; so vcat is just list concatenation. This is also the same as add_rows#
+#Hazel tables are lists; so vcat is just list concatenation. This is also the same as add_rows
 let vcat = typfun r -> fun (t1 : [r], t2 : [r]) -> t1 @ t2 in
 
 test
   let update = (
     typfun row ->
-      fun (t1 : [row], f : (row -> ?)) ->
-        map(t1, fun (r : row) -> (r : ?) ... f(r)) : [?]
+      fun (t1 : [row], f : (row -> Any)) ->
+        map(t1, fun (r : row) -> (r : Any) ... f(r)) : [Any]
   ) in
   vcat@<Student>(students, update@<Student>(students, fun r -> (age = r.age + 1)))
   == (
@@ -2723,7 +2707,7 @@ test
     : [Student]
   ) end
 === table-api-data-cleaning-pivotlonger.hz
-# (benchmark) pivotLonger #
+# (benchmark) pivotLonger 
 let requires = [
   (enforced = ("no"), "length(cs) is positive"),
   (enforced = ("no"), "cs has no duplicates"),
@@ -2766,7 +2750,7 @@ let pivot_longer = fun (t1, cs, c1, c2) ->
           rest ... (from_lvs([(label = c1, value = l), (label = c2, value = v)]))
       )
   )
-  : [?] in
+  : [Any] in
 type GradebookEntry = (
   name = String,
   age = Int,
@@ -2854,7 +2838,7 @@ let expected = (
 test
   pivot_longer(gradebook, ["midterm", "final"], "exam", "score") == expected end;
 
-# (idiomatic) The idiomatic way to do this with concrete data. Giving good type feedback#
+# (idiomatic) The idiomatic way to do this with concrete data. Giving good type feedback
 test
   flat_map(
     gradebook,
@@ -2867,7 +2851,7 @@ test
   )
   == expected end
 === table-api-data-cleaning-pivotwider.hz
-# (benchmark) pivotWider #
+# (benchmark) pivotWider 
 let requires = [
   (enforced = ("no"), "c1 is in header(t1)"),
   (enforced = ("no"), "c2 is in header(t1)"),
@@ -2934,8 +2918,7 @@ let pivot_wider = fun (t1, c1, c2) ->
               fun r ->
                 let entries = to_lvs(r) in
                 if (
-                  filter(entries, fun (label = l, value = v) -> ! mem([c1, c2], l))
-                  |> from_lvs
+                  filter(entries, fun (label = l, value = v) -> ! mem([c1, c2], l)) |> from_lvs
                 )
                   == kept
                   && find_map(
@@ -2954,13 +2937,13 @@ let pivot_wider = fun (t1, c1, c2) ->
         |> from_lvs
       )
   )
-  : [?] in
+  : [Any] in
 type Student = (name = String, age = Int, favorite_color = String) in
 let students
   : [
     Student
   ] = ([("Bob", 12, "blue"), ("Alice", 17, "green"), ("Eve", 13, "red")]) in
-# We are not flattening the rows in this to coallesce the sparseness #
+# We are not flattening the rows in this to coallesce the sparseness 
 test
   pivot_wider(students, "name", "age")
   == [
@@ -2987,26 +2970,26 @@ let studentsMissing
   ]
 ) in
 
-# (benchmark) takes a runtime String column name and finds the #
-# column dynamically with to_lvs. #
-# Unlike the projection version, the requires constraint is not enforced. #
+# (benchmark) takes a runtime String column name and finds the 
+# column dynamically with to_lvs. 
+# Unlike the projection version, the requires constraint is not enforced. 
 let requires = [(enforced = ("no"), "c is in header(t)")] in
 let ensures = [(enforced = ("no"), "length(bs) is equal to nrows(t)")] in
-let complete_cases = fun (t : [?], c : String) ->
+let complete_cases = fun (t : [Any], c : String) ->
   map(
     t,
     fun r ->
-      # The scrutinee is annotated so Some/None resolve to the builtin Option rather than the OptInt/OptString constructors defined above #
-      case ((to_lvs(r) |> find_opt(_, fun e -> e.label == c)) : Option(?))
-      | Some(e) => ! (e.value == (None : Option(?)))
+      # The scrutinee is annotated so Some/None resolve to the builtin Option rather than the OptInt/OptString constructors defined above 
+      case ((to_lvs(r) |> find_opt(_, fun e -> e.label == c)) : Option(Any))
+      | Some(e) => ! (e.value == (None : Option(Any)))
       | None => false
       end
   )
   : [Bool] in
 test complete_cases(studentsMissing, "age") == [false, true, true] end;
 
-# (idiomatic) Instead of taking a colName we're taking a project function to make it type-safe. #
-# This only works for option columns #
+# (idiomatic) Instead of taking a colName we're taking a project function to make it type-safe. 
+# This only works for option columns 
 let requires = [(enforced = ("static"), "c is in header(t)")] in
 let ensures = [(enforced = ("no"), "length(bs) is equal to nrows(t)")] in
 let complete_cases = typfun R ->
@@ -3028,15 +3011,15 @@ test
 type OptInt = + None + Some(Int) in
 type OptString = + None + Some(String) in
 
-# This only works if every column in the dataset was optional otherwise it will get stuck in indet #
-# (benchmark) dropna #
+# This only works if every column in the dataset was optional otherwise it will get stuck in indet 
+# (benchmark) dropna 
 let requires = [] in
 let ensures = [(enforced = ("static"), "schema(t2) is equal to schema(t1)")] in
 let dropna = typfun R ->
   fun (t1 : [R]) ->
     filter(
       t1,
-      fun row -> ! any(to_lvs(row), fun e -> e.value == (None : Option(?)))
+      fun row -> ! any(to_lvs(row), fun e -> e.value == (None : Option(Any)))
     )
     : [R] in
 type StudentFullyOptional = (
@@ -3081,7 +3064,7 @@ let studentsMissing
   ]
 ) in
 
-# (benchmark) fillna #
+# (benchmark) fillna 
 let requires = [
   (enforced = ("no"), "c is in header(t1)"),
   (enforced = ("no"), "v is of sort schema(t1)[c]")
@@ -3090,7 +3073,7 @@ let ensures = [
   (enforced = ("live"), "schema(t2) is equal to schema(t1)"),
   (enforced = ("no"), "nrows(t2) is equal to nrows(t1)")
 ] in
-let fillna = fun (t1 : [?], c : String, v) ->
+let fillna = fun (t1 : [Any], c : String, v) ->
   let rows = map(t1, to_lvs) in
   let mapped =
     map(
@@ -3106,7 +3089,7 @@ let fillna = fun (t1 : [?], c : String, v) ->
           ]
         )
     )
-    : [?] in
+    : [Any] in
   mapped in
 test
   fillna(studentsMissing, "favorite_color", "white")
@@ -3117,7 +3100,7 @@ test
   ]
   : [(name = String, age = OptInt, favorite_color = String)] end;
 
-# (idiomatic) The idiomatic way to do this would be to just map the column. This gives you the schema safety. #
+# (idiomatic) The idiomatic way to do this would be to just map the column. This gives you the schema safety. 
 test
   map(
     studentsMissing,
@@ -3159,21 +3142,24 @@ let gradebook
   ]
 ) in
 
-# (benchmark) orderBy #
+# (benchmark) orderBy 
 let requires = [] in
 let ensures = [
   (enforced = ("static"), "schema(r) is equal to schema(t1)"),
   (enforced = ("static"), "schema(t2) is equal to schema(t1)"),
   (enforced = ("no"), "nrows(t2) is equal to nrows(t1)")
 ] in
-# order_by is benchmark-style higher-order: B2T2 itself passes each sort key as #
-# a getKey function paired with a comparator. It uses only `.` projection. #
+# order_by is benchmark-style higher-order: B2T2 itself passes each sort key as 
+# a getKey function paired with a comparator. It uses only `.` projection. 
 let order_by = typfun row ->
-  fun (t1 : [row], comparators : [(get_key = row -> ?, comparator = ? -> Ord)]) ->
+  fun (
+    t1 : [row],
+    comparators : [(get_key = row -> Any, comparator = Any -> Ord)]
+  ) ->
     let compare = fun (a, b, comparators) ->
       case comparators
       | [] => Eq
-      | (hd::tl) =>
+      | (hd :: tl) =>
         case hd.comparator(hd.get_key(a), hd.get_key(b))
         | Eq => compare(a, b, tl)
         | other => other
@@ -3225,7 +3211,7 @@ let gradebook
   ]
 ) in
 
-# (benchmark) sortByColumns #
+# (benchmark) sortByColumns 
 let requires = [
   (enforced = ("no"), "cs has no duplicates"),
   (enforced = ("no"), "for all c in cs, c is in header(t1)"),
@@ -3241,7 +3227,7 @@ let lexicographical = typfun t ->
     | ([], []) => Eq
     | ([], _) => Lt
     | (_, []) => Gt
-    | (x::xs, y::ys) =>
+    | (x :: xs, y :: ys) =>
       case comparator(x, y)
       | Eq => lexicographical@<t>(comparator, xs, ys)
       | ord => ord
@@ -3252,14 +3238,14 @@ let int_compare = fun (first, second) ->
   then Lt
   else
     if first > second then Gt else Eq in
-# Idiomatically I think we would do this with a implicit comparator on tuples and then project them #
+# Idiomatically I think we would do this with a implicit comparator on tuples and then project them 
 let sort_by_columns = typfun r ->
   let get_values = fun (r, c : [String]) ->
     (
       let entries = to_lvs(r) in
       filter_map(c, fun c -> find_opt(entries, fun (label = l, value = v) -> c == l))
     ).value in
-  fun (t : [?], c : [String]) ->
+  fun (t : [Any], c : [String]) ->
     sort(
       (
         fun (f, g) ->
@@ -3300,7 +3286,7 @@ let gradebook
   ]
 ) in
 
-# (benchmark) tsort #
+# (benchmark) tsort 
 let requires = [
   (enforced = ("no"), "c is in header(t1)"),
   (enforced = ("no"), "schema(t1)[c] is Number")
@@ -3309,18 +3295,16 @@ let ensures = [
   (enforced = ("no"), "nrows(t2) is equal to nrows(t1)"),
   (enforced = ("static"), "schema(t2) is equal to schema(t1)")
 ] in
-# Idiomatically I think we would do this with a implicit comparator on tuples and then project them #
-# This could be done in a typesafe way if a function was passed to do the projection #
+# Idiomatically I think we would do this with a implicit comparator on tuples and then project them 
+# This could be done in a typesafe way if a function was passed to do the projection 
 let get_value = fun (r, c : String) ->
   (to_lvs(r) |> find(_, fun (label = l, value = v) -> l == c)).value in
 let tsort = typfun r ->
-  fun (t : [?], c : String, b : Bool) ->
+  fun (t : [Any], c : String, b : Bool) ->
     let sorted =
       sort(
-        fun (
-          first,
-          second
-        ) -> if get_value(first, c) < get_value(second, c) then Lt else Gt,
+        fun (first, second) ->
+          if get_value(first, c) < get_value(second, c) then Lt else Gt,
         t
       ) in
     (if b then sorted else reverse(sorted)) : [r] in
@@ -3333,36 +3317,36 @@ test
   ]
   : [GradebookEntry] end
 === table-api-properties-header.hz
-# (benchmark) header #
+# (benchmark) header 
 let requires = [] in
 let ensures = [(enforced = ("no"), "cs is equal to header(t)")] in
-# Only works for non-empty tables since we don't keep a schema #
-let header = fun (t : [?]) ->
+# Only works for non-empty tables since we don't keep a schema 
+let header = fun (t : [Any]) ->
   case t
-  | (x::xs) => to_lvs(x) |> map(_, fun x -> x.label)
+  | (x :: xs) => to_lvs(x) |> map(_, fun x -> x.label)
   | _ => []
   end in
-# Examples #
+# Examples 
 test header([()]) == [] end;
 test header([(a = 1, b = 2)]) == ["a", "b"] end
 === table-api-properties-ncols.hz
-# (benchmark) ncols #
+# (benchmark) ncols 
 let requires = [] in
 let ensures = [(enforced = ("no"), "n is equal to ncols(t)")] in
-# Only works for non-empty tables since we don't keep a schema #
-let ncols = fun (t : [?]) ->
+# Only works for non-empty tables since we don't keep a schema 
+let ncols = fun (t : [Any]) ->
   case t
-  | (x::xs) => to_lvs(x) |> length
+  | (x :: xs) => to_lvs(x) |> length
   | _ => 0
   end in
-# Examples #
+# Examples 
 test ncols([()]) == 0 end;
 test ncols([(a = 1, b = 2)]) == 2 end
 === table-api-properties-nrows.hz
-# (benchmark) nrows #
+# (benchmark) nrows 
 let requires = [] in
 let ensures = [(enforced = ("no"), "n is equal to nrows(t)")] in
-# Tables are just lists so nrows is just list length #
+# Tables are just lists so nrows is just list length 
 let nrows = length in
 test nrows([]) == 0 end
 === table-api-subtable-distinct.hz
@@ -3387,7 +3371,7 @@ let gradebook
   ]
 ) in
 
-# (benchmark) distinct #
+# (benchmark) distinct 
 let requires = [] in
 let ensures = [(enforced = ("static"), "schema(t2) is equal to schema(t1)")] in
 let distinct = typfun row ->
@@ -3423,23 +3407,23 @@ let gradebook
   ]
 ) in
 
-# (benchmark) dropColumn #
+# (benchmark) dropColumn 
 let requires = [(enforced = ("no"), "c is in header(t1)")] in
-# This is ensured if using omit_labels #
+# This is ensured if using omit_labels 
 let ensures = [
   (enforced = ("no"), "nrows(t2) is equal to nrows(t1)"),
   (
     enforced = ("live"),
     "header(t2) is equal to removeAll(header(t1), [c])"
-  ), # This is ensured if using omit_labels #
+  ), # This is ensured if using omit_labels 
   (enforced = ("live"), "schema(t2) is a subsequence of schema(t1)")
 ] in
-let drop_column = fun (t : [?], c : String) ->
+let drop_column = fun (t : [Any], c : String) ->
   map(
     t,
     fun row -> to_lvs(row) |> filter(_, fun entry -> entry.label != c) |> from_lvs
   )
-  : [?] in
+  : [Any] in
 test
   drop_column(gradebook, "final")
   == [
@@ -3461,7 +3445,7 @@ test
     ]
   ) end;
 
-# (idiomatic) omit_labels is a primitive operation to drop columns but without row types there's no way to give it a first-class type. This is the idiomatic way to do the operation #
+# (idiomatic) omit_labels is a primitive operation to drop columns but without row types there's no way to give it a first-class type. This is the idiomatic way to do the operation 
 test
   map(gradebook, omit_labels(_, `final`))
   == [
@@ -3504,12 +3488,12 @@ let gradebook
   ]
 ) in
 
-# (benchmark) dropColumns #
+# (benchmark) dropColumns 
 let requires = [
   (
     enforced = ("no"),
     "for all c in cs, c is in header(t1)"
-  ), # This is ensured if using omit_labels #
+  ), # This is ensured if using omit_labels 
   (enforced = ("no"), "cs has no duplicates")
 ] in
 let ensures = [
@@ -3517,17 +3501,17 @@ let ensures = [
   (
     enforced = ("live"),
     "header(t2) is equal to removeAll(header(t1), cs)"
-  ), # This is ensured if using omit_labels #
+  ), # This is ensured if using omit_labels 
   (enforced = ("live"), "schema(t2) is a subsequence of schema(t1)")
 ] in
-let drop_columns = fun (t : [?], cs : [String]) ->
+let drop_columns = fun (t : [Any], cs : [String]) ->
   map(
     t,
     fun row ->
       to_lvs(row) |> filter(_, fun entry -> ! any(cs, fun c -> entry.label == c))
       |> from_lvs
   )
-  : [?] in
+  : [Any] in
 test
   drop_columns(gradebook, ["final", "midterm"])
   == [("Bob", 12, 8, 9, 7, 9), ("Alice", 17, 6, 8, 8, 7), ("Eve", 13, 7, 9, 8, 8)]
@@ -3535,7 +3519,7 @@ test
     [(name = String, age = Int, quiz1 = Int, quiz2 = Int, quiz3 = Int, quiz4 = Int)]
   ) end;
 
-# (idiomatic) omit_labels is a primitive operation to drop columns but without row types there's no way to give it a first-class type. This is the idiomatic way to do the operation #
+# (idiomatic) omit_labels is a primitive operation to drop columns but without row types there's no way to give it a first-class type. This is the idiomatic way to do the operation 
 test
   map(gradebook, omit_labels(_, `final`, `midterm`))
   == [("Bob", 12, 8, 9, 7, 9), ("Alice", 17, 6, 8, 8, 7), ("Eve", 13, 7, 9, 8, 8)]
@@ -3549,7 +3533,7 @@ let students
     Student
   ] = ([("Bob", 12, "blue"), ("Alice", 17, "green"), ("Eve", 13, "red")]) in
 
-# (benchmark) head #
+# (benchmark) head 
 let requires = [
   (enforced = ("no"), "if n is non-negative then n is in range(nrows(t1))"),
   (enforced = ("no"), "if n is negative then - n is in range(nrows(t1))")
@@ -3570,7 +3554,7 @@ let students
     Student
   ] = ([("Bob", 12, "blue"), ("Alice", 17, "green"), ("Eve", 13, "red")]) in
 
-# (benchmark) selectColumns (by bools) #
+# (benchmark) selectColumns (by bools) 
 let requires = [(enforced = ("no"), "length(bs) is equal to ncols(t1)")] in
 let ensures = [
   (enforced = ("live"), "header(t2) is a subsequence of header(t1)"),
@@ -3581,7 +3565,7 @@ let ensures = [
   (enforced = ("live"), "schema(t2) is a subsequence of schema(t1)"),
   (enforced = ("no"), "nrows(t2) is equal to nrows(t1)")
 ] in
-let select_cols1 = fun (t1 : [?], bs : [Bool]) ->
+let select_cols1 = fun (t1 : [Any], bs : [Bool]) ->
   map(
     t1,
     fun r ->
@@ -3596,7 +3580,7 @@ test
     (name = "Eve", age = 13)
   ] end;
 
-# (benchmark) selectColumns (by indices) #
+# (benchmark) selectColumns (by indices) 
 let requires = [
   (enforced = ("no"), "ns has no duplicates"),
   (enforced = ("no"), "for all n in ns, n is in range(ncols(t1))")
@@ -3613,7 +3597,7 @@ let ensures = [
   ),
   (enforced = ("no"), "nrows(t2) is equal to nrows(t1)")
 ] in
-let select_cols2 = fun (t1 : [?], ns : [Int]) ->
+let select_cols2 = fun (t1 : [Any], ns : [Int]) ->
   map(
     t1,
     fun r ->
@@ -3628,7 +3612,7 @@ test
     (favorite_color = "red", age = 13)
   ] end;
 
-# (benchmark) selectColumns (by names) #
+# (benchmark) selectColumns (by names) 
 let requires = [
   (enforced = ("no"), "cs has no duplicates"),
   (enforced = ("no"), "for all c in cs, c is in header(t1)")
@@ -3641,7 +3625,7 @@ let ensures = [
   ),
   (enforced = ("no"), "nrows(t2) is equal to nrows(t1)")
 ] in
-let select_cols3 = fun (t1 : [?], cs : [String]) ->
+let select_cols3 = fun (t1 : [Any], cs : [String]) ->
   map(
     t1,
     fun r ->
@@ -3659,7 +3643,7 @@ test
     (favorite_color = "red", age = 13)
   ] end;
 
-# (idiomatic) We have label filtering on tuples as a primitive operation but without row types there's no way to give it a first-class type. This is the idiomatic way to do the operation #
+# (idiomatic) We have label filtering on tuples as a primitive operation but without row types there's no way to give it a first-class type. This is the idiomatic way to do the operation 
 test
   map(students, select_labels(_, `favorite_color`, `age`))
   == [
@@ -3674,7 +3658,7 @@ let students
     Student
   ] = ([("Bob", 12, "blue"), ("Alice", 17, "green"), ("Eve", 13, "red")]) in
 
-# (benchmark) selectRows (by indices) #
+# (benchmark) selectRows (by indices) 
 let requires = [
   (enforced = ("no"), "for all n in ns, n is in range(nrows(t1))")
 ] in
@@ -3682,7 +3666,7 @@ let ensures = [
   (enforced = ("static"), "schema(t2) is equal to schema(t1)"),
   (enforced = ("no"), "nrows(t2) is equal to length(ns)")
 ] in
-# We drop rows that are out of bounds #
+# We drop rows that are out of bounds 
 let select_rows1 = typfun r ->
   fun (t1 : [r], ns : [Int]) ->
     map(ns, nth_opt(t1, _)) |> filter_map(_, fun x -> x) in
@@ -3696,7 +3680,7 @@ test
   ]
   : [Student] end;
 
-# (benchmark) selectRows (by bools) #
+# (benchmark) selectRows (by bools) 
 let requires = [(enforced = ("no"), "length(bs) is equal to nrows(t1)")] in
 let ensures = [
   (enforced = ("static"), "schema(t2) is equal to schema(t1)"),
@@ -3730,7 +3714,7 @@ let gradebook
   ]
 ) in
 
-# (benchmark) tfilter #
+# (benchmark) tfilter 
 let requires = [(enforced = ("static"), "schema(r) is equal to schema(t1)")] in
 let ensures = [(enforced = ("static"), "schema(t2) is equal to schema(t1)")] in
 let tfilter = typfun r -> fun (t : [r], f : r -> Bool) -> filter(t, f) : [r] in
@@ -3744,7 +3728,7 @@ let students
     Student
   ] = ([("Bob", 12, "blue"), ("Alice", 17, "green"), ("Eve", 13, "red")]) in
 
-# (benchmark) find #
+# (benchmark) find 
 let requires = [
   (enforced = ("no"), "for all c in header(r), c is in header(t)"),
   (enforced = ("no"), "for all c in header(r), schema(r)[c] == schema(t)[c]")
@@ -3756,8 +3740,8 @@ let ensures = [
     "if Some(n), then getRow(t, n) matches r on all fields in header(r)"
   )
 ] in
-let find = fun (t : [?], r : ?) ->
-  let is_match = fun (row : ?) ->
+let find = fun (t : [Any], r : Any) ->
+  let is_match = fun (row : Any) ->
     let row_entries = to_lvs(row) in
     let r_entries = to_lvs(r) in
     all(
@@ -3773,7 +3757,7 @@ let find = fun (t : [?], r : ?) ->
 
 test find(students, (age = 13)) == Some(2) end;
 
-# (idiomatic) Idiomatic way to do this is type safe but requires the user to project the labels manually #
+# (idiomatic) Idiomatic way to do this is type safe but requires the user to project the labels manually 
 test find_index(students, fun r -> r == (r ... (age = 13))) == Some(2) end
 === table-api-utilities-flatten.hz
 type GradebookEntrySeq = (
@@ -3794,7 +3778,7 @@ let gradebookSeq
   ]
 ) in
 
-# (benchmark) flatten #
+# (benchmark) flatten 
 let requires = [
   (enforced = ("no"), "cs has no duplicates"),
   (enforced = ("no"), "for all c in cs, c is in header(t1)"),
@@ -3813,19 +3797,16 @@ let ensures = [
     ++ "otherwise, schema(t2)[c] is equal to schema(t1)[c]"
   )
 ] in
-let flatten = fun (t1 : [?], cs : [String]) ->
+let flatten = fun (t1 : [Any], cs : [String]) ->
   flat_map(
     t1,
     fun r ->
       case filter(to_lvs(r), fun e -> mem(cs, e.label))
-      | [] => [r] : [?]
+      | [] => [r] : [Any]
       | e :: es =>
         fold_left(
           es,
-          fun (
-            acc,
-            e2
-          ) ->
+          fun (acc, e2) ->
             zip(acc, e2.value)
             |> map(_, fun (lvs, v) -> lvs @ [(label = e2.label, value = v)]),
           map(e.value, fun v -> [(label = e.label, value = v)])
@@ -3833,7 +3814,7 @@ let flatten = fun (t1 : [?], cs : [String]) ->
         |> map(_, fun rest -> r ... from_lvs(rest))
       end
   )
-  : [?] in
+  : [Any] in
 let expected = (
   [
     (name = "Bob", age = 12, quizzes = 8, midterm = 77, final = 87),
@@ -3852,7 +3833,7 @@ let expected = (
 ) in
 test flatten(gradebookSeq, ["quizzes"]) == expected end;
 
-# (idiomatic) Idiomatic way to do this #
+# (idiomatic) Idiomatic way to do this 
 test
   flat_map(gradebookSeq, fun r -> map(r.quizzes, fun r' -> r ... (quizzes = r')))
   == expected end
@@ -3874,7 +3855,7 @@ let expected = (
   ]
 ) in
 
-# (benchmark) This way closely follows the TableAPI by taking a string column name but provides no static guarantees #
+# (benchmark) This way closely follows the TableAPI by taking a string column name but provides no static guarantees 
 let requires = [
   (enforced = ("no"), "c is in header(t1)"),
   (enforced = ("no"), "schema(t1)[c] is a categorical sort")
@@ -3890,14 +3871,14 @@ let ensures = [
   ),
   (enforced = ("no"), "nrows(t2) == length(removeDuplicates(getColumn(t1, c)))")
 ] in
-let group_by_retentive = fun (t1 : [?], c : String) ->
-  let get_value = fun (r : ?, label : String) ->
+let group_by_retentive = fun (t1 : [Any], c : String) ->
+  let get_value = fun (r : Any, label : String) ->
     find_opt(to_lvs(r), fun e -> e.label == label)
     |> option_map(_, fun e -> e.value) in
-  let remove_duplicates = fun (xs : [?]) ->
+  let remove_duplicates = fun (xs : [Any]) ->
     fold_left(xs, fun (seen, x) -> if mem(seen, x) then seen else seen @ [x], [])
-    : [?] in
-  let get_key = fun (r : ?) -> get_value(r, c) in
+    : [Any] in
+  let get_key = fun (r : Any) -> get_value(r, c) in
   let keys =
     map(t1, get_key) |> filter_map(_, fun opt -> opt) |> remove_duplicates in
   map(
@@ -3914,14 +3895,14 @@ let group_by_retentive = fun (t1 : [?], c : String) ->
         ) in
       (key = k) ... (groups = rows)
   )
-  : [?] in
+  : [Any] in
 test group_by_retentive(students, "favorite_color") == expected end;
 
-# (idiomatic) This is the more idiomatic way and takes a function to project out the group #
+# (idiomatic) This is the more idiomatic way and takes a function to project out the group 
 let requires = [
   (enforced = ("static"), "c is in header(t1)"),
   (enforced = ("static"), "schema(t1)[c] is a categorical sort")
-  # Verifies it's a string column #
+  # Verifies it's a string column 
 ] in
 let ensures = [
   (enforced = ("static"), "header(t2) == [key, groups]"),
@@ -3942,7 +3923,7 @@ let group_by_retentive
       fun (t1, c) ->
         case t1
         | [] => []
-        | x::xs =>
+        | x :: xs =>
           let key = c(x) in
           let grouped = group_by_retentive@<row>@<key>(xs, c) in
           case find_opt(grouped, fun g -> g.key == key)
@@ -3962,7 +3943,7 @@ let students
     Student
   ] = ([("Bob", 12, "blue"), ("Alice", 17, "green"), ("Eve", 13, "red")]) in
 
-# (benchmark) groupBySubtractive #
+# (benchmark) groupBySubtractive 
 let requires = [
   (enforced = ("no"), "c is in header(t1)"),
   (enforced = ("no"), "schema(t1)[c] is a categorical sort")
@@ -3985,15 +3966,15 @@ let ensures = [
 
 let group_by_subtractive =
   let get_value = (
-    fun (r : ?, label : String) ->
+    fun (r : Any, label : String) ->
       find_opt(to_lvs(r), fun e -> e.label == label)
       |> option_map(_, fun e -> e.value)
   ) in
-  let remove_duplicates = fun (xs : [?]) ->
+  let remove_duplicates = fun (xs : [Any]) ->
     fold_left(xs, fun (seen, x) -> if mem(seen, x) then seen else seen @ [x], [])
-    : [?] in
-  fun (t1 : [?], c : String) ->
-    let get_key = fun (r : ?) -> get_value(r, c) in
+    : [Any] in
+  fun (t1 : [Any], c : String) ->
+    let get_key = fun (r : Any) -> get_value(r, c) in
     let keys =
       map(t1, get_key) |> filter_map(_, fun opt -> opt) |> remove_duplicates in
     map(
@@ -4047,7 +4028,7 @@ let gradebook
   ]
 ) in
 
-# (benchmark) groupJoin #
+# (benchmark) groupJoin 
 let requires = [] in
 let ensures = [
   (enforced = ("static"), "schema(r1) == schema(t1)"),
@@ -4123,7 +4104,7 @@ let gradebook
   ]
 ) in
 
-# (benchmark) join #
+# (benchmark) join 
 let requires = [] in
 let ensures = [
   (enforced = ("static"), "schema(r1) == schema(t1)"),
@@ -4180,7 +4161,7 @@ let students
     Student
   ] = ([("Bob", 12, "blue"), ("Alice", 17, "green"), ("Eve", 13, "red")]) in
 
-# (benchmark) renameColumns #
+# (benchmark) renameColumns 
 let requires = [
   (enforced = ("no"), "for all (c1, _) in ccs, c1 is in header(t1)"),
   (enforced = ("no"), "[c1 | (c1, _) in ccs] has no duplicates"),
@@ -4202,22 +4183,23 @@ let ensures = [
   (enforced = ("no"), "nrows(t2) == nrows(t1)")
 ] in
 
-let rename_columns = fun (t1 : [?], ccs : [(String, String)]) ->
-  map(
-    t1,
-    fun r ->
-      to_lvs(r)
-      |> map(
-        _,
-        fun (label = l, value = v) ->
-          case find_opt(ccs, fun (from, _) -> from == l)
-          | Some((_, to)) => (label = to, value = v)
-          | None => (label = l, value = v)
-          end
-      )
-      |> from_lvs
-  )
-  : [?] in
+let rename_columns =
+  fun (t1 : [Any], ccs : [(String, String)]) ->
+    map(
+      t1,
+      fun r ->
+        to_lvs(r)
+        |> map(
+          _,
+          fun (label = l, value = v) ->
+            case find_opt(ccs, fun (from, _) -> from == l)
+            | Some((_, to)) => (label = to, value = v)
+            | None => (label = l, value = v)
+            end
+        )
+        |> from_lvs
+    )
+    : [Any] in
 let expected = (
   [
     (`first name` = "Bob", age = 12, `preferred color` = "blue"),
@@ -4232,7 +4214,7 @@ test
   )
   == expected end;
 
-# (idiomatic) Idiomatic way to do this which gives better type feedback#
+# (idiomatic) Idiomatic way to do this which gives better type feedback
 map(
   students,
   fun r ->
@@ -4246,7 +4228,7 @@ let students
     Student
   ] = ([("Bob", 12, "blue"), ("Alice", 17, "green"), ("Eve", 13, "red")]) in
 
-# (benchmark) select #
+# (benchmark) select 
 let requires = [] in
 let ensures = [
   (enforced = ("static"), "schema(r1) == schema(t1)"),
@@ -4291,7 +4273,7 @@ let gradebook
   ]
 ) in
 
-# (benchmark) selectMany #
+# (benchmark) selectMany 
 let requires = [] in
 let ensures = [
   (enforced = ("static"), "schema(r1) == schema(t1)"),
@@ -4314,14 +4296,10 @@ let select_many
           ) in
 test
   select_many@<GradebookEntry>@<GradebookEntry>@<(
-    midterm =
-    Int
+    midterm = Int
   )>(
     gradebook,
-    fun (
-      r,
-      i
-    ) ->
+    fun (r, i) ->
       if i == 0
       then [r]
       else
@@ -4336,7 +4314,7 @@ let students
     Student
   ] = ([("Bob", 12, "blue"), ("Alice", 17, "green"), ("Eve", 13, "red")]) in
 
-# (benchmark) transformColumn #
+# (benchmark) transformColumn 
 let requires = [(enforced = ("no"), "c is in header(t1) ")] in
 let ensures = [
   (enforced = ("no"), "v1 is of sort schema(t1)[c]"),
@@ -4351,17 +4329,18 @@ let ensures = [
   ),
   (enforced = ("no"), "nrows(t2) is equal to nrows(t1)")
 ] in
-let transform_column = fun (t : [?], c : String, f : (? -> ?)) ->
-  map(
-    t,
-    fun r ->
-      map(
-        to_lvs(r),
-        fun e -> if e.label == c then (label = e.label, value = f(e.value)) else e
-      )
-      |> from_lvs
-  )
-  : [?] in
+let transform_column =
+  fun (t : [Any], c : String, f : (Any -> Any)) ->
+    map(
+      t,
+      fun r ->
+        map(
+          to_lvs(r),
+          fun e -> if e.label == c then (label = e.label, value = f(e.value)) else e
+        )
+        |> from_lvs
+    )
+    : [Any] in
 
 let expected = [
   (name = "Bob Smith", age = 12, favorite_color = "blue"),
@@ -4370,7 +4349,7 @@ let expected = [
 ] in
 test transform_column(students, "name", fun n -> n ++ " Smith") == expected end;
 
-# (idiomatic) Idiomatic way to do this #
+# (idiomatic) Idiomatic way to do this 
 test map(students, fun r -> r ... (name = r.name ++ " Smith")) == expected end
 === table-api-utilities-update.hz
 type GradebookEntry = (
@@ -4394,7 +4373,7 @@ let gradebook
   ]
 ) in
 
-# (benchmark) update #
+# (benchmark) update 
 let requires = [
   (enforced = ("no"), "for all c in header(r2), c is in header(t1)")
 ] in
@@ -4408,11 +4387,11 @@ let ensures = [
   (enforced = ("live"), "otherwise, schema(t2)[c] == schema(t1)[c]"),
   (enforced = ("no"), "nrows(t2) == nrows(t1)")
 ] in
-# update applies a function returning the fields to overwrite, merged with `...`. #
-# It needs only tuple extension. #
+# update applies a function returning the fields to overwrite, merged with `...`. 
+# It needs only tuple extension. 
 let update = typfun row ->
-  fun (t1 : [row], f : (row -> ?)) ->
-    map(t1, fun (r : row) -> (r : ?) ... f(r)) : [?] in
+  fun (t1 : [row], f : (row -> Any)) ->
+    map(t1, fun (r : row) -> (r : Any) ... f(r)) : [Any] in
 
 test
   update@<GradebookEntry>(
@@ -4452,7 +4431,7 @@ test
     )
   ] end;
 
-# (idiomatic) Without being polymorphic has better types #
+# (idiomatic) Without being polymorphic has better types 
 test
   map(
     gradebook,
@@ -4492,31 +4471,31 @@ test
     )
   ] end
 === adts.hz
-# ALGEBRAIC DATATYPES (ADTs) #
+# ALGEBRAIC DATATYPES (ADTs) 
 
-# ADTs are (recursive) sum types. Section E covers parameterized types #
-# like Option(a) and Result(err, ok); for poly/typfun see Polymorphism. #
+# ADTs are (recursive) sum types. Section E covers parameterized types 
+# like Option(a) and Result(err, ok); for poly/typfun see Polymorphism. 
 
-# A. SUM TYPES AND CONSTRUCTORS #
+# A. SUM TYPES AND CONSTRUCTORS 
 
-# The type Response can be constructed using one of three constructors #
+# The type Response can be constructed using one of three constructors 
 type Response = + Approved + Declined(String) + Pending in
 
-# The constructors are introduced alongside type definitions as values #
-let r1 = Approved in # r1 : Response #
+# The constructors are introduced alongside type definitions as values 
+let r1 = Approved in # r1 : Response 
 
-# If the constructor has an argument, it has a function type #
+# If the constructor has an argument, it has a function type 
 let r2 = Declined("no permission") in
 
-# The expected type can be used to disambiguate shadowed constructors #
+# The expected type can be used to disambiguate shadowed constructors 
 type Response' = + Approved + Declined in
 let r3 = Declined("does not work") in
 let r3 : Response = Declined("works") in
 
-# B. PATTERN MATCHING #
+# B. PATTERN MATCHING 
 
-# Pattern matching with case follows the same basic logic #
-# Patterns are considered in top-down order #
+# Pattern matching with case follows the same basic logic 
+# Patterns are considered in top-down order 
 let not_finally_declined(r : Response) =
   case r
   | Approved => true
@@ -4524,8 +4503,8 @@ let not_finally_declined(r : Response) =
   | Pending => true
   end in
 
-# The coverage checker warns about exhaustiveness and redundancy issues #
-# (holes in patterns are handled as described in Yuan et al, OOPSLA 2023) #
+# The coverage checker warns about exhaustiveness and redundancy issues 
+# (holes in patterns are handled as described in Yuan et al, OOPSLA 2023) 
 let declined(r : Response) =
   case r
   | Approved => false
@@ -4533,29 +4512,29 @@ let declined(r : Response) =
   | Approved => false
   end in
 
-# C. STRUCTURAL EQUIVALENCE #
+# C. STRUCTURAL EQUIVALENCE 
 
-# Type equivalence is structural in Hazel #
-# constructor order does not matter #
+# Type equivalence is structural in Hazel 
+# constructor order does not matter 
 type Response2 = + Approved + Pending + Declined(String) in
 let x : Response = Pending in
-let y : Response2 = x in # no error, Response == Response2 #
+let y : Response2 = x in # no error, Response == Response2 
 
-# D. RECURSIVE SUM TYPES #
+# D. RECURSIVE SUM TYPES 
 
-# As an example, let's define the lambda calculus #
+# As an example, let's define the lambda calculus 
 
-# An Expression is a variable, function, or application #
-# Notice that the function and application cases are recursive. #
+# An Expression is a variable, function, or application 
+# Notice that the function and application cases are recursive. 
 type Exp = + Var(String) + Lam(String, Exp) + Ap(Exp, Exp) in
 
-# Recursive types can be written explicitly if you want #
+# Recursive types can be written explicitly if you want 
 type Exp2 = rec Exp -> + Var(String) + Lam(String, Exp) + Ap(Exp, Exp) in
 
 let e1 : Exp = Var("abc") in
-let e2 : Exp2 = e1 in # no error, Exp == Exp2 #
+let e2 : Exp2 = e1 in # no error, Exp == Exp2 
 
-# Substitute Exp v for variable x in Exp e #
+# Substitute Exp v for variable x in Exp e 
 let subst(v : Exp, x : String, e : Exp) : Exp =
   case e
   | Var(y) => if x == y then v else e
@@ -4563,19 +4542,19 @@ let subst(v : Exp, x : String, e : Exp) : Exp =
   | Ap(f, arg) => Ap(subst(v, x, f), subst(v, x, arg))
   end in
 
-# Evaluation can result in either an Exp or an Error #
+# Evaluation can result in either an Exp or an Error 
 type Result = + Error(String) + Ok(Exp) in
 
-# A sum type with no constructors is the built-in Void type. #
-# Since Void has no inhabitants, an eliminator on a Void value can #
-# return any type -- here, any Result -- without ever producing one. #
+# A sum type with no constructors is the built-in Void type. 
+# Since Void has no inhabitants, an eliminator on a Void value can 
+# return any type -- here, any Result -- without ever producing one. 
 let absurd : Void -> Result = fun v -> case v end in
 
-# Since Void has no inhabitants, any complete expression of type Void #
-# must fail to terminate -- there is no Void value to produce. #
+# Since Void has no inhabitants, any complete expression of type Void 
+# must fail to terminate -- there is no Void value to produce. 
 let diverge : () -> Void = fun () -> diverge() in
 
-# Evaluation by substitution #
+# Evaluation by substitution 
 let evaluate(e : Exp) : Result =
   case e
   | Var(x) => Error("Free Variable: " ++ x)
@@ -4601,27 +4580,27 @@ test res2 == Error("Not a Function") end;
 test res3 == Ok(Lam("yo", Var("yo"))) end;
 test res4 == Ok(Lam("bro", Var("bro"))) end;
 
-# E. PARAMETERIZED TYPES #
+# E. PARAMETERIZED TYPES 
 
-# A parameterized type is a type function: applying it to type #
-# arguments gives a type. Parameters are lowercase by convention. #
+# A parameterized type is a type function: applying it to type 
+# arguments gives a type. Parameters are lowercase by convention. 
 
-# 1. Any type alias can take parameters #
+# 1. Any type alias can take parameters 
 type Pair(a) = (a, a) in
 type Fn(a, b) = a -> b in
 let p : Pair(Int) = (1, 2) in
 let pos : Fn(Int, Bool) = fun n -> n > 0 in
 
-# 2. A parameterized ADT's constructors work at any type arguments; #
-# the expected type picks them, and payloads are checked against them #
+# 2. A parameterized ADT's constructors work at any type arguments; 
+# the expected type picks them, and payloads are checked against them 
 type Result(err, ok) = + Error(err) + Ok(ok) in
 let ok : Result(String, Int) = Ok(1) in
 let no : Result(Bool, Int) = Error(false) in
 
-# 3. Equivalence is structural: an applied type equals its expansion #
+# 3. Equivalence is structural: an applied type equals its expansion 
 let ok' : + Ok(Int) + Error(String) = ok in
 
-# 4. Matching works as for any sum type, with coverage checking #
+# 4. Matching works as for any sum type, with coverage checking 
 let get(r : Result(String, Int)) : Int =
   case r
   | Ok(n) => n
@@ -4629,67 +4608,67 @@ let get(r : Result(String, Int)) : Int =
   end in
 test get(ok) == 1 end;
 
-# 5. Option(a) and Either(a, b) are built in #
+# 5. Option(a) and Either(a, b) are built in 
 let o : Option(Int) = Some(3) in
 let e : Either(Int, String) = R("right") in
 test o == Some(3) end;
 
-# 6. type Name(a, b) = body is sugar for type Name = abs a, b -> body #
+# 6. type Name(a, b) = body is sugar for type Name = abs a, b -> body 
 type Result2 = abs err, ok -> + Error(err) + Ok(ok) in
-let ok2 : Result2(String, Int) = ok in # same type #
+let ok2 : Result2(String, Int) = ok in # same type 
 
-# 7. Nested abs is curried: apply one argument at a time #
-# Arity must match: Curried(String, Int) and Result(String)(Int) are errors #
+# 7. Nested abs is curried: apply one argument at a time 
+# Arity must match: Curried(String, Int) and Result(String)(Int) are errors 
 type Curried = abs err -> abs ok -> + Error(err) + Ok(ok) in
 let ok3 : Curried(String)(Int) = ok in
 type StringCurried = Curried(String) in
 let ok4 : StringCurried(Int) = ok in
 
-# 8. abs can also be applied inline #
+# 8. abs can also be applied inline 
 let p2 : (abs a -> (a, a))(Int) = p in
 
-# 9. Partial application: _ marks an argument to supply later. #
-# Result(String, _) is the type function abs ok -> Result(String, ok) #
+# 9. Partial application: _ marks an argument to supply later. 
+# Result(String, _) is the type function abs ok -> Result(String, ok) 
 type StringResult = Result(String, _) in
 let ok5 : StringResult(Int) = ok in
 type IntResult = Result(_, Int) in
 let ok6 : IntResult(String) = ok in
 
-# 10. Several slots can be deferred; later arguments fill them in order #
+# 10. Several slots can be deferred; later arguments fill them in order 
 type Triple(a, b, c) = (a, b, c) in
 type IntTriple = Triple(Int, _, _) in
 type IntBoolTriple = IntTriple(Bool, _) in
 let t : IntBoolTriple(String) = (1, true, "s") in
-let ok7 : Result(String, _)(Int) = ok in # applied inline #
+let ok7 : Result(String, _)(Int) = ok in # applied inline 
 
-# 11. Kinds: only kind Type has values. Result : (Type, Type) -> Type #
-# and Result(String, _) : Type -> Type are type functions, not types. #
-# Error: an unapplied type function is not a type #
+# 11. Kinds: only kind Type has values. Result : (Type, Type) -> Type 
+# and Result(String, _) : Type -> Type are type functions, not types. 
+# Error: an unapplied type function is not a type 
 let bad : Result = Ok(1) in
 
-# 12. Limitation: parameters have kind Type, so a type function cannot #
-# be passed as a type argument (no higher-kinded types) #
-# Error: f is a type, not a type function #
+# 12. Limitation: parameters have kind Type, so a type function cannot 
+# be passed as a type argument (no higher-kinded types) 
+# Error: f is a type, not a type function 
 type Apply(f, a) = f(a) in
 
-# 13. Recursive parameterized types, implicitly or with rec #
+# 13. Recursive parameterized types, implicitly or with rec 
 type Tree(a) = + Leaf + Node(Tree(a), a, Tree(a)) in
 let tr : Tree(Int) = Node(Leaf, 1, Node(Leaf, 2, Leaf)) in
 type Tree2 = abs a -> rec T -> + Leaf + Node(T, a, T) in
-let tr2 : Tree2(Int) = tr in # no error, Tree(Int) == Tree2(Int) #
+let tr2 : Tree2(Int) = tr in # no error, Tree(Int) == Tree2(Int) 
 
-# The recursive type function itself can be written with rec, too. #
-# R is then a type function, like T, so its recursive use is R(a) #
+# The recursive type function itself can be written with rec, too. 
+# R is then a type function, like T, so its recursive use is R(a) 
 type T(a) = + Leaf + Branch(T(a)) in
 type T' = rec R -> abs a -> + Leaf + Branch(R(a)) in
 let b : T(Int) = Branch(Branch(Leaf)) in
-let b' : T'(Int) = b in # no error, T(Int) == T'(Int) #
+let b' : T'(Int) = b in # no error, T(Int) == T'(Int) 
 
-# 14. Recursion can be non-uniform: the recursive use changes the argument #
+# 14. Recursion can be non-uniform: the recursive use changes the argument 
 type NUList(a) = + Nil + Cons(a, NUList((Int, a))) in
 let nu : NUList(String) = Cons("a", Cons((1, "b"), Cons((1, (2, "c")), Nil))) in
 
-# 15. Modules can export parameterized types #
+# 15. Modules can export parameterized types 
 module M = {
   type Box(a) = (a, a);
   type Res(err, ok) = + Fail(err) + Done(ok)
@@ -4698,91 +4677,99 @@ let bx : M.Box(Int) = (1, 2) in
 type IntRes = M.Res(_, Int) in
 let d : IntRes(String) = Done(3) in
 
-# 16. abs vs poly: abs a -> T is a type function, applied in types: F(Int). #
-# poly a -> T is the type of polymorphic values (typfun), instantiated #
-# in expressions: e@<Int> (see Polymorphism): #
+# 16. abs vs poly: abs a -> T is a type function, applied in types: F(Int). 
+# poly a -> T is the type of polymorphic values (typfun), instantiated 
+# in expressions: e@<Int> (see Polymorphism): 
 let swap : poly a -> Pair(a) -> Pair(a) = typfun a -> fun (x, y) -> (y, x) in
 test swap@<Int>(p) == (2, 1) end;
 
-# 17. Constructors are polymorphic values: Some : poly a -> a -> Option(a). #
-# The expected type usually instantiates them, but @<...> works too #
+# 17. Constructors are polymorphic values: Some : poly a -> a -> Option(a). 
+# The expected type usually instantiates them, but @<...> works too 
 test Some@<Int>(1) == Some(1) end;
 
 
 === basic-reference.hz
-# Hazel Language Quick Reference #
+# Hazel Language Quick Reference 
 
-# Empty holes stand for missing expressions, patterns, or types #
+# Enter follows the indentation of an unfinished block until a delimiter or a break between sections, such as a blank line. 
+# A leading delimiter aligns with its form (a comma with the elements), and turning off Auto re-indent limits this adjustment to the current line and any comment continuing from it. 
+
+# Empty holes stand for missing expressions, patterns, or types 
 let empty_hole =  in
 
-# Non-empty holes are the red boxes around type errors #
-# (you can still run programs with non-empty holes) #
+# In a type, write ? for a type you still need to fill in. 
+# Write Any to accept any value and check its uses at run time. 
+# A list of type [Any] can hold both numbers and strings. 
+let mixed : [Any] = [1, "two"] in
+
+# Non-empty holes are the red boxes around type errors 
+# (you can still run programs with non-empty holes) 
 let non_empty_hole : Int = true in
 
 let warnings = (
-  # Warnings are orange boxes around unused variables #
+  # Warnings are orange boxes around unused variables 
   (
     let x = 0 in
     1
   ),
-  # Prefixing a variable name with an underscore disables the warning... #
+  # Prefixing a variable name with an underscore disables the warning... 
   (
     let _x = 0 in
     1
   ),
-  # ...and so does the presence of an empty hole in the unused variable's scope #
+  # ...and so does the presence of an empty hole in the unused variable's scope 
   (
     let x = 0 in
     
   )
 ) in
 
-# Booleans #
+# Booleans 
 let bool : Bool = true in
 let operators = ! true && false || true in
 
 let conditional = if ! true then 1 else 2 in
 
-# Integers #
+# Integers 
 let num = 1 : Int in
 let arithmetic = - num * 1 + 2 / 3 - 4 ** 5 in
 let comparison = (0 == 0, 0 < 1, 1 <= 1, 2 > 1, 1 >= 1) in
 
-# Integers are unlimited by default #
+# Integers are unlimited by default 
 let big_num : Int = 10000000000000000000000000 in
-# Use SInt for fixed-width system integers: a number too large for one is an error #
+# Use SInt for fixed-width system integers: a number too large for one is an error 
 let bad_num : SInt = 1000000000000000000000000 in
-# Use Nat for non-negative integers #
+# Use Nat for non-negative integers 
 let nat : Nat = 5 in
 
-# Floating Point Numbers #
+# Floating Point Numbers 
 let float : Float = 0.1 in
 let arithmetic = 0. *. 1. +. 2. /. 3. -. 4. **. 5. in
 let comparison = (0. ==. 0., 0. <. 1., 1. <=. 1., 2. >. 1., 1. >=. 1.) in
 
-# "use" lets you set the default number format #
-# for literals and operators. #
+# "use" lets you set the default number format 
+# for literals and operators. 
 let natural =
   use Nat in
   1 + 2 * 5 in
 
-# Strings #
+# Strings 
 let string = "Hello, world!" in
 let concatenation = string ++ " Goodbye." in
 let comparison = string == "Hello, world!" in
 
-# Tuples (Destructured with let expressions) #
+# Tuples (Destructured with let expressions) 
 let tuple : (Int, Bool, (Bool, Int)) = (1, true, (false, 3)) in
 let (a, b, (c, d)) = tuple in
 
-# Functions (Take a single argument which can be a tuple) #
+# Functions (Take a single argument which can be a tuple) 
 let y : (Int, Int, Int) -> Int = fun (m, x, b) -> m * x + b in
 
-# Recursive Functions (Arrow type annotation required) #
+# Recursive Functions (Arrow type annotation required) 
 let double_recursively : Int -> Int = fun n ->
   if n == 0 then 0 else double_recursively(n - 1) + 2 in
 
-# Mutual Recursion (bind tuples of functions) #
+# Mutual Recursion (bind tuples of functions) 
 let (
   even : Int -> Bool,
   odd : Int -> Bool
@@ -4791,23 +4778,23 @@ let (
   fun n -> if n == 0 then false else even(n - 1)
 ) in
 
-# Lists #
+# Lists 
 let empty_list : [Int] = [] in
 let non_empty_list : [Int] = 1 :: 2 :: 3 :: [] in
 let list_literals : [Int] = [1, 2, 3] in
 let length : [Int] -> Int = fun xs ->
   case xs
   | [] => 0
-  | _hd::tl => 1 + length(tl)
+  | _hd :: tl => 1 + length(tl)
   end in
 let has_at_least_two_elements : [Int] -> Bool = fun xs ->
   case xs
   | [] => false
-  | _:: [] => false
-  | _::_::_ => true
+  | _ :: [] => false
+  | _ :: _ :: _ => true
   end in
 
-# Algebraic Data Types #
+# Algebraic Data Types 
 type Exp = + Var(String) + Lam(String, Exp) + Ap(Exp, Exp) in
 let exp_equal : (Exp, Exp) -> Bool = fun es ->
   case es
@@ -4817,34 +4804,34 @@ let exp_equal : (Exp, Exp) -> Bool = fun es ->
   | _ => false
   end in
 
-# Void is the built-in empty sum -- a type with no inhabitants. #
-# Eliminating a Void value is "absurd": it can stand in for any type. #
+# Void is the built-in empty sum -- a type with no inhabitants. 
+# Eliminating a Void value is "absurd": it can stand in for any type. 
 let absurd : Void -> Int = fun v -> case v end in
 
-# Parameterized Types #
-# (see the ADTs docs for more on these) #
+# Parameterized Types 
+# (see the ADTs docs for more on these) 
 type Option(a) = + None + Some(a) in
 let x : Option(Bool) = Some(true) in
 
-# Polymorphic Functions #
-# (see the polymorphism docs for more on these) #
+# Polymorphic Functions 
+# (see the polymorphism docs for more on these) 
 let poly_id : poly a -> a -> a = typfun a -> fun x : a -> x in
 let map : poly a, b -> ([a], a -> b) -> [b] = typfun a, b ->
   fun (xs, f) ->
     case xs
     | [] => []
-    | hd::tl => f(hd) :: map@<a, b>(tl, f)
+    | hd :: tl => f(hd) :: map@<a, b>(tl, f)
     end in
 
-# Tests, separated by semicolons #
+# Tests, separated by semicolons 
 test 2 + 2 == 4 end;
 test 3 + 3 == 6 end;
 test 2 + 2 == 5 end;
 
-# The value of the program is shown at the bottom #
+#( The value of the program is shown at the bottom )#
 
 === cards.hz
-# PLAYING CARD LITERALS #
+# PLAYING CARD LITERALS 
 
 type Suit = + Hearts + Diamonds + Clubs + Spades in
 
@@ -4855,17 +4842,17 @@ type Rank =
 type Card = (Suit, Rank) in
 type Hand = [Card] in
 
-# Use Alt/Option-L to individual toggle card display #
+# Use Alt/Option-L to individual toggle card display 
 let _card = ^^card((Spades,Jack)) in
 
-# Hands (list of cards) can also be displayed as cards #
+# Hands (list of cards) can also be displayed as cards 
 let _deck : [Card] = ^^card([(Hearts, King), (Clubs, Queen), (Clubs, Four), (Clubs, Ace), (Diamonds, Four), (Hearts, Nine), (Clubs, Ace), (Diamonds, Ten), (Diamonds, Nine),((Hearts, King)), (Spades, Two), (Spades, Ace), (Clubs, Ace)]) in
 
-# Clicking on a card flips it over (just for fun) #
-# Shift-clicking on a card lets you pick a different card #
+# Clicking on a card flips it over (just for fun) 
+# Shift-clicking on a card lets you pick a different card 
 
-# You can use the card display in patterns too #
-# A wildcard pattern can be used for the rank or suit #
+# You can use the card display in patterns too 
+# A wildcard pattern can be used for the rank or suit 
 let flush = fun hand ->
   case hand
   | ^^card([(Hearts, _), (Hearts, _), (Hearts, _), (Hearts, _), (Hearts, _)]) => true
@@ -4894,18 +4881,17 @@ let value((_, rank) : Card) : Int =
   | Two => 2
   end in
 
-# The probes below show intermediate hands as actual cards #
-# This is controlled by the rich views toggle in the probes sidebar #
-# Double-click any sample to flip it back to text #
+# The probes below show intermediate hands as actual cards 
+# This is controlled by the rich views toggle in the probes sidebar 
+# Double-click any sample to flip it back to text 
 
-# Insertion Sort #
+# Insertion Sort 
 
 let insert(card : Card, hand : Hand) : Hand =
   case hand
   | [] => [card]
   | hd :: tl =>
-    case value(card)
-      <= value(hd)
+    case value(card) <= value(hd)
     | true => card :: hand
     | false => hd :: insert((card, tl))
     end
@@ -4917,14 +4903,13 @@ let sort(hand : Hand) : Hand =
   | hd :: tl => insert(hd, sort(tl))
   end in
 
-# Quicksort #
+# Quicksort 
 
 let filter_le(pivot : Card, hand : Hand) : Hand =
   case hand
   | [] => []
   | hd :: tl =>
-    case value(hd)
-      <= value(pivot)
+    case value(hd) <= value(pivot)
     | true => hd :: filter_le(pivot, tl)
     | false => filter_le(pivot, tl)
     end
@@ -4934,8 +4919,7 @@ let filter_gt(pivot : Card, hand : Hand) : Hand =
   case hand
   | [] => []
   | hd :: tl =>
-    case value(hd)
-      <= value(pivot)
+    case value(hd) <= value(pivot)
     | true => filter_gt(pivot, tl)
     | false => hd :: filter_gt(pivot, tl)
     end
@@ -4953,55 +4937,151 @@ let five : Hand = ^^card([(Clubs, Jack), (Hearts, Ace), (Spades, Three), (Diamon
 quicksort(five);
 
 test sort(five) == quicksort(five) end
+=== floats.hz
+# Floating Point Numbers #
+
+# Write a Float with a decimal point. A whole number literal also works #
+# where Hazel expects a Float. #
+let half = 0.5 in
+let two = 2. in
+let three : Float = 3 in
+
+# Use the dotted operators for Float arithmetic. #
+test half *. two +. three ==. 4. end;
+test 7. /. 2. ==. 3.5 end;
+test 2. **. 10. ==. 1024. end;
+
+# Precision #
+
+# Floats use binary fractions. Most decimal fractions are approximate. #
+# Hazel prints enough digits to read the same value back. #
+let sum = 0.1 +. 0.2 in
+test sum ==. 0.30000000000000004 end;
+test sum ==. 0.3 == false end;
+# Choose a tolerance appropriate for your calculation. #
+test abs_float(sum -. 0.3) <. 0.000001 end;
+let tiny = 1. /. 10000000. in
+test string_of_float(tiny) == "0.0000001" end;
+
+# Division and remainder #
+
+# Floats have two zeros. The sign of zero affects division. #
+test 1. /. 0. == infinity end;
+test 1. /. -0. == neg_infinity end;
+test -1. /. 0. == neg_infinity end;
+# Zero divided by zero gives nan, short for "not a number". #
+test is_nan(0. /. 0.) end;
+
+# These two examples deliberately show division errors. #
+1 / 0;
+float_mod(1., 0.);
+# A nonzero remainder has the sign of the first argument. #
+test float_mod(7.5, 2.) ==. 1.5 end;
+test float_mod(-7.5, 2.) ==. -1.5 end;
+
+# Comparing floats #
+
+# Numeric equality (==.) treats the zeros as equal. #
+# Even nan itself fails a numeric equality check against nan. #
+test 0. ==. -0. end;
+test (nan ==. nan) == false end;
+test nan !=. nan end;
+# Value equality (==) distinguishes the zeros and treats nan as itself. #
+test (0. == -0.) == false end;
+test nan == nan end;
+
+# All four ordering comparisons with nan return false. #
+test
+  (nan <. 1., nan >. 1., nan <=. nan, nan >=. nan)
+  == (false, false, false, false) end;
+# So negating <. can give a different answer from >=. #
+test (! (nan <. 1.), nan >=. 1.) == (true, false) end;
+# The two zeros compare equally. #
+test (-0. <. 0., -0. <=. 0.) == (false, true) end;
+
+# Rounding #
+
+# round picks the nearest whole number. Halves go away from zero. #
+test (round(2.5), round(-2.5)) == (3., -3.) end;
+test (round(0.5), round(2.4)) == (1., 2.) end;
+# floor rounds down and ceil rounds up. #
+test (floor(-2.5), ceil(-2.5)) == (-3., -2.) end;
+
+# Bounds #
+
+# float_min and float_max put negative zero first. Both propagate nan. #
+test (float_min(0., -0.), float_max(-0., 0.)) == (-0., 0.) end;
+test (float_min(nan, 1.), float_max(1., nan)) == (nan, nan) end;
+# float_clamp keeps its first argument between the two bounds. #
+test float_clamp(5., 0., 1.) == 1. end;
+test is_nan(float_clamp(nan, 0., 1.)) end;
+# A lower bound of positive zero and an upper bound of negative zero #
+# give different signs. Probe the text to see each sign. #
+test string_of_float(float_clamp(-0., 0., 1.)) == "0.0" end;
+test string_of_float(float_clamp(0., -1., -0.)) == "-0.0" end;
+
+# Converting between Int and Float #
+
+test float_of_int(7) /. 2. ==. 3.5 end;
+# int_of_float drops the fractional part, rounding toward zero. #
+test (int_of_float(2.9), int_of_float(-2.9), -7 / 2) == (2, -2, -3) end;
+# Round first to get the nearest Int. #
+test int_of_float(round(2.5)) == 3 end;
+# Check for a finite value before calling int_of_float. #
+test
+  (is_finite(1.5), is_finite(infinity), is_finite(nan))
+  == (true, false, false) end;
+
+
 === livelits-builtins.hz
-# LIVELITS #
-# A livelit is a live GUI widget which can be inserted into expressions. #
-# It elaborates to a value of some given type. #
+# LIVELITS 
+# A livelit is a live GUI widget which can be inserted into expressions. 
+# It elaborates to a value of some given type. 
 
-# Invocation: #
-# To invoke a livelit, insert the name of the livelit (always prefixed with ^) then space. #
-# The context inspector shows which livelits are available and their elaboration type. #
+# Invocation: 
+# To invoke a livelit, insert the name of the livelit (always prefixed with ^) then space. 
+# The context inspector shows which livelits are available and their elaboration type. 
 
-# Each livelit maintains an internal model, which is not generally something the #
-# programmer should need to look at. You can see the internal model by toggling #
-# the livelit projector off (bottom right corner of Hazel). #
+# Each livelit maintains an internal model, which is not generally something the 
+# programmer should need to look at. You can see the internal model by toggling 
+# the livelit projector off (bottom right corner of Hazel). 
 
-# Built-in Livelits: #
-# Currently, all livelits are built in: #
+# Built-in Livelits: 
+# Currently, all livelits are built in: 
 
-# 1. ^slider #
-# Elaboration Type: Int                                                     #
-# Elaboration: The current value of the slider, which is between 0 and 100. #
-# Internal Model: Int                                                       #
+# 1. ^slider 
+# Elaboration Type: Int                                                     
+# Elaboration: The current value of the slider, which is between 0 and 100. 
+# Internal Model: Int                                                       
 let slider_val = ^^livelit(^slider(85)) in
 
-# 2. ^emotion #
-# Elaboration Type: String                                      #
-# Elaboration: Returns a String representing an emotion,        #
-#              determined as follows based on the slider value: #
-#                if value < 40 then "sad"                       #
-#                if value > 70 then "happy"                     #
-#                otherwise "neutral"                            #
-# Internal Model: Int                                           #
+# 2. ^emotion 
+# Elaboration Type: String                                      
+# Elaboration: Returns a String representing an emotion,        
+#              determined as follows based on the slider value: 
+#                if value < 40 then "sad"                       
+#                if value > 70 then "happy"                     
+#                otherwise "neutral"                            
+# Internal Model: Int                                           
 let current_mood = ^^livelit(^emotion(0)) in
 
 === module-signatures.hz
-# MODULE SIGNATURES #
+# MODULE SIGNATURES 
 
-# See Modules for an introduction. This slide covers signature details and errors. #
+# See Modules for an introduction. This slide covers signature details and errors. 
 
-# 1. SIGNATURE DETAILS #
+# 1. SIGNATURE DETAILS 
 
-# Write a signature in curly braces in type position. #
-# { let name : Type; type T = Type; module Name : Type } #
-# Name can have any type, including another signature. #
-# A final `;` leaves a hole that can declare more members. #
-# To keep only x, write { let x : Int } with no final `;`. #
+# Write a signature in curly braces in type position. 
+# { let name : Type; type T = Type; module Name : Type } 
+# Name can have any type, including another signature. 
+# A final `;` leaves a hole that can declare more members. 
+# To keep only x, write { let x : Int } with no final `;`. 
 
-# Empty signature #
+# Empty signature 
 module M : {} = {} in
 
-# Type members in a signature are checked #
+# Type members in a signature are checked 
 module M : {
   type T = Int;
   let x : T
@@ -5010,7 +5090,7 @@ module M : {
   let x = 4
 } in
 
-# Nested module declared in a signature #
+# Nested module declared in a signature 
 module Outer : {
   module Inner : {let x : Int};
   let y : Int
@@ -5020,15 +5100,15 @@ module Outer : {
 } in
 let v = Outer.Inner.x + Outer.y in
 
-# Lowercase nested module in a signature #
+# Lowercase nested module in a signature 
 let outer : {let inner : {let x : Int}} = {let inner = {let x = 1}} in
 
-# 2. SIGNATURE ERRORS #
+# 2. SIGNATURE ERRORS 
 
-# Error: member type doesn't match signature #
+# Error: member type doesn't match signature 
 module M : {let x : Int} = {let x = true} in
 
-# Error: one matching, one non-matching member #
+# Error: one matching, one non-matching member 
 module M : {
   let x : Int;
   let y : Bool
@@ -5037,7 +5117,7 @@ module M : {
   let y = 2
 } in
 
-# Error: module is missing a required member #
+# Error: module is missing a required member 
 module M : {
   let x : Int;
   let y : Bool;
@@ -5047,7 +5127,7 @@ module M : {
   let y = true
 } in
 
-# Error: a nested module missing a member #
+# Error: a nested module missing a member 
 module Outer : {
   module Inner : {
     let x : Int;
@@ -5055,13 +5135,13 @@ module Outer : {
   }
 } = {module Inner = {let x = 1}} in
 
-# Error: a destructured member with the wrong type #
+# Error: a destructured member with the wrong type 
 module P : {
   let a : Int;
   let b : Int
 } = {let (a, b) = (1, "s")} in
 
-# A hole binder may still bind the missing member: nothing is reported #
+# A hole binder may still bind the missing member: nothing is reported 
 module M : {
   let x : Int;
   let y : Int
@@ -5070,14 +5150,14 @@ module M : {
   let ? = 2
 } in
 
-# Error: empty module missing all members #
+# Error: empty module missing all members 
 module M : {
   let x : Int;
   let y : Bool
 } =
   {} in
 
-# Error: type member differs from the signature's #
+# Error: type member differs from the signature's 
 module M : {
   type T = Int;
   let x : T
@@ -5086,20 +5166,20 @@ module M : {
   let x = true
 } in
 
-# Error: a member declared twice in a signature #
+# Error: a member declared twice in a signature 
 let d : {
   let x : Int;
   let x : Bool
 } = {let x = 1} in
 
-# Error: a signature declares a member by name #
+# Error: a signature declares a member by name 
 let e : {let (a, b) : (Int, Int)} = {} in
 
-# Error: a hole-typed member is still required #
+# Error: a hole-typed member is still required 
 let m : {let x : ?} = {let y = 1} in
 
-# A type variable passed into a signature that declares a type member #
-# of the same name keeps its meaning: the member does not capture it. #
+# A type variable passed into a signature that declares a type member 
+# of the same name keeps its meaning: the member does not capture it. 
 let f
   : poly a -> {
     type X = Int;
@@ -5111,9 +5191,9 @@ let f
   } in
 let g = typfun X -> f@<X> in
 
-# 3. MEMBERS A SIGNATURE DOES NOT LIST #
+# 3. MEMBERS A SIGNATURE DOES NOT LIST 
 
-# A module written out as an argument may have extra members. #
+# A module written out as an argument may have extra members. 
 let greet = fun (m : {let name : String}) -> "hello " ++ m.name in
 let g1 =
   greet(
@@ -5123,32 +5203,97 @@ let g1 =
     }
   ) in
 
-# Error: a variable must have exactly the members, so that none is #
-# dropped unseen #
+# Error: a variable must have exactly the members, so that none is 
+# dropped unseen 
 module Bob = {
   let name = "Bob";
   let email = "bob@example.com"
 } in
 let g2 = greet(Bob) in
 
-# Writing the signature at the module leaves out the others #
-let g3 = greet((Bob : {let name : String})) in
+# Writing the signature at the module leaves out the others 
+let g3 = greet(Bob : {let name : String}) in
 module Named : {let name : String} = Bob in
 let g4 = greet(Named) in
 
-# Bob keeps all of its own #
+# Bob keeps all of its own 
 let e = Bob.email in
 
+# 4. TYPES THAT LOSE THEIR NAME #
+
+# An abstract type is named after its module, as in A.T. A value can #
+# outlive that name. Hazel still knows its type, but there is no way left #
+# to write it. #
+type Key = {
+  type T;
+  let make : Int -> T;
+  let read : T -> Int
+} in
+module A
+  : Key = {
+  type T = Int;
+  let make(n) = n;
+  let read(k) = k
+} in
+
+# Local exists only inside this definition. The cursor inspector shows #
+# the type of lost with a name like Local~1a2.T. #
+let lost =
+  module Local : Key = A in
+  Local.make(1) in
+
+# Error: no module in scope has this type, so nothing can read it #
+let k1 = A.read(lost) in
+
+# If the module has another name that is still in scope, nothing is lost #
+let kept =
+  module Local = A in
+  Local.make(1) in
+let k2 = A.read(kept) in
+
+# Return the module together with the value to keep the type usable #
+let (m, key) =
+  module Local : Key = A in
+  (Local, Local.make(1)) in
+let k3 = m.read(key) in
+
+# A shadowed module has lost its name too #
+module B : Key = A in
+let old = B.make(1) in
+module B : Key = A in
+
+# Error: B is the second module here, and old belongs to the first #
+let k4 = B.read(old) in
+
+# Error: each call of a function makes a new Local, so its types must not #
+# leave the function #
+let f1 = fun (n : Int) ->
+  module Local : Key = A in
+  Local.make(n) in
+
+# Error: the same holds for the types of a parameter #
+let f2 = fun (k : Key) -> k.make(1) in
+
+# The module can leave the function together with the value #
+let f3 = fun (n : Int) ->
+  module Local : Key = A in
+  {
+    module M = Local;
+    let key = Local.make(n)
+  } in
+let p = f3(1) in
+let k5 = p.M.read(p.key) in
+
+# Error: another call gives another module #
+let k6 = p.M.read(f3(2).key) in
+
 === modules.hz
-# MODULES #
+# MODULES 
 
-# Hazel also runs programs that have errors. Five lines on this page #
-# contain an error on purpose. #
+# 1. MODULES 
 
-# 1. MODULES #
-
-# A module groups definitions. Write them in braces, separated by semicolons. #
-# Use a dot to refer to a member from outside. #
+# A module groups definitions. Write them in braces, separated by semicolons. 
+# Use a dot to refer to a member from outside. 
 module Geometry = {
   type Point = (Int, Int);
   let origin : Point = (0, 0);
@@ -5158,11 +5303,11 @@ module Geometry = {
     (x1 + x2, y1 + y2)
 } in
 
-# Point is a type member, so Geometry.Point is a type. #
+# Point is a type member, so Geometry.Point is a type. 
 let p : Geometry.Point = (3, 4) in
 test Geometry.add(p, Geometry.add(p, Geometry.origin)) == (6, 8) end;
 
-# A module can define a sum type. Its constructors are members too. #
+# A module can define a sum type. Its constructors are members too. 
 module Shape = {
   type T = + Circle(Int) + Rect(Int, Int);
   let area(s : T) =
@@ -5174,7 +5319,7 @@ module Shape = {
 let s : Shape.T = Shape.Rect(2, 5) in
 test Shape.area(s) == 10 end;
 
-# Modules can be nested. #
+# Modules can be nested. 
 module Units = {
   module Length = {
     type T = Int;
@@ -5184,29 +5329,29 @@ module Units = {
 } in
 let distance : Units.Length.T = Units.marathon in
 
-# 2. SIGNATURES #
+# 2. SIGNATURES 
 
-# The type of a module is called a signature. It lists the members and #
-# their types. A signature can be given a name, like any other type. #
-type STACK = {
+# The type of a module is called a signature. It lists the members and 
+# their types. A signature can be given a name, like any other type. 
+type Stack = {
   let empty : [Int];
   let push : (Int, [Int]) -> [Int]
 } in
-module Stack
-  : STACK = {
+module ListStack
+  : Stack = {
   let count = 0;
   let empty = [];
   let push(x, s) = x :: s
 } in
-test Stack.push(1, Stack.empty) == [1] end;
+test ListStack.push(1, ListStack.empty) == [1] end;
 
-# STACK does not list count, so count is private. This is an error. #
-let error1 = Stack.count in
+# Stack does not list count, so count is private. This is an error. 
+let error1 = ListStack.count in
 
-# 3. ABSTRACT TYPES #
+# 3. ABSTRACT TYPES 
 
-# A signature can declare a type without saying what it is. #
-# This is an abstract type. #
+# A signature can declare a type without saying what it is. 
+# This is an abstract type. 
 type Counter = {
   type T;
   let start : T;
@@ -5221,33 +5366,33 @@ module A
   let read(n) = n
 } in
 
-# Inside A, the type T is Int. Outside, A.T is some type that we know #
-# nothing about. We can pass A.start to A.next and A.read. #
+# Inside A, the type T is Int. Outside, A.T is some type that we know 
+# nothing about. We can pass A.start to A.next and A.read. 
 let one : A.T = A.next(A.start) in
 test A.read(one) == 1 end;
 
-# But we cannot add 1 to it. This is an error. #
+# But we cannot add 1 to it. This is an error. 
 let error2 = A.start + 1 in
 
-# 4. ALIASES AND NEW ABSTRACT TYPES #
+# 4. ALIASES AND NEW ABSTRACT TYPES 
 
-# B is a second name for A. The types A.T and B.T are the same. #
+# B is a second name for A. The types A.T and B.T are the same. 
 module B = A in
 test B.read(one) == 1 end;
 
-# The annotation makes T abstract again, so Other.T is a new type. #
-# Other.read does not accept a value of type A.T. This is an error. #
+# The annotation makes T abstract again, so Other.T is a new type. 
+# Other.read does not accept a value of type A.T. This is an error. 
 module Other : Counter = A in
 let error3 = Other.read(one) in
 
-# 5. MODULES ARE VALUES #
+# 5. MODULES ARE VALUES 
 
-# A function can take a module as an argument. In the pattern of a let #
-# or a fun, use a lowercase name. A capitalized one is a constructor. #
+# A function can take a module as an argument. In the pattern of a let 
+# or a fun, use a lowercase name. A capitalized one is a constructor. 
 let count_to_two = fun (c : Counter) -> c.read(c.next(c.next(c.start))) in
 test count_to_two(A) == 2 end;
 
-# An if can choose between two modules. #
+# An if can choose between two modules. 
 module Tens
   : Counter = {
   type T = Int;
@@ -5258,11 +5403,11 @@ module Tens
 let c = if true then Tens else A in
 test c.read(c.next(c.start)) == 10 end;
 
-# 6. COERCION INSTEAD OF SUBTYPING #
+# 6. COERCION INSTEAD OF SUBTYPING 
 
-# Hazel has no subtyping on signatures. A function that expects a #
-# Counter needs a module with exactly this signature. #
-# N defines T in its signature, and Counter leaves it abstract. #
+# Hazel has no subtyping on signatures. A function that expects a 
+# Counter needs a module with exactly this signature. 
+# N defines T in its signature, and Counter leaves it abstract. 
 module N = {
   type T = Int;
   let start = 5;
@@ -5270,17 +5415,17 @@ module N = {
   let read(n : Int) = n
 } in
 
-# A type annotation coerces N to the signature Counter. #
-# A coercion can make types abstract and leave out members. #
-test count_to_two((N : Counter)) == 7 end;
+# A type annotation coerces N to the signature Counter. 
+# A coercion can make types abstract and leave out members. 
+test count_to_two(N : Counter) == 7 end;
 
-# Without it, the call is an error. #
+# Without it, the call is an error. 
 let error4 = count_to_two(N) in
 
-# 7. MODULE FUNCTIONS #
+# 7. MODULE FUNCTIONS 
 
-# A function can also return a module. Double takes a counter and #
-# returns one whose next calls the next of the first one twice. #
+# A function can also return a module. Double takes a counter and 
+# returns one whose next calls the next of the first one twice. 
 module Double(X : Counter)
   : Counter = {
   type T = X.T;
@@ -5291,31 +5436,26 @@ module Double(X : Counter)
 module D = Double(A) in
 test D.read(D.next(D.start)) == 2 end;
 
-# 8. SIGNATURES WITH PARAMETERS #
+# 8. SIGNATURES WITH PARAMETERS 
 
-# Order(a) is the signature of modules that can compare two values #
-# of type a. #
+# Order(a) is the signature of modules that can compare two values 
+# of type a. 
 type Order(a) = {let less : (a, a) -> Bool} in
 module Up : Order(Int) = {let less(x, y) = x < y} in
 
-# max works for every type that has an ordering. A lowercase type name #
-# that is not defined, like a here, becomes a type parameter. #
-# In a call, @<Int> passes the type Int for it. #
+# max works for every type that has an ordering. A lowercase type name 
+# that is not defined, like a here, becomes a type parameter. 
+# In a call, @<Int> passes the type Int for it. 
 let max(o : Order(a), x : a, y : a) = if o.less(x, y) then y else x in
 test max@<Int>(Up, 3, 5) == 5 end;
 
-# A type parameter can also be declared, with @<a> after the name. #
-let min@<a>(o : Order(a), x : a, y : a) = if o.less(x, y) then x else y in
-test min@<Int>(Up, 3, 5) == 3 end;
+# 9. MODULE FUNCTIONS WITH TYPE PARAMETERS 
 
-# 9. MODULE FUNCTIONS WITH TYPE PARAMETERS #
-
-# Sorted makes sorted lists of any element type, given an ordering. #
-# T is abstract, so other code can build a T only with empty and insert. #
-# If less is an ordering, every T is sorted. #
+# Sorted makes sorted lists of any element type, given an ordering. 
+# T is abstract, so other code can build a T only with empty and insert. 
+# If less is an ordering, every T is sorted. 
 module Sorted(
-  O
-  : Order(a)
+  O : Order(a)
 ) : {
   type T;
   let empty : T;
@@ -5335,8 +5475,8 @@ module Ints = Sorted@<Int>(Up) in
 let sorted = Ints.insert(3, Ints.insert(5, Ints.insert(4, Ints.empty))) in
 test Ints.to_list(sorted) == [3, 4, 5] end;
 
-# Separate several parameters by commas. Table adds up the values that #
-# are stored under the same key. #
+# Separate several parameters by commas. Table adds up the values that 
+# are stored under the same key. 
 type Key(k) = {let same : (k, k) -> Bool} in
 type Sum(
   v
@@ -5372,132 +5512,106 @@ module Bill = Table@<String, Int>(Name, Price) in
 let bill = Bill.add(Bill.add(Bill.empty, "tea", 3), "tea", 4) in
 test Bill.total(bill, "tea") == 7 end;
 
-# 10. THE TYPES OF AN APPLICATION #
+# 10. THE TYPES OF AN APPLICATION 
 
-# The result of Sorted@<Int>(Up) is a module. Its type member T is #
-# written Sorted@<Int>(Up).T. Applying a module function twice to the #
-# same arguments gives the same types. #
+# The result of Sorted@<Int>(Up) is a module. Its type member T is 
+# written Sorted@<Int>(Up).T. Applying a module function twice to the 
+# same arguments gives the same types. 
 let again : Sorted@<Int>(Up).T = sorted in
 test Sorted@<Int>(Up).to_list(again) == [3, 4, 5] end;
 
-# Another argument gives another type. This is an error. #
+# Another argument gives another type. This is an error. 
 module Down : Order(Int) = {let less(x, y) = y < x} in
 let error5 = Sorted@<Int>(Down).to_list(sorted) in
 
-# 11. TYPES WITH PARAMETERS #
+# 11. ONE DOT OR TWO 
 
-module Box = {
-  type T(a) = + Empty + Full(a);
-  let get(b : T(a), default : a) =
-    case b
-    | Empty => default
-    | Full(x) => x
-    end
-} in
-let box : Box.T(Int) = Box.Full(5) in
-test Box.get@<Int>(box, 0) == 5 end;
-
-# 12. ONE DOT OR TWO #
-
-# In a type, one dot selects a type from a module. Two dots select a #
-# component from a type. #
+# In a type, one dot selects a type from a module. Two dots select a 
+# component from a type. 
 type Person = (name = String, age = Int) in
 let alice : Person = (name = "Alice", age = 41) in
 let next_year : Person..age = alice.age + 1 in
 test next_year == 42 end;
 
-# 13. UNFINISHED MODULES #
+# 12. SCOPE AND SHADOWING 
 
-# A module can have holes, and it still runs. A hole never causes a #
-# type error. #
-module Unfinished
-  : Counter = {
-  type T = Int;
-  let start = 0;
-  let next(n) = ?;
-  let read(n) = n
-} in
-test Unfinished.read(Unfinished.start) == 0 end;
+# A type stays the same when its name goes out of scope or is shadowed. 
+# Hazel finds another name for it. Put the cursor on a variable and look 
+# at the cursor inspector to see its type. 
 
-# 14. SCOPE AND SHADOWING #
-
-# A type stays the same when its name goes out of scope or is shadowed. #
-# Hazel finds another name for it. Put the cursor on a variable and look #
-# at the cursor inspector to see its type. #
-
-# Alias exists only inside this definition. two has type A.T. #
+# Alias exists only inside this definition. two has type A.T. 
 let two =
   module Alias = A in
   Alias.next(one) in
 test A.read(two) == 2 end;
 
-# The module and the value leave its scope together. The module is now #
-# called m, so three has type m.T. #
+# The module and the value leave its scope together. The module is now 
+# called m, so three has type m.T. 
 let (m, three) =
   module Local : Counter = A in
   (Local, Local.next(Local.next(Local.next(Local.start)))) in
 test m.read(three) == 3 end;
 
-# This A shadows the first one. The type of one is now shown as B.T. #
+# This A shadows the first one. The type of one is now shown as B.T. 
 module A : Counter = Tens in
 test B.read(one) == 1 end;
 test A.read(A.next(A.start)) == 10 end
 === polymorphism.hz
-# POLYMORPHISM #
+# POLYMORPHISM 
 
-# A polymorphic value works at every type. Use typfun a -> e to #
-# abstract over a type a and supply type arguments explicitly with #
-# e@<T>. For constructors like Some, Hazel can supply the type #
-# arguments from the expected type (see example 15). #
+# A polymorphic value works at every type. Use typfun a -> e to 
+# abstract over a type a and supply type arguments explicitly with 
+# e@<T>. For constructors like Some, Hazel can supply the type 
+# arguments from the expected type (see example 15). 
 
-# Both typfun and poly can usually be left out: #
-# let id : a -> a = fun x -> x (see section H). #
+# Both typfun and poly can usually be left out: 
+# let id : a -> a = fun x -> x (see section H). 
 
-# A. TYPE ABSTRACTION AND INSTANTIATION #
+# A. TYPE ABSTRACTION AND INSTANTIATION 
 
-# 1. typfun a -> e has the poly type poly a -> T #
+# 1. typfun a -> e has the poly type poly a -> T 
 let id : poly a -> a -> a = typfun a -> fun x -> x in
 
-# 2. Instantiate with @<Type> in expression position #
+# 2. Instantiate with @<Type> in expression position 
 test id@<Int>(1) == 1 end;
 test id@<String>("hi") == "hi" end;
 
-# 3. Instantiation gives an ordinary value; id(1) without it is an error #
+# 3. Instantiation gives an ordinary value; id(1) without it is an error 
 let id_int : Int -> Int = id@<Int> in
 
-# 4. Write the type parameter where the call supplies its type. #
-# This means let id2 = typfun a -> fun x : a -> x #
-let id2@<a>(x : a) = x in # id2 : poly a -> a -> a #
+# 4. Write the type parameter where the call supplies its type. 
+# This means let id2 = typfun a -> fun x : a -> x 
+let id2@<a>(x : a) = x in # id2 : poly a -> a -> a 
 test id2@<Bool>(true) end;
 
-# 5. Inside typfun a, a is abstract: x : a supports no Int or String #
-# operations (fun x : a -> x + 1 is an error), only passing x around #
+# 5. Inside typfun a, a is abstract: x : a supports no Int or String 
+# operations (fun x : a -> x + 1 is an error), only passing x around 
 
-# 6. Poly types are equal up to renaming of bound type variables #
+# 6. Poly types are equal up to renaming of bound type variables 
 let id3 : poly b -> b -> b = id in
 
-# B. SEVERAL TYPE PARAMETERS #
+# B. SEVERAL TYPE PARAMETERS 
 
-# 7. One binder group takes all its type arguments at once. #
-# @<...> must supply exactly that many: const@<Int> is an error #
+# 7. One binder group takes all its type arguments at once. 
+# @<...> must supply exactly that many: const@<Int> is an error 
 let const : poly a, b -> (a, b) -> a = typfun a, b -> fun (x, _) -> x in
 test const@<Int, String>(2, "hi") == 2 end;
 
-# 8. Curried poly takes one type at a time, so it can be partially instantiated #
+# 8. Curried poly takes one type at a time, so it can be partially instantiated 
 let swap : poly a -> poly b -> (a, b) -> (b, a) = typfun a ->
   typfun b -> fun (x, y) -> (y, x) in
 test swap@<Int>@<Bool>(1, true) == (true, 1) end;
-let swap_int = swap@<Int> in # swap_int : poly b -> (Int, b) -> (b, Int) #
+let swap_int = swap@<Int> in # swap_int : poly b -> (Int, b) -> (b, Int) 
 test swap_int@<String>(1, "s") == ("s", 1) end;
 
-# C. POLYMORPHIC VALUES #
+# C. POLYMORPHIC VALUES 
 
-# 9. Any value can be polymorphic, not just functions #
+# 9. Any value can be polymorphic, not just functions 
 let empty : poly a -> [a] = typfun a -> [] in
 test empty@<Int> == [] end;
 test 1 :: empty@<Int> == [1] end;
 
-# 10. Instantiate before matching: patterns do not match poly values #
+# 10. Instantiate before matching: patterns do not match poly values 
 let nothing : poly a -> Option(a) = typfun a -> None in
 let is_none =
   case nothing@<Int>
@@ -5506,10 +5620,10 @@ let is_none =
   end in
 test is_none end;
 
-# D. RECURSION AND ANNOTATIONS #
+# D. RECURSION AND ANNOTATIONS 
 
-# 11. Recursive calls instantiate explicitly: length@<a>. #
-# The poly annotation pushes a into fun xs, so xs needs no annotation #
+# 11. Recursive calls instantiate explicitly: length@<a>. 
+# The poly annotation pushes a into fun xs, so xs needs no annotation 
 let length : poly a -> [a] -> Int = typfun a ->
   fun xs ->
     case xs
@@ -5518,7 +5632,7 @@ let length : poly a -> [a] -> Int = typfun a ->
     end in
 test length@<String>(["a", "b"]) == 2 end;
 
-# 12. With several binders, pass them all along: map@<a, b> #
+# 12. With several binders, pass them all along: map@<a, b> 
 let map : poly a, b -> ([a], a -> b) -> [b] = typfun a, b ->
   fun (xs, f) ->
     case xs
@@ -5527,12 +5641,12 @@ let map : poly a, b -> ([a], a -> b) -> [b] = typfun a, b ->
     end in
 test map@<Int, String>([1, 2, 3], string_of_int) == ["1", "2", "3"] end;
 
-# E. POLYMORPHISM AND PARAMETERIZED TYPES #
+# E. POLYMORPHISM AND PARAMETERIZED TYPES 
 
-# Type functions take arguments in parentheses, in types: Option(a). #
-# Poly values take them with @<...>, in expressions: f@<Int, String>. #
+# Type functions take arguments in parentheses, in types: Option(a). 
+# Poly values take them with @<...>, in expressions: f@<Int, String>. 
 
-# 13. Polymorphic functions over built-in parameterized types #
+# 13. Polymorphic functions over built-in parameterized types 
 let map_option : poly a, b -> (Option(a), a -> b) -> Option(b) =
   typfun a, b ->
     fun (o, f) ->
@@ -5542,7 +5656,7 @@ let map_option : poly a, b -> (Option(a), a -> b) -> Option(b) =
       end in
 test map_option@<Int, String>(Some(1), string_of_int) == Some("1") end;
 
-# 14. And over user-defined ones #
+# 14. And over user-defined ones 
 type Result(err, ok) = + Error(err) + Ok(ok) in
 let ok_or : poly e, a -> (Result(e, a), a) -> a = typfun e, a ->
   fun (r, default) ->
@@ -5561,30 +5675,30 @@ let size : poly a -> Tree(a) -> Int = typfun a ->
     end in
 test size@<Bool>(Node(Leaf, true, Node(Leaf, false, Leaf))) == 2 end;
 
-# 15. Constructors are polymorphic: Ok : poly err, ok -> ok -> Result(err, ok). #
-# The expected type usually instantiates them, but @<...> works too #
+# 15. Constructors are polymorphic: Ok : poly err, ok -> ok -> Result(err, ok). 
+# The expected type usually instantiates them, but @<...> works too 
 test Some@<Int>(1) == Some(1) end;
 
-# F. HIGHER-RANK POLYMORPHISM #
+# F. HIGHER-RANK POLYMORPHISM 
 
-# 16. A parameter can be polymorphic and used at several types #
+# 16. A parameter can be polymorphic and used at several types 
 let apply_both : poly a, b -> (poly c -> c -> c, a, b) -> (a, b) =
   typfun a, b -> fun (f, x, y) -> (f@<a>(x), f@<b>(y)) in
 test apply_both@<Int, String>(id, 3, "hi") == (3, "hi") end;
 
-# 17. Functions can return polymorphic values #
+# 17. Functions can return polymorphic values 
 let pick : Bool -> poly a -> (a, a) -> a = fun first ->
   typfun a -> fun (x, y) -> if first then x else y in
 test pick(false)@<Int>(1, 2) == 2 end;
 
-# 18. Tuples and labeled tuples can hold them #
+# 18. Tuples and labeled tuples can hold them 
 let fns = (ident = id, k = const) in
 test fns.ident@<Bool>(true) end;
 test fns.k@<Int, Bool>(1, false) == 1 end;
 
-# G. MODULES #
+# G. MODULES 
 
-# 19. Modules export polymorphic values like any other #
+# 19. Modules export polymorphic values like any other 
 module Pairs = {
   let dup : poly a -> a -> (a, a) = typfun a -> fun x -> (x, x);
   let swap = swap
@@ -5592,23 +5706,23 @@ module Pairs = {
 test Pairs.dup@<Int>(1) == (1, 1) end;
 test Pairs.swap@<Int>@<Bool>(1, true) == (true, 1) end;
 
-# H. LEAVING OUT poly AND typfun #
+# H. LEAVING OUT poly AND typfun 
 
-# 20. A lowercase type variable that nothing binds is quantified by the #
-# let it is written in: this is poly a -> a -> a. Uses still need @<...> #
+# 20. A lowercase type variable that nothing binds is quantified by the 
+# let it is written in: this is poly a -> a -> a. Uses still need @<...> 
 let same : a -> a = fun x -> x in
 test same@<Int>(1) == 1 end;
 
-# 21. Without an annotation on the name, those of the parameters and of the #
-# result count, in the order they are written: poly a, b -> (a, b) -> a #
+# 21. Without an annotation on the name, those of the parameters and of the 
+# result count, in the order they are written: poly a, b -> (a, b) -> a 
 let first((x, y) : (a, b)) : a = x in
 test first@<Int, Bool>(1, true) == 1 end;
 
-# 22. typfun can be left out wherever the type is a poly #
+# 22. typfun can be left out wherever the type is a poly 
 let nil : poly a -> [a] = [] in
 test nil@<Int> == [] end;
 
-# 23. a is in scope in the definition. A recursive call needs @<...>, too #
+# 23. a is in scope in the definition. A recursive call needs @<...>, too 
 let len : [a] -> Int = fun xs ->
   case xs
   | [] => 0
@@ -5616,7 +5730,7 @@ let len : [a] -> Int = fun xs ->
   end in
 test len@<Bool>([true, false]) == 2 end;
 
-# 24. In a signature, each line has type variables of its own #
+# 24. In a signature, each line has type variables of its own 
 module Fns : {
   let id : a -> a;
   let pair : a -> b -> (a, b)
@@ -5627,165 +5741,165 @@ module Fns : {
 test Fns.id@<Int>(1) == 1 end;
 test Fns.pair@<Int, Bool>(1)(true) == (1, true) end;
 
-# 25. Not quantified, so an error: a type variable in the middle of an #
-# expression, as in [fun (x : a) -> x], in a type, as in type T = a -> a, #
-# or in the annotation of several names, as in let (f, g) : (a -> a, a) #
-# (write poly there), a capitalized name, and the name of a built-in type #
-# in the wrong case, such as int #
+# 25. Not quantified, so an error: a type variable in the middle of an 
+# expression, as in [fun (x : a) -> x], in a type, as in type T = a -> a, 
+# or in the annotation of several names, as in let (f, g) : (a -> a, a) 
+# (write poly there), a capitalized name, and the name of a built-in type 
+# in the wrong case, such as int 
 
-# I. NAMING AND SCOPING #
+# I. NAMING AND SCOPING 
 
-# 26. Type variables are lowercase by convention; capitalized names work too #
+# 26. Type variables are lowercase by convention; capitalized names work too 
 let id4 : poly A -> A -> A = typfun A -> fun x -> x in
 test id4@<Int>(4) == 4 end;
 
-# 27. A binder shadows an outer type alias or type variable of the same name #
+# 27. A binder shadows an outer type alias or type variable of the same name 
 type a = Int in
 let f : poly a -> a -> a = typfun a -> fun x -> x in
 test f@<Bool>(true) end;
 let g : poly a -> poly a -> a -> a = typfun a -> typfun a -> fun x -> x in
-test g@<Int>@<String>("s") == "s" end; # the inner a wins #
+test g@<Int>@<String>("s") == "s" end; # the inner a wins 
 
-# 28. poly vs abs: poly a -> T is the type of polymorphic values. #
-# abs a -> T is a type function, applied in types and with no values #
-# of its own (see Parameterized Types in the ADTs docs) #
+# 28. poly vs abs: poly a -> T is the type of polymorphic values. 
+# abs a -> T is a type function, applied in types and with no values 
+# of its own (see Parameterized Types in the ADTs docs) 
 
 
 === probes.hz
-#  _____           _                #
-# |  __ \         | |               #
-# | |__) | __ ___ | |__   ___  ___  #
-# |  ___/ '__/ _ \| '_ \ / _ \/ __| #
-# | |   | | | (_) | |_) |  __/\__ \ #
-# |_|   |_|  \___/|_.__/ \___||___/ #
-#    INLINE EVAL WITH LIVE PROBES   #
+#  _____           _                
+# |  __ \         | |               
+# | |__) | __ ___ | |__   ___  ___  
+# |  ___/ '__/ _ \| '_ \ / _ \/ __| 
+# | |   | | | (_) | |_) |  __/\__ \ 
+# |_|   |_|  \___/|_.__/ \___||___/ 
+#    INLINE EVAL WITH LIVE PROBES   
 
-# INTRODUCTION #
+# INTRODUCTION 
 
-# Probe permit a kind of inline evaluation, #
-# similar to value hints in Emacs or IntelliJ. #
+# Probe permit a kind of inline evaluation, 
+# similar to value hints in Emacs or IntelliJ. 
 
-# You can put one on any expression or pattern to see #
-# the values it takes on during evaluation. Sampled #
-# values are sorted by left-to-right by most-recent. #
+# You can put one on any expression or pattern to see 
+# the values it takes on during evaluation. Sampled 
+# values are sorted by left-to-right by most-recent. 
 
-# You can right-click a sample to see relevant environment #
-# variables. When one is selected, all /other/ samples #
-# are decorated according to their relative position in #
-# the call stack relative to the selected sample. #
+# You can right-click a sample to see relevant environment 
+# variables. When one is selected, all /other/ samples 
+# are decorated according to their relative position in 
+# the call stack relative to the selected sample. 
 
-# Probes replace print statements while also offering some #
-# stepping debugger features to help maintain context when #
-# navigating between different probed expressions, which may #
-# take on many values across nested or recursive functions. #
+# Probes replace print statements while also offering some 
+# stepping debugger features to help maintain context when 
+# navigating between different probed expressions, which may 
+# take on many values across nested or recursive functions. 
 
-# TUTORIAL #
+# TUTORIAL 
 
-# The expression 10 * 10 below has a probe.  #
-# Its value, 20, is shown in a cell to the right. #
+# The expression 10 * 10 below has a probe.  
+# Its value, 20, is shown in a cell to the right. 
 let chips = 10 + 10 in
 
-# To probe the below expression, put your caret to #
-# left of the `(` and either press ctrl/cmd-E or #
-# context-click and select `Add probe` from the menu. #
+# To probe the below expression, put your caret to 
+# left of the `(` and either press ctrl/cmd-E or 
+# context-click and select `Add probe` from the menu. 
 let mult = (1 + 2 * 3) in
-# The expression should be underlined in green, #
-# and a cell reading `7` should appear to the right. #
-# The same shortcut or context menu toggle removes it. #
+# The expression should be underlined in green, 
+# and a cell reading `7` should appear to the right. 
+# The same shortcut or context menu toggle removes it. 
 
-# Click the below cell (with value 140) to select it. #
+# Click the below cell (with value 140) to select it. 
 let score = chips * mult in
-# Now right-click the cell: the menu that opens #
-# shows the values of any contained variables. #
+# Now right-click the cell: the menu that opens 
+# shows the values of any contained variables. 
 
-# Probes only have cells if the are evaluated. #
-# Below, only the first case branch is evaluated. #
-# Hover over the empty set symbol to see a tooltip. #
+# Probes only have cells if the are evaluated. 
+# Below, only the first case branch is evaluated. 
+# Hover over the empty set symbol to see a tooltip. 
 let check =
   case ^^check(false)
   | false => "checks out"
   | true => "you cheated"
   end in
 
-# Probes can be placed on expressions #
+# Probes can be placed on expressions 
 let pow = 50 ** 2 in
-# And also on patterns (e.g. variables) #
+# And also on patterns (e.g. variables) 
 let pow = ^^slider(54) ** 2 in
 
-# FUNCTIONS #
+# FUNCTIONS 
 
-# Because functions can run multiple times, they can #
-# have multiple samples. Note the closure counts circles #
-# are all 2, indicating each probe was evaluated twice. #
-# Double click on any sample to show all samples. #
+# Because functions can run multiple times, they can 
+# have multiple samples. Note the closure counts circles 
+# are all 2, indicating each probe was evaluated twice. 
+# Double click on any sample to show all samples. 
 let celsius = fun farenheit ->
-  # Click to select the cell above reading 72.5 #
+  # Click to select the cell above reading 72.5 
   let diff = farenheit -. 32. in
-  # This highlights cells below corresponding to the same #
-  # function call: the cells reading 40.5 and 22.5) #
+  # This highlights cells below corresponding to the same 
+  # function call: the cells reading 40.5 and 22.5) 
   5. /. 9. *. diff in
 
-# It also accents the text of the sample of the #
-# relevant function call site in pink#
+# It also accents the text of the sample of the 
+# relevant function call site in pink
 celsius(72.5);
-# Now select the cell above reading 22.5 #
+# Now select the cell above reading 22.5 
 celsius(103.1);
-# Note the 72.5, 40.5, and 22.5 are no longer green-highlit #
-# as they are not part of the same call as /the expression/ #
-# `celsius(t1)`. However, they now have blue text, indicating #
-# they are below that function call in the call stack #
+# Note the 72.5, 40.5, and 22.5 are no longer green-highlit 
+# as they are not part of the same call as /the expression/ 
+# `celsius(t1)`. However, they now have blue text, indicating 
+# they are below that function call in the call stack 
 
-# BRANCHING IN FUNCTIONS #
+# BRANCHING IN FUNCTIONS 
 
-# Select `6` then `5` then '4' below: #
-# (If there is a no-enter sign instead of a sample, #
-# this means that the sample cursor is aligned to #
-# another function. Just click on the sign to realign it) #
+# Select `6` then `5` then '4' below: 
+# (If there is a no-enter sign instead of a sample, 
+# this means that the sample cursor is aligned to 
+# another function. Just click on the sign to realign it) 
 let cases = fun x ->
   case x
-    # Note how each activate exactly one branch below: #
+    # Note how each activate exactly one branch below: 
   | 4 => true
-    # Select the `5` above and then the `false` below: #
+    # Select the `5` above and then the `false` below: 
   | 5 =>
     false
-    # Note the same things are highlit as both cells are #
-    # from the same call to cases#
+    # Note the same things are highlit as both cells are 
+    # from the same call to cases
   | _ => true
   end in
-# Select `true` below and then the `4` cell #
-# for the argument x to `cases` above. #
+# Select `true` below and then the `4` cell 
+# for the argument x to `cases` above. 
 cases(4);
-# Note how the same cells stay indicated, but the kind #
-# of indication changes. The `true` below the `4` above #
-# goes from blue text (created by the cases(4) call) #
-# to green highlighting (part of the same call as `4`). #
-# The formerly selected lower `true` now has pink text #
-# since it indicates the call where indicated `4` lives. #
+# Note how the same cells stay indicated, but the kind 
+# of indication changes. The `true` below the `4` above 
+# goes from blue text (created by the cases(4) call) 
+# to green highlighting (part of the same call as `4`). 
+# The formerly selected lower `true` now has pink text 
+# since it indicates the call where indicated `4` lives. 
 cases(5);
 cases(6);
 
-# FUNCTIONS CALLING FUNCTIONS #
+# FUNCTIONS CALLING FUNCTIONS 
 
-# Select `9` below. Note four cells below become pink #
+# Select `9` below. Note four cells below become pink 
 let fourth = fun f -> 4 * f - 4 in
-# This is because they represent function calls #
-# above the `9` cell in the function call stack. #
-# For example 32 below represents the call producing `9`.  #
+# This is because they represent function calls 
+# above the `9` cell in the function call stack. 
+# For example 32 below represents the call producing `9`.  
 let third = fun t -> fourth(t - 3) / 3 in
-# Now, select `32` above. Note the 9 now has blue text. #
-# This represents that it is below the `32` call in the stack. #
-# Now select `10` below, which is a call to `third`: #
+# Now, select `32` above. Note the 9 now has blue text. 
+# This represents that it is below the `32` call in the stack. 
+# Now select `10` below, which is a call to `third`: 
 let second = fun s -> third(2 * s) + 2 in
-# Note that `9` and `32` both have blue text as the are below in the stack. #
-# Now select 12 below, representing a call to `second` #
+# Note that `9` and `32` both have blue text as the are below in the stack. 
+# Now select 12 below, representing a call to `second` 
 let first = fun f -> second(f + 1) * 2 in
-# Note how the colors have changed. Finally, select `24` below, #
-# and then again select 12, 10, 32, and 9 in turn. #
+# Note how the colors have changed. Finally, select `24` below, 
+# and then again select 12, 10, 32, and 9 in turn. 
 first(5);
 
-# RECURSION #
-# Note how cells are lowered/raised to indicate their #
-# relative call stack depth to the selected cell #
+# RECURSION 
+# Note how cells are lowered/raised to indicate their 
+# relative call stack depth to the selected cell 
 let fact = fun x ->
   case x
   | 1 => 1
@@ -5795,7 +5909,7 @@ let fact = fun x ->
   end in
 test fact(5) == 120 end;
 
-# TAIL RECURSION #
+# TAIL RECURSION 
 let fact1 =
   let go = fun (x, acc) ->
     case x
@@ -5808,14 +5922,14 @@ let fact1 =
 test fact1(5) == 120 end;
 
 let fib : Int -> Int =
-  # Multiple recursive calls can get complicated! #
+  # Multiple recursive calls can get complicated! 
   fun x ->
     case x
     | 0 => 1
     | 1 => 1
     | n =>
-      # Select the first `1` below, and use left/right arrow keys #
-      # to move between samples, considering how the other samples change. #
+      # Select the first `1` below, and use left/right arrow keys 
+      # to move between samples, considering how the other samples change. 
       fib(x - 1) + fib(x - 2)
     end in
 test fib(1) == 1 end;
@@ -5825,11 +5939,11 @@ test fib(4) == 5 end;
 test fib(5) == 8 end;
 test fib(6) == 13 end;
 
-# FUNCTIONS IN FUNCTIONS #
-# The frunk factory prethunks your frunk for later clunking #
+# FUNCTIONS IN FUNCTIONS 
+# The frunk factory prethunks your frunk for later clunking 
 let frunk_factory = fun y ->
-  # This is a play area to explore nested function definitions #
-  # and functions returning functions #
+  # This is a play area to explore nested function definitions 
+  # and functions returning functions 
   let factor = 4 + 10 * y in
   let refactor = fun x -> x + factor in
   let factor = refactor(factor) - refactor(y) in
@@ -5839,10 +5953,10 @@ let new_frunk = frunk_factory(7) in
 test new_frunk(4) == 314 end;
 test new_frunk(6) == 330 end;
 
-# STATICS PROBES: These show inferred type information. #
-# Double clicking toggles between analytic type, synthetic type, #
-# and dynamic type. For dynamic type the dynamic component is shown in green. #
-# The first one below is a type error on purpose: a Bool is expected, and 1 is an Int. #
+# STATICS PROBES: These show inferred type information. 
+# Double clicking toggles between analytic type, synthetic type, 
+# and dynamic type. For dynamic type the dynamic component is shown in green. 
+# The first one below is a type error on purpose: a Bool is expected, and 1 is an Int. 
 
 let a : Bool = 1 in
 let b : Bool = true in
@@ -5850,15 +5964,15 @@ let c : (String, ?) = (?, 1) in
 let d = from_lvs([(label = "a", value = a), (label = "b", value = b)]) in
 b;
 
-# RICH PROBES: Domain-specific interfaces for probe samples             #
-# Right-click a probe sample for its menu: "View as ..." entries open   #
-# domain-specific interactive views of the sample's value. Today the    #
-# only one available is "View as table", which accepts any list of      #
-# labeled tuples. The probe below has it opened already, in its drawer. #
-# Click the × beside the table to see the value as text again, or the   #
-# chevron at the end of the probe's line (or press Cmd/Ctrl+↑) to close #
-# the drawer. Inside the table you can drop columns, rename, sort,      #
-# filter, group by, etc.                                                #
+# RICH PROBES: Domain-specific interfaces for probe samples             
+# Right-click a probe sample for its menu: "View as ..." entries open   
+# domain-specific interactive views of the sample's value. Today the    
+# only one available is "View as table", which accepts any list of      
+# labeled tuples. The probe below has it opened already, in its drawer. 
+# Click the × beside the table to see the value as text again, or the   
+# chevron at the end of the probe's line (or press Cmd/Ctrl+↑) to close 
+# the drawer. Inside the table you can drop columns, rename, sort,      
+# filter, group by, etc.                                                
 
 let inventory = ^^table([
   (item="Apple",  qty=24, price=0.50),
@@ -5869,27 +5983,27 @@ let inventory = ^^table([
 ]) in
 inventory
 
-# Actions you take in the table drawer are real syntax edits — they   #
-# rewrite the underlying probed expression. Try dropping a column,    #
-# then close the drawer: the source above now ends in `|> map(...)`.  #
+# Actions you take in the table drawer are real syntax edits — they   
+# rewrite the underlying probed expression. Try dropping a column,    
+# then close the drawer: the source above now ends in `|> map(...)`.  
 === projectors.hz
-# _____  _____    _____      _  _____  _____  ______ #
-#|     ||   _ |  |     |    | ||     ||     ||      |#
-#|  _  ||  | ||  |  _  |    | ||  ___||     ||_    _|#
-#| |_| ||  |_||_ | | | |    | || |___ |     |  |  |  #
-#|  ___||   __  || |_| | ___| ||  ___||    _|  |  |  #
-#| |    |  |  | ||     ||     || |___ |   |_   |  |  #
-#|_|    |__|  |_||_____||_____||_____||_____|  |__|  #
+# _____  _____    _____      _  _____  _____  ______ 
+#|     ||   _ |  |     |    | ||     ||     ||      |
+#|  _  ||  | ||  |  _  |    | ||  ___||     ||_    _|
+#| |_| ||  |_||_ | | | |    | || |___ |     |  |  |  
+#|  ___||   __  || |_| | ___| ||  ___||    _|  |  |  
+#| |    |  |  | ||     ||     || |___ |   |_   |  |  
+#|_|    |__|  |_||_____||_____||_____||_____|  |__|  
 
-# Some kinds of syntax have dedicated GUIs.          #
-# The menu at the bottom left shows which GUIs       #
-# (if any) are applicable to the current term        #
-# indicated by the caret.                            #
+# Some kinds of syntax have dedicated GUIs.          
+# The menu at the bottom left shows which GUIs       
+# (if any) are applicable to the current term        
+# indicated by the caret.                            
 
-# A. A fold projector collapse a term, replacing     #
-#    it with `...` until it is expanded again.       #
-#    Terms can be projected using alt/option-f.      #
-#    Clicking a fold toggles a hover term display.   #
+# A. A fold projector collapse a term, replacing     
+#    it with `...` until it is expanded again.       
+#    Terms can be projected using alt/option-f.      
+#    Clicking a fold toggles a hover term display.   
 
 let fold = ^^fold((
   ("Well",
@@ -5901,23 +6015,23 @@ let fold = ^^fold((
   )
 )) in
 
-# B. Projectors applying to specific data literals.  #
-#    These can be applied using alt/option-l.        #
-#    Three base types literals use inline views:     #
+# B. Projectors applying to specific data literals.  
+#    These can be applied using alt/option-l.        
+#    Three base types literals use inline views:     
 
 let guard : Bool = ^^check(true) in
 let phase : Int = ^^slider(44) in
 let float : Float = ^^sliderf(79.00) in
 
-#    One ADT uses a tab-style two-line view.         #
-#    See the `Cards` slide for more information.     #
+#    One ADT uses a tab-style two-line view.         
+#    See the `Cards` slide for more information.     
 let card : (+ Spades, + Jack) = ^^card((Spades, Jack)) in
 
-# Inline error decorations (same as for tokens)      #
+# Inline error decorations (same as for tokens)      
 
 let (a : Int, f : Bool) = ^^check(true), ^^slider(28) in
 
-# The String base type get a multiline view:         #
+# The String base type get a multiline view:         
 
 let _ = ^^text("") in
 let __ = ^^text("\n") in
@@ -5926,18 +6040,18 @@ let ____ = ^^text("shift\n") in
 let _____ = ^^text("\nmalicious") in
 let ______ = ^^text("a\n shift\n   malicious") in
 
-# Multiline error decorations #
+# Multiline error decorations 
 
 let box : Int = ^^text("\nmalicious") in
 
-# The bottom toggle or backspace removes projectors. #
-# Projectors are preserved on in-editor copy/paste   #
-# and are persisted as ^^projector_name(data) when   #
-# pasted externally; pasting this here projects it.  #
+# The bottom toggle or backspace removes projectors. 
+# Projectors are preserved on in-editor copy/paste   
+# and are persisted as ^^projector_name(data) when   
+# pasted externally; pasting this here projects it.  
 
 ^^fold("Put it back")
 === tables.hz
-# Sample: Quiz scores from multiple students #
+# Sample: Quiz scores from multiple students 
 type GradebookEntry = (
   name = String,
   age = Int,
@@ -5959,7 +6073,7 @@ let gradebook
   ("Bob", 18, 10, 6, 6, 6, 93)
 ] in
 
-# Same value, displayed as a table via the Table projector: #
+# Same value, displayed as a table via the Table projector: 
 ^^table([
   (name="Alice", age=12, quiz1=8, quiz2=9, quiz3=7, quiz4=8, final=87),
   (name="Bob", age=17, quiz1=6, quiz2=8, quiz3=8, quiz4=7, final=85),
@@ -5968,12 +6082,12 @@ let gradebook
   (name = "Bob",age = 18,quiz1 = 10,quiz2 = 6,quiz3 = 6,quiz4 = 6,final = 93)
 ]);
 
-# Projection over Lists of Labeled Tuples #
-# Pull out all final exam scores using projection over the table #
+# Projection over Lists of Labeled Tuples 
+# Pull out all final exam scores using projection over the table 
 gradebook.final;
 
-# The to_lvs operation on labeled tuples converts them to a list of (label, value) entries. #
-# We can map this over a table to do things like extracting all quiz scores and compute an average. #
+# The to_lvs operation on labeled tuples converts them to a list of (label, value) entries. 
+# We can map this over a table to do things like extracting all quiz scores and compute an average. 
 let average = ^^fold(fun (ns: [Int]) -> float_of_int(fold_left(ns, int_plus, 0))  /. float_of_int(length(ns))) in
 let gradebook_with_average =
   map(
@@ -5991,8 +6105,8 @@ let gradebook_with_average =
   ) in
 gradebook_with_average.quiz_average;
 
-# `group_by_label`: Group records by a label's value and pivot into a tuple of lists #
-# Example: Game leaderboard entries grouped by level #
+# `group_by_label`: Group records by a label's value and pivot into a tuple of lists 
+# Example: Game leaderboard entries grouped by level 
 let leaderboard = [
   (level = "forest", player = "Aria", score = 1200),
   (level = "desert", player = "Ben", score = 900),
@@ -6006,8 +6120,8 @@ by_level.forest;
 by_level.cave;
 by_level.desert.score;
 
-# Example: Wildlife Tracking Grid of Species Sightings #
-# Each row represents presence/absence of species seen by a camera on a given day #
+# Example: Wildlife Tracking Grid of Species Sightings 
+# Each row represents presence/absence of species seen by a camera on a given day 
 type DailySighting = (
   day = Int,
   fox = Bool,
@@ -6123,7 +6237,7 @@ let sightings
     ^^check(false)
   )
 ] in
-# to_lvs the grid into a long format table for analysis #
+# to_lvs the grid into a long format table for analysis 
 let lvs : [(label = String, value = Bool)] =
   flat_map(
     sightings,
@@ -6141,7 +6255,7 @@ let counts : [String] -> [(String, Int)] = ^^fold(fun elems -> case elems
     else (hd, 1) :: rest 
   end 
 end) in
-# Show counts for each species#
+# Show counts for each species
 let sighting_counts =
   filter(lvs, fun (label = _l, value = v) -> v).label
   |> sort(fun (a, b) -> string_compare(a, b), _)
@@ -6149,7 +6263,7 @@ let sighting_counts =
 sighting_counts;
 gradebook
 === tuples.hz
-# Tuples can have labels, including ones with special characters or spaces using backticks ` #
+# Tuples can have labels, including ones with special characters or spaces using backticks ` 
 let labeled_tuple = (
   a = 1,
   b = 2.0,
@@ -6158,18 +6272,18 @@ let labeled_tuple = (
   `multi word` = "yes"
 ) in
 
-# These labels can be projected #
+# These labels can be projected 
 test labeled_tuple.a == 1 end;
 test labeled_tuple.b == 2.0 end;
 test labeled_tuple.`the-answer` == 42 end;
 test labeled_tuple.`multi word` == "yes" end;
 
-# These can be encoded in the types #
+# These can be encoded in the types 
 let typed_lt
   : (a = Int, b = Float, c = Bool, `the-answer` = Int, `multi word` = String) =
   labeled_tuple in
 
-# Labels are optional and can be interspersed throughout a tuple #
+# Labels are optional and can be interspersed throughout a tuple 
 let mixed_labels
   : (
     Int,
@@ -6180,29 +6294,29 @@ let mixed_labels
 
 type Person = (String, age = Int, favorite_color = String) in
 
-# In a tuple that is written out, labels that are left out are filled in from the type expectation #
+# In a tuple that is written out, labels that are left out are filled in from the type expectation 
 let alice : Person = ("Alice", 22, "Blue") in
 test alice.age == 22 end;
 
-# Where a tuple with a single label is expected, a value without that label is put into one #
+# Where a tuple with a single label is expected, a value without that label is put into one 
 let origin = (x = 0, y = 0) in
 let start : (point = (x = Int, y = Int)) = origin in
 test start.point.x == 0 end;
 
-# But a tuple written there with labels of its own must have the expected label: #
-# (x=0, y=0) in place of origin is an error, as the label point is missing #
+# But a tuple written there with labels of its own must have the expected label: 
+# (x=0, y=0) in place of origin is an error, as the label point is missing 
 let end_point : (point = (x = Int, y = Int)) = (point = (x = 3, y = 4)) in
-# So labels are inferred for tuples as they are written, where a type is expected. #
-# Giving such a tuple a name can change whether it is accepted. #
-# The same is true of the constructors of a sum type. #
+# So labels are inferred for tuples as they are written, where a type is expected. 
+# Giving such a tuple a name can change whether it is accepted. 
+# The same is true of the constructors of a sum type. 
 
-# Explicitly Labeled elements are automatically reordered #
+# Explicitly Labeled elements are automatically reordered 
 let bob : Person = (age = 25, favorite_color = "Red", "Bob") in
 
-# Destructuring #
+# Destructuring 
 let (bobs_name, age = bobs_age, favorite_color = bobs_favorite_color) = bob in
 
-# As Labeled Function Arguments #
+# As Labeled Function Arguments 
 let make_person = fun name = n, age = a ->
   (n, age = a, favorite_color = "red") in
 let consistent_variable_arg = (name = "Valid", age = 1) in
@@ -6210,36 +6324,36 @@ let more_people
   : [
     Person
   ] = [
-  make_person("Bob", 25), # Labels Elided #
-  make_person(name = "Alice", age = 22), # Labels Present #
-  make_person(age = 23, "Mallory"), # Labels Rearranging #
-  make_person(consistent_variable_arg) # Variables with labels #
+  make_person("Bob", 25), # Labels Elided 
+  make_person(name = "Alice", age = 22), # Labels Present 
+  make_person(age = 23, "Mallory"), # Labels Rearranging 
+  make_person(consistent_variable_arg) # Variables with labels 
 ] in
 
-# The arguments left by a partial application are given in the order of the `_`s, or by label #
+# The arguments left by a partial application are given in the order of the `_`s, or by label 
 let make_aged = make_person(age = _, name = _) in
 let same_people
   : [
     Person
   ] = [make_aged(23, "Mallory"), make_aged(name = "Mallory", age = 23)] in
 
-# A single argument left keeps its label too, unless a function of an argument without a label is expected #
+# A single argument left keeps its label too, unless a function of an argument without a label is expected 
 let named_eve = make_person(name = "Eve", age = _) in
 let eve : Person = named_eve(age = 30) in
 let eve_of_age : Int -> Person = make_person(name = "Eve", age = _) in
 let eves : [Person] = map([30, 31], eve_of_age) in
 
-# Labeled args can also be inferred from the type signature #
+# Labeled args can also be inferred from the type signature 
 let make_name : (first = String, last = String) -> String =
   fun f, b -> f ++ " " ++ b in
 test
   string_compare(make_name(first = "Hay", last = "Zul"), "Hay Zul") == Eq end;
 
-# Args can also be used like a tuple and projected #
+# Args can also be used like a tuple and projected 
 let make_name : (first = String, last = String) -> String =
   fun args -> args.first ++ " " ++ args.last in
 
-# Projection over Lists of Labeled Tuples #
+# Projection over Lists of Labeled Tuples 
 let people
   : [
     (name = String, age = Int)
@@ -6250,20 +6364,20 @@ let people
 ] in
 people.age;
 people.name;
-# --- Type-level operators for projection and extension --- #
+# --- Type-level operators for projection and extension --- 
 
-# Use two dots to select a type from Person, and one to select a value from alice #
+# Use two dots to select a type from Person, and one to select a value from alice 
 let name_only : Person..favorite_color = "Red" in
 let age_only : Person..age = 30 in
 
-# Type-level extension mirrors expression-level extension #
+# Type-level extension mirrors expression-level extension 
 type Base = (a = Int, b = Int, Int) in
 type Extended = Base ... (b = String, c = Int) in
-# Extended is (a=Int, b=String, Int, c=Int) #
+# Extended is (a=Int, b=String, Int, c=Int) 
 let e : Extended = (a = 1, b = "", 1, c = 2) in
 
-# `to_lvs`: Convert a labeled tuple into a list of (label, value) entries #
-# Example: Character attributes as key-value pairs #
+# `to_lvs`: Convert a labeled tuple into a list of (label, value) entries 
+# Example: Character attributes as key-value pairs 
 let attributes = (
   strength = 10,
   agility = 8,
@@ -6272,73 +6386,73 @@ let attributes = (
 ) in
 let lvs = to_lvs(attributes) in
 
-# `from_lvs`: Convert a list of (label, value) pairs back into a labeled tuple #
-# This is the inverse of `to_lvs` when applied to labeled-only tuples #
+# `from_lvs`: Convert a list of (label, value) pairs back into a labeled tuple 
+# This is the inverse of `to_lvs` when applied to labeled-only tuples 
 let entries
   : [
     (label = String, value = Int)
   ] = [("strength", 10), ("agility", 8), ("intelligence", 7)] in
 let reconstructed = from_lvs(entries) in
 reconstructed;
-# Edge case: duplicate labels in from_lvs (projection is stuck) #
+# Edge case: no tuple has a label twice, so this from_lvs is stuck 
 ^^fold((
   let entries_with_dupes : [(label=String, value=Int)] = [("x", 1), ("x", 2)] in
   let duplicate_entries = from_lvs(entries_with_dupes) in
   duplicate_entries.x
 ));
 
-# Tuple Extension using `...` #
-# This expression merges two tuples, updating existing labels and appending new ones or unlabeled values to the end #
-# Example: combining experimental measurements with sensor metadata #
+# Tuple Extension using `...` 
+# This expression merges two tuples, updating existing labels and appending new ones or unlabeled values to the end 
+# Example: combining experimental measurements with sensor metadata 
 let reading = (1618033, temperature = 22.5, humidity = 0.55) in
 let metadata = (sensor_id = "A17", humidity = 0.52) in
 let enriched_reading = reading ... metadata in
 enriched_reading;
 
-# Singleton unlabeled tuples #
-# Write a single unlabeled field using an underscore #
+# Singleton unlabeled tuples 
+# Write a single unlabeled field using an underscore 
 let single = (_ = 1) in
 let typed_single : (_ = Int) = (_ = 42) in
 
-# Useful for extension with just one field #
+# Useful for extension with just one field 
 let base = (name = "Alice", age = 30) in
 let extended = base ... (_ = "Engineer") in
 
-# Label Selection and Projection #
+# Label Selection and Projection 
 let tup = (a = 1, b = 2, 3, c = 4) in
-# select_labels keeps selected labels and preserves them #
+#( select_labels keeps selected labels and preserves them )#
 select_labels(tup, `a`, `b`);
-# project_labels keeps selected labels but drops label names #
+# project_labels keeps selected labels but drops label names 
 project_labels(tup, `a`, `b`);
-# omit_labels removes the given labels from the tuple #
+# omit_labels removes the given labels from the tuple 
 omit_labels(tup, `a`, `b`);
-# Edge case: project_labels, omit_labels resulting in singleton unlabeled tuple #
+# Edge case: project_labels, omit_labels resulting in singleton unlabeled tuple 
 ^^fold((
   let tup = (a=1, b=2, c=3, 4) in
   project_labels(tup, `a`);
   omit_labels(tup, `a`, `b`, `c`)
 ));
 
-# omit_all_labels removes all labels from a tuple #
+# omit_all_labels removes all labels from a tuple 
 let dropped = omit_all_labels(a = 1, b = "str", true, c = 4) in
 dropped;
 
-# Edge case: dropping label of singleton labeled tuple gives a singleton unlabeled tuple #
+# Edge case: dropping label of singleton labeled tuple gives a singleton unlabeled tuple 
 let i = omit_all_labels((a = 1)) in
 i;
 
-# Only a tuple that is written out gets labels from a type. #
-# A value of unknown type is put in the type's order by the labels it has. Without them its cast fails when the program runs #
+# Only a tuple that is written out gets labels from a type. 
+# A value of unknown type is put in the type's order by the labels it has. Without them its cast fails when the program runs 
 ^^fold((
-  let with_labels : ? = (y=2, x=1) in
+  let with_labels : Any = (y=2, x=1) in
   let reordered : (x=Int, y=Int) = with_labels in
   reordered;
-  let without_labels : ? = (1, 2) in
+  let without_labels : Any = (1, 2) in
   let failed_cast : (x=Int, y=Int) = without_labels in
   failed_cast
 ));
 
-# Static Errors #
+# Static Errors 
 ^^fold((
   type duplicated_label = (a=Int, a=String) in
   let incorrect_sort = (1="hello") in

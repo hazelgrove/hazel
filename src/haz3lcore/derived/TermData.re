@@ -21,11 +21,14 @@ let mk = (p: Piece.t, sort: Sort.t, skel: Skel.t, base_seg: Segment.t): data => 
   root_piece: p,
 };
 
+/* The root, extent and backing of a mark consult the same entry. */
+let find = TypingWork.by_id((id, data: t) => Id.Map.find(data, id));
+
 /* Root piece of a term by id — works for tiles, grouts, secondaries, and
    projectors. Useful for editor-membership checks where any piece type is
    acceptable (e.g. jumping to a hole by its grout id). */
 let root_piece = (id: Id.t, data: t): option(Piece.t) =>
-  Option.map(~f=d => d.root_piece, Id.Map.find(data, id));
+  Option.map(~f=d => d.root_piece, find(id, data));
 
 let root_tile = (id: Id.t, data: t): option(Tile.t) =>
   switch (root_piece(id, data)) {
@@ -43,7 +46,7 @@ let extremes_opt = (id: Id.t, data: t) =>
   /* This currently fails for singleton labelled tuples due
      to their maketerm hack, otherwise the extreme functions
      could be failwiths instead of options */
-  switch (Id.Map.find(data, id)) {
+  switch (find(id, data)) {
   | Some({ skel, base_seg, _ }) =>
     let (l, r) = Skel.range(skel);
     switch (List.nth_exn(base_seg, l), List.nth_exn(base_seg, r)) {
@@ -64,19 +67,13 @@ let extreme_ids = (id: Id.t, data: t): option((Id.t, Id.t)) =>
 let extreme_measures = (id: Id.t, data: t, measured: Measured.t) =>
   switch (extremes_opt(id, data)) {
   | Some((l, r)) =>
-    switch (
-      Measured.find_p(l, measured).origin,
-      Measured.find_p(r, measured).last,
-    ) {
-    | exception _ => None
-    | (l, r) => Some((l, r))
-    }
+    Option.map(Measured.extent(l, r, measured), ~f=m => (m.origin, m.last))
   | None => None
   };
 
 /* The segment corresponding to the `id` term */
 let segment = (id: Id.t, data: t): option(Segment.t) => {
-  let+ { base_seg, skel, _ } = Id.Map.find(data, id);
+  let+ { base_seg, skel, _ } = find(id, data);
   let (l, r) = Skel.range(skel);
   ListUtil.sublist((l, r + 1), base_seg);
 };

@@ -33,47 +33,34 @@ module Model = {
     module_name: string,
     prompt: string,
     max_points: int,
+    original_lemmas: Zipper.t,
     cells,
     editing_flags,
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
-    lemmas: CellEditor.Model.persistent,
+    [@sexp.option]
+    lemmas: option(PersistentZipper.t),
+    lemmas_result: EvalResult.Model.persistent,
     theorem: EvalResult.Model.persistent,
   };
 
   let persist = (model: t): persistent => {
-    lemmas: model.cells.lemmas |> CellEditor.Model.persist,
+    lemmas:
+      PersistentZipper.persist_changed(
+        ~text_only=true,
+        ~original=model.original_lemmas,
+        model.cells.lemmas.editor.editor.state.zipper,
+      ),
+    lemmas_result: EvalResult.Model.persist(model.cells.lemmas.result),
     theorem: model.cells.theorem.result |> EvalResult.Model.persist,
-  };
-
-  let unpersist =
-      (~settings, spec: TheoremExercise.spec, persistent: persistent): t => {
-    {
-      id: spec.id,
-      title: spec.title,
-      module_name: spec.module_name,
-      prompt: spec.prompt,
-      max_points: spec.max_points,
-      cells: {
-        prelude:
-          CellEditor.Model.mk(Editor.Model.mk(spec.prelude, ~root=Exp)),
-        lemmas: persistent.lemmas |> CellEditor.Model.unpersist(~settings),
-        theorem: {
-          editor:
-            CellEditor.Model.mk(Editor.Model.mk(spec.theorem, ~root=Exp)).
-              editor,
-          result: persistent.theorem |> EvalResult.Model.unpersist,
-        },
-      },
-      editing_flags: editing_flags_false,
-    };
   };
 
   let of_spec = (spec: TheoremExercise.spec): t => {
     {
       id: spec.id,
+      original_lemmas: spec.lemmas,
       title: spec.title,
       module_name: spec.module_name,
       prompt: spec.prompt,
@@ -86,6 +73,35 @@ module Model = {
           CellEditor.Model.mk(Editor.Model.mk(spec.theorem, ~root=Exp)),
       },
       editing_flags: editing_flags_false,
+    };
+  };
+
+  let unpersist = (spec: TheoremExercise.spec, persistent: persistent): t => {
+    let lemmas =
+      Option.value_map(
+        persistent.lemmas,
+        ~default=spec.lemmas,
+        ~f=PersistentZipper.unpersist(~root=Exp),
+      );
+    let model =
+      of_spec({
+        ...spec,
+        lemmas,
+      });
+    {
+      ...model,
+      original_lemmas: spec.lemmas,
+      cells: {
+        ...model.cells,
+        lemmas: {
+          ...model.cells.lemmas,
+          result: EvalResult.Model.unpersist(persistent.lemmas_result),
+        },
+        theorem: {
+          ...model.cells.theorem,
+          result: EvalResult.Model.unpersist(persistent.theorem),
+        },
+      },
     };
   };
 
@@ -102,22 +118,6 @@ module Model = {
     };
   };
 
-  let export_module = (model: t): string => {
-    let prefix = "let exercise : Exercise.t = Theorem\n";
-    let spec = spec_of_t(model);
-    prefix ++ TheoremExercise.show_spec(spec) ++ "\n";
-  };
-
-  /* Editors whose problems should appear in the Problems sidebar. All three
-     cells are always rendered (Prelude read-only, Theorem prove-only) and
-     all are jumpable, so all are listed. */
-  let get_problem_editors =
-      (model: t): list((option(string), list(CodeEditable.Model.t))) => [
-    (Some("Prelude"), [model.cells.prelude.editor]),
-    (Some("Lemmas"), [model.cells.lemmas.editor]),
-    (Some("Theorem"), [model.cells.theorem.editor]),
-  ];
-
   /* That the lemmas change what the goal means */
   let redefinitions = (model: t): option(list(Redefinitions.part)) => {
     let { term: scratch, info_map, _ }: CachedStatics.t =
@@ -127,6 +127,42 @@ module Model = {
       ~scratch,
       info_map,
     );
+  };
+
+  let map_editors =
+      (~cell: CellEditor.Model.t => CellEditor.Model.t, model: t): t => {
+    ...model,
+    cells: {
+      prelude: cell(model.cells.prelude),
+      lemmas: cell(model.cells.lemmas),
+      theorem: cell(model.cells.theorem),
+    },
+  };
+
+  /* Editors whose problems should appear in the Problems sidebar. All three
+     cells are always rendered (Prelude read-only, Theorem prove-only) and
+     all are jumpable, so all are listed. */
+  let get_problem_editors =
+      (model: t): list((option(string), list(CellEditor.Model.t))) => {
+    /* The worker sends the Lemmas result to Prelude too. Only Lemmas
+       tracks its freshness. A frozen proof likewise keeps an old result.
+       Problems already shares current reports across all three editors. */
+    let without_result = (cell: CellEditor.Model.t) => {
+      ...cell,
+      result: EvalResult.Model.init,
+    };
+    let theorem = model.cells.theorem;
+    [
+      (Some("Prelude"), [without_result(model.cells.prelude)]),
+      (Some("Lemmas"), [model.cells.lemmas]),
+      (
+        Some("Theorem"),
+        [
+          Option.is_some(redefinitions(model))
+            ? without_result(theorem) : theorem,
+        ],
+      ),
+    ];
   };
 };
 
@@ -213,24 +249,19 @@ module Update = {
   let update = (~settings: Settings.t, action: t, model: Model.t) => {
     switch (action) {
     | Instructor(action) => instructor_update(~settings, action, model)
-    | Prelude(action) when settings.instructor_mode =>
+    | Prelude(action)
+        when
+          settings.instructor_mode
+          || (
+            switch (action) {
+            | MainEditor(a) =>
+              Option.is_some(CodeSelectable.Update.convert_action(a))
+            | DrawerRows(_, _) => true
+            | ResultAction(a) => EvalResult.Update.applies_to_read_only(a)
+            }
+          ) =>
       let* new_cell =
         CellEditor.Update.update(~settings, action, model.cells.prelude);
-      {
-        ...model,
-        cells: {
-          ...model.cells,
-          prelude: new_cell,
-        },
-      };
-    | Prelude(MainEditor(action))
-        when Option.is_some(CodeSelectable.Update.convert_action(action)) =>
-      let* new_cell =
-        CellEditor.Update.update(
-          ~settings,
-          MainEditor(action),
-          model.cells.prelude,
-        );
       {
         ...model,
         cells: {
@@ -276,13 +307,9 @@ module Update = {
           theorem: new_cell,
         },
       };
-    | Theorem(ResultAction(action)) =>
+    | Theorem((ResultAction(_) | DrawerRows(_)) as action) =>
       let* new_cell =
-        CellEditor.Update.update(
-          ~settings,
-          ResultAction(action),
-          model.cells.theorem,
-        );
+        CellEditor.Update.update(~settings, action, model.cells.theorem);
       {
         ...model,
         cells: {
@@ -341,11 +368,7 @@ module Update = {
       );
 
     // Worker Setup
-    let worker_request: ref(list((string, WorkerServer.Request.value))) =
-      ref([]);
-    let queue_worker = (pos, req_value: WorkerServer.Request.value) => {
-      worker_request := worker_request^ @ [(pos, req_value)];
-    };
+    let requests = EvalRequest.mk();
 
     // Calculate each cell
     let prelude =
@@ -355,7 +378,7 @@ module Update = {
            ~autoprobe_mode,
            ~is_edited,
            ~statics_mode,
-           ~queue_worker=Some(queue_worker("prelude")),
+           ~queue_worker=Some(EvalRequest.queue(requests, "prelude")),
            ~stitch=_ =>
            just_prelude_term
          );
@@ -366,7 +389,7 @@ module Update = {
            ~autoprobe_mode,
            ~is_edited,
            ~statics_mode,
-           ~queue_worker=Some(queue_worker("lemmas")),
+           ~queue_worker=Some(EvalRequest.queue(requests, "lemmas")),
            ~stitch=_ =>
            stitched_scratch
          );
@@ -387,7 +410,7 @@ module Update = {
              ~autoprobe_mode,
              ~is_edited,
              ~statics_mode,
-             ~queue_worker=Some(queue_worker("theorem")),
+             ~queue_worker=Some(EvalRequest.queue(requests, "theorem")),
              ~stitch=_ =>
              stitched_theorem
            )
@@ -409,28 +432,31 @@ module Update = {
               ~is_dynamic_term=false,
               editor,
             ),
-          result,
+          /* No result calculation here to revoke a reply for the old goal.
+             When the goal returns a pending run will ask again. */
+          result: {
+            ...result,
+            asked: None,
+            pending_eval_ids: Id.Map.empty,
+          },
         };
       };
 
     // Send to worker
 
-    let dispatch = (key, action) =>
-      switch (key) {
-      | "lemmas" =>
-        schedule_action(Prelude(ResultAction(action)));
-        schedule_action(Lemmas(ResultAction(action)));
-      | "theorem" => schedule_action(Theorem(ResultAction(action)))
-      | _ => ()
-      };
-    EvalRequest.request(
-      worker_request^,
-      ~pos_of_key=Fn.id,
-      ~dispatch,
-      ~on_timeout=
-        List.iter(~f=((key, _)) =>
-          dispatch(key, UpdateResult(ResultFail(Timeout)))
-        ),
+    /* Keep the request number and the reply route together. Capture
+       just that number in the callbacks, leaving the cells free. */
+    let routes = [
+      ("prelude", (prelude.result.asked, a => Prelude(a))),
+      ("lemmas", (lemmas.result.asked, a => Lemmas(a))),
+      ("theorem", (theorem.result.asked, a => Theorem(a))),
+    ];
+    let pos_of_key = key =>
+      List.Assoc.find(routes, key, ~equal=String.equal)
+      |> Option.value(~default=(None, _ => failwith("invalid key")));
+    EvalRequest.send(
+      requests, ~pos_of_key, ~asked=fst, ~dispatch=((_, wrap), action) =>
+      schedule_action(wrap(ResultAction(action)))
     );
 
     {
