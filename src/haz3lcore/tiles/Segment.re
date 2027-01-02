@@ -2853,21 +2853,19 @@ let set_free =
       | None => false
       | Some((enclosing, _, _)) =>
         /* Selection zipping can leave a tile's shards adjacent rather than
-           merged, so reassemble its level before checking its children. */
-        switch (
-          List.drop_while(reassemble(enclosing), ~f=p =>
-            !Id.equal(Piece.id(p), t.id)
-          )
-        ) {
-        | [Tile(orig), ...after] when Tile.has_end(Left, orig) =>
+           merged, so reassemble its level and search again in case an
+           enclosing form absorbed [t] into one of its children. */
+        switch (find_ctx(reassemble(enclosing), t.id)) {
+        | Some((enclosing', idx, Tile(orig))) when Tile.has_end(Left, orig) =>
           !
             definition_has_content(
               ~surviving=Lazy.force(surviving),
               orig,
-              after,
+              List.drop(enclosing', idx + 1),
             )
-        | []
-        | [Tile(_) | Grout(_) | Secondary(_) | Projector(_), ..._] => false
+        | None
+        | Some((_, _, Tile(_) | Grout(_) | Secondary(_) | Projector(_))) =>
+          false
         }
       }
     );

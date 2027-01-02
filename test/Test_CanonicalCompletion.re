@@ -1973,6 +1973,77 @@ let definition_openers = {
         )
       ),
       test_case(
+        "select and delete enclosing opener with empty definition matches fresh",
+        `Quick,
+        () => {
+          let check_sel_del = (text, n_chars, remaining) => {
+            let fresh =
+              complete_acts(Test_Editing.string_to_ltr_actions(remaining));
+            let deleted =
+              complete_acts(
+                [Action.Paste(text), Move(Start)]
+                @ List.init(n_chars, ~f=_ =>
+                    Action.Select(Resize(Local(Right, ByChar)))
+                  )
+                @ [Destruct(Local(Left, ByChar))],
+              );
+            check(
+              list(string),
+              text ++ " -> same insertions as fresh",
+              insertion_texts(fresh),
+              insertion_texts(deleted),
+            );
+            check(
+              string_testable,
+              text ++ " -> same sorts outside folds",
+              sorts_outside_folds(fresh.completed_seg),
+              sorts_outside_folds(deleted.completed_seg),
+            );
+          };
+          check_sel_del("(let = in)", 4, " = in)");
+          check_sel_del("{ let = in }", 5, " = in }");
+          /* Enclosing `if ... then ... else 1` keeps its own `if+then`
+             recovery, but the empty `let` inside must not offer `let`. */
+          let del_if_let =
+            complete_acts(
+              [Action.Paste("if a then let = in else 1"), Move(Start)]
+              @ List.init(13, ~f=_ =>
+                  Action.Select(Resize(Local(Right, ByChar)))
+                )
+              @ [Destruct(Local(Left, ByChar))],
+            );
+          check(
+            list(string),
+            "if a then let = in else 1 offers only if+then",
+            ["if+then"],
+            insertion_texts(del_if_let),
+          );
+          /* Nested `let = let = in in`: selecting outer `let =` and inner `let` */
+          let del_nested_let =
+            complete_acts(
+              [Action.Paste("let = let = in in"), Move(Start)]
+              @ List.init(7, ~f=_ =>
+                  Action.Select(Resize(Local(Right, ByToken)))
+                )
+              @ [Destruct(Local(Left, ByChar))],
+            );
+          let fresh_nested =
+            complete_acts(Test_Editing.string_to_ltr_actions(" = in in"));
+          check(
+            list(string),
+            "let = let = in in -> same insertions as fresh",
+            insertion_texts(fresh_nested),
+            insertion_texts(del_nested_let),
+          );
+          check(
+            string_testable,
+            "let = let = in in -> same sorts outside folds",
+            sorts_outside_folds(fresh_nested.completed_seg),
+            sorts_outside_folds(del_nested_let.completed_seg),
+          );
+        },
+      ),
+      test_case(
         "select and delete opener together with sole binder matches fresh",
         `Quick,
         () => {
