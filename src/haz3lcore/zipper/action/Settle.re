@@ -36,6 +36,7 @@ let around_caret =
       ~grout_id=?,
       ~deleted=false,
       ~was: Segment.t,
+      ~kept_ids,
       ~settled,
       ~d: Direction.t,
       z: Zipper.t,
@@ -52,7 +53,7 @@ let around_caret =
     | Inner(_) => deleted || at_form_delimiter(z) ? Zipper.rescan(z) : z
     | Outer => Zipper.rescan(z)
     };
-  Zipper.settle(~grout_id?, ~was, ~settled, ~root, ~d, z);
+  Zipper.settle(~grout_id?, ~was, ~kept_ids, ~settled, ~root, ~d, z);
 };
 
 /* A deletion may have removed one side of a hole. Test
@@ -170,7 +171,15 @@ let recut = (~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
     let type_ = ((was, z), char) =>
       Insert.go(~auto_indent=false, char, z, ~root)
       |> Option.map(~f=z => {
-           let z = around_caret(~was, ~settled=[], ~d=Right, z, ~root);
+           let z =
+             around_caret(
+               ~was,
+               ~kept_ids=[],
+               ~settled=[],
+               ~d=Right,
+               z,
+               ~root,
+             );
            (program(z), z);
          });
     let recut = {
@@ -234,7 +243,16 @@ let recut = (~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
 
 /* Merge adjacent tokens, if possible, before settling the edit. */
 let merging =
-    (~grout_id=?, ~deleted, ~was: Segment.t, ~settled, ~d, z: Zipper.t, ~root)
+    (
+      ~grout_id=?,
+      ~deleted,
+      ~was: Segment.t,
+      ~kept_ids,
+      ~settled,
+      ~d,
+      z: Zipper.t,
+      ~root,
+    )
     : Zipper.t => {
   let seam = deleted ? without_gap(~was, z) : z;
   (
@@ -243,12 +261,13 @@ let merging =
       seam
       |> Insert.merge_or_noop(~root)
       |> Insert.read_on(~root)
-      |> around_caret(~deleted, ~was, ~settled, ~d=Left, ~root)
+      |> around_caret(~deleted, ~was, ~kept_ids, ~settled, ~d=Left, ~root)
     | None =>
       around_caret(
         ~grout_id?,
         ~deleted,
         ~was,
+        ~kept_ids,
         ~settled,
         ~d,
         Insert.read_on(z, ~root),
@@ -261,7 +280,7 @@ let merging =
 
 /* Settle with nothing selected, and select again what is left of what was. */
 let around_selection =
-    (~was: Segment.t, z: Zipper.t, ~reassociate, ~root): Zipper.t => {
+    (~was: Segment.t, ~kept_ids, z: Zipper.t, ~reassociate, ~root): Zipper.t => {
   let { selection, caret, _ }: Zipper.t = z;
   let z: Zipper.t =
     {
@@ -270,7 +289,7 @@ let around_selection =
       selection: Selection.empty,
       relatives: Relatives.prepend(Right, selection.content, z.relatives),
     }
-    |> around_caret(~was, ~settled=[], ~d=Left, ~root)
+    |> around_caret(~was, ~kept_ids, ~settled=[], ~d=Left, ~root)
     |> reassociate;
   /* Words and symbols can split or join, and a space can become a
      hole or come back out of one. An empty pair formed at the edge
@@ -374,11 +393,12 @@ let settle =
         || List.is_empty(z.refractors.manuals)
       );
     let deleted = deleted || !List.is_empty(selected_code(was));
+    let kept_ids = Zipper.partial_selection_ids(was);
     let was = program(was);
     let reassociate = z =>
       is_step ? z : Reassociate.go(~was, ~join=merge_tokens, ~root, z);
     switch (selected_code(z)) {
-    | [_, ..._] => around_selection(~was, z, ~reassociate, ~root)
+    | [_, ..._] => around_selection(~was, ~kept_ids, z, ~reassociate, ~root)
     | [] =>
       let selection = z.selection;
       let local =
@@ -390,7 +410,7 @@ let settle =
           ...z,
           selection: Selection.empty,
         }
-        |> local(~was, ~settled, ~d, ~root)
+        |> local(~was, ~kept_ids, ~settled, ~d, ~root)
         |> reassociate;
       {
         ...z,

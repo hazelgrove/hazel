@@ -151,11 +151,21 @@ let keep_inside = (z: t): t =>
 
 /* Finish an edit or a reassociation. Either can displace a delimiter,
  * and its new mold decides whether it can stand on its own. */
-let settle = (~grout_id=?, ~was, ~settled=[], ~root, ~d: Direction.t, z: t): t => {
+let settle =
+    (
+      ~grout_id=?,
+      ~was,
+      ~kept_ids=[],
+      ~settled=[],
+      ~root,
+      ~d: Direction.t,
+      z: t,
+    )
+    : t => {
   let relatives = Relatives.settle(~was, ~settled, ~root, z.relatives);
   /* What can stand where the delimiter is, the molds say. */
   let relatives =
-    switch (Relatives.set_free(~was, ~root, relatives)) {
+    switch (Relatives.set_free(~was, ~kept_ids, ~root, relatives)) {
     | None => relatives
     | Some(freed) =>
       Relatives.settle(~was=Relatives.zip(relatives), ~root, freed)
@@ -568,6 +578,36 @@ let monotile_id = (piece: option(Piece.t)) =>
   | _ => None
   };
 
+/* Ids of boundary pieces in a char-level selection that retain unselected
+   text after the selection is normalized. Releasing an empty definition
+   uses these so surviving partial operands still count even when a cut
+   across pieces gives the remainder a fresh id. */
+let partial_selection_ids = (z: t): list(Id.t) =>
+  if (!has_char_selection(z)) {
+    [];
+  } else {
+    let (left_offset, content, right_offset) = selected_pieces(z);
+    let kept = (edge, offset, keep) =>
+      switch (edge, offset) {
+      | (Some(p), Some(n)) =>
+        switch (Piece.token_of(p)) {
+        | Some(tok)
+            when
+              Token.is_string_or_comment(tok)
+              || !String.is_empty(keep(Token.split_nth(tok, n + 1))) =>
+          Some(Piece.id(p))
+        | Some(_)
+        | None => None
+        }
+      | (None, _)
+      | (Some(_), None) => None
+      };
+    List.filter_opt([
+      kept(List.hd(content), left_offset, fst),
+      kept(List.last(content), right_offset, snd),
+    ]);
+  };
+
 /* Normalize a char-level selection before destruction.
  * Splits partial boundary tokens and keeps the exterior (unselected)
  * portions, setting caret appropriately. Must be called explicitly
@@ -642,20 +682,12 @@ let normalize_selection = (z: t, ~replacement, ~root) =>
     let right_str = Option.value(right_remainder, ~default="");
     let is_single_piece = List.length(content) == 1;
     /* Within one token the same term survives. A cut across terms can
-       carry the probe away with the copied fragment, so there only a
-       fragment without a probe stays the same piece: releasing an empty
-       definition looks for the pieces that were in it. */
-    let remainder_id = p => {
-      let kept =
-        switch (monotile_id(p)) {
-        | Some(id) when is_single_piece || !has_manual(z, id) => Some(id)
-        | Some(_)
-        | None => None
-        };
-      Option.value_or_thunk(kept, ~default=Id.mk);
+       carry the probe away with the copied fragment. */
+    let mk_remainder_piece = tok => {
+      let old = is_single_piece ? monotile_id(List.hd(content)) : None;
+      let id = Option.value_or_thunk(old, ~default=Id.mk);
+      typed_piece(~id, tok, z, ~root);
     };
-    let mk_remainder_piece = (p, tok) =>
-      typed_piece(~id=remainder_id(p), tok, z, ~root);
 
     /* A following mark can attach to the left fragment. Keep the original
        literal under the caret until its replacement is ready to be read. */
@@ -682,13 +714,13 @@ let normalize_selection = (z: t, ~replacement, ~root) =>
           (
             /* No left remainder: piece on right, caret before it */
             [],
-            [mk_remainder_piece(List.hd(content), combined)],
+            [mk_remainder_piece(combined)],
             Outer,
           );
         } else if (seam_pos >= combined_len) {
           (
             /* No right remainder: piece on left, caret after it */
-            [mk_remainder_piece(List.hd(content), combined)],
+            [mk_remainder_piece(combined)],
             [],
             Outer,
           );
@@ -696,7 +728,7 @@ let normalize_selection = (z: t, ~replacement, ~root) =>
           (
             /* Seam in middle: piece on right, Inner caret at seam */
             [],
-            [mk_remainder_piece(List.hd(content), combined)],
+            [mk_remainder_piece(combined)],
             Inner(min(seam_pos - 1, combined_len - 2)),
           );
         };
@@ -704,15 +736,14 @@ let normalize_selection = (z: t, ~replacement, ~root) =>
         /* Multi-piece: separate remainders. Callers (Destruct.go) run
          * merge_or_noop which will merge adjacent compatible tokens. */
         let left =
-          Option.to_list(left_remainder)
-          |> List.map(~f=mk_remainder_piece(List.hd(content)));
+          Option.to_list(left_remainder) |> List.map(~f=mk_remainder_piece);
         /* The left fragment can open a form for the right one, as
            when deleting the x and first bar in casex ||. */
         let right =
           Option.to_list(right_remainder)
           |> List.map(~f=tok =>
                typed_piece(
-                 ~id=remainder_id(List.last(content)),
+                 ~id=Id.mk(),
                  tok,
                  {
                    ...z,

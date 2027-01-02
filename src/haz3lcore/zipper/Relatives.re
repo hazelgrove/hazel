@@ -138,10 +138,15 @@ let regrout = (~grout_id=?, d: Direction.t, { siblings, ancestors }: t): t => {
 /* Segment.set_free beside the caret and beside each form around it. None if
  * there is nothing to set free. */
 let set_free =
-    (~was: Segment.t, ~root: Sort.t, { siblings, ancestors } as rs: t)
+    (
+      ~was: Segment.t,
+      ~kept_ids: list(Id.t),
+      ~root: Sort.t,
+      { siblings, ancestors } as rs: t,
+    )
     : option(t) => {
   let freed = ref(false);
-  let surviving = lazy(Segment.ids(zip(rs)) |> Id.Set.of_list);
+  let surviving = lazy(kept_ids @ Segment.ids(zip(rs)) |> Id.Set.of_list);
   let set_free = (~opened, seg, sort) => {
     let seg' = Segment.set_free(~was, ~surviving, ~opened, seg, sort);
     if (!phys_equal(seg, seg')) {

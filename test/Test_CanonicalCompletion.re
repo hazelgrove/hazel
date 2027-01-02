@@ -2160,6 +2160,92 @@ let definition_openers = {
             ["let+="],
             insertion_texts(del_partial_val),
           );
+          /* Manually probed partial operands still restore the opener
+             without carrying the probe onto the cut remainder. */
+          let del_probed_binder =
+            Test_Editing.perform(
+              Zipper.init(),
+              [
+                Action.Paste("let xy = in"),
+                Move(Start),
+                Move(Local(Right, ByToken)),
+                Move(Local(Right, ByToken)),
+                Probe(ToggleManual),
+                Move(Start),
+              ]
+              @ List.init(5, ~f=_ =>
+                  Action.Select(Resize(Local(Right, ByChar)))
+                )
+              @ [Destruct(Local(Left, ByChar))],
+            );
+          check(
+            list(string),
+            "probed let xy = in deleting 'let x' offers let",
+            ["let"],
+            insertion_texts(complete_zipper(del_probed_binder)),
+          );
+          check(
+            bool,
+            "probed remainder y does not inherit the manual probe",
+            false,
+            List.exists(
+              Segment.ids(Zipper.unselect_and_zip(del_probed_binder)),
+              ~f=Zipper.has_manual(del_probed_binder),
+            ),
+          );
+          let del_probed_val =
+            Test_Editing.perform(
+              Zipper.init(),
+              [
+                Action.Paste("let = 12 in"),
+                Move(Start),
+                Move(Local(Right, ByToken)),
+                Move(Local(Right, ByToken)),
+                Move(Local(Right, ByToken)),
+                Move(Local(Right, ByToken)),
+                Move(Local(Right, ByToken)),
+                Probe(ToggleManual),
+                Move(Start),
+              ]
+              @ List.init(5, ~f=_ =>
+                  Action.Select(Resize(Local(Right, ByToken)))
+                )
+              @ [
+                Action.Select(Resize(Local(Right, ByChar))),
+                Destruct(Local(Left, ByChar)),
+              ],
+            );
+          check(
+            list(string),
+            "probed let = 12 in deleting 'let = 1' offers let and =",
+            ["let+="],
+            insertion_texts(complete_zipper(del_probed_val)),
+          );
+          let del_probed_str =
+            Test_Editing.perform(
+              Zipper.init(),
+              [
+                Action.Paste("let = \"ab\" in"),
+                Move(Start),
+                Move(Local(Right, ByToken)),
+                Move(Local(Right, ByToken)),
+                Move(Local(Right, ByToken)),
+                Move(Local(Right, ByToken)),
+                Move(Local(Right, ByToken)),
+                Probe(ToggleManual),
+                Move(Start),
+              ]
+              @ List.init(8, ~f=_ =>
+                  Action.Select(Resize(Local(Right, ByChar)))
+                )
+              @ [Destruct(Local(Left, ByChar))],
+            );
+          check(
+            list(string),
+            "probed let = \"ab\" in deleting 'let = \"a' offers let and =",
+            ["let+="],
+            insertion_texts(complete_zipper(del_probed_str)),
+          );
         },
       ),
       test_case(
