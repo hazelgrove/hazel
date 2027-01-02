@@ -121,7 +121,14 @@ module Update = {
     let (released, action) =
       switch (action) {
       | Released(a) => (true, a)
-      | _ => (false, action)
+      | Globals(_)
+      | Editors(_)
+      | ExplainThis(_)
+      | MakeActive(_)
+      | Benchmark(_)
+      | Refresh
+      | Start
+      | Save => (false, action)
       };
     let replay = () => schedule_action(Page.Update.Released(action));
     let input =
@@ -130,7 +137,32 @@ module Update = {
           Scratch(RefreshStatics | CellAction(ResultAction(Answer(_)))),
         ) =>
         false
-      | Editors(_)
+      | Editors(
+          SwitchMode(_) | ShowConfig(_) | Configuration(_) | Tutorial(_) |
+          Exercises(_) |
+          Scratch(
+            AgentAction(_) | DrvAction(_) | SwitchSlide(_) | ResetCurrent |
+            InitImportScratchpad(_) |
+            FinishImportScratchpad(_) |
+            Export |
+            Encode |
+            AddSlide |
+            AddDrvSlide |
+            RenameSlide |
+            DeleteSlide |
+            CellAction(
+              MainEditor(_) |
+              ResultAction(
+                ToggleStepper | StepperAction(_) | EvalEditorAction(_) |
+                SlideValue(_) |
+                UpdateResult(_) |
+                StartStreamingEval |
+                MergeStreamingEval(_) |
+                TheoremsAction(_),
+              ),
+            ),
+          ),
+        )
       | Globals(
           Undo | Redo | ActiveEditor(_) | JumpToTile(_) |
           JumpToTileInActiveEditor(_) |
@@ -140,7 +172,21 @@ module Update = {
           RestoreLastKnownGood,
         )
       | MakeActive(_) => true
-      | _ => false
+      | Globals(
+          SetFontMetrics(_) | Set(_) | SetAgentGlobals(_) | ExportForInit |
+          SetMetaDown(_) |
+          SetSettingsFilter(_) |
+          UpdateVisibleRows(_) |
+          Redraw |
+          RethrowException |
+          ClearException,
+        )
+      | ExplainThis(_)
+      | Released(_)
+      | Benchmark(_)
+      | Refresh
+      | Start
+      | Save => false
       };
     if (!released && input && SlideCheck.behind(replay)) {
       Updated.return_quiet(model);
@@ -150,7 +196,47 @@ module Update = {
         | Globals(ActiveEditor(key)) =>
           Some(CodeEditable.Update.Perform(key))
         | Editors(Scratch(CellAction(MainEditor(key)))) => Some(key)
-        | _ => None
+        | Globals(
+            SetFontMetrics(_) | Set(_) | SetAgentGlobals(_) | JumpToTile(_) |
+            JumpToTileInActiveEditor(_) |
+            InitImportAll(_) |
+            FinishImportAll(_) |
+            ExportForInit |
+            Undo |
+            Redo |
+            Log(_) |
+            SetMetaDown(_) |
+            SetSettingsFilter(_) |
+            UpdateVisibleRows(_) |
+            Redraw |
+            RethrowException |
+            ClearException |
+            RestoreLastKnownGood,
+          )
+        | Editors(
+            SwitchMode(_) | ShowConfig(_) | Configuration(_) | Tutorial(_) |
+            Exercises(_) |
+            Scratch(
+              RefreshStatics | AgentAction(_) | DrvAction(_) | SwitchSlide(_) |
+              ResetCurrent |
+              InitImportScratchpad(_) |
+              FinishImportScratchpad(_) |
+              Export |
+              Encode |
+              AddSlide |
+              AddDrvSlide |
+              RenameSlide |
+              DeleteSlide |
+              CellAction(ResultAction(_)),
+            ),
+          )
+        | ExplainThis(_)
+        | MakeActive(_)
+        | Released(_)
+        | Benchmark(_)
+        | Refresh
+        | Start
+        | Save => None
         };
       let result =
         if (Option.exists(command, ~f=key =>

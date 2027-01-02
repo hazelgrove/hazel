@@ -967,7 +967,16 @@ module Update = {
           | ResultAction(Answer(id, inner))
               when SlideCheck.accepts(id, editor.editor.view_id) =>
             CellEditor.Update.ResultAction(inner)
-          | _ => a
+          | MainEditor(_)
+          | ResultAction(
+              ToggleStepper | StepperAction(_) | EvalEditorAction(_) |
+              SlideValue(_) |
+              UpdateResult(_) |
+              StartStreamingEval |
+              MergeStreamingEval(_) |
+              Answer(_, _) |
+              TheoremsAction(_),
+            ) => a
           };
         let* new_ed =
           CellEditor.Update.update(~settings, ~mode=Editable, a, editor);

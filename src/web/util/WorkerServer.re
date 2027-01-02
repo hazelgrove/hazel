@@ -865,7 +865,7 @@ let install_message_handler = (~step_limit=total_step_limit, ~on_walk=?, ()) => 
                 runtime: Idle,
               });
             };
-          | _ =>
+          | (Idle | WaitingForLoad | Starting(_) | Running(_), _, _) =>
             eval_total := Core.Time_ns.Span.zero;
             commit({
               ...current,

@@ -477,7 +477,10 @@ let retained_arms = () => {
       |> List.find_map_exn(~f=(t: TermData.data) =>
            switch (t.root_piece) {
            | Tile(tile) when Tile.has_label(tile, ["+"]) => Some(tile)
-           | _ => None
+           | Tile(_)
+           | Grout(_)
+           | Secondary(_)
+           | Projector(_) => None
            }
          );
     let render = (~attr=?, ()) =>

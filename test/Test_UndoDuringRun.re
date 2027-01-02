@@ -721,7 +721,10 @@ let ordered = ((which, keys, deliveries)) => {
               let slide =
                 switch (history(page).current.editors) {
                 | Scratch({ current, _ }) => current
-                | _ => fail("expected scratch")
+                | Documentation(_)
+                | Tutorial(_)
+                | Exercises(_)
+                | Config(_) => fail("expected scratch")
                 };
               List.iteri(
                 keys,
@@ -1478,7 +1481,12 @@ let bad_answer = repair => {
                   reply,
                 });
               };
-            | _ => msg
+            | NeedFull(_)
+            | Ack(_)
+            | Checking(_)
+            | Stream(_)
+            | Result(_)
+            | Coverage(_) => msg
             }
           );
         with_page(
