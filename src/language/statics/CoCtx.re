@@ -180,9 +180,9 @@ let select = (~receiver, ~dot, co_ctx: t): t =>
       when
         !co_ctx.has_hole
         && Id.equal(
-          Exp.rep_id(Exp.strip_wrappers(receiver)),
-          Option.value(use.selected_by, ~default=use.id),
-        ) => {
+             Exp.rep_id(Exp.strip_wrappers(receiver)),
+             Option.value(use.selected_by, ~default=use.id),
+           ) => {
       uses: [
         (
           name,

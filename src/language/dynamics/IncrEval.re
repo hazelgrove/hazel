@@ -311,7 +311,7 @@ type projected = {
   names: CoCtx.uses,
   bindings: reuse_map,
   unbound: String.Set.t,
-  dirty: CoCtx.t,
+  dirty: CoCtx.uses,
 };
 
 let bindings = projected => projected.bindings;
@@ -666,7 +666,14 @@ let checked_descendants = (~dirty, ~dots, ~prev, ~root_id, ~root, cache) =>
       };
     let rest = Exp.map_term(~f_exp=without_dots, root);
     if (Id.Map.is_empty(waiting^)
-        && !CoCtx.has_any(dirty, Exp.free_vars(rest))) {
+        && !
+             CoCtx.has_any(
+               {
+                 uses: dirty,
+                 has_hole: false,
+               },
+               Exp.free_vars(rest),
+             )) {
       let selected = e => Id.Map.mem(dots, Exp.rep_id(e));
       Some(
         copy_descendant_entries(~selected, ~root_id, ~root, ~prev, cache),
