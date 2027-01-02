@@ -1,6 +1,6 @@
 open Language;
 
-/* Every generated occurrence has a fresh id. The callback types distinguish
+/* A bare module item and its expression share an id. The callback types distinguish
    the sorts, even when their terms have the same name. Keep multiplicities:
    visiting one child twice must not make up for missing its sibling. */
 [@deriving sexp_of]
@@ -12,7 +12,7 @@ type visit =
 /* We serialize the same tree for every choice of callbacks. A tag is
    immutable, so we can reuse its sexp across these comparisons. Each is marked,
    so that one that annotates no term is found too, wherever a form holds it. */
-let annotation = {
+let plain_annotation = {
   let tags = ObjectTable.create();
   (tag: IdTagged.IdTag.t) =>
     ObjectTable.find_or_add(tags, tag, () =>
@@ -35,6 +35,26 @@ let annotation = {
     );
 };
 
+let rec annotation = (tag: IdTagged.IdTag.t) =>
+  switch (tag.checked) {
+  | Exports(entries) =>
+    Sexp.List([
+      Atom("exports"),
+      annotation({
+        ...tag,
+        checked: Unchecked,
+      }),
+      Sexp.List(
+        List.map(entries, ~f=((name, t)) =>
+          Sexp.List([Atom(name), Grammar.sexp_of_typ_t(annotation, t)])
+        ),
+      ),
+    ])
+  | Unchecked
+  | Selected
+  | SelectedAt(_) => plain_annotation(tag)
+  };
+
 /* The sexp deriver sees every field of every constructor. Look for annotated
    records anywhere in it, without knowing which forms have children.
    Any wrappers (at the root and in holes) have no id of their own. */
@@ -45,6 +65,10 @@ let expected = (~wrapped, sexp) => {
     fun
     | List([List([Atom("term"), term]), List([Atom("annotation"), id])]) => {
         add(Node(id));
+        switch (id) {
+        | List([Atom("exports"), _, entries]) => walk(entries)
+        | _ => ()
+        };
         walk(term);
       }
     | List([Atom("SigHole"), List(pieces), args]) => {
@@ -296,13 +320,21 @@ let keeps_results = (any: Any.t) => {
   /* All other roots are traversed by the core mapper. */
   | _ =>
     let f_any = (k, a): Any.t => Exp(mark(MultiHole([k(a)]): Exp.term));
+    /* Replace the id, retaining the mapped types stored on the item. */
+    let f_mod = (continue, m) => {
+      let mapped: Mod.t = continue(m);
+      let tagged =
+        Mod.with_exports(Mod.exported(mapped), Mod.fresh(mapped.term));
+      tags := [Node(annotation(tagged.annotation)), ...tags^];
+      tagged;
+    };
     let run = all => {
       let on = callback => Option.some_if(all, callback);
       Any.map_term(
         ~f_exp=f,
         ~f_pat=f,
         ~f_rul=f,
-        ~f_mod=f,
+        ~f_mod,
         ~f_sig=f,
         ~f_mpat=f,
         ~f_hyp=f,
@@ -557,7 +589,8 @@ module Coverage = {
 let tests = (
   "Map term",
   QuickAndSlow.law(
-    ~quick=68,
+    ~quick=32,
+    ~parts=30,
     ~count=10000,
     ~slow_cases=cases(2),
     "In a term without sharing, visit each node once and preserve the term",

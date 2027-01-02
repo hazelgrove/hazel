@@ -385,20 +385,23 @@ module Terms = {
           () => Var("h"),
         ]),
       );
+    let exported = () => {
+      let ty = Typ.fresh(Typ.hole([Exp(e())]));
+      Mod.with_exports([("x", ty)], Mod.fresh(ModVal("x", e())));
+    };
     let item = () =>
-      Mod.fresh(
-        pick([
-          () => (Invalid("!"): Mod.term),
-          () => EmptyHole,
-          () => MultiHole(pieces()),
-          () => ModLet(p(), e()),
-          () => ModRenamed([("x'", "x")], p(), e()),
-          () => ModVal("x", e()),
-          () => ModType(binder(), t()),
-          () => ModExp(e()),
-          () => ModuleMod(ascribed(), e()),
-        ]),
-      );
+      pick([
+        () => Mod.fresh(Invalid("!")),
+        () => Mod.fresh(EmptyHole),
+        () => Mod.fresh(MultiHole(pieces())),
+        () => Mod.fresh(ModLet(p(), e())),
+        () => Mod.fresh(ModRenamed([("x'", "x")], p(), e())),
+        () => Mod.fresh(ModVal("x", e())),
+        () => Mod.fresh(ModType(binder(), t())),
+        () => Mod.of_exp(e()),
+        () => Mod.fresh(ModuleMod(ascribed(), e())),
+        exported,
+      ]);
     let signature = () =>
       Sig.fresh(
         pick([
@@ -495,9 +498,7 @@ module Terms = {
             Filter({
               /* Keep a module item on the path through the filter even
                  when the shallow generator draws an ordinary expression. */
-              pat:
-                depth <= 0
-                  ? Exp.fresh(Module([Mod.fresh(ModExp(e()))])) : e(),
+              pat: depth <= 0 ? Exp.fresh(Module([Mod.of_exp(e())])) : e(),
               act,
             }),
           () => Residue(0, act),
@@ -528,6 +529,7 @@ module Terms = {
       () => Exp(e()),
       () => Exp(exp()),
       () => Exp(filter()),
+      () => Exp(Exp.fresh(Module([Mod.of_exp(e()), exported()]))),
       () => Pat(p()),
       () => Pat(pat()),
       () => Typ(t()),

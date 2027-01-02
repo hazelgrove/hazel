@@ -157,22 +157,95 @@ let merge_outbox =
     },
 };
 
+/* Like Exp.map_term with expression and module callbacks, but the only
+   output is a visit to each program id. A covered expression still has
+   an id to report. A covered module suffix owns its first item too. */
+type program_walk = {
+  note: Id.t => unit,
+  descend: Id.t => bool,
+  types: option(TypWalk.visits(unit)),
+};
+
+module Program =
+  TermFold.Make({
+    type acc = program_walk;
+    let enter = (acc, e) => {
+      let id = Exp.rep_id(e);
+      acc.note(id);
+      acc.descend(id);
+    };
+
+    let rec items = (visit, acc, items_left) =>
+      switch (items_left) {
+      | [] => acc
+      | [item, ...rest] =>
+        Option.for_all(Mod.suffix_id(item), ~f=acc.descend)
+          ? items(visit, visit(acc, item), rest) : acc
+      };
+
+    let item = (acc, m) => {
+      acc.note(Mod.rep_id(m));
+      acc;
+    };
+
+    /* As in TermBase.Typ.map_term, visit each object once within a type.
+       A separate occurrence in the program starts a new walk. */
+    let typ = (children, acc, t) => {
+      if (TermBase.holds_expressions(t)) {
+        let walk = (seen, inside) =>
+          TypWalk.visit(seen, t, () => ignore(children(inside, t)));
+        switch (acc.types) {
+        | Some(seen) => walk(seen, acc)
+        | None =>
+          let seen = TypWalk.visits_keeping(~after=0);
+          walk(
+            seen,
+            {
+              ...acc,
+              types: Some(seen),
+            },
+          );
+        };
+      };
+      acc;
+    };
+
+    let known = (typ, acc, k) =>
+      List.fold(Known.paths(k), ~init=acc, ~f=typ);
+
+    /* The owner of a selection, a closure's environment and a constructor's
+       runtime type are not subterms of the program. */
+    let selection = (_, acc, _) => acc;
+    let environment = (_, acc, _) => acc;
+    let constructor = (_, acc, _) => acc;
+    let atom = (acc, _) => acc;
+  });
+
+let program_ids = (~descend=_ => true, ~note, root) =>
+  ignore(
+    Program.exp(
+      {
+        note,
+        descend,
+        types: None,
+      },
+      root,
+    ),
+  );
+
 let copy_descendant_entries =
     (~root_id: Id.t, ~root: Exp.t, ~prev: t('state), incr: t('state))
     : t('state) => {
   let acc = ref(incr);
   /* A module item can start a cached suffix. */
-  let copy = (continue, e: IdTagged.t(_)) => {
-    let sub_id = IdTagged.rep_id(e);
+  let copy = sub_id =>
     if (!Id.equal(sub_id, root_id)) {
       switch (Id.Map.find(prev.entries, sub_id)) {
       | Some(sub_entry) => acc := add_entry(sub_id, sub_entry, acc^)
       | None => ()
       };
     };
-    continue(e);
-  };
-  let _ = TermBase.Exp.map_term(~f_exp=copy, ~f_mod=copy, root);
+  program_ids(~note=copy, root);
   acc^;
 };
 
@@ -187,40 +260,13 @@ let ids_under =
   let acc = ref([]);
   let covered = id =>
     Id.Map.mem(entries, id) || Id.Map.mem(finished.entries, id);
-  /* Module items carry surface ids of their own. */
-  let f_mod = (continue, item: Mod.t): Mod.t => {
-    acc := [Mod.rep_id(item), ...acc^];
-    continue(item);
-  };
-  Id.Map.iteri(
-    entries,
-    ~f=(~key as root_id, ~data as entry) => {
-      let f_exp = (continue, e: Exp.t): Exp.t => {
-        let id = Exp.rep_id(e);
-        acc := [id, ...acc^];
-        if (!Id.equal(id, root_id) && covered(id)) {
-          e;
-        } else {
-          switch (e.term) {
-          | Module(items) =>
-            /* The next cached suffix has its own walk, just like a
-               nested let. Stop before its first item. */
-            let items =
-              List.take_while(items, ~f=item =>
-                Option.for_all(Mod.suffix_id(item), ~f=id =>
-                  Id.equal(id, root_id) || !covered(id)
-                )
-              );
-            continue({
-              ...e,
-              term: (Module(items): Exp.term),
-            });
-          | _ => continue(e)
-          };
-        };
-      };
-      ignore(TermBase.Exp.map_term(~f_exp, ~f_mod, entry.prev_program_term));
-    },
+  let note = id => acc := [id, ...acc^];
+  Id.Map.iteri(entries, ~f=(~key as root_id, ~data as entry) =>
+    program_ids(
+      ~note,
+      ~descend=id => Id.equal(id, root_id) || !covered(id),
+      entry.prev_program_term,
+    )
   );
   acc^;
 };

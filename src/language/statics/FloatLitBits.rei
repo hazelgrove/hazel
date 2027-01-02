@@ -1,11 +1,12 @@
 /* The float literals of a statics memo key (expected type, context
    bindings, expression), in a fixed traversal order that walks each shared
-   environment node once (see FloatLitBits.re), so the cost is linear in the
-   size of the key as a DAG rather than as a tree.
+   environment node, type and known part once (see FloatLitBits.re).
+   The cost is linear in the size of the key as a DAG.
 
-   `bits` is the `FloatUtil.bits` of each float literal reached; `envs` has
-   one entry per environment node reached, recording whether it was walked
-   there or had already been walked. Two keys equal under polymorphic
+   `bits` holds the `FloatUtil.bits` of each float literal reached.
+   `envs` records each visit to an environment node, a type that can hold
+   literals or a nonempty known part, identifying the first visit on reuse.
+   Two keys equal under polymorphic
    compare and with equal `envs` take the same path, so they get `bits` of
    equal length that differ exactly where a float literal differs in
    identity, i.e. 0.0 vs -0.0 (polymorphic compare already tells apart

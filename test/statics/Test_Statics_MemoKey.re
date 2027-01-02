@@ -403,15 +403,19 @@ let reuse_index_through_mk =
     },
   );
 
+let call_projection = x => {
+  let fn = Typ.temp(Var(TyVar.of_written("f")));
+  let arg = Typ.temp(Path(Literal(Float(x))));
+  Typ.project(Typ.temp(Path(Call(fn, arg))), ["T"]);
+};
+
 let path_argument =
   test_case(
     "the key keeps a signed zero inside a value path",
     `Quick,
     () => {
       let bits = x => {
-        let fn = Typ.temp(Var(TyVar.of_written("f")));
-        let arg = Typ.temp(Path(Literal(Float(x))));
-        let ana = Typ.project(Typ.temp(Path(Call(fn, arg))), ["T"]);
+        let ana = call_projection(x);
         FloatLitBits.of_key(~ana, ~ctx=Ctx.empty, Exp.fresh(EmptyHole)).bits;
       };
       List.iter([0.0, (-0.0)], ~f=x =>
@@ -467,9 +471,207 @@ let few_large_ones_kept =
     },
   );
 
+/* Keep every id fixed across calls so that only the exported type can
+   distinguish the two keys. */
+let checked_export = () => {
+  let mod_tag = IdTagged.IdTag.fresh();
+  let item = Mod.fresh(ModVal("x", Exp.fresh(EmptyHole)));
+  let mk_mod = (ty): Exp.t => {
+    term: Module([Mod.with_exports([("x", ty)], item)]),
+    annotation: mod_tag,
+  };
+  let read = e => {
+    let (_, elab) = Statics.mk(CoreSettings.on, ctx_init(), e);
+    switch (elab.term) {
+    | Module([item]) =>
+      switch (Mod.exported(item)) {
+      | [("x", ty)] => ty
+      /* The fixture exports only x. Losing it or adding another name
+         would change the signature whose cached type we are testing. */
+      | _ => fail("expected exported type for x")
+      }
+    /* Only the original one-item module lets us read back the checked
+       annotation on that same item after elaboration. */
+    | _ => fail("expected Module")
+    };
+  };
+  (mk_mod, read);
+};
+
+let checked_export_signed_zero =
+  test_case(
+    "the key keeps a signed zero inside a module item's checked exports",
+    `Quick,
+    () => {
+      let (mk_mod, read) = checked_export();
+      let bits = x => key_bits(mk_mod(type_hole(x))).bits;
+      List.iter([0.0, (-0.0)], ~f=x =>
+        check(
+          list(bits_testable),
+          "checked export bits",
+          [float_bits(x)],
+          bits(x),
+        )
+      );
+      let run = x => hole_bits(read(mk_mod(type_hole(x))));
+      check(bits_testable, "first +0.0", float_bits(0.0), run(0.0));
+      check(bits_testable, "then -0.0", float_bits(-0.0), run(-0.0));
+    },
+  );
+
+/* As for the closures in reuse_index_through_mk, both walks see A and B.
+   The sign of the third entry depends on which of the two it shares. */
+let hidden_export_sharing =
+  test_case(
+    "a checked export remembers which known part supplied a signed zero",
+    `Quick,
+    () => {
+      let (mk_mod, read) = checked_export();
+      let part = x =>
+        Known.elements(Known.at(Typ.temp(Path(Literal(Float(x))))));
+      let a = part(0.0);
+      let b = part(-0.0);
+      let name = TyVar.of_written("p");
+      let entry =
+        Grammar.Unlabeled(Typ.temp(List(Typ.temp(Atom(Float)))));
+      let typ = Typ.temp(Prod([entry, entry, entry]));
+      let fn = Typ.temp(Var(TyVar.of_written("f")));
+      let key = third => {
+        let known = Known.entries([a, b, third]);
+        let arg =
+          Typ.temp(
+            Path(
+              Hidden({
+                name,
+                thing: One(name),
+                typ,
+                known,
+              }),
+            ),
+          );
+        mk_mod(Typ.project(Typ.temp(Path(Call(fn, arg))), ["T"]));
+      };
+      let aba = key(a);
+      let abb = key(b);
+      check(int, "same polymorphic key", 0, Poly.compare(aba, abb));
+      let third = e => {
+        let h = List.hd_exn(TypWalk.hidden_in(read(e)));
+        switch (Known.element_of(Known.entry(h.known, 2)).at) {
+        | Some({ term: Path(Literal(Float(x))), _ }) => float_bits(x)
+        /* The third list has a known float literal in both inputs.
+           Any other shape loses the value whose sign is being checked. */
+        | _ => fail("expected a known float")
+        };
+      };
+      check(bits_testable, "third A", float_bits(0.0), third(aba));
+      check(bits_testable, "third B", float_bits(-0.0), third(abb));
+    },
+  );
+
+/* A selection keeps its projected type only while its recorded owner
+   agrees with the current receiver, including the signs of literal arguments. */
+let selection_owner =
+  test_case(
+    "a cached selection checks the sign of zero in its recorded owner",
+    `Quick,
+    () => {
+      let (ctx, _) =
+        Test_Statics_Naming.last(
+          "fun (f:Float -> {type T; let v:T}) -> let m = f(0.0) in let it = 0 in it",
+        );
+      let fn =
+        Typ.temp(Var(Option.value_exn(Ctx.lookup_var(ctx, "f")).name));
+      let receiver = Exp.fresh(Var("m"));
+      let label = IdTagged.IdTag.fresh();
+      let dot = IdTagged.IdTag.fresh();
+      let selection = (x): Exp.t => {
+        let owner =
+          Typ.temp(Path(Call(fn, Typ.temp(Path(Literal(Float(x)))))));
+        let member =
+          IdTagged.FreshGrammar.Label.label(
+            ~ann={
+              ...label,
+              checked: SelectedAt(owner),
+            },
+            "v",
+          );
+        {
+          term: Dot(receiver, member),
+          annotation: dot,
+        };
+      };
+      let projected = e =>
+        Typ.has_projection(
+          root_info(Statics.mk(CoreSettings.on, ctx, e), e).elab_syn_ty,
+        );
+      let a = selection(0.0);
+      let b = selection(-0.0);
+      check(int, "same polymorphic key", 0, Poly.compare(a, b));
+      check(
+        bool,
+        "different owner, fresh",
+        false,
+        projected(Exp.fresh(b.term)),
+      );
+      check(bool, "same owner", true, projected(a));
+      check(bool, "different owner, cached", false, projected(b));
+    },
+  );
+
+/* For type Tag(a) = Int, the literal in [Tag(f(-0.0).T)] occurs only
+   in the recorded name of the list element. */
+let named_export =
+  test_case(
+    "a checked export keeps the sign of zero in a type alias argument",
+    `Quick,
+    () => {
+      let name = Typ.temp(Var(TyVar.of_written("Tag")));
+      let make = x => {
+        let called: IdTagged.IdTag.called = {
+          name,
+          args: [call_projection(x)],
+        };
+        Typ.temp(
+          List(IdTagged.with_called([called], Typ.temp(Atom(Int)))),
+        );
+      };
+      let verify = wrap => {
+        let (mk_mod, read) = checked_export();
+        let a = wrap(make(0.0));
+        let b = wrap(make(-0.0));
+        check(
+          int,
+          "same polymorphic key",
+          0,
+          Poly.compare(mk_mod(a), mk_mod(b)),
+        );
+        let same = Typ.equal_with_annotations;
+        check(bool, "different arguments", false, same(a, b));
+        check(bool, "first +0.0", true, same(a, read(mk_mod(a))));
+        check(bool, "then -0.0", true, same(b, read(mk_mod(b))));
+      };
+      verify(Fn.id);
+      /* Erasing m.T keeps the application for rechecking, including
+         the name of the element in its argument. */
+      let (ctx, _) =
+        Test_Statics_Naming.last("fun (m:{type T(a)}) -> let it = 0 in it");
+      let family = Test_Statics_Naming.read(ctx, "m.T");
+      let erased = arg =>
+        Typ.erase_hidden(ctx, Typ.temp(TypParamAp(family, arg)));
+      verify(erased);
+      /* The enclosing list must not prune the search before it reaches
+         the erased application. */
+      verify(arg => Typ.temp(List(erased(arg))));
+    },
+  );
+
 let tests = (
   "Statics.MemoKey",
   [
+    named_export,
+    selection_owner,
+    checked_export_signed_zero,
+    hidden_export_sharing,
     few_large_ones_kept,
     path_argument,
     closure_chain_linear(20),
