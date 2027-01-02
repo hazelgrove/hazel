@@ -213,11 +213,7 @@ let rec exp = (~memo: option(Memo.t(t))=?, e: Exp.t): t =>
               );
               e;
             | Match(scrut, rules) =>
-              add(exp(~memo?, scrut));
-              List.iter(
-                ~f=((p, body)) => add(under(~memo?, p, body)),
-                rules,
-              );
+              collect_cases(~memo?, ~add, scrut, rules);
               e;
             | Module(items) =>
               let (names, _) = mod_items_suffixes(~memo?, items);
@@ -283,30 +279,33 @@ let rec exp = (~memo: option(Memo.t(t))=?, e: Exp.t): t =>
     names;
   }
 
+and collect_cases = (~memo: option(Memo.t(t))=?, ~add, scrut, rules) => {
+  add(exp(~memo?, scrut));
+  List.iter(rules, ~f=((p, body)) => add(under(~memo?, p, body)));
+}
+
 and in_rul = (~memo: option(Memo.t(t))=?, r: Rul.t): t => {
   let found = ref(empty);
+  let add = names => found := union(found^, names);
   let _ =
     TermBase.Rul.map_term(
       ~f_rul=
         (cont, r) =>
           switch (r.term) {
           | Rules(scrut, rules) =>
-            found := union(found^, exp(~memo?, scrut));
-            List.iter(rules, ~f=((p, body)) =>
-              found := union(found^, under(~memo?, p, body))
-            );
+            collect_cases(~memo?, ~add, scrut, rules);
             r;
           | Invalid(_) => r
           | MultiHole(_) => cont(r)
           },
       ~f_typ=
         (_, t) => {
-          found := union(found^, in_typ(~memo?, t));
+          add(in_typ(~memo?, t));
           t;
         },
       ~f_exp=
         (_, e) => {
-          found := union(found^, exp(~memo?, e));
+          add(exp(~memo?, e));
           e;
         },
       r,

@@ -336,23 +336,8 @@ let rec go =
           )
           |> rewrap;
         | Match(e, cases) =>
-          Match(
-            go(memo, normalized, ~scope, env, e),
-            cases
-            |> List.map(~f=((p, e)) => {
-                 let (env', p', scope') =
-                   bind_pat(
-                     memo,
-                     normalized,
-                     ~scope,
-                     env,
-                     p,
-                     FreeVars.exp(~memo, e),
-                   );
-                 (p', go(memo, normalized, ~scope=scope', env', e));
-               }),
-          )
-          |> rewrap
+          let (e, cases) = in_cases(memo, normalized, ~scope, env, e, cases);
+          Match(e, cases) |> rewrap;
         | Forall(p, e) =>
           let (env', p', scope') =
             bind_pat(
@@ -409,6 +394,15 @@ let rec go =
     exp,
   )
 
+and in_cases = (memo, normalized, ~scope, env, scrut, cases) => {
+  let branch = ((p, body)) => {
+    let (env', p', scope') =
+      bind_pat(memo, normalized, ~scope, env, p, FreeVars.exp(~memo, body));
+    (p', go(memo, normalized, ~scope=scope', env', body));
+  };
+  (go(memo, normalized, ~scope, env, scrut), List.map(cases, ~f=branch));
+}
+
 and in_rul =
     (
       memo: FreeVars.Memo.t(FreeVars.t),
@@ -422,28 +416,13 @@ and in_rul =
     ~f_rul=
       (cont, r) =>
         switch (r.term) {
-        | Rules(scrut, cases) => {
+        | Rules(scrut, cases) =>
+          let (scrut, cases) =
+            in_cases(memo, normalized, ~scope, env, scrut, cases);
+          {
             ...r,
-            term:
-              Rules(
-                go(memo, normalized, ~scope, env, scrut),
-                List.map(
-                  cases,
-                  ~f=((p, body)) => {
-                    let (env', p', scope') =
-                      bind_pat(
-                        memo,
-                        normalized,
-                        ~scope,
-                        env,
-                        p,
-                        FreeVars.exp(~memo, body),
-                      );
-                    (p', go(memo, normalized, ~scope=scope', env', body));
-                  },
-                ),
-              ),
-          }
+            term: Rules(scrut, cases),
+          };
         | Invalid(_) => r
         | MultiHole(_) => cont(r)
         },
