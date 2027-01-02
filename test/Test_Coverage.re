@@ -2570,6 +2570,29 @@ let tests = (
       "Distinct tuples ascribed `?` in a Bool match",
       "case true | ((1, 2) : ?) => 1 | ((1, 3) : ?) => 2 | _ => 3 end",
     ),
+    has_errors(
+      "A repeated tag is redundant even if the sum is open",
+      "type T = + A + ? in fun x : T -> case x | A => 1 | {{{A}}} => 2 | _ => 3 end",
+      [Marks([Redundant])],
+    ),
+    inexhaustive_witnesses(
+      "Unfolding a recursive payload does not refine a missing case",
+      "type G = + Y + W(?, G) in fun x : ? -> case x | (_, Y) => 0 | (false, W((_, _))) => 1 end",
+      [
+        IdTagged.FreshGrammar.Pat.(
+          tuple([wild(), ap(constructor("W", None), wild())])
+        ),
+      ],
+    ),
+    inexhaustive_witnesses(
+      "A sum hole leaves a missing known tag visible",
+      "type T = + A + B + ? in fun x : T -> case x | A => 1 end",
+      [IdTagged.FreshGrammar.Pat.constructor("B", None)],
+    ),
+    no_errors(
+      "A sum with no known tag supplies no witness in a pair",
+      "type T = + ? in fun x : (T, Bool) -> case x | (_, true) => 1 end",
+    ),
     no_errors(
       "A hole alone can stand for a variant that reaches the wildcard",
       "module M : { let x : + ? } = { type T = + B; let x = B } in case M.x | _ => 1 end",
