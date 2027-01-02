@@ -318,7 +318,9 @@ let start = default_model => {
           ~editor=shift_editor,
           ~reveal=scroll_to_caret^,
           ~restore=pending_scroll_restore^,
-          ~animate=globals.settings.core.statics,
+          ~animate=
+            globals.settings.core.statics
+            && globals.settings.core.flip_animations,
           ~follow_rows=() => {
             let action = CrashHandling.View.follow_rows(model);
             () =>

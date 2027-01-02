@@ -103,7 +103,8 @@ let get_local_storage: string => option(string);
 let on_window_blur: (unit => unit) => unit;
 let prompt: (string, string) => option(string);
 let font_metrics_from_specimen: unit => (float, float);
-/* A scroll of the same pane uses its last origin until the post-layout read. */
+/* A scroll of the same pane reuses its last origin while clientWidth and
+   scrollHeight are unchanged; otherwise it remeasures. */
 let code_viewport_geometry:
   (~scrolled: Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element)=?, unit) =>
   option((float, float));
