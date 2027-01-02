@@ -64,144 +64,7 @@ let same_term: (Exp.t, Exp.t) => bool =
 
 let tokens_of = text => List.map(EditingPrelude.tokens_at(text), ~f=snd);
 
-/* Line and display column (0-based) of byte offset `offset` in unix-normalized `text`. */
-let point_at = (text: string, offset: int): Util.Point.t => {
-  let prefix = String.prefix(text, offset);
-  let lines = String.split(prefix, ~on='\n');
-  {
-    row: List.length(lines) - 1,
-    col: Token.columns(List.last_exn(lines)),
-  };
-};
-
-let is_known_trigger = (token: string): bool =>
-  Token.is_projector_invoke(token) || Triggers.is_refractor_trigger(token);
-
-/* Non-trigger, non-implicit-hole tokens of `text` with their direct
-   character positions. All trigger wrappers (both kept and dropped) are
-   stripped, leaving the tokens that stand in the loaded zipper. */
-let source_tokens = (text: string): list((Util.Point.t, string)) => {
-  let text = Util.StringUtil.unix_linebreaks(text);
-  let rec go = (stack, tokens) =>
-    switch (tokens) {
-    | [(off, token), (paren_off, "("), ...rest]
-        when
-          is_known_trigger(token) && paren_off == off + String.length(token) =>
-      go([true, ...stack], rest)
-    | [(off, "("), ...rest] => [
-        (point_at(text, off), "("),
-        ...go([false, ...stack], rest),
-      ]
-    | [(off, ")"), ...rest] =>
-      switch (stack) {
-      | [true, ...stack] => go(stack, rest)
-      | [false, ...stack] => [
-          (point_at(text, off), ")"),
-          ...go(stack, rest),
-        ]
-      | [] => [(point_at(text, off), ")"), ...go([], rest)]
-      }
-    | [(_, token), ...rest]
-        when
-          Token.is_implicit_hole_marker(token)
-          || Token.is_concave_hole_marker(token) =>
-      go(stack, rest)
-    | [(off, token), ...rest] => [
-        (point_at(text, off), token),
-        ...go(stack, rest),
-      ]
-    | [] => []
-    };
-  go([], EditingPrelude.tokens_at(text));
-};
-
-/* Reported (origin, token) for every tile shard in `seg`, skipping only
-   editor-added grouping parentheses that were unwrapped for measurement. */
-let rec reported_tokens =
-        (measured: Measured.t, seg: Segment.t)
-        : option(list((Util.Point.t, string))) => {
-  open Util.OptUtil.Syntax;
-  let piece = (p: Piece.t) =>
-    switch (p) {
-    | Secondary(_)
-    | Grout(_) => Some([])
-    | Projector(pr) =>
-      reported_tokens(measured, Piece.unparenthesize(pr.syntax))
-    | Tile(t) =>
-      switch (Id.Map.find(measured.tiles, t.id)) {
-      | None =>
-        switch (t.form, t.children) {
-        | (Form.Compound(Parens), [child]) =>
-          reported_tokens(measured, child)
-        /* Only editor-added grouping parentheses may be absent from
-           measured.tiles; any other form or arity is a lost real tile. */
-        | _ => None
-        }
-      | Some(shards) =>
-        let shard_point = i =>
-          List.Assoc.find(shards, i, ~equal=Int.equal)
-          |> Option.map(~f=(m: Measured.measurement) => m.origin);
-        Util.Aba.mk(t.shards, t.children)
-        |> Util.Aba.fold_left(
-             i => {
-               let+ pt = shard_point(i);
-               [(pt, Tile.token(t, i))];
-             },
-             (acc, child, i) => {
-               let* acc = acc;
-               let* child_toks = reported_tokens(measured, child);
-               let+ pt = shard_point(i);
-               acc @ child_toks @ [(pt, Tile.token(t, i))];
-             },
-           );
-      }
-    };
-  let+ parts = List.map(seg, ~f=piece) |> Option.all;
-  List.concat(parts);
-};
-
-let rec token_positions_match = (reported, expected) =>
-  switch (reported, expected) {
-  | ([], []) => true
-  | ([(rp, rt), ...rs], [(ep, et), ...es])
-      when Util.Point.equals(rp, ep) && String.equal(rt, et) =>
-    token_positions_match(rs, es)
-  | ([(rp, rt), ...rs], [(ep, et1), (_, et2), ...es])
-      when Util.Point.equals(rp, ep) && String.equal(rt, et1 ++ et2) =>
-    token_positions_match(rs, es)
-  | ([], [_, ..._])
-  | ([_, ..._], [])
-  | ([_, ..._], [_, ..._]) => false
-  };
-
 /* THE PROPERTIES */
-
-/* The position reported for every term's tokens equals their place in the
-   source text, whatever marks stand around them. */
-let positions_match_source = (~grouping_parens, ~text, ~loaded) => {
-  let measured =
-    PersistentZipper.source_positions(~grouping_parens, text, loaded);
-  switch (reported_tokens(measured, segment(loaded))) {
-  | Some(reported) => token_positions_match(reported, source_tokens(text))
-  | None => false
-  };
-};
-
-/* Same position law on the slow parser (MarkerParse.of_text), used when
-   FastParse rejects an incomplete or unparseable program. */
-let slow_positions_match_source = (text: string) =>
-  Result.is_error(PersistentZipper.fast_load(~root=Exp, text))
-  && (
-    switch (MarkerParse.of_text(~root=Exp, text)) {
-    | Some(typed) =>
-      positions_match_source(
-        ~grouping_parens=Id.Set.empty,
-        ~text,
-        ~loaded=typed,
-      )
-    | None => false
-    }
-  );
 
 /* What loads is the program that the editor makes of the text. */
 let loads_the_program = (~loaded, ~editor) =>
@@ -331,7 +194,19 @@ let quote_left_open = (text: string): bool =>
   )
   |> Option.is_some;
 
-/* Typing can extend a probed operator or the final branch of an if.
+/* Only one manual pin fits on a root. When the entire operand is
+   another invocation, the outer pin wins (closing order). */
+let shares_root = tokens =>
+  switch (tokens) {
+  | [token, "(", ...rest]
+      when Option.is_some(Triggers.refractor_of_invoke_token(token)) =>
+    Option.equal(String.equal, List.hd(after_group(1, rest)), Some(")"))
+  | []
+  | [_, ..._] => false
+  };
+
+/* Typing can merge coincident pins or extend a probed operator or
+   the final branch of an if.
    Its printed text then differs from the source. Loading sees the entire
    expression and can keep the target grouped. */
 let probe_can_change = (text: string): bool => {
@@ -349,7 +224,7 @@ let probe_can_change = (text: string): bool => {
     switch (tokens) {
     | [token, "(", ...rest]
         when Option.is_some(Triggers.refractor_of_invoke_token(token)) =>
-      can_extend(1, rest) || go(rest)
+      shares_root(rest) || can_extend(1, rest) || go(rest)
     | [_, ...rest] => go(rest)
     | [] => false
     };
@@ -424,38 +299,50 @@ type speed =
 
 /* Compare the tokens inside every trigger, including nested ones.
    Grouping parentheses do not count, but a trigger's closing edge does.
-   Triggers in `dropped` (recorded by FastParse's collecting weave) are
-   skipped so no second rule has to guess which nested pins survive. */
-let probe_coverage = (~dropped=Int.Set.empty, text) => {
-  let rec go = (i, stack, tokens) =>
+   Spaces can move outside the trigger when the editor prints a pin. */
+let probe_coverage = (~source=false, text) => {
+  let rec skip_shared = (stack, tokens) =>
     switch (tokens) {
     | [token, "(", ...rest]
-        when Option.is_some(Triggers.refractor_of_invoke_token(token)) =>
-      if (Set.mem(dropped, i)) {
-        go(i + 2, [false, ...stack], rest);
-      } else {
-        [token, ...go(i + 2, [true, ...stack], rest)];
-      }
-    | ["(", ...rest] => go(i + 1, [false, ...stack], rest)
+        when
+          Option.is_some(Triggers.refractor_of_invoke_token(token))
+          && Option.equal(
+               String.equal,
+               List.hd(after_group(1, rest)),
+               Some(")"),
+             ) =>
+      skip_shared([false, ...stack], rest)
+    | _ => go(stack, tokens)
+    }
+  and go = (stack, tokens) =>
+    switch (tokens) {
+    | [token, "(", ...rest]
+        when Option.is_some(Triggers.refractor_of_invoke_token(token)) => [
+        token,
+        ...source
+             ? skip_shared([true, ...stack], rest)
+             : go([true, ...stack], rest),
+      ]
+    | ["(", ...rest] => go([false, ...stack], rest)
     | [")", ...rest] =>
       switch (stack) {
-      | [true, ...stack] => [")", ...go(i + 1, stack, rest)]
-      | [false, ...stack] => go(i + 1, stack, rest)
+      | [true, ...stack] => [")", ...go(stack, rest)]
+      | [false, ...stack] => go(stack, rest)
       | [] => tokens
       }
     | [token, ...rest] when Token.is_implicit_hole_marker(token) =>
-      go(i + 1, stack, rest)
-    | [token, ...rest] => [token, ...go(i + 1, stack, rest)]
+      go(stack, rest)
+    | [token, ...rest] => [token, ...go(stack, rest)]
     | [] => []
     };
-  go(0, [], tokens_of(text));
+  go([], tokens_of(text));
 };
 
 /* Every saved trigger must cover the same tokens, even if typing also agrees. */
-let keeps_probes = (~dropped=Int.Set.empty, text, loaded) =>
+let keeps_probes = (text, loaded) =>
   List.equal(
     String.equal,
-    probe_coverage(~dropped, text),
+    probe_coverage(~source=true, text),
     probe_coverage(MarkerParse.to_text(loaded)),
   );
 
@@ -487,66 +374,44 @@ let outcome = (text: string): outcome => {
      source and grammar independently below. */
   let probed =
     List.exists(tokens_of(text), ~f=Triggers.is_refractor_trigger);
-  let has_dropped =
-    switch (fast) {
-    | Ok({ dropped_refractors, _ }) => !Set.is_empty(dropped_refractors)
-    | Error(_) => false
-    };
   let moved = !kept && probe_can_change(text);
   let editor =
     switch (fast) {
-    | Ok({ zipper: loaded, _ }) when moved =>
+    | Ok((_, loaded)) when moved =>
       editor_zipper(MarkerParse.to_text(loaded)) |> Option.value_exn
     | Ok(_)
     | Error(_) => typed
     };
   let on_loading = holds =>
-    Option.for_all(Result.ok(fast), ~f=(loaded: PersistentZipper.loaded) =>
-      holds(loaded)
+    Option.for_all(Result.ok(fast), ~f=((woven, loaded)) =>
+      holds(woven, loaded)
     );
   let (excused, broken) =
     [
       ("editor_keeps_the_text", kept),
       (
         "keeps_probes",
-        !probed
-        || on_loading(({ zipper: loaded, dropped_refractors, _ }) =>
-             keeps_probes(~dropped=dropped_refractors, text, loaded)
-           ),
+        !probed || on_loading((_, loaded) => keeps_probes(text, loaded)),
       ),
       (
         "groups_probes",
         !probed
         || Option.for_all(term, ~f=t =>
-             on_loading(({ zipper: loaded, _ }) =>
-               groups_probes(text, t, loaded)
-             )
+             on_loading((_, loaded) => groups_probes(text, t, loaded))
            ),
       ),
       (
-        "positions_match_source",
-        on_loading(({ zipper: loaded, grouping_parens, _ }) =>
-          positions_match_source(~grouping_parens, ~text, ~loaded)
-        ),
-      ),
-      (
         "loads_the_program",
-        on_loading(({ zipper: loaded, _ }) =>
-          loads_the_program(~loaded, ~editor)
-        ),
+        on_loading((_, loaded) => loads_the_program(~loaded, ~editor)),
       ),
       (
         "loads_the_text",
-        on_loading(({ zipper: loaded, _ }) =>
-          loads_the_text(~loaded, ~editor)
-        ),
+        on_loading((_, loaded) => loads_the_text(~loaded, ~editor)),
       ),
       (
         "weaves_the_program",
         Option.is_none(term)
-        || on_loading(({ segment: woven, _ }) =>
-             weaves_the_program(~woven, ~editor)
-           ),
+        || on_loading((woven, _) => weaves_the_program(~woven, ~editor)),
       ),
       (
         "parses_the_program",
@@ -559,11 +424,9 @@ let outcome = (text: string): outcome => {
          holds ? None : Some(property)
        )
     |> List.partition_tf(~f=property =>
-         String.equal(property, "editor_keeps_the_text")
-         && has_dropped
-         || List.exists(exceptions, ~f=((excused, applies)) =>
-              String.equal(excused, property) && applies(text)
-            )
+         List.exists(exceptions, ~f=((excused, applies)) =>
+           String.equal(excused, property) && applies(text)
+         )
        );
   {
     speed:
@@ -778,55 +641,6 @@ let gen_probed_expression = {
   let* suffix =
     oneof_list([["+", "3"], ["*", "3"], ["-", "3"], [";", "z"]]);
   pure(prefix @ [marked] @ suffix);
-};
-
-/* Incomplete or slow-parsed programs with nested triggers 2 to 4 deep (same
-   and different kinds), text after triggers at each depth, and outer triggers
-   enclosing precedence-dropped inner triggers. */
-let gen_slow_probed_expression = {
-  open QCheck.Gen;
-  let mark =
-    oneof_list(["^^probe", "^^statics", "^^probe_table", "^^probe_card"]);
-  let pad =
-    oneof_weighted([(4, pure("")), (1, pure(" ")), (1, pure("\n  "))]);
-  let wrap1 = body => {
-    let* m = mark;
-    let* l = pad;
-    let+ r = pad;
-    m ++ "(" ++ l ++ body ++ r ++ ")";
-  };
-  let* x = oneof_list(["1", "x", "f()"]);
-  let* depth = int_range(2, 4);
-  let step = (acc, k) => {
-    let* wrapped = wrap1(acc);
-    if (k == 0) {
-      pure(wrapped);
-    } else {
-      oneof_list([
-        wrapped,
-        wrapped ++ " + 2",
-        "1 + " ++ wrapped,
-        wrapped ++ " * 3",
-        wrapped ++ " :: xs",
-        "let a = 1 in " ++ wrapped,
-      ]);
-    };
-  };
-  let rec nest = (k, acc) =>
-    if (k <= 0) {
-      pure(acc);
-    } else {
-      let* next = step(acc, k - 1);
-      nest(k - 1, next);
-    };
-  let* body = nest(depth, x);
-  oneof_list([
-    body ++ "; y : (1, 2)",
-    body ++ "; 1 + +",
-    "let b = " ++ body,
-    "if true then " ++ body,
-    "(" ++ body ++ "; y",
-  ]);
 };
 
 /* Empty brackets mostly stay `[]`: with a gap in them Menhir gives up. */
@@ -1507,45 +1321,6 @@ let tests = (
         };
       },
     ),
-    Alcotest.test_case(
-      "slow-parse parse_with_positions matches source on nested triggers",
-      `Quick,
-      () =>
-      List.iter(
-        [
-          "^^probe(^^probe(^^probe(x) + 1)); y : (1, 2)",
-          "^^probe(^^probe(^^probe(x) + 2) * 3); y : (1, 2)",
-          "^^probe(^^probe(^^probe(x) :: xs) :: ys); z : (1, 2)",
-          "^^probe(^^probe(1 + ^^probe(x)) * 2); y : (1, 2)",
-          "(^^probe(^^probe(let a = 1 in ^^probe(x)) + 2)); y : (1, 2)",
-          "^^statics(^^probe(1 + ^^statics(x)) * 2); y : (1, 2)",
-          "^^probe(^^probe(^^probe(x) + 2) * 3); 1 + +",
-          "let b = ^^probe(^^probe(^^probe(x) + 2) * 3)",
-          "let b = ^^probe_table( ^^probe_table(1 + ^^probe_table(let a = 1 in ^^probe_table(1) )) + 2)",
-          "(^^probe(^^probe(^^probe(x) + 2) * 3); y",
-        ],
-        ~f=text =>
-        switch (
-          PersistentZipper.parse_with_positions(
-            ~source="test",
-            ~root=Exp,
-            text,
-          )
-        ) {
-        | Some((zipper, measured)) =>
-          switch (reported_tokens(measured, segment(zipper))) {
-          | Some(reported) =>
-            Alcotest.(check(bool))(
-              text,
-              true,
-              token_positions_match(reported, source_tokens(text)),
-            )
-          | None => Alcotest.fail("lost tile: " ++ text)
-          }
-        | None => Alcotest.fail("parse failed: " ++ text)
-        }
-      )
-    ),
   ]
   @ QuickAndSlow.law(
       ~quick=4,
@@ -1559,13 +1334,6 @@ let tests = (
         check_agreement(~must_load=true, text);
         true;
       },
-    )
-  @ QuickAndSlow.law(
-      ~quick=4,
-      ~count=100,
-      "slow-parse positions match source on nested triggers",
-      QCheck.make(~print=Fn.id, gen_slow_probed_expression),
-      slow_positions_match_source,
     )
   @ random_texts,
 );

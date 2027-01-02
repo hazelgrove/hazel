@@ -2975,11 +2975,6 @@ let deep_tile_complete = {
   seg => !has_incomplete(seg);
 };
 
-let invocation = (trigger, seg): t => [
-  Piece.mk_tile(Form.classify_label(Exp, [trigger]), []),
-  Piece.mk_tile((Form.Compound(Ap), Sort.Exp), [seg]),
-];
-
 let mk_duo = (sort: Sort.t, seg: t): Piece.t =>
   Piece.mk_tile(Form.parens_form(sort), [seg]);
 

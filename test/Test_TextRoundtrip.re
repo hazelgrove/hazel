@@ -674,7 +674,7 @@ let fast_slow_case = (~require_fast, typed) =>
         if (require_fast) {
           switch (PersistentZipper.fast_load(~root=Exp, text)) {
           | Error(why) => fail("fast load failed: " ++ why)
-          | Ok({ zipper: z, _ }) => z
+          | Ok((_, z)) => z
           };
         } else {
           switch (

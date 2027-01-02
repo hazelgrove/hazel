@@ -18,12 +18,7 @@ type lexed = {
 let lex_with_gaps: string => option(lexed);
 /* Convert Menhir's parse directly, retaining the source's hole tokens. */
 let term_of_lexed: lexed => option(Language.Exp.t);
-/* Restore source gaps and refractor triggers in a bare segment (with
-   projectors expanded and refractor triggers absent), unwrapping only the
-   editor-added grouping parentheses recorded in `grouping_parens`. Returns
-   None if the source cannot be lexed or does not match the segment. */
-let with_source_gaps:
-  (~grouping_parens: Util.Id.Set.t=?, string, Segment.t) => option(Segment.t);
+let with_source_gaps: (string, Segment.t) => Segment.t;
 type materialize = (string, Segment.t) => option(Piece.t);
 /* Whether two float tokens spell the same float */
 let float_equal_toks: (string, string) => bool;
@@ -33,11 +28,6 @@ let group_targets:
 type parsed = {
   segment: Segment.t,
   refractors: list((Util.Id.t, string)),
-  /* Token indices in `lex_with_gaps` of refractor triggers that were replaced
-     by a later-closing trigger targeting the same root id. */
-  dropped_refractors: Core.Int.Set.t,
-  /* Tile IDs of grouping parentheses inserted by `group_targets`. */
-  grouping_parens: Util.Id.Set.t,
   targets: list(target),
 };
 let parsed_of_text:

@@ -900,15 +900,17 @@ let fast_paste =
       )
     ) {
     | Error(why) => Error("parse bailed — " ++ why)
-    | Ok({ segment, refractors, targets, _ }) =>
+    | Ok({ segment, refractors, targets }) =>
       switch (FastParse.as_typed(~place=Insert.place(z, ~root), segment)) {
       | None => Error("typed, it has other tokens")
       | Some(segment) =>
-        Ok(
-          splice(z, segment)
-          |> group_pasted_targets(~root, targets)
-          |> Triggers.apply_refractors(refractors),
-        )
+        let z = splice(z, segment);
+        let z =
+          switch (targets) {
+          | [] => z
+          | _ => group_pasted_targets(~root, targets, z)
+          };
+        Ok(Triggers.apply_refractors(refractors, z));
       }
     }
   };

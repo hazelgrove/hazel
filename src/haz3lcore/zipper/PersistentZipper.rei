@@ -10,22 +10,9 @@ let persist_changed: (~original: Zipper.t, Zipper.t) => option(t);
 let of_text: string => t;
 let of_slide_text: string => t;
 let slow_parse_note: (~source: string, ~why: string, string) => string;
-type loaded = {
-  segment: Segment.t,
-  zipper: Zipper.t,
-  dropped_refractors: Core.Int.Set.t,
-  grouping_parens: Util.Id.Set.t,
-};
 /* The fast reading before and after loading, without the file's final newline. */
-let fast_load: (~root: Sort.t, string) => Core.result(loaded, string);
-/* Measure every piece of `zipper` at its position in `source`, expanding
-   projectors and restoring refractor triggers and source gaps directly from
-   `source`. */
-let source_positions:
-  (~grouping_parens: Util.Id.Set.t=?, string, Zipper.t) => Measured.t;
-/* Parse text (fast-first) and measure its source positions in one pass. */
-let parse_with_positions:
-  (~source: string, ~root: Sort.t, string) => option((Zipper.t, Measured.t));
+let fast_load:
+  (~root: Sort.t, string) => Core.result((Segment.t, Zipper.t), string);
 let parse_text: (~source: string, ~root: Sort.t, string) => option(Zipper.t);
 let from_backup_text: (string, ~root: Sort.t) => Zipper.t;
 let unpersist: (t, ~root: Sort.t) => Zipper.t;

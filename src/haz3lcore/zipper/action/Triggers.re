@@ -188,7 +188,16 @@ let refractor_to_invoke =
     | Some(opt) => "_" ++ opt
     | None => ""
     };
-  Segment.invocation(Token.mk_projector_invoke(kind) ++ opt_suffix, seg);
+  [
+    Piece.mk_tile(
+      Form.classify_label(
+        Exp,
+        [Token.mk_projector_invoke(kind) ++ opt_suffix],
+      ),
+      [],
+    ),
+    Piece.mk_tile((Form.Compound(Ap), Sort.Exp), [seg]),
+  ];
 };
 
 /* Text-only version using Unicode brackets for CLI output.
