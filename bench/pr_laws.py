@@ -37,7 +37,8 @@ def report(path, status):
     # junit's printer uses numeric references for controls, illegal in XML
     # 1.0. merge_junit.js drops them, but single-process replays bypass it.
     try:
-        xml = re.sub(rb"&#(?:[0-8]|1[124-9]|2[0-9]|3[01]);", b"", path.read_bytes())
+        xml = re.sub(rb"&#27;\[[0-9;]*m", b"", path.read_bytes())
+        xml = re.sub(rb"&#(?:[0-8]|1[124-9]|2[0-9]|3[01]);", b"", xml)
         suite = ET.fromstring(xml).find("testsuite")
     except (OSError, ET.ParseError) as error:
         raise Incomplete(f"the runner left no complete report (exit {status})") from error

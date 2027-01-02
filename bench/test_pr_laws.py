@@ -121,7 +121,8 @@ class Reports(unittest.TestCase):
 
     def test_error_body_is_the_counterexample(self):
         cases = self.read('<testcase classname="HazelTests.A" name="a law&amp;b">'
-                          '<error message="test crashed">x &lt; y\n(after 3 shrink steps)</error>'
+                          '<error message="test crashed">&#27;[31mx&#27;[0m &lt; y\n'
+                          '(after 3 shrink steps)</error>'
                           '</testcase>')
         self.assertEqual(cases[("HazelTests.A", "a law&b")], "x < y\n(after 3 shrink steps)")
 
