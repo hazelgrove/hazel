@@ -1091,6 +1091,35 @@ let labeled_lets = {
   );
 };
 
+/* A positional tuple pattern takes omitted labels from a labeled tuple
+   literal definition and evaluates without a label cast failure (#3929). */
+let deferred_labeled_let = (~inexhaustive, what, src, expected) =>
+  Alcotest.test_case(
+    what,
+    `Quick,
+    () => {
+      let exp = parse_exp(src);
+      let (map, elab) =
+        Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+      let marks = errors(map) |> List.concat_map(~f=snd);
+      switch (marks) {
+      | [] when !inexhaustive => ()
+      | [InexhaustiveMatch([], Pat(_))] when inexhaustive => ()
+      | _ =>
+        Alcotest.failf(
+          "Unexpected marks in %s: [%s]",
+          src,
+          String.concat(~sep=", ", messages(map)),
+        )
+      };
+      Test_Evaluator_Prelude.evaluation_test(
+        what,
+        parse_exp(expected),
+        elab,
+      );
+    },
+  );
+
 /* A field constrained by the pattern still rejects a labeled definition. */
 let constrained_field = (what, src) =>
   Alcotest.test_case(
@@ -1122,6 +1151,24 @@ let tests = (
   labeled_lets
   @ sibling_law
   @ [
+    deferred_labeled_let(
+      ~inexhaustive=true,
+      "A literal tuple pattern takes labels from a labeled literal (#3929)",
+      "let (0, x) = (a=0, b=1) in x",
+      "1",
+    ),
+    deferred_labeled_let(
+      ~inexhaustive=true,
+      "Nested literal tuple patterns take labels from nested labeled literals",
+      "let (0, (1, x)) = (a=0, b=(c=1, d=2)) in x",
+      "2",
+    ),
+    deferred_labeled_let(
+      ~inexhaustive=false,
+      "A nested positional tuple pattern takes labels from a labeled literal",
+      "let ((a, b), x) = (p=(c=1, d=2), q=3) in a",
+      "1",
+    ),
     constrained_field(
       "A written field type constrains the definition",
       "fun x : (a=Int, Int) -> let (y : Int, _) = x in y",
