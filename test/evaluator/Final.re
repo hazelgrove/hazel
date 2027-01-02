@@ -484,21 +484,25 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
       );
     List.exists(entries, ~f=TupleEntry.label_unknown) ? Some(Hole) : why;
   };
-  let patterns = (~site=Exp.rep_id(e), ps, v, why) =>
-    switch (
-      List.find_map(ps, ~f=p =>
-        switch (pattern(p, v)) {
-        | Select => Some(true)
-        | Blocked => Some(false)
-        | Next => None
-        }
-      )
-    ) {
-    | Some(true) => stuck()
-    /* An observation the scrutinee cannot supply, including through a
-       cast demanded by the pattern. */
-    | Some(false) => Option.first_some(why, failed)
-    | None =>
+  let rec patterns = (~site=Exp.rep_id(e), ps, v, why) =>
+    switch (ps) {
+    | [p, ...rest] =>
+      switch (pattern(p, v)) {
+      | Next => patterns(~site, rest, v, why)
+      | Select => stuck()
+      | Blocked => Option.first_some(why, failed)
+      | ThroughHole =>
+        /* Filling the hole can hand the value to a later alternative. */
+        let possible = p =>
+          switch (pattern(p, v)) {
+          | Next => false
+          | ThroughHole
+          | Select
+          | Blocked => true
+          };
+        List.exists(rest, ~f=possible) ? Some(Hole) : stuck();
+      }
+    | [] =>
       switch (why) {
       | Some(_) => why
       | None =>

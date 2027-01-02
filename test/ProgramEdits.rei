@@ -34,6 +34,8 @@ type edit =
   | Break_signature(int, string, bool)
   /* a number or pattern literal, and whether to edit a derivation term */
   | Number(int, bool)
+  /* Erase a binder or fill a pattern hole with a name or wildcard. */
+  | Binder(int, option(string))
   | Label(int, Label.term)
   /* a variable, and whether its uses are renamed too */
   | Rename(int, bool)

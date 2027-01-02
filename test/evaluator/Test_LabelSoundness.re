@@ -409,31 +409,7 @@ let soundness = (~stops=false, src: string): verdict => {
   };
 };
 
-/* Which arms of its case are marked Redundant */
-let marked_arms = (map: Statics.Map.t, exp: Exp.t): list(bool) => {
-  let redundant = ref([]);
-  let _: Exp.t =
-    Exp.map_term(
-      ~f_exp=
-        (continue, e) => {
-          switch (Exp.term_of(e)) {
-          | Match(_, rules) =>
-            redundant :=
-              List.map(rules, ~f=((p, _)) =>
-                switch (Statics.Map.lookup(Pat.rep_id(p), map)) {
-                | Some(info) =>
-                  List.exists(Info.marks_of(info), ~f=Mark.is_redundant)
-                | None => false
-                }
-              )
-          | _ => ()
-          };
-          continue(e);
-        },
-      exp,
-    );
-  redundant^;
-};
+let marked_arms = Test_Statics_Prelude.marked_arms;
 
 /* The arms are numbered: arm i gives i */
 let coverage = (arms: list(string), arg: string, ty: string): verdict => {

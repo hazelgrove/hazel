@@ -534,6 +534,36 @@ let test_labeled_test = () => {
   );
 };
 
+/* Reuse the same ids and probes when a binder disappears and comes back. */
+let replay_edit = (exp, edits) => {
+  let probes: Test_Evaluator_Prelude.probes = {
+    all: true,
+    own: [],
+  };
+  check_runs(
+    ~require_comparison=true,
+    ~may_diverge=false,
+    List.map([exp, ...edits], ~f=e => (probes, e)),
+  );
+};
+
+let erase_and_fill = () =>
+  List.iter(
+    [
+      "let x = 1 in let y = 2 * 3 in x + 10",
+      "let x = 2 * 3 in x + 1",
+      "(fun x -> x + 1)(2 * 3)",
+      "case [1, 2] | x::rest => rest | [] => [] end",
+      "case 5 | x => x + 1 | _ => 8 end",
+    ],
+    ~f=src => {
+      let exp = Test_Evaluator_Prelude.parse_exp(src);
+      let erased = ProgramEdits.apply(Binder(0, None), exp);
+      let filled = ProgramEdits.apply(Binder(0, Some("edited")), erased);
+      replay_edit(exp, [erased, filled, erased]);
+    },
+  );
+
 let tests = (
   "Evaluator.IncrTypes",
   edit_programs(~module_types=false, ~shadows=false, "programs that run")
@@ -565,6 +595,30 @@ let tests = (
       "An edit to a value beside a signature hole",
       `Quick,
       test_edits_around_signatures,
+    ),
+    Alcotest.test_case("Erase and fill a binder", `Quick, erase_and_fill),
+    Alcotest.test_case(
+      "A later branch starts matching and the earlier one must wait",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "case 5 + 5 | ? => 1 + 1 | 6 => 2 end",
+          "let f = fun x -> case x | ? => 1 + 1 | 6 => 2 end in f(10) + f(4)",
+          "case (10, 2 * 3) | (?, y) => y + 1 | (6, _) => 2 end",
+        ],
+        ~f=src => {
+          let exp = AtOnce.exp(src);
+          let want =
+            AtOnce.exp(
+              String.substr_replace_first(src, ~pattern="6", ~with_="10"),
+            );
+          let edited =
+            List.init(8, ~f=i => ProgramEdits.apply(Number(i, false), exp))
+            |> List.find_exn(~f=Alcotest.equal(testable_as_shown, want));
+          replay_edit(exp, [edited, exp]);
+        },
+      )
     ),
     Alcotest.test_case(
       "Editing the pattern can change which arm matches",

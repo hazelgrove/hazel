@@ -735,11 +735,9 @@ module Transition = (EV: EV_MODE) => {
       and. d1' =
         req_final(req(env), d1 => Let1(dp, d1, d2) |> wrap_ctx, d1);
       let.wrap_closure _ = (env, Let(dp, d1', d2) |> rewrap);
-      let { matches, samples } = matches(targets, dp, d1');
-      switch (matches) {
-      | IndetMatch
-      | DoesNotMatch => Indet
-      | Matches(bindings) =>
+      switch (take_branch(targets, d1', [(dp, d2)])) {
+      | None => Indet
+      | Some({ bindings, samples, _ }) =>
         let env' = Environment.add_bindings(env, bindings);
         body_step(
           LetBind(step_vars(dp)),
@@ -1124,11 +1122,9 @@ module Transition = (EV: EV_MODE) => {
         /* One that takes no argument is no function. */
         | Constructor(_) => Ascriptions.is_nullary(d1') ? Indet : Constructor
         | Fun(dp, d3, closure_env) =>
-          let matches = matches(targets, dp, d2');
-          switch (matches.matches) {
-          | IndetMatch
-          | DoesNotMatch => Indet
-          | Matches(added_env) =>
+          switch (take_branch(targets, d2', [(dp, d3)])) {
+          | None => Indet
+          | Some({ bindings: added_env, samples, _ }) =>
             let env'' =
               Environment.add_bindings(scope_of(closure_env), added_env);
             body_step(
@@ -1142,11 +1138,11 @@ module Transition = (EV: EV_MODE) => {
                 RecordPatMatch({
                   pat: dp,
                   rhs: d2,
-                  samples: matches.samples,
+                  samples,
                 }),
               ],
             );
-          };
+          }
         | BuiltinFun(ident) =>
           if (String.equal(ident, "print")) {
             /* Println for probes study */
@@ -1559,30 +1555,18 @@ module Transition = (EV: EV_MODE) => {
       let. _ = otherwise(env, d1 => Match(d1, rules) |> rewrap)
       and. d1' =
         req_final(req(env), d1 => MatchScrut(d1, rules) |> wrap_ctx, d1);
-      let rec next_rule = (
-        fun
-        | [] => None
-        | [(dp, d2), ...rules] => {
-            let matches = matches(targets, dp, d1');
-            switch (matches.matches) {
-            | Matches(env') => Some((dp, env', d2, matches.samples))
-            | DoesNotMatch => next_rule(rules)
-            | IndetMatch => None
-            };
-          }
-      );
-      switch (next_rule(rules)) {
-      | Some((dp, env', d2, samples)) =>
+      switch (take_branch(targets, d1', rules)) {
+      | Some({ pat, body, bindings, samples }) =>
         body_step(
-          CaseApply(step_vars(dp)),
-          Environment.add_bindings(env, env'),
-          d2,
+          CaseApply(step_vars(pat)),
+          Environment.add_bindings(env, bindings),
+          body,
           /* Use the pre-req_final scrutinee `d1` (not `d1'`) so dirty
            * propagation walks its stable source ids, which carry cache
            * entries. */
           [
             RecordPatMatch({
-              pat: dp,
+              pat,
               rhs: d1,
               samples,
             }),
@@ -1821,7 +1805,7 @@ module Transition = (EV: EV_MODE) => {
           /* Unlike an ordinary let, this pattern may still export a
              member, even when its name is not yet known. */
           | Matches(_) when Pat.has_hole_binder(dp) => Indet
-          | Matches(env') =>
+          | Matches({ bindings: env', _ }) =>
             let prefix' =
               List.fold_left(
                 ~f=
