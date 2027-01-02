@@ -133,15 +133,17 @@ let relabel = (~old_name: Token.t, name: Token.t, t: Tile.t): option(Tile.t) => 
    nonempty selection stays nonempty even within a shortened token. */
 let fix_caret = (ids: Id.Set.t, name, z: Zipper.t): Zipper.t => {
   let fit = (~ending, piece: option(Piece.t), caret: CaretBase.t) =>
-    switch (caret, piece) {
-    | (Inner(n), Some(Tile(t))) when Id.Set.mem(ids, t.id) =>
-      let last = Token.length(name) - 2;
-      last < 0 || ending && n > last ? CaretBase.Outer : Inner(min(n, last));
-    | (Outer, _)
-    | (
-        Inner(_),
-        Some(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) | None,
-      ) => caret
+    switch (caret) {
+    | Outer => CaretBase.Outer
+    | Inner(n) =>
+      switch (piece) {
+      | Some(Tile(t)) when Id.Set.mem(ids, t.id) =>
+        let last = Token.length(name) - 2;
+        last < 0 || ending && n > last
+          ? CaretBase.Outer : Inner(min(n, last));
+      | Some(Tile(_) | Grout(_) | Secondary(_) | Projector(_))
+      | None => caret
+      }
     };
   let sel = z.selection;
   if (Selection.is_empty(sel)) {
