@@ -442,10 +442,10 @@ let iter_markdown ?(prose_block = fun _ -> ()) ?(code_span = fun _ _ -> ())
         flush ();
         paragraph := false))
     else if Str.string_match marker line 0 then (
+      let m_end = Str.match_end () in
       flush ();
       if !in_comment then block ~base_indent lineno line
       else
-        let m_end = Str.match_end () in
         let col = base_indent + m_end in
         list_indent := col;
         paragraph := false;
