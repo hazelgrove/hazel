@@ -310,6 +310,13 @@ let presented_here =
       )
     | None => ci
     }
+  | Some(InfoTPat({ user_term: { term: Parens(inner), _ }, marks: [], _ })) =>
+    let id = Language.TPat.(rep_id(unwrap_parens(inner)));
+    switch (Id.Map.find(info_map, id)) {
+    | Some(info) as shown when Language.Info.is_syntax_error(info) => shown
+    | Some(_)
+    | None => ci
+    };
   | Some(InfoPat({ user_term, _ })) =>
     let inner = Language.Pat.(rep_id(unannotated(user_term)));
     switch (Language.Statics.Map.lookup_pat(inner, info_map)) {
@@ -343,7 +350,24 @@ let presented = (info_map, ci) => {
     );
   switch (name) {
   | Some(_) => name
-  | None => presented_here(info_map, ci)
+  | None =>
+    switch (presented_here(info_map, ci)) {
+    | Some(Language.Info.InfoPat({ marks: [], _ } as p)) as shown =>
+      switch (
+        ErrorSites.binder_mark(~info_map, Language.Pat.rep_id(p.user_term))
+      ) {
+      | Some(mark) =>
+        Some(
+          InfoPat({
+            ...p,
+            marks: [mark],
+          }),
+        )
+      | None => shown
+      }
+    /* Borrowing is exclusive to unmarked patterns. Preserve every other reading and any local error. */
+    | shown => shown
+    }
   };
 };
 

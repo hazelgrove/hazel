@@ -1629,7 +1629,7 @@ let coverage_tests =
             false,
             List.exists(
               errors,
-              ~f=Test_ErrorPrint.contains("Match is not exhaustive"),
+              ~f=Test_ErrorPrint.contains("is inexhaustive"),
             ),
           );
         },
