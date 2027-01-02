@@ -198,6 +198,7 @@ let is_apart = (~loading, ~last, z: Zipper.t, cs) =>
    left. */
 let type_keys =
     (
+      ~on_projector,
       ~loading,
       ~name: string,
       ~root,
@@ -209,6 +210,7 @@ let type_keys =
   let z =
     try(
       Settle.type_text(
+        ~on_projector?,
         ~loading,
         ~auto_indent=false,
         ~apart=is_apart(~loading, ~last, z, cs),
@@ -625,27 +627,74 @@ let read =
       ~last="",
       ~loading=false,
       ~name,
+      ~spans=?,
       ~within_budget=() => true,
       ~min_segment_size,
       ~root,
       z,
       str,
     ) => {
+  let record = Option.map(spans, ~f=SourceSpans.start);
+  /* Expansion replaces the invocation tile. Save the two IDs until the
+     key commits, as restoring a cut can cause that key to be retried. */
+  let replacement = ref(None);
+  let on_projector =
+    Option.map(spans, ~f=(spans, trigger, projector) =>
+      replacement := Some((spans, trigger, projector))
+    );
+  /* A closing probe has disappeared by now, so its ')' belongs to no
+     adjacent piece. A hole inserted
+     just before a token has a position but consumes no input. */
+  let record_keys = (~closes_trigger, keys, next: Zipper.t) =>
+    Option.iter(
+      record,
+      ~f=write => {
+        let side: Util.Direction.t =
+          switch (next.caret) {
+          | Outer => Left
+          | Inner(_) => Right
+          };
+        let id =
+          if (closes_trigger) {
+            Option.map(
+              replacement^,
+              ~f=((spans, trigger, projector)) => {
+                SourceSpans.materialize(spans, trigger, projector);
+                projector;
+              },
+            );
+          } else {
+            let+ (piece, before) = Relatives.pop(side, next.relatives);
+            switch (Siblings.neighbor(Left, before.siblings)) {
+            | Some(Grout(g)) => write(~id=g.id, "")
+            | Some(Tile(_) | Secondary(_) | Projector(_))
+            | None => ()
+            };
+            Piece.id(piece);
+          };
+        write(~id?, String.concat(keys));
+      },
+    );
   let rec go = (~last, settled, cuts, chars, z: Zipper.t, cs) =>
     switch (cs) {
     | _ when !within_budget() => Error(Budget_exceeded)
     | [] => Ok((settled, put_back(z, cuts)))
     | [_, ..._] =>
-      switch (type_keys(~loading, ~name, ~root, ~last, z, cs)) {
+      replacement := None;
+      switch (type_keys(~on_projector, ~loading, ~name, ~root, ~last, z, cs)) {
       | None => Error(Typing_failed)
       | Some((next, keys, rest)) =>
         /* Let the ordinary insertion decide which delimiter this is. If
            it took in a cut, or the whole is read again, settle that key with
            its full contents. */
+        let last_key = List.last_exn(keys);
+        let closes_trigger =
+          String.equal(last_key, ")")
+          && (!loading || Option.is_some(record))
+          && expanded(~before=z, next);
         let closed =
           !loading
-          && String.equal(List.last_exn(keys), ")")
-          && expanded(~before=z, next)
+          && closes_trigger
           /* Only a lone `in` can belong to a saved member. Look at the
              assembled sibling: neighbor_token would also select the last
              shard of an inner binding that already took this `in`. */
@@ -663,8 +712,9 @@ let read =
         | ([_, ..._] as closed, cuts) =>
           go(~last, settled, cuts, chars, put_back(z, closed), cs)
         | ([], _) =>
+          record_keys(~closes_trigger, keys, next);
           let chars = chars + List.length(keys);
-          let last = List.last_exn(keys);
+          let last = last_key;
           let split =
             chars >= min_segment_size && is_blank(last)
               ? split(~root, settled, cuts, next) : None;
@@ -673,7 +723,7 @@ let read =
           | Some((settled, cuts, z)) => go(~last, settled, cuts, 0, z, rest)
           };
         };
-      }
+      };
     };
   go(~last, [], [], 0, z, keys_of(str));
 };
@@ -710,6 +760,7 @@ let restore = ((settled, z: Zipper.t)) =>
 let to_zipper =
     (
       ~root,
+      ~spans=?,
       ~loading=false,
       ~was: option(Zipper.t)=?,
       ~zipper_init=Zipper.init(),
@@ -723,6 +774,7 @@ let to_zipper =
     );
   read(
     ~last?,
+    ~spans?,
     ~loading,
     ~name="to_zipper",
     ~min_segment_size=1,

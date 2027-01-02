@@ -10,10 +10,7 @@ open Language;
    A mark is drawn on more, or on another term, in two cases: the parentheses
    around a tuple are drawn as part of it, and a projection's label is drawn by
    its projection (`.b` as one postfix operator). */
-let located =
-    (~info_map: Statics.Map.t, ~measured: Measured.t, id: Id.t): option(Id.t) => {
-  let is_measured = id =>
-    Option.is_some(Measured.find_opt_by_id(id, measured));
+let located_by = (~info_map: Statics.Map.t, ~is_measured, id: Id.t) => {
   let rec on_body = e => {
     open Util.OptUtil.Syntax;
     let* body = ImplicitQuantification.split_implicit_typfun(e);
@@ -35,6 +32,13 @@ let located =
     };
   };
 };
+
+let located = (~info_map, ~measured, id) =>
+  located_by(
+    ~info_map,
+    ~is_measured=id => Option.is_some(Measured.find_opt_by_id(id, measured)),
+    id,
+  );
 
 /* The parentheses directly around the tuple or tuple type `id`, which are
    part of its syntax as the user sees it, so are drawn as part of its mark. */

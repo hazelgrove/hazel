@@ -205,6 +205,112 @@ let reads_what_is_written =
     },
   );
 
+/* Probe arguments may be padded. MakeTerm.for_projection requires an
+   unpadded term, so vary only the gaps within the test for folds. */
+let wrapped_tests = (~gap, wrapper) => {
+  open QCheck.Gen;
+  let gen = {
+    let* depth = int_range(1, 3);
+    let* prefix = oneof_list(["", "#日本#"]);
+    let+ choices = array_size(pure(2 * depth + 2), int_bound(5));
+    let text =
+      String.concat(List.init(depth, ~f=_ => wrapper ++ "(" ++ gap))
+      ++ "test false end"
+      ++ String.concat(List.init(depth, ~f=_ => gap ++ ")"));
+    prefix ++ QCheck_Util.fuzz_whitespace(choices, text);
+  };
+  QCheck.make(~print=Fn.id, gen);
+};
+
+let point_at = (text, n) => {
+  let lines = String.split(String.prefix(text, n), ~on='\n');
+  Util.Point.mk(
+    ~row=List.length(lines) - 1,
+    ~col=Util.Unicode.Width.columns_of_string(List.last_exn(lines)),
+  );
+};
+
+let has_span = (text, spans, term, start, stop) =>
+  SourceSpans.find(Language.Exp.rep_id(term), spans)
+  == Some(
+       Measured.{
+         origin: point_at(text, start),
+         last: point_at(text, stop),
+       },
+     );
+
+/* Probes are metadata. A root other than Test means the test was lost. */
+let test_span_is_written = (text, spans, term: Language.Exp.t) =>
+  switch (term.term) {
+  | Test(_) =>
+    has_span(
+      text,
+      spans,
+      term,
+      String.substr_index_exn(text, ~pattern="test"),
+      String.substr_index_exn(text, ~pattern="end") + 3,
+    )
+  | _ => false
+  };
+
+/* Each fold owns its invocation and leaves the enclosed test its own span. */
+let fold_spans_are_written = (text, spans, term) => {
+  let rec check = (term: Language.Exp.t, start, stop) =>
+    if (start == String.substr_index_exn(text, ~pattern="test")) {
+      test_span_is_written(text, spans, term);
+    } else {
+      switch (term.term) {
+      | Projector({ kind: Fold, _ }, inner) =>
+        has_span(text, spans, term, start, stop)
+        && check(inner, start + String.length("^^fold("), stop - 1)
+      /* Each generated invocation must have its own fold. */
+      | _ => false
+      };
+    };
+  check(
+    term,
+    String.substr_index_exn(text, ~pattern="^^fold"),
+    String.length(text),
+  );
+};
+
+let both_parsers = (property, text) => {
+  let spans = ref(SourceSpans.empty);
+  let check = z =>
+    property(text, spans^, MakeTerm.from_zip_for_sem(z, ~root=Exp).term);
+  let (_, fast) =
+    PersistentZipper.fast_load(~spans, ~root=Exp, text)
+    |> Result.ok_or_failwith;
+  let first = check(fast);
+  let slow = MarkerParse.of_text(~spans, ~root=Exp, text) |> Option.value_exn;
+  let second = check(slow);
+  if (!first || !second) {
+    QCheck.Test.fail_reportf(
+      "Written spans: fast=%b recovery=%b in %S",
+      first,
+      second,
+      text,
+    );
+  };
+  true;
+};
+
+let written_spans =
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=100,
+    "a test spans exactly its written text through nested probes",
+    wrapped_tests(~gap=" ", "^^probe"),
+    both_parsers(test_span_is_written),
+  )
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=100,
+      "each fold spans its own invocation around a test",
+      wrapped_tests(~gap="", "^^fold"),
+      both_parsers(fold_spans_are_written),
+    );
+
 let tests = (
   "FastParse",
   [
@@ -679,5 +785,6 @@ let tests = (
       [verbatim(name, src), semantic(name, src)]
     )
   @ [verbatim("graph module chunk", EditorWork.graph_module)]
-  @ reads_what_is_written,
+  @ reads_what_is_written
+  @ written_spans,
 );
