@@ -99,7 +99,14 @@ let apply_overlay_action =
       let new_z = Materialize.all(new_z, ~root=Exp);
       let new_editor_model = Editor.Model.mk(new_z, ~root=Exp);
       let new_cws =
-        CodeWithStatics.Model.mk(~dynamics=editor.dynamics, new_editor_model);
+        CodeWithStatics.Model.mk(
+          ~statics={
+            ...CachedStatics.empty,
+            ana: editor.statics.ana,
+          },
+          ~dynamics=editor.dynamics,
+          new_editor_model,
+        );
 
       if (!List.is_empty(paths_to_expand)) {
         let expand_action = AgentContext.Update.Expand(paths_to_expand);

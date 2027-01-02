@@ -1196,6 +1196,34 @@ let config_structural_edit_rejects_type_error = () => {
     true,
     Result.is_error(res),
   );
+  /* An overlay tool earlier in the same multi-tool turn must keep [ana]. */
+  let (agent', probed) =
+    switch (
+      Web.AgentToolCallHandler.update(
+        ~settings=Web.Settings.Model.init,
+        ProbeAction(PlaceProbe(["shortcuts"])),
+        agent,
+        cell.editor,
+        chat_id,
+      )
+    ) {
+    | Ok(pair) => pair
+    | Error(_) => fail("expected probe placement to succeed")
+    };
+  let after_probe =
+    Web.AgentToolCallHandler.update(
+      ~settings=Web.Settings.Model.init,
+      EditorAction(Update(Body, "shortcuts", "1 + 2")),
+      agent',
+      probed,
+      chat_id,
+    );
+  check(
+    bool,
+    "update_body after place_probe in the same turn still rejects settings type error",
+    true,
+    Result.is_error(after_probe),
+  );
 };
 
 let tests = [
