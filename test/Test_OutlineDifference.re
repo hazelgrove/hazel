@@ -749,8 +749,9 @@ let form_examples = {
   );
 };
 
-/* One edit in any kind of container, at any place and in any order, is the one
-   named and marked, and everything beside it, a `?` too, counts as agreeing. */
+/* One edit in any kind of container, at any place, is the one named and marked,
+   and everything beside it, a `?` too, counts as agreeing. Members and variants
+   may be in any order, but the order of a tuple's entries is part of its type. */
 let form_mismatch = ((container, edit, siblings, slot, with_hole)) => {
   let int_ty = Typ.fresh(Atom(Int));
   let bool_ty = Typ.fresh(Atom(Bool));
@@ -820,7 +821,7 @@ let form_mismatch = ((container, edit, siblings, slot, with_hole)) => {
           has_hole
             ? [TupleEntry.labeled("h", actual ? hole_ty : str_ty)] : []
         );
-      Typ.fresh(Prod(actual ? List.rev(entries) : entries));
+      Typ.fresh(Prod(entries));
     | UnlabeledProd =>
       Typ.fresh(
         Prod(
