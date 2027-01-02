@@ -61,7 +61,7 @@ let in_store = (part): bool => {
       | Lessons =>
         List.map(TutorialSettings.lessons, ~f=l => Store.Tutorial(l.id)) |> at
       | Exercises =>
-        List.map(ExerciseSettings.exercises, ~f=spec =>
+        List.map(ExerciseSettings.exercises(), ~f=spec =>
           Store.Exercise(ExercisesMode.Model.id_of_spec(spec))
         )
         |> at
@@ -102,7 +102,7 @@ let kind_of = (e: ExercisesMode.Model.exercise) =>
   };
 
 let index_of_kind = kind =>
-  List.findi_exn(ExerciseSettings.exercises, ~f=(_, spec) =>
+  List.findi_exn(ExerciseSettings.exercises(), ~f=(_, spec) =>
     Poly.equal(
       kind,
       kind_of(
@@ -143,7 +143,7 @@ let leaving_saves =
   });
 
 let exercise_after = i =>
-  exercise((i + 1) % List.length(ExerciseSettings.exercises));
+  exercise((i + 1) % List.length(ExerciseSettings.exercises()));
 
 let leaving_an_exercise = kind => {
   let i = index_of_kind(kind);
@@ -336,7 +336,7 @@ let undo_of_instructor_toggle =
   });
 
 let stored_exercise = kind =>
-  List.nth_exn(ExerciseSettings.exercises, index_of_kind(kind))
+  List.nth_exn(ExerciseSettings.exercises(), index_of_kind(kind))
   |> ExercisesMode.Model.id_of_spec
   |> (id => Store.key_to_string(Exercise(id)))
   |> HazelDB.kv_get
@@ -354,7 +354,7 @@ let instructor_edits = () => {
   ];
   let goal =
     switch (
-      List.nth_exn(ExerciseSettings.exercises, index_of_kind(`Derivation))
+      List.nth_exn(ExerciseSettings.exercises(), index_of_kind(`Derivation))
     ) {
     | Derivation(spec) =>
       DerivationExercise.Trees(List.length(spec.trees) - 1, Value)
@@ -416,7 +416,7 @@ let instructor_edits_survive_student_mode =
 let untouched_instructor_cells_are_not_stored =
   with_clean_store(() => {
     let spec =
-      List.nth_exn(ExerciseSettings.exercises, index_of_kind(`Code));
+      List.nth_exn(ExerciseSettings.exercises(), index_of_kind(`Code));
     switch (
       ExercisesMode.Model.exercise_of_spec(
         ~settings=Language.CoreSettings.on,
@@ -948,7 +948,7 @@ module Law = {
       Store.key_to_string(
         Exercise(
           ExercisesMode.Model.id_of_spec(
-            List.nth_exn(ExerciseSettings.exercises, i),
+            List.nth_exn(ExerciseSettings.exercises(), i),
           ),
         ),
       )
@@ -986,7 +986,7 @@ module Law = {
          )
       |> lesson_text;
     | Exercise(i) =>
-      let spec = List.nth_exn(ExerciseSettings.exercises, i);
+      let spec = List.nth_exn(ExerciseSettings.exercises(), i);
       ExercisesMode.Store.load_exercise(
         ~settings,
         ExercisesMode.Model.id_of_spec(spec),
