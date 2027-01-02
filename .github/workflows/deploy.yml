@@ -4,7 +4,7 @@
 #
 # Forks never reach this workflow, since a fork's pushes happen in the fork.
 # Merge-queue branches are excluded because a speculative merge commit must not
-# be published as a preview. Working branches (listed below) get none either.
+# be published as a preview. Working branches get previews via working-branch.yml.
 #
 # This job's release build is also the only thing that links src/web's `main`
 # and `worker` js_of_ocaml executables. The checks in ci.yml type-check without
@@ -16,13 +16,13 @@ on:
   push:
     branches-ignore:
       - "gh-readonly-queue/**"
-      # Working branches get no preview. Keep the list in step with ci.yml's,
-      # where it also means that they get no required checks.
+      # Working branches. Static checks compare this list with plan-checks.js.
       - "finish/**"
       - "**.partial-*"
       - "mm/suggested/**"
       - "tyvars*"
       - "small-merge-*"
+  workflow_dispatch:
 
 concurrency:
   # Per-branch: a global group has queue depth 1, so a third concurrent run
@@ -41,6 +41,13 @@ jobs:
     # Without this, GitHub's 360-min default applies.
     timeout-minutes: 45
     steps:
+      - name: Reject manual dispatch on a tag or merge queue ref
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          case "$GITHUB_REF" in
+            refs/heads/gh-readonly-queue/*|refs/tags/*) echo "::error::Expected a preview branch"; exit 1 ;;
+          esac
+
       # NOTE: position the below lines in the code between two steps
       # and uncomment them to open an ssh connection at that point:
       #- name: Debugging with ssh

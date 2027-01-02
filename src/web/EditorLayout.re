@@ -59,6 +59,7 @@ let after_display =
       ~animate,
       ~follow_rows,
     ) => {
+  ScrollWidth.watch_pane_height();
   ProbeStagger.update(~font_metrics);
   RefractorShift.update(
     ~editor_key,
@@ -72,7 +73,14 @@ let after_display =
     of_option(
       switch (restore) {
       | Some(_) => restore
-      | None => reveal ? Some(JsUtil.scroll_cursor_into_view_if_needed) : None
+      | None =>
+        Option.map(
+          reveal,
+          ~f=
+            JsUtil.scroll_cursor_into_view_if_needed(
+              ~row_height=font_metrics.row_height,
+            ),
+        )
       },
     ),
   );
