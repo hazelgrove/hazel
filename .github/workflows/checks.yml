@@ -35,10 +35,16 @@ on:
       runs-on:
         description: >
           JSON array of runner labels for Static checks and Fast checks on
-          the first attempt of a push. Defaults to ubuntu-24.04-arm. Coverage and
-          Full tests always run on ubuntu-24.04-arm: the former leaves the
-          self-hosted runners to the required checks, the latter keeps the
-          hosted fallback switch cache warm on dev.
+          the first attempt of a push. Defaults to ubuntu-24.04-arm. Coverage
+          always runs on ubuntu-24.04-arm, which leaves the self-hosted runners
+          to the required checks.
+        type: string
+        default: '["ubuntu-24.04-arm"]'
+      full-runs-on:
+        description: >
+          The same for the parts of Full tests on the first attempt of a run
+          started by hand or by Mergemageddon. On dev they always run on
+          ubuntu-24.04-arm, which keeps the hosted fallback switch cache warm.
         type: string
         default: '["ubuntu-24.04-arm"]'
     secrets:
@@ -213,7 +219,9 @@ jobs:
   FullPart:
     name: Full tests (part ${{ matrix.part }})
     if: ${{ !cancelled() && inputs.run-full }}
-    runs-on: ubuntu-24.04-arm
+    runs-on: >-
+      ${{ github.event_name == 'workflow_dispatch' && github.run_attempt == 1
+          && github.ref != 'refs/heads/dev' && fromJSON(inputs.full-runs-on) || 'ubuntu-24.04-arm' }}
     timeout-minutes: 60
     permissions:
       contents: read
