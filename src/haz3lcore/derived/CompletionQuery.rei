@@ -1,4 +1,3 @@
-let fuses_empty: (Segment.t, string) => bool;
 let chips_at_caret:
   (~seg: Segment.t=?, Zipper.t) => list(CanonicalCompletion.insertion);
 let chip_at_caret:
