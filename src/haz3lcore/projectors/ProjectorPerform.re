@@ -29,32 +29,39 @@ let seg_root_id = (seg: Base.segment): option(Id.t) =>
   | _ => None
   };
 
-/* Initialize a projector on a segment. For projectors with
- * elaborate_syntax=true, if the raw syntax doesn't pass init,
- * validates against the elaborated form but stores the original
- * syntax. The elaborated expression is used at view time instead. */
-let init =
-    (
-      kind: ProjectorCore.Kind.t,
-      seg: Base.segment,
-      ~elaborated: Language.Exp.t,
-    )
-    : option(syntax) => {
+/* Use the same admission check on placement and on a changed operand.
+   A table may get its column labels only from elaboration. */
+let initial_model = (kind, seg, ~elaborated) => {
   let (module P) = ProjectorInit.to_module(kind);
-  let orig_piece = Segment.parenthesize(seg);
-  let any = MakeTerm.for_projection(seg);
-
-  /* Try raw syntax first; for elaborate_syntax projectors, fall back to the
-     elaborated form keyed by the term's id. */
-  switch (Option.bind(any, ~f=ProjectorInit.init(kind, orig_piece, _)), any) {
-  | (Some(_) as result, _) => result
-  | (None, Some(Exp(exp))) when P.elaborate_syntax =>
-    let* elab_exp =
-      Language.Exp.find_by_id(Language.Exp.rep_id(exp), elaborated);
-    let+ model_str = P.init(Exp(elab_exp));
-    Base.Projector(ProjectorCore.mk(kind, orig_piece, model_str));
-  | (None, _) => None
+  let* any = MakeTerm.for_projection(seg);
+  switch (P.init(any)) {
+  | Some(_) as model => model
+  | None when P.elaborate_syntax =>
+    switch (any) {
+    | Exp(exp) =>
+      let* elab_exp =
+        Language.Exp.find_by_id(Language.Exp.rep_id(exp), elaborated);
+      P.init(Exp(elab_exp));
+    /* Only expressions have an elaborated form (~elaborated: Language.Exp.t). */
+    | Pat(_)
+    | Typ(_)
+    | TPat(_)
+    | Rul(_)
+    | Mod(_)
+    | Sig(_)
+    | MPat(_)
+    | Label(_)
+    | Hyp(_)
+    | Drv(_)
+    | Any () => None
+    }
+  | None => None
   };
+};
+
+let init = (kind, seg, ~elaborated): option(syntax) => {
+  let+ model = initial_model(kind, seg, ~elaborated);
+  Base.Projector(ProjectorCore.mk(kind, Segment.parenthesize(seg), model));
 };
 
 /* Migrate a refractor from one ID to another (if present) */
@@ -86,20 +93,20 @@ let remove = (piece: Base.piece, focus: Direction.t, z: Zipper.t): Zipper.t => {
   };
 };
 
-let update_piece =
-    (f: Base.projector => Base.projector, id: Id.t, piece: Base.piece)
-    : Base.segment =>
-  switch (piece) {
-  | Projector(pr) when Id.equal(pr.id, id) => [Base.Projector(f(pr))]
-  | x => [x]
-  };
+let replace_projector = (f, id, z) => {
+  let replace = (piece: Base.piece): Base.segment =>
+    switch (piece) {
+    | Projector(pr) when Id.equal(pr.id, id) => f(pr)
+    | Projector(_)
+    | Tile(_)
+    | Grout(_)
+    | Secondary(_) => [piece]
+    };
+  ZipperBase.MapPiece.fast_local_seg(replace, id, z);
+};
 
-/* Changes only what is inside a projector, its model or its syntax. Nothing
- * around it looks there, so nothing is put together or taken apart. */
-let update =
-    (f: Base.projector => Base.projector, id: Id.t, z: ZipperBase.t)
-    : ZipperBase.t =>
-  ZipperBase.MapPiece.fast_local_seg(update_piece(f, id), id, z);
+let update = (f, id, z) =>
+  replace_projector(pr => [Base.Projector(f(pr))], id, z);
 
 /* Inner offsets count graphemes in the quoted token. Native selections
  * count UTF-16 units in the text area. */
@@ -270,6 +277,74 @@ let model_at =
     pr.model;
   };
 
+/* A CSV control starts on [] and can then hold the rows it loaded.
+   Every other kind listed below accepts an operand iff we could place it there. */
+let can_show = (kind: ProjectorCore.Kind.t, seg, ~elaborated) =>
+  switch (kind) {
+  | Csv =>
+    switch (MakeTerm.for_projection(seg)) {
+    | Some(Exp({ term: ListLit(_), _ })) => true
+    /* Only list literals hold CSV rows; every other sort or expression form is rejected. */
+    | Some(_)
+    | None => false
+    }
+  | Fold
+  | Probe
+  | Statics
+  | Checkbox
+  | Slider
+  | SliderF
+  | Card
+  | Livelit
+  | TextArea
+  | Table
+  | Keybinding
+  | Color => Option.is_some(initial_model(kind, seg, ~elaborated))
+  };
+
+let migrate_to_operand = (z, id, inner) =>
+  switch (seg_root_id(inner)) {
+  | Some(tid) => migrate_refractor(id, tid, z)
+  | None => z
+  };
+
+/* Check children first. Keep the model and id of a surviving projector
+   even when a child had to come off. */
+let revalidate_projectors_in_segment =
+    (~elaborated: Language.Exp.t, z: Zipper.t, seg: Base.segment) => {
+  let current = ref(z);
+  let rec clean = (seg: Base.segment) => {
+    let result = List.concat_map(seg, ~f=clean_piece);
+    Segment.ptr_eq(seg, result) ? seg : result;
+  }
+  and clean_piece = (piece: Base.piece): Base.segment =>
+    switch (piece) {
+    | Tile(t) =>
+      let t' = Tile.map_children(clean, t);
+      [phys_equal(t, t') ? piece : Tile(t')];
+    | Grout(_)
+    | Secondary(_) => [piece]
+    | Projector(pr) =>
+      let original = Piece.unparenthesize(pr.syntax);
+      let inner = clean(original);
+      if (!can_show(pr.kind, inner, ~elaborated)) {
+        current := migrate_to_operand(current^, pr.id, inner);
+        inner;
+      } else if (phys_equal(original, inner)) {
+        [piece];
+      } else {
+        [
+          Projector({
+            ...pr,
+            syntax: Segment.parenthesize(inner),
+          }),
+        ];
+      };
+    };
+  let result = clean(seg);
+  (current^, result, !phys_equal(seg, result));
+};
+
 let go =
     (
       term_data: TermData.t,
@@ -317,11 +392,7 @@ let go =
       /* Remove projector: restore original syntax */
       let restore_syntax = pr.syntax;
       let underlying_seg = Piece.unparenthesize(restore_syntax);
-      let z =
-        switch (seg_root_id(underlying_seg)) {
-        | Some(term_id) => migrate_refractor(pr.id, term_id, z)
-        | None => z
-        };
+      let z = migrate_to_operand(z, pr.id, underlying_seg);
       Some(remove(restore_syntax, focus, z));
     | [Projector(pr)] =>
       /* Switch projector kind: migrate refractor to new projector */
@@ -354,11 +425,7 @@ let go =
     | [Projector(pr)] =>
       let restore_syntax = pr.syntax;
       let underlying_seg = Piece.unparenthesize(restore_syntax);
-      let z =
-        switch (seg_root_id(underlying_seg)) {
-        | Some(term_id) => migrate_refractor(pr.id, term_id, z)
-        | None => z
-        };
+      let z = migrate_to_operand(z, pr.id, underlying_seg);
       Some(remove(restore_syntax, focus, z));
     | _ => None
     };
@@ -404,7 +471,23 @@ let go =
     | None => Error(Cant_project)
     }
   | SetSyntax(idx, kind, seg) =>
-    switch (idx_to_id(kind, idx)) {
+    /* A delayed write can find another kind of projector at its index. */
+    let is_refractor = ProjectorCore.Kind.is_refractor(kind);
+    let target = {
+      let* id = idx_to_id(kind, idx);
+      if (is_refractor) {
+        let* actual = Refractors.kind_at(id, z.refractors);
+        ProjectorCore.Kind.equal(actual, kind) ? Some(id) : None;
+      } else {
+        switch (TermData.root_piece(id, term_data)) {
+        | Some(Projector(pr)) when ProjectorCore.Kind.equal(pr.kind, kind) =>
+          Some(id)
+        | Some(Projector(_) | Tile(_) | Secondary(_) | Grout(_))
+        | None => None
+        };
+      };
+    };
+    switch (target) {
     | None => Error(Cant_project)
     | Some(id) =>
       Util.AgentPulse.projector_commit := true;
@@ -414,15 +497,14 @@ let go =
        * projector's stored syntax gets an extra wrapper that mk_info
        * removes, so its value keeps its own parens: stripping a card
        * tuple's here would leave its next view a bare comma sequence. */
-      let is_refractor = ProjectorCore.Kind.is_refractor(kind);
       let trimmed_seg =
         seg |> Segment.trim_secondary(Right) |> Segment.trim_secondary(Left);
-      let parenthesized_piece =
-        Segment.parenthesize(
-          is_refractor ? Segment.unparenthesize(trimmed_seg) : trimmed_seg,
-        );
+      let (z, inner, _) =
+        revalidate_projectors_in_segment(~elaborated, z, trimmed_seg);
       if (is_refractor) {
-        let parenthesized_seg = [parenthesized_piece];
+        let parenthesized_seg = [
+          Segment.parenthesize(Segment.unparenthesize(inner)),
+        ];
         let manual_model =
           List.Assoc.find(z.refractors.manuals, id, ~equal=Id.equal)
           |> Option.map(~f=(pr: Refractors.entry) => pr.model);
@@ -458,20 +540,29 @@ let go =
           | None => Error(Cant_project)
           };
         };
-      } else {
+      } else if
+        /* Ordinary edits treat a projector as one piece. SetSyntax is
+           where a widget replaces that piece's operand. Check it before
+           the next calculation asks the widget for its dimensions. */
+        (can_show(kind, inner, ~elaborated)) {
+        let syntax = Segment.parenthesize(inner);
         Ok(
           update(
             p =>
               {
                 ...p,
-                syntax: parenthesized_piece,
+                syntax,
               },
             id,
             z,
           ),
         );
+      } else {
+        FocusEffect.schedule_editor_if_missing(id);
+        let z = migrate_to_operand(z, id, inner);
+        Ok(replace_projector(_ => inner, id, z));
       };
-    }
+    };
   | SetModel(idx, kind, new_model) =>
     switch (idx_to_id(kind, idx)) {
     | None => Error(Cant_project)
@@ -643,11 +734,7 @@ let try_toggle_syntax_projector =
     switch (z.selection.content) {
     | [Projector(pr)] when ProjectorCore.Kind.equal(pr.kind, kind) =>
       let underlying_seg = Piece.unparenthesize(pr.syntax);
-      let z =
-        switch (seg_root_id(underlying_seg)) {
-        | Some(term_id) => migrate_refractor(pr.id, term_id, z)
-        | None => z
-        };
+      let z = migrate_to_operand(z, pr.id, underlying_seg);
       Some(remove(pr.syntax, focus, z));
     | [Projector(pr)] =>
       let* piece = init(kind, Piece.unparenthesize(pr.syntax), ~elaborated);
@@ -677,88 +764,9 @@ let try_remove_syntax_projector =
     switch (z.selection.content) {
     | [Projector(pr)] =>
       let underlying_seg = Piece.unparenthesize(pr.syntax);
-      let z =
-        switch (seg_root_id(underlying_seg)) {
-        | Some(term_id) => migrate_refractor(pr.id, term_id, z)
-        | None => z
-        };
+      let z = migrate_to_operand(z, pr.id, underlying_seg);
       Some(remove(pr.syntax, focus, z));
     | _ => None
     }
   );
-};
-
-/** Re-validate projectors after an edit: strip any whose underlying syntax no
-    longer parses ([MakeTerm.for_projection]) or whose kind no longer
-    initializes ([ProjectorInit.init]), migrating probe/statics overlays to the
-    exposed term id. */
-let revalidate_projectors_in_segment =
-    (z: Zipper.t, seg: Base.segment): (Zipper.t, Base.segment, bool) => {
-  let rec go_seg =
-          (z: Zipper.t, seg: Base.segment): (Zipper.t, Base.segment, bool) => {
-    List.fold_left(
-      ~f=
-        ((z, acc, any_ch), p) => {
-          let (z'', parts, p_ch) = go_piece(z, p);
-          (z'', acc @ parts, any_ch || p_ch);
-        },
-      ~init=(z, [], false),
-      seg,
-    );
-  }
-  and go_piece =
-      (z: Zipper.t, piece: Base.piece): (Zipper.t, Base.segment, bool) =>
-    switch (piece) {
-    | Tile(t) =>
-      let (z', children, ch) =
-        List.fold_left(
-          ~f=
-            ((z, rev_chs, any_ch), c) => {
-              let (z'', c', c_ch) = go_seg(z, c);
-              (z'', [c', ...rev_chs], any_ch || c_ch);
-            },
-          ~init=(z, [], false),
-          t.children,
-        );
-      let children = List.rev(children);
-      (
-        z',
-        [
-          Tile({
-            ...t,
-            children,
-          }),
-        ],
-        ch,
-      );
-    | Grout(_)
-    | Secondary(_) => (z, [piece], false)
-    | Projector(pr) =>
-      let inner0 = Piece.unparenthesize(pr.syntax);
-      let (z1, inner_seg, inner_ch) = go_seg(z, inner0);
-      switch (MakeTerm.for_projection(inner_seg)) {
-      | None =>
-        let z2 =
-          switch (seg_root_id(inner_seg)) {
-          | Some(tid) => migrate_refractor(pr.id, tid, z1)
-          | None => z1
-          };
-        (z2, inner_seg, true);
-      | Some(any) =>
-        switch (
-          ProjectorInit.init(pr.kind, Segment.parenthesize(inner_seg), any)
-        ) {
-        | None =>
-          let z2 =
-            switch (seg_root_id(inner_seg)) {
-            | Some(tid) => migrate_refractor(pr.id, tid, z1)
-            | None => z1
-            };
-          (z2, inner_seg, true);
-        | Some(syn) => inner_ch ? (z1, [syn], true) : (z1, [piece], false)
-        }
-      };
-    };
-
-  go_seg(z, seg);
 };

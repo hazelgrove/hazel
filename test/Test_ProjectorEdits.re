@@ -376,6 +376,13 @@ let tests = (
       "[]",
       "let rows = ^^csv([]) in rows",
     ),
+    resyntax_case(
+      "a loaded CSV holds its rows",
+      Csv,
+      "^^csv([])",
+      "[(a=1, b=2)]",
+      "^^csv([(a=1, b=2)])",
+    ),
     probe_card_case(
       "probe card renderer pick",
       "^^probe((Spades, Jack))",
@@ -411,5 +418,241 @@ let tests = (
       info => info.utility.lift_syntax(~inline=false, Fun.id, info.syntax),
       "^^probe((1, 2))",
     ),
+    resyntax_case(
+      "a probe follows the exposed operand",
+      Checkbox,
+      "^^probe(^^check(true))",
+      "x",
+      "^^probe(x)",
+    ),
+    test_case(
+      "delayed probe SetSyntax does not overwrite a statics refractor",
+      `Quick,
+      () => {
+        let z = parse("^^statics(1)");
+        let parsed = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+        let seg = Zipper.unselect_and_zip(parse("2"));
+        let res =
+          ProjectorPerform.go(
+            parsed.term_data,
+            SetSyntax(0, Probe, seg),
+            z,
+            parsed.projector_list,
+            ProjectorPerform.refractor_list(z),
+            ~elaborated=parsed.term,
+            ~root=Exp,
+          );
+        check(
+          bool,
+          "mismatched refractor rejected",
+          true,
+          Result.is_error(res),
+        );
+      },
+    ),
+    test_case(
+      "delayed SetSyntax rejects a mismatched syntax projector kind",
+      `Quick,
+      () => {
+        let z = parse("^^check(true)");
+        let parsed = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+        let seg = Zipper.unselect_and_zip(parse("5"));
+        let res =
+          ProjectorPerform.go(
+            parsed.term_data,
+            SetSyntax(0, Slider, seg),
+            z,
+            parsed.projector_list,
+            ProjectorPerform.refractor_list(z),
+            ~elaborated=parsed.term,
+            ~root=Exp,
+          );
+        check(
+          bool,
+          "mismatched syntax projector rejected",
+          true,
+          Result.is_error(res),
+        );
+      },
+    ),
+    test_case(
+      "unwrapping to an empty segment settles to a hole",
+      `Quick,
+      () => {
+        let z = parse("1+^^check(true)");
+        let parsed = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+        let z' =
+          ProjectorPerform.go(
+            parsed.term_data,
+            SetSyntax(0, Checkbox, []),
+            z,
+            parsed.projector_list,
+            ProjectorPerform.refractor_list(z),
+            ~elaborated=parsed.term,
+            ~root=Exp,
+          )
+          |> Result.ok
+          |> Option.value_exn
+          |> Settle.go(~was=z, ~root=Exp);
+        check(
+          string,
+          "empty replacement leaves a hole",
+          "1+?",
+          Printer.of_zipper(~holes="?", z'),
+        );
+      },
+    ),
+    test_case(
+      "elaborated syntax admits a table projector on unlabeled rows",
+      `Quick,
+      () => {
+        let z =
+          parse({|let rows : [(a=Int, b=String)] = [(1, "x")] in rows|});
+        let parsed = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+        let statics =
+          CachedStatics.init_from_term(
+            ~settings=CoreSettings.on,
+            ~is_dynamic_term=false,
+            parsed.term,
+          );
+        let list_id =
+          switch (parsed.term.term) {
+          | Let(_, def, _) => Exp.rep_id(def)
+          | _ => fail("expected let binding")
+          };
+        let seg =
+          Select.term(
+            ~defs_exclude_bodies=false,
+            ~case_rules=false,
+            parsed.term_data,
+            list_id,
+            z,
+          )
+          |> Option.value_exn
+          |> (z => z.selection.content);
+        check(
+          bool,
+          "raw syntax alone is not a table",
+          false,
+          ProjectorPerform.can_show(
+            Table,
+            seg,
+            ~elaborated=CachedStatics.empty.elaborated,
+          ),
+        );
+        check(
+          bool,
+          "elaborated syntax admits table",
+          true,
+          ProjectorPerform.can_show(
+            Table,
+            seg,
+            ~elaborated=statics.elaborated,
+          ),
+        );
+      },
+    ),
+    test_case(
+      "nested revalidation keeps valid projectors and preserves surviving outer id and model",
+      `Quick,
+      () => {
+        let valid_z = parse("^^fold(1 + ^^slider(5))");
+        let valid_seg = Zipper.unselect_and_zip(valid_z);
+        let (_, kept_seg, kept_changed) =
+          ProjectorPerform.revalidate_projectors_in_segment(
+            ~elaborated=CachedStatics.empty.elaborated,
+            valid_z,
+            valid_seg,
+          );
+        check(bool, "valid nested segment unchanged", false, kept_changed);
+        check(
+          bool,
+          "valid nested segment preserves identity",
+          true,
+          phys_equal(valid_seg, kept_seg),
+        );
+
+        let x_seg = Zipper.unselect_and_zip(parse("x"));
+        let x_id = Piece.id(List.hd_exn(x_seg));
+        let bad_child =
+          ProjectorCore.mk(Checkbox, Segment.parenthesize(x_seg), "()");
+        let list_with_bad =
+          switch (Zipper.unselect_and_zip(parse("[true]"))) {
+          | [Tile(t)] => [
+              Base.Tile({
+                ...t,
+                children: [[Projector(bad_child)]],
+              }),
+            ]
+          | _ => fail("expected list tile")
+          };
+        let outer =
+          ProjectorCore.mk(
+            Fold,
+            Segment.parenthesize(list_with_bad),
+            "custom-fold",
+          );
+        let z0 = ZipperBase.add_manual(bad_child.id, Probe, parse("1"));
+        let (z1, cleaned, changed) =
+          ProjectorPerform.revalidate_projectors_in_segment(
+            ~elaborated=CachedStatics.empty.elaborated,
+            z0,
+            [Projector(outer)],
+          );
+        check(bool, "invalid child triggers change", true, changed);
+        switch (cleaned) {
+        | [Projector(outer')] =>
+          check(projector_id, "outer id preserved", outer.id, outer'.id);
+          check(string, "outer model preserved", outer.model, outer'.model);
+          check(
+            string,
+            "invalid child unwrapped",
+            "[x]",
+            Printer.of_segment(Piece.unparenthesize(outer'.syntax)),
+          );
+        | _ => fail("expected surviving outer fold projector")
+        };
+        check(
+          bool,
+          "probe migrated to exposed operand",
+          true,
+          Option.is_some(
+            List.Assoc.find(z1.refractors.manuals, x_id, ~equal=Id.equal),
+          ),
+        );
+        check(
+          bool,
+          "old probe id removed",
+          true,
+          Option.is_none(
+            List.Assoc.find(
+              z1.refractors.manuals,
+              bad_child.id,
+              ~equal=Id.equal,
+            ),
+          ),
+        );
+      },
+    ),
+    ...List.map(
+         [
+           (ProjectorCore.Kind.Checkbox, "true"),
+           (Slider, "5"),
+           (SliderF, "0.5"),
+           (Color, "Rgb(1, 2, 3)"),
+           (Card, "(Spades, Jack)"),
+           (Csv, "[]"),
+         ],
+         ~f=((kind, operand)) => {
+           let name = ProjectorCore.Kind.name(kind);
+           resyntax_case(
+             "expose an incompatible edit under " ++ name,
+             kind,
+             "1 + ^^" ++ name ++ "(" ++ operand ++ ")",
+             "x",
+             "1 + x",
+           );
+         },
+       ),
   ],
 );

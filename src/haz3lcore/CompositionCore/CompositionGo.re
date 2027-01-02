@@ -1222,6 +1222,76 @@ module Local = {
     };
   };
 
+  let finalize_definition_update =
+      (
+        ~edit_action: Action.Structural.t,
+        ~path: string,
+        ~code: string,
+        ~initial_node: node,
+        ~initial_info_map: Id.Map.t(Info.t),
+        ~mk_statics: Zipper.t => (StaticsBase.Map.t, Exp.t),
+        new_z: Zipper.t,
+      )
+      : result(Zipper.t, Action.Failure.t) => {
+    let (new_info_map, new_elaborated) = mk_statics(new_z);
+    switch (build(new_z, new_info_map)) {
+    | None => Error(Action.Failure.Cant_derive_local_AST_information)
+    | Some(new_node_map) =>
+      switch (
+        PerformUtils.static_error_check(
+          ~edit_action,
+          ~initial_node=Some(initial_node),
+          ~initial_info_map,
+          ~new_node=node_of_cursor(new_node_map, new_z, new_info_map),
+          ~new_info_map,
+        )
+      ) {
+      | Some(e) =>
+        Error(
+          Action.Failure.Composition_action_failure(
+            e
+            ++ PerformUtils.reserved_word_note(code)
+            ++ PerformUtils.parse_hint(),
+          ),
+        )
+      | None =>
+        let z_after_projectors =
+          try({
+            let fresh_syn = CachedSyntax.init(new_z);
+            let binding_node = path_to_node(new_node_map, path);
+            let def_id = Utils.get_inner_term_id(Def, binding_node);
+            switch (
+              Select.term(
+                ~defs_exclude_bodies=false,
+                ~case_rules=false,
+                fresh_syn.term_data,
+                def_id,
+                new_z,
+              )
+            ) {
+            | None => new_z
+            | Some(z_sel) =>
+              let seg = z_sel.selection.content;
+              let focus = z_sel.selection.focus;
+              let (z_sel', new_seg, did_change) =
+                ProjectorPerform.revalidate_projectors_in_segment(
+                  ~elaborated=new_elaborated,
+                  z_sel,
+                  seg,
+                );
+              did_change
+                ? Zipper.replace_and_select(focus, new_seg, z_sel')
+                  |> Settle.go(~was=new_z, ~root=Sort.Exp)
+                : new_z;
+            };
+          }) {
+          | Failure(_) => new_z
+          };
+        Ok(z_after_projectors);
+      }
+    };
+  };
+
   let edit_dispatch =
       (
         ~e: Action.Structural.t,
@@ -1229,7 +1299,7 @@ module Local = {
         ~initial_node_map: node_map,
         ~initial_info_map: Id.Map.t(Info.t),
         ~syntax: CachedSyntax.t,
-        ~mk_statics: Zipper.t => StaticsBase.Map.t,
+        ~mk_statics: Zipper.t => (StaticsBase.Map.t, Exp.t),
       ) => {
     switch (e) {
     | Update(Definition, path, code) =>
@@ -1240,62 +1310,15 @@ module Local = {
       ) {
       | Error(e) => Error(e)
       | Ok(new_z) =>
-        let new_info_map = mk_statics(new_z);
-        switch (build(new_z, new_info_map)) {
-        | None => Error(Action.Failure.Cant_derive_local_AST_information)
-        | Some(new_node_map) =>
-          switch (
-            PerformUtils.static_error_check(
-              ~edit_action=e,
-              ~initial_node=Some(initial_node),
-              ~initial_info_map,
-              ~new_node=node_of_cursor(new_node_map, new_z, new_info_map),
-              ~new_info_map,
-            )
-          ) {
-          | Some(e) =>
-            Error(
-              Action.Failure.Composition_action_failure(
-                e
-                ++ PerformUtils.reserved_word_note(code)
-                ++ PerformUtils.parse_hint(),
-              ),
-            )
-          | None =>
-            let z_after_projectors =
-              try({
-                let fresh_syn = CachedSyntax.init(new_z);
-                let binding_node = path_to_node(new_node_map, path);
-                let def_id = Utils.get_inner_term_id(Def, binding_node);
-                switch (
-                  Select.term(
-                    ~defs_exclude_bodies=false,
-                    ~case_rules=false,
-                    fresh_syn.term_data,
-                    def_id,
-                    new_z,
-                  )
-                ) {
-                | None => new_z
-                | Some(z_sel) =>
-                  let seg = z_sel.selection.content;
-                  let focus = z_sel.selection.focus;
-                  let (z_sel', new_seg, did_change) =
-                    ProjectorPerform.revalidate_projectors_in_segment(
-                      z_sel,
-                      seg,
-                    );
-                  did_change
-                    ? Zipper.replace_and_select(focus, new_seg, z_sel')
-                      |> Settle.go(~was=new_z, ~root=Sort.Exp)
-                    : new_z;
-                };
-              }) {
-              | Failure(_) => new_z
-              };
-            Ok(z_after_projectors);
-          }
-        };
+        finalize_definition_update(
+          ~edit_action=e,
+          ~path,
+          ~code,
+          ~initial_node,
+          ~initial_info_map,
+          ~mk_statics,
+          new_z,
+        )
       };
     | Update(Body, path, code)
         when Utils.is_module_member(path_to_node(initial_node_map, path)) =>
@@ -1309,7 +1332,7 @@ module Local = {
       ) {
       | Error(e) => Error(e)
       | Ok(new_z) =>
-        let new_info_map = mk_statics(new_z);
+        let (new_info_map, _) = mk_statics(new_z);
         switch (build(new_z, new_info_map)) {
         | None => Error(Action.Failure.Cant_derive_local_AST_information)
         | Some(new_node_map) =>
@@ -1347,7 +1370,7 @@ module Local = {
       ) {
       | Error(e) => Error(e)
       | Ok(new_z) =>
-        let new_info_map = mk_statics(new_z);
+        let (new_info_map, _) = mk_statics(new_z);
         switch (build(new_z, new_info_map)) {
         | None => Error(Action.Failure.Cant_derive_local_AST_information)
         | Some(new_node_map) =>
@@ -1442,7 +1465,7 @@ module Local = {
                 /* Belt-and-suspenders: re-validate after the use-site rewrite;
                    anything the pre-checks missed must not grow the error count. */
                 let initial_errors = ErrorPrint.all(initial_info_map);
-                let final_errors = ErrorPrint.all(mk_statics(final_z));
+                let final_errors = ErrorPrint.all(fst(mk_statics(final_z)));
                 if (List.length(final_errors) > List.length(initial_errors)) {
                   Error(
                     Action.Failure.Composition_action_failure(
@@ -1474,7 +1497,7 @@ module Local = {
       ) {
       | Error(e) => Error(e)
       | Ok(new_z) =>
-        let new_info_map = mk_statics(new_z);
+        let (new_info_map, _) = mk_statics(new_z);
         switch (build(new_z, new_info_map)) {
         | None => Error(Action.Failure.Cant_derive_local_AST_information)
         | Some(new_node_map) =>
@@ -1523,7 +1546,7 @@ module Local = {
       ) {
       | Error(e) => Error(e)
       | Ok(new_z) =>
-        let new_info_map = mk_statics(new_z);
+        let (new_info_map, _) = mk_statics(new_z);
         let old_errors = ErrorPrint.all(initial_info_map);
         let new_errors = ErrorPrint.all(new_info_map);
         if (List.length(new_errors) > List.length(old_errors)) {
@@ -1562,7 +1585,7 @@ module Local = {
       ) {
       | Error(e) => Error(e)
       | Ok(new_z) =>
-        let new_info_map = mk_statics(new_z);
+        let (new_info_map, _) = mk_statics(new_z);
         let old_errors = ErrorPrint.all(initial_info_map);
         let new_errors = ErrorPrint.all(new_info_map);
         if (List.length(new_errors) > List.length(old_errors)) {
@@ -1612,14 +1635,14 @@ module Local = {
         a: Action.Structural.t,
         syntax: CachedSyntax.t,
         z: Zipper.t,
-        mk_statics: Zipper.t => StaticsBase.Map.t,
+        mk_statics: Zipper.t => (StaticsBase.Map.t, Exp.t),
       ) => {
     /* the editor's map for this very zipper when the caller has one
        (saves a full statics pass per tool); else compute */
     let initial_info_map =
       switch (initial_info_map) {
       | Some(m) => m
-      | None => mk_statics(z)
+      | None => fst(mk_statics(z))
       };
     switch (build(z, initial_info_map)) {
     | None => Error(Action.Failure.Cant_derive_local_AST_information)
@@ -1637,7 +1660,7 @@ module Local = {
 
   let go =
       (
-        ~mk_statics: Zipper.t => StaticsBase.Map.t,
+        ~mk_statics: Zipper.t => (StaticsBase.Map.t, Exp.t),
         ~initial_info_map: option(StaticsBase.Map.t),
         ~syntax: CachedSyntax.t,
         ~z: Zipper.t,
@@ -1677,19 +1700,25 @@ module Local = {
 };
 
 module Public = {
-  let mk_statics_with = (settings: Language.CoreSettings.t, z: Zipper.t) =>
+  let mk_statics_and_elaborated_with =
+      (settings: Language.CoreSettings.t, z: Zipper.t)
+      : (Language.StaticsBase.Map.t, Language.Exp.t) =>
     Language.(
-      fst(
-        Statics.mk(
-          settings,
-          Builtins.ctx_init(Some(Operators.default_mode)),
-          MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
-        ),
+      Statics.mk(
+        settings,
+        Builtins.ctx_init(Some(Operators.default_mode)),
+        MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
       )
     );
+  let mk_statics_with = (settings: Language.CoreSettings.t, z: Zipper.t) =>
+    fst(mk_statics_and_elaborated_with(settings, z));
   let mk_statics = (z: Zipper.t): Language.StaticsBase.Map.t =>
     mk_statics_with(Language.CoreSettings.on, z);
-  let go = Local.go(~mk_statics, ~initial_info_map=None);
+  let go =
+    Local.go(
+      ~mk_statics=mk_statics_and_elaborated_with(Language.CoreSettings.on),
+      ~initial_info_map=None,
+    );
   /* With the editor's statics for this zipper in hand (CachedStatics.
      for_zipper), both maps of the error check are computed the editor's
      way — same settings — so the comparison stays fair while the initial
@@ -1711,7 +1740,7 @@ module Public = {
               z,
             );
           CachedStatics.offer(~settings, z, full);
-          full.info_map;
+          (full.info_map, full.elaborated);
         },
       ~initial_info_map=Some(initial.info_map),
     );
