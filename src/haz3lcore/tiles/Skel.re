@@ -50,6 +50,26 @@ let is_chainable = (p1: Piece.t, p2: Piece.t): bool =>
   | _ => false
   };
 
+/* The same shapes and the same possible chains, at any sort.
+   A convex token cannot chain, even with an unmolded plus. Its
+   spelling affects the term but never the grouping. */
+let same_input = (a: Piece.t, b: Piece.t) =>
+  phys_equal(a, b)
+  || (
+    switch (a, b) {
+    | (Tile(x), Tile(y)) =>
+      Tile.same_header(x, y)
+      || (
+        switch (x.form, y.form) {
+        | (Tok(_), Tok(_)) => Piece.is_convex(a) && Piece.is_convex(b)
+        | _ => false
+        }
+      )
+    | (Secondary(_), Secondary(_)) => true
+    | _ => false
+    }
+  );
+
 module Stacks = {
   [@deriving show({ with_path: false })]
   type skel = t;
@@ -110,11 +130,9 @@ module Stacks = {
   /* Whether PREC, the left precedence of an incoming operator, leaves alone
      the chain on top of the shunted stack, whose right shape is R. */
   let stops_at = (~prec: option(Precedence.t), r: Nib.Shape.t): bool =>
-    switch (prec, r) {
-    | (Some(prec), Concave(prec')) =>
-      Precedence.right_takes_operand(~left=prec', ~right=prec)
-    | (None, _)
-    | (_, Convex) => false
+    switch (prec) {
+    | Some(right) => Nib.Shape.right_takes_operand(~right, r)
+    | None => false
     };
 
   let rec push_output =

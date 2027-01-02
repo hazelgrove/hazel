@@ -39,7 +39,7 @@ let ensures = [
   (enforced=("no"), "nrows(t3) is equal to nrows(t1)")
 ] in
 let hcat =
-  fun (t1 : [?], t2 : [?]) ->
+  fun (t1 : [Any], t2 : [Any]) ->
     zip(t1, t2) |> map(_, fun (r1, r2) -> r1 ... r2) in
 # Examples #
 test

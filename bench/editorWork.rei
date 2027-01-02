@@ -2,7 +2,7 @@ open Haz3lcore;
 let settings: Language.CoreSettings.t;
 let open_forms: list((string, string));
 let let_chain: int => string;
-let items: (string, string, int) => string;
+let items: (~sep: string=?, string, string, int) => string;
 let nested_functions: (~name: int => string, int) => string;
 let edit_literal: int => string;
 let sum_type: int => string;
@@ -22,5 +22,7 @@ let statics:
   CachedStatics.t;
 let syntax: (Zipper.t, CachedStatics.t) => CachedSyntax.t;
 let take_work: unit => float;
+let perform_one: (~syntax: CachedSyntax.t, Zipper.t, Action.t) => Zipper.t;
 let perform: (Zipper.t, list(Action.t)) => Zipper.t;
 let function_calls: (unit => unit) => int;
+let drawing_program: (~brackets: bool, string, int) => (string, string);

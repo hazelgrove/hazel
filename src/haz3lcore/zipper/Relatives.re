@@ -47,6 +47,14 @@ let pop = (d: Direction.t, rs: t): option((Piece.t, t)) =>
     }
   };
 
+let rec neighbor = (~skip_gaps, d, rs) =>
+  switch (pop(d, rs)) {
+  | Some((p, rest)) when skip_gaps && Piece.is_gap(p) =>
+    neighbor(~skip_gaps, d, rest)
+  | Some((p, _)) => Some(p)
+  | None => None
+  };
+
 let zip = (~sel=Segment.empty, { siblings, ancestors }: t) =>
   Ancestors.zip(Siblings.zip(~sel, siblings), ancestors);
 
@@ -77,16 +85,17 @@ let remold = ({ siblings, ancestors }: t, root: Sort.t): t => {
   ancestors,
 };
 
-let regrout = (~grout_id=?, d: Direction.t, { siblings, ancestors }: t): t => {
+let regrout =
+    (~grout_id=?, ~protect, d: Direction.t, { siblings, ancestors }: t): t => {
   /* Direction is side of grout caret will end up on */
 
-  let ancestors = Ancestors.regrout(ancestors);
+  let ancestors = Ancestors.regrout(~protect, ancestors);
   let siblings = {
     let ((pre, s_l, trim_l), (trim_r, s_r, suf)) =
-      Siblings.regrout(siblings);
+      Siblings.regrout(~protect, siblings);
     let (trim_l, trim_r) = {
       open Segment.Trim;
-      let ((_, gs_l), (_, gs_r)) = (trim_l, trim_r);
+      let (gs_l, gs_r) = (grouts(trim_l), grouts(trim_r));
       let (seg_l, seg_r) = (to_seg(trim_l), to_seg(trim_r));
       /* Same junction principle as Trim.regrout, straddling the caret:
        * if the neighboring shapes fit each other no grout belongs here,
@@ -116,19 +125,23 @@ let regrout = (~grout_id=?, d: Direction.t, { siblings, ancestors }: t): t => {
         | (Some(gl), _) when fits(gl) => (seg_l, ws(trim_r))
         | (_, Some(gr)) when fits(gr) => (ws(trim_l), seg_r)
         | _ =>
-          // no fitting grout present: mint one on the caret's side
-          switch (d) {
-          | Left =>
-            let trim = add_grout(~id=?grout_id, s_r, strip_grout(trim_r));
-            (ws(trim_l), to_seg(trim));
-          | Right =>
-            let trim = add_grout(~id=?grout_id, s_l, strip_grout(trim_l));
-            (to_seg(trim), ws(trim_r));
-          }
+          /* A hole inheriting the deleted piece's id takes its place at
+             the caret. Other new holes precede their run of whitespace. */
+          let hole = Piece.Grout(Grout.mk_fits_shape(~id=?grout_id, s_l));
+          switch (d, grout_id) {
+          | (Left, _) => (ws(trim_l), [hole, ...ws(trim_r)])
+          | (Right, Some(_)) => (ws(trim_l) @ [hole], ws(trim_r))
+          | (Right, None) => ([hole, ...ws(trim_l)], ws(trim_r))
+          };
         };
       };
     };
-    (pre @ trim_l, trim_r @ suf);
+    /* As in Segment.regrout, keep the input pieces when only the
+       wrappers around trim were rebuilt. */
+    (
+      Segment.shared(fst(siblings), pre @ trim_l),
+      Segment.shared(snd(siblings), trim_r @ suf),
+    );
   };
   {
     siblings,
@@ -241,10 +254,40 @@ let reassemble_parent = (rs: t): t =>
     }
   };
 
+/* A pane and the enclosing program can share one side with different
+   parents. Record the complete tiles once. A matching parent can absorb
+   even a complete tile, so it still has to take the reassembly path. */
+let whole = {
+  let checked = PhysMemo.create();
+  let rec scan = (tiles, side: Segment.t) =>
+    switch (side) {
+    | [] => Some(tiles)
+    | [p, ...tail] =>
+      TypingWork.add(1);
+      if (!Piece.is_complete(p)) {
+        None;
+      } else {
+        switch (p) {
+        | Tile(t) => scan(Id.Set.add(tiles, t.id), tail)
+        | _ => scan(tiles, tail)
+        };
+      };
+    };
+  (parent, side) =>
+    switch (
+      PhysMemo.find_or_add(checked, side, ~compute=() =>
+        scan(Id.Set.empty, side)
+      )
+    ) {
+    | None => false
+    | Some(tiles) => !Option.exists(parent, ~f=Id.Set.mem(tiles))
+    };
+};
+
 /* Put together what belongs together around the caret. No molds or holes change:
  * after a move none has to, and what an edit changes is settled as the action
  * ends (Settle). */
-let reassemble = (rs: t): t => {
+let reassemble = (~rescan=false, rs: t): t => {
   /* Each side is put together by now: what is left is a form with parts on
    * both sides, which is around the caret. */
   let around_caret = ((l, r): Siblings.t): option(Tile.t) =>
@@ -285,12 +328,26 @@ let reassemble = (rs: t): t => {
         };
       }
     };
-  {
-    ...rs,
-    siblings: Siblings.reassemble(rs.siblings),
-  }
-  |> reassemble_parent
-  |> go;
+  /* Without a loose shard there is nothing to split, join or move
+     to the parent. A whole tile can still supply a missing ancestor
+     delimiter. Zipper.rescan checks those separately. */
+  let parent =
+    Option.map(List.hd(rs.ancestors), ~f=((a: Ancestor.t, _)) => a.id);
+  let (l, r) = rs.siblings;
+  if (TypingWork.incremental() && whole(parent, l) && whole(parent, r)) {
+    rs;
+  } else {
+    let siblings =
+      rescan
+        ? Siblings.rescan(rs.siblings) |> Option.value(~default=rs.siblings)
+        : rs.siblings;
+    {
+      ...rs,
+      siblings: Siblings.reassemble(siblings),
+    }
+    |> reassemble_parent
+    |> go;
+  };
 };
 
 let tokens_before = ({ siblings: (pre, _), ancestors }: t): int =>

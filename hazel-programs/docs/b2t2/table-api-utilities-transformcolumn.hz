@@ -23,7 +23,7 @@ let ensures = [
   (enforced=("no"), "nrows(t2) is equal to nrows(t1)")
 ] in
 let transform_column =
-  fun (t : [?], c : String, f : (? -> ?)) ->
+  fun (t : [Any], c : String, f : (Any -> Any)) ->
     map(
       t,
       fun r ->
@@ -36,7 +36,7 @@ let transform_column =
         )
         |> from_lvs
     )
-    : [?] in
+    : [Any] in
 
 let expected = [
   (name="Bob Smith", age=12, favorite_color="blue"),

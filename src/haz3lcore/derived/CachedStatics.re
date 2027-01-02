@@ -13,7 +13,8 @@ type t = {
   /* The probes placed in the text that `targets` was computed from. Under
      probe_all the targets are everything, so they do not tell. */
   probe_ids: Id.Map.t(unit),
-  /* Whether `targets` was computed under probe_all */
+  /* Whether `targets` was computed with Probe all in effect
+     (CoreSettings.probing_all) */
   probe_all: bool,
   /* Set while the program has been edited since these were computed (statics
      waits for a pause in typing): computes them for the text as it is now.
@@ -50,6 +51,27 @@ let up_to_date = (z: Zipper.t, s: t): t =>
 
 let dh_err = (error: string): DHExp.t => Var(error) |> DHExp.fresh;
 
+let statics_disabled = "Statics disabled";
+let dynamics_disabled = "Dynamics & Elaboration disabled";
+
+/* the elaboration's stand-in while statics or dynamics are off: what it
+   evaluates to is no run of the program */
+let is_placeholder = (elaborated: Exp.t): bool =>
+  switch (elaborated.term) {
+  | Var(x) =>
+    String.equal(x, statics_disabled) || String.equal(x, dynamics_disabled)
+  /* dh_err makes every stand-in, and makes only a Var: no other form, of
+     today or later, is one */
+  | _ => false
+  };
+
+let too_deep: t = {
+  ...empty,
+  elaborated: dh_err("Nested too deeply"),
+};
+let is_too_deep = (statics: t): bool =>
+  phys_equal(statics.elaborated, too_deep.elaborated);
+
 /* Predicate for whether a term should be probed when ProbeAll is on.
  * Currently const true - probes all expressions / patterns */
 let should_probe = (info: Info.t): bool =>
@@ -65,6 +87,7 @@ let should_probe = (info: Info.t): bool =>
  * incremental evaluator from reusing what is around them. */
 let all_probeable_ids =
     (term: Exp.t, info_map: Statics.Map.t): Id.Map.t(unit) => {
+  let (later, finish) = Exp.pending_lines();
   let found = ref(Id.Map.empty);
   let visit = (continue, t: IdTagged.t(_)) => {
     List.iter(IdTagged.ids(t), ~f=id =>
@@ -76,13 +99,14 @@ let all_probeable_ids =
   };
   ignore(
     Exp.map_term(
-      ~f_exp=visit,
+      ~f_exp=(continue, e) => visit(later(continue), e),
       ~f_pat=visit,
       ~f_mod=visit,
       ~f_mpat=visit,
       term,
     ),
   );
+  finish();
   found^;
 };
 
@@ -92,37 +116,45 @@ let all_probeable_ids =
  * should_probe, ignoring the passed probe_ids (which are a subset anyway). */
 let compute_targets =
     (
-      ~settings: CoreSettings.t,
+      ~probe_all,
       ~term: Exp.t,
       ~info_map: Statics.Map.t,
       ~probe_ids: Id.Map.t(unit),
     )
     : Sample.targets => {
   let effective_probe_ids =
-    settings.probe_all ? all_probeable_ids(term, info_map) : probe_ids;
+    probe_all ? all_probeable_ids(term, info_map) : probe_ids;
   /* AMBIENT sites (probe_all, not an explicit probe) capture no
      environment: only the probe context menu displays it, and a
      sample's env copy of the enclosing bindings was ~80% of the
      retained memory (each of a site's samples ships its own copy of
      every bound list and view). Explicit probes keep their env. */
-  let ambient = id => settings.probe_all && !Id.Map.mem(probe_ids, id);
+  let ambient = id => probe_all && !Id.Map.mem(probe_ids, id);
   Id.Map.fold(
     effective_probe_ids,
     ~init=Id.Map.empty,
-    ~f=(~key as id, ~data as (), acc) => {
+    ~f=(~key as raw_id, ~data as (), acc) => {
+      let id = FunctionSugar.sample_id(raw_id, info_map);
       let refs =
         switch (Statics.Map.lookup_exp(id, info_map)) {
-        | Some(_) when ambient(id) => []
+        | Some(_) when ambient(raw_id) => []
         | Some(_) => Statics.Map.refs_in(info_map, id)
         | None =>
           switch (Statics.Map.lookup_pat(id, info_map)) {
-          | Some(_) when ambient(id) => []
+          | Some(_) when ambient(raw_id) => []
           | Some(_) => Statics.Map.bound_in(info_map, id)
           | None => []
           }
         };
-      let spec: Sample.capture_spec = { refs: refs };
-      Id.Map.set(acc, ~key=id, ~data=spec);
+      let spec: Sample.capture_spec = {
+        refs,
+        full: false,
+      };
+      if (List.is_empty(refs) && Id.Map.mem(acc, id)) {
+        acc;
+      } else {
+        Id.Map.set(acc, ~key=id, ~data=spec);
+      };
     },
   );
 };
@@ -137,6 +169,9 @@ let probe_ids_of_zipper = (z: Zipper.t): Id.Map.t(unit) =>
     ()
   );
 
+let probes_differ = (z, statics: t) =>
+  !Id.Map.equal(Unit.equal, probe_ids_of_zipper(z), statics.probe_ids);
+
 /* Checking source against an expected type can supply labels, rearrange
    fields or insert a type abstraction. A value in the result has already
    been elaborated. If a cast failed but that inference hid the error,
@@ -145,8 +180,8 @@ let mark_cast = (m, cast, v: Exp.t, ana) => {
   /* A tuple already has its shape even when a field is unfinished.
      A cast waiting for a label hole has not failed. */
   let ready = () =>
-    switch (v.term, Ascriptions.head_of(ana)) {
-    | (Tuple(es), { term: Prod(ts), _ }) =>
+    switch (v.term, Ascriptions.view_of(ana)) {
+    | (Tuple(es), Prod(ts)) =>
       switch (
         TupleEntry.line_up_all(
           List.map(es, ~f=TupleEntry.value_claim),
@@ -314,7 +349,12 @@ let mark_dynamic_errors = (term, info_map) => {
   let written =
     Id.Map.exists(info_map, ~f=info =>
       switch (info) {
-      | Info.InfoTyp({ user_term: { term: Sig(Open(_)), _ }, _ }) => true
+      | Info.InfoTyp({ user_term, _ }) =>
+        switch (Typ.written_term(user_term)) {
+        | Sig(Open(_)) => true
+        /* Only an open signature still has items to close. */
+        | _ => false
+        }
       | _ => false
       }
     );
@@ -336,8 +376,63 @@ let mark_dynamic_errors = (term, info_map) => {
   visit(info_map, term);
 };
 
-let init_from_term =
+/* A page history keeps statics for display. It must not keep walks too.
+   A live editor presents its last completed Info map on refresh. During
+   page calculation only editors still on screen carry a walk forward,
+   including one waiting for the end of a burst of typing. */
+module Walks = {
+  type saved = (Sort.t, Statics.cache);
+  type table = ObjectTable.t(Statics.Map.t, option(saved));
+  let live: ref(table) = ref(ObjectTable.create());
+  let incoming: ref(option(table)) = ref(None);
+  let owner = ref(None);
+  let reset = () => {
+    live := ObjectTable.create();
+    incoming := None;
+    owner := None;
+  };
+  let during = (~key, calculate) => {
+    incoming :=
+      Option.some_if(Option.equal(String.equal, owner^, Some(key)), live^);
+    live := ObjectTable.create();
+    owner := Some(key);
+    Exn.protect(~finally=() => incoming := None, ~f=calculate);
+  };
+  let lookup = (table, m) => Option.join(ObjectTable.find(table, m));
+  let saved = (s: t) =>
+    switch (lookup(live^, s.info_map)) {
+    | Some(_) as hit => hit
+    | None => Option.bind(incoming^, ~f=lookup(_, s.info_map))
+    };
+  let keep = (s: t) =>
+    switch (incoming^) {
+    | Some(table) =>
+      Option.iter(lookup(table, s.info_map), ~f=walk =>
+        ObjectTable.set(live^, s.info_map, Some(walk))
+      )
+    | None => ()
+    };
+  let forget = (s: t) =>
+    if (!Id.Map.is_empty(s.info_map)) {
+      ObjectTable.set(live^, s.info_map, None);
+      Option.iter(incoming^, ~f=table =>
+        ObjectTable.set(table, s.info_map, None)
+      );
+    };
+  let previous = (~root, s) =>
+    Option.bind(saved(s), ~f=((old, walk)) =>
+      Option.some_if(Sort.equal(root, old), walk)
+    );
+  let publish = (~root, m, cache) =>
+    if (!Id.Map.is_empty(m)) {
+      ObjectTable.set(live^, m, Some((root, cache)));
+    };
+};
+
+let from_term =
     (
+      ~previous=?,
+      ~root,
       ~settings,
       ~is_dynamic_term,
       ~ctx=?,
@@ -352,7 +447,23 @@ let init_from_term =
       ctx,
     );
   let (info_map, elaborated) =
-    Statics.mk(~ana?, ~probe_ids, settings, ctx_init, term);
+    switch (previous) {
+    | Some(before)
+        when
+          !is_dynamic_term
+          && Option.is_none(ctx)
+          && Option.is_none(ana)
+          && settings.CoreSettings.statics =>
+      let previous = Walks.previous(~root, before);
+      let (m, elab, cache) =
+        Statics.incremental(~previous, ~probe_ids, ctx_init, term);
+      Walks.forget(before);
+      Walks.publish(~root, m, cache);
+      (m, elab);
+    | _ =>
+      Option.iter(previous, ~f=Walks.forget);
+      Statics.mk(~ana?, ~probe_ids, settings, ctx_init, term);
+    };
   let info_map =
     is_dynamic_term && settings.statics
       ? mark_dynamic_errors(term, info_map) : info_map;
@@ -360,17 +471,18 @@ let init_from_term =
   let warning_ids = Statics.Map.warning_ids(info_map);
   let elaborated =
     switch () {
-    | _ when !settings.statics => dh_err("Statics disabled")
-    | _ when !settings.dynamics && !settings.elaborate =>
-      dh_err("Dynamics & Elaboration disabled")
+    | _ when !settings.statics => dh_err(statics_disabled)
+    | _ when !CoreSettings.needs_elaboration(settings) =>
+      dh_err(dynamics_disabled)
     | _ => elaborated
     };
   /* A result or a step is shown, not evaluated, so nothing samples it: with
      every probe on, this would walk it at every key. */
+  let probe_all = CoreSettings.probing_all(settings);
   let targets =
     is_dynamic_term
       ? Sample.no_targets
-      : compute_targets(~settings, ~term, ~info_map, ~probe_ids);
+      : compute_targets(~probe_all, ~term, ~info_map, ~probe_ids);
   {
     term,
     elaborated,
@@ -380,10 +492,12 @@ let init_from_term =
     completion: None,
     targets,
     probe_ids,
-    probe_all: settings.probe_all,
+    probe_all,
     catch_up: None,
   };
 };
+
+let init_from_term = from_term(~root=Exp);
 
 /* Recompute only `targets` from the zipper's current refractors, reusing the
  * existing info_map. Used at the end of Editor.Update.calculate to pick up
@@ -393,7 +507,8 @@ let init_from_term =
  * whole info_map. */
 let with_targets = (~settings: CoreSettings.t, z: Zipper.t, s: t): t => {
   let probe_ids = probe_ids_of_zipper(z);
-  if (Bool.equal(settings.probe_all, s.probe_all)
+  let probe_all = CoreSettings.probing_all(settings);
+  if (Bool.equal(probe_all, s.probe_all)
       && Id.Map.equal(Unit.equal, probe_ids, s.probe_ids)) {
     s;
   } else {
@@ -401,13 +516,13 @@ let with_targets = (~settings: CoreSettings.t, z: Zipper.t, s: t): t => {
       ...s,
       targets:
         compute_targets(
-          ~settings,
+          ~probe_all,
           ~term=s.term,
           ~info_map=s.info_map,
           ~probe_ids,
         ),
       probe_ids,
-      probe_all: settings.probe_all,
+      probe_all,
     };
   };
 };
@@ -423,10 +538,10 @@ type cache_entry = {
 };
 let last_inits: ref(list(cache_entry)) = ref([]);
 let offered: ref(list(cache_entry)) = ref([]);
-let entry = (~settings, z: Zipper.t, statics: t): cache_entry => {
+let entry = (~settings, ~probes, z: Zipper.t, statics: t): cache_entry => {
   settings,
   source: Zipper.unselect_and_zip(~erase_buffer=true, z),
-  probes: probe_ids_of_zipper(z),
+  probes,
   statics,
 };
 let matches = (~settings, z: Zipper.t, e: cache_entry): bool =>
@@ -437,7 +552,7 @@ let matches = (~settings, z: Zipper.t, e: cache_entry): bool =>
 let remember = e =>
   last_inits := [e, ...List.filteri(last_inits^, ~f=(i, _) => i < 5)];
 let offer = (~settings, z: Zipper.t, st: t): unit => {
-  let e = entry(~settings, z, st);
+  let e = entry(~settings, ~probes=probe_ids_of_zipper(z), z, st);
   offered := [e, ...List.filteri(offered^, ~f=(i, _) => i < 3)];
   remember(e);
 };
@@ -452,6 +567,7 @@ let for_zipper = (~settings, z: Zipper.t, st: t): option(t) =>
 
 let init =
     (
+      ~previous=?,
       ~settings: CoreSettings.t,
       ~is_dynamic_term,
       ~stitch,
@@ -464,11 +580,20 @@ let init =
   let (make_term_result, completion) =
     MakeTerm.from_zip_for_sem_with_completion(z, ~root);
   let term = make_term_result.term |> stitch;
+  let previous =
+    if (phys_equal(term, make_term_result.term)) {
+      previous;
+    } else {
+      Option.iter(previous, ~f=Walks.forget);
+      None;
+    };
   let probe_ids = probe_ids_of_zipper(z);
 
   let st = {
     ...
-      init_from_term(
+      from_term(
+        ~root,
+        ~previous?,
         ~settings,
         ~ctx?,
         ~is_dynamic_term,
@@ -485,13 +610,14 @@ let init =
       && Option.is_none(ctx)
       && Option.is_none(ana)
       && phys_equal(term, make_term_result.term)) {
-    remember(entry(~settings, z, st));
+    remember(entry(~settings, ~probes=probe_ids, z, st));
   };
   st;
 };
 
 let init =
     (
+      ~previous=?,
       ~settings: CoreSettings.t,
       ~is_dynamic_term,
       ~stitch,
@@ -501,5 +627,17 @@ let init =
       z: Zipper.t,
     ) =>
   settings.statics
-    ? init(~settings, ~stitch, ~ctx?, ~is_dynamic_term, ~root, ~ana?, z)
-    : empty;
+    ? init(
+        ~previous?,
+        ~settings,
+        ~stitch,
+        ~ctx?,
+        ~is_dynamic_term,
+        ~root,
+        ~ana?,
+        z,
+      )
+    : {
+      Option.iter(previous, ~f=Walks.forget);
+      empty;
+    };

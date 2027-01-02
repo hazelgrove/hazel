@@ -25,12 +25,12 @@ let ensures = [
   (enforced=("live"), "for all c in header(t2) :" ++ "if c is in cs then schema(t2)[c] is equal to the element sort of schema(t1)[c]" ++ "otherwise, schema(t2)[c] is equal to schema(t1)[c]")
 ] in
 let flatten =
-  fun (t1 : [?], cs : [String]) ->
+  fun (t1 : [Any], cs : [String]) ->
     flat_map(
       t1,
       fun r ->
         case filter(to_lvs(r), fun e -> mem(cs, e.label))
-        | [] => [r] : [?]
+        | [] => [r] : [Any]
         | e :: es =>
           fold_left(
             es,
@@ -42,7 +42,7 @@ let flatten =
           |> map(_, fun rest -> r ... from_lvs(rest))
         end
     )
-    : [?] in
+    : [Any] in
 let expected = (
   [
     (name="Bob", age=12, quizzes=8, midterm=77, final=87),

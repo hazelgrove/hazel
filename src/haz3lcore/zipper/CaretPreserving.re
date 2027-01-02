@@ -31,14 +31,28 @@ let restore_selection = (~before: t, seg, z: t) => {
       );
     } else if (matches(p, last)) {
       let content = Segment.reassemble(List.rev([p, ...acc]));
+      let selection = {
+        ...before.selection,
+        content,
+      };
+      /* Formatting can remove the space that took a smart selection
+         past its first token. Keep the whole word selected, but retire
+         the hidden offset so shrinking uses the edge still shown. */
+      let selection =
+        if (selection.smart_rounded && Selection.is_one_token(selection)) {
+          {
+            ...selection,
+            anchor_caret: Selection.shown_anchor(selection),
+            smart_rounded: false,
+          };
+        } else {
+          selection;
+        };
       Some({
         ...z,
         relatives: rest,
         caret: before.caret,
-        selection: {
-          ...before.selection,
-          content,
-        },
+        selection,
       });
     } else {
       seek(first, last, rest, [p, ...acc]);
@@ -216,6 +230,7 @@ let try_transform =
   let before = z;
   let caret_init = Selection.is_empty(z.selection) ? z.caret : Outer;
   let refractors = z.refractors;
+  let clamped_comments = z.clamped_comments;
   let predecessor_ids = collect_predecessor_ids(z);
   let ancestor_ids =
     z.relatives.ancestors
@@ -234,6 +249,7 @@ let try_transform =
   let z = {
     ...z,
     refractors,
+    clamped_comments,
   };
 
   let reposition = () =>

@@ -2,7 +2,10 @@ open Haz3lcore;
 open Language;
 open MenhirParser;
 
-let typed_zipper = Test_TypingOrder.typed_zipper;
+let typed_zipper = (~loading=false, ~was=?, ~zipper_init=?, text, ~root) =>
+  TypingWork.from_scratch(() =>
+    Test_TypingOrder.typed_zipper(~loading, ~was?, ~zipper_init?, text, ~root)
+  );
 
 /* Parser reads a text with its finished pieces put aside. What it promises, each
    a definition below under its own name:
@@ -20,8 +23,10 @@ let typed_zipper = Test_TypingOrder.typed_zipper;
 
 /* Compare the entire saved zipper, including the side of the caret, spaces
    owed by holes, and sharing between shards and refractors. Number the fresh
-   ids by first occurrence. The generated text has no UUID literals. */
-let canonical = z => {
+   ids by first occurrence. For two readings of an edit, count the old
+   ones first so changing the owner of any old id fails the comparison.
+   The generated text has no UUID literals. */
+let canonical = (~before=?, z) => {
   let ids = Hashtbl.create((module String));
   let rec go = (s: Sexp.t): Sexp.t =>
     switch (s) {
@@ -34,14 +39,15 @@ let canonical = z => {
     | Atom(_) => s
     | List(xs) => List(List.map(xs, ~f=go))
     };
+  Option.iter(before, ~f=z => ignore(go(Zipper.sexp_of_t(z))));
   go(Zipper.sexp_of_t(z));
 };
 
 let same_state = (typed, read) =>
   Option.equal(
     Sexp.equal,
-    Option.map(typed, ~f=canonical),
-    Option.map(read, ~f=canonical),
+    Option.map(typed, ~f=z => canonical(z)),
+    Option.map(read, ~f=z => canonical(z)),
   );
 
 /* Reading a text at any place of a program gives the editor state that typing
@@ -73,9 +79,9 @@ let reads_as_typed =
 };
 
 /* The code as a file or a paste has it: regrouted as a whole. */
-let as_pasted = z =>
+let as_pasted = (z: Zipper.t) =>
   Zipper.unselect_and_zip(~erase_buffer=true, z)
-  |> Segment.regrout(Nib.Shape.(concave(), concave()));
+  |> Zipper.regrout_segment(z.refractors);
 
 /* The pieces that a pasted text is read in, joined, are the program that typing
    it gives. */
@@ -180,7 +186,7 @@ let in_child = ((source, depth)) => {
   |> enter;
 };
 
-let gen_line =
+let gen_expression =
   QCheck.Gen.(
     map(
       Test_TypingOrder.text_of,
@@ -189,6 +195,14 @@ let gen_line =
         Test_TypingOrder.gen_tree(E, 1),
       ]),
     )
+  );
+
+let gen_line =
+  QCheck.Gen.(
+    oneof_weighted([
+      (3, gen_expression),
+      (1, map(line => "^^probe(" ++ line ++ ")", gen_expression)),
+    ])
   );
 
 /* Many short lines put many cuts in one program without a deep tree. Half of the
@@ -439,6 +453,8 @@ let arb_tokens_with = (~often) => {
     "#c#",
     "#c##d#",
     "^^probe(",
+    "^^probe()x",
+    "^^probe()^^probe()",
     "^^probe(a +)",
     "^^probe(- a )",
     "^^fold(",
@@ -487,7 +503,15 @@ let arb_tokens_with = (~often) => {
       map3(
         (arg, sep, rest) =>
           [("^^probe(" ++ arg ++ ")", " "), (sep, " "), ...rest],
-        oneof_list(["a + b", "a +", "f(x)", "let x in a", "a, b"]),
+        oneof_list([
+          "a + b",
+          "a +",
+          "f(x)",
+          "let x in a",
+          "a, b",
+          "",
+          "^^statics(a)",
+        ]),
         oneof_list([";", ";", "*", "+", ","]),
         QCheck.gen(any),
       )
@@ -673,13 +697,20 @@ let place_law = {
 };
 
 /* The visits that reading a text takes. */
-let visits_to_read = ({ text, root, child_of }) => {
+let visits_to_read = (~manuals=?, { text, root, child_of }) => {
   let zipper_init = Option.map(child_of, ~f=in_child);
   let before = TypingWork.total^;
   let checks = TypingWork.cut_checks^;
-  Haz3lcore.Parser.to_zipper(~zipper_init?, text, ~root)
-  |> Option.value_exn
-  |> ignore;
+  let z =
+    Haz3lcore.Parser.to_zipper(~zipper_init?, text, ~root) |> Option.value_exn;
+  Option.iter(manuals, ~f=n =>
+    Alcotest.check(
+      Alcotest.int,
+      "manuals read",
+      n,
+      List.length(z.refractors.manuals),
+    )
+  );
   (TypingWork.total^ - before, TypingWork.cut_checks^ - checks);
 };
 
@@ -720,7 +751,10 @@ let growth_law =
     ~count=120,
     "each further line costs the same to read, in any surroundings",
     QCheck.(
-      pair(make(gen_line), oneof_list(surroundings))
+      /* Expanding a trigger restores inner cuts (Parser.read) for a fresh
+         delimiter check. Measure probe growth at top level in probe_work.
+         The equivalence law above draws probes in all surroundings. */
+      pair(make(gen_expression), oneof_list(surroundings))
       |> set_print(((line, surrounding)) =>
            show_reading(surrounding([line])) ++ ", the line repeated"
          )
@@ -731,6 +765,98 @@ let growth_law =
     )
     |> Result.iter_error(~f=QCheck.Test.fail_report)
     |> (() => true)
+  );
+
+let probe_bindings = (~probed, n): reading => {
+  let line = i => {
+    let value = Int.to_string(1000 + i);
+    let rhs = probed ? "^^probe(" ++ value ++ ")" : value;
+    Printf.sprintf("let x%d = %s in\n", i, rhs);
+  };
+  {
+    text: String.concat(List.init(n, ~f=line)) ++ "x0",
+    root: Exp,
+    child_of: None,
+  };
+};
+
+/* The extra work of adding a probe per line grows with the number of lines. */
+let probe_work = () => {
+  let visits = (~probed, n) =>
+    fst(
+      visits_to_read(~manuals=probed ? n : 0, probe_bindings(~probed, n)),
+    );
+  let extra = n => visits(~probed=true, n) - visits(~probed=false, n);
+  grows_in_step(
+    "extra visits for probes",
+    64,
+    extra(64),
+    extra(128),
+    extra(256),
+  )
+  |> Result.iter_error(~f=Alcotest.fail);
+};
+
+/* Every snapshot agrees with a list of the latest manual for each id,
+   even after replacements, removals and a return to an older snapshot. */
+let manual_membership = edits => {
+  let ids = Array.init(4, ~f=_ => Id.mk());
+  let snapshot = ((z: Zipper.t, expected)) =>
+    Refractors.RefractorList.equal(expected, z.refractors.manuals)
+    && Array.for_all(ids, ~f=id =>
+         Bool.equal(
+           List.Assoc.mem(expected, id, ~equal=Id.equal),
+           Zipper.has_manual(z, id),
+         )
+       );
+  let edit = (history, (i, action, model)) => {
+    let (z, entries) = List.hd_exn(history);
+    let id = ids[i];
+    let without = List.Assoc.remove(_, id, ~equal=Id.equal);
+    let next =
+      switch (action) {
+      | None => (Zipper.update_manuals(without, z), without(entries))
+      | Some(probe) =>
+        let kind: ProjectorCore.Kind.t = probe ? Probe : Statics;
+        let added = Zipper.add_manual(~model, id, kind, z);
+        if (!List.Assoc.mem(entries, id, ~equal=Id.equal)) {
+          Alcotest.(check(bool))(
+            "insertion shares the old list",
+            true,
+            phys_equal(
+              List.tl_exn(added.refractors.manuals),
+              z.refractors.manuals,
+            ),
+          );
+        };
+        let entry: Refractors.entry = {
+          kind,
+          model,
+        };
+        (added, [(id, entry), ...without(entries)]);
+      };
+    [next, ...history];
+  };
+  List.fold(edits, ~init=[(Zipper.init(), [])], ~f=edit)
+  |> List.for_all(~f=snapshot);
+};
+
+let manual_law =
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=1000,
+    "manual membership and replacement follow each snapshot",
+    QCheck.(
+      list_size(
+        Gen.int_bound(16),
+        triple(
+          int_bound(3),
+          option(bool),
+          make(~print=x => x, gen_expression),
+        ),
+      )
+    ),
+    manual_membership,
   );
 
 /* KNOWN: [each_line_costs_the_same] fails for these. There is no place for a cut
@@ -949,10 +1075,180 @@ let same = (~min_segment_size=?, ~root=Sort.Exp, name, text) =>
 
 let long = c => String.make(100, c);
 
+/* A later key keeps the invocation around its original argument. */
+let keeps_boundary = (source, z: Zipper.t) => {
+  let written = Printer.of_zipper(~holes="", ~concave_holes="");
+  let later = Test_Editing.perform(z, [Move(End), Insert(" ")]);
+  switch (z.refractors.manuals, later.refractors.manuals) {
+  | ([(id, _)], [(id', _)]) =>
+    Id.equal(id, id')
+    && String.equal(written(z), source)
+    && String.equal(written(later), source ++ " ")
+  | _ => false
+  };
+};
+
+/* #3710: leave out pasting a lone # to cover the operand. The probe
+   boundary can be checked with a complete comment. */
+let by_probe = {
+  open QCheck.Gen;
+  let* n = int_range(0, 199);
+  let* gap = oneof_list(["", "", " ", "  "]);
+  let* left = oneof_list(["a", "abc", "x", "3"]);
+  let* op = oneof_list(["+", "-", "*", "/"]);
+  let* right = oneof_list(["b", "x", "1", ""]);
+  let+ body = oneof_list(["", "c", " 123", "memo "]);
+  (Int.to_string(n) ++ "." ++ gap, left, op, right, "#" ++ body ++ "#");
+};
+
+let probed_sum = ((prefix, left, op, right, _), l, r) =>
+  prefix ++ "^^probe(" ++ left ++ l ++ op ++ r ++ right ++ ")";
+
+/* A comment beside the sum or its operator keeps the same live probe. */
+let keeps_operator = (~edit, example, z: Zipper.t) => {
+  let (_, _, _, right, comment) = example;
+  let sum = probed_sum(example);
+  let id = fst(List.hd_exn(z.refractors.manuals));
+  let check = (at, expected) => {
+    let after = Test_Editing.perform(at, edit(comment));
+    let written = Printer.of_zipper(~holes="", ~concave_holes="", after);
+    String.equal(written, expected)
+    && Zipper.has_manual(after, id)
+    && List.length(after.refractors.manuals) == 1
+    || QCheck.Test.fail_reportf(
+         "keeps_operator expected one original probe in %S, got %S",
+         expected,
+         written,
+       );
+  };
+  let at_op = d => Option.value_exn(Move.jump_to_side_of_id(d, z, id));
+  check(Test_Editing.perform(z, [Move(Start)]), comment ++ sum("", ""))
+  && check(at_op(Left), sum(comment, ""))
+  /* Without a right operand this position is already at End. */
+  && (String.is_empty(right) || check(at_op(Right), sum("", comment)))
+  && check(Test_Editing.perform(z, [Move(End)]), sum("", "") ++ comment);
+};
+
+/* Typing, pasting and uncommenting give the same probe boundaries. */
+let probe_boundaries = example => {
+  let source = probed_sum(example, "", "");
+  let typed = Test_RoundtripFuzz.type_string("probe", source);
+  let check = (how, z) =>
+    keeps_boundary(source, z)
+    || QCheck.Test.fail_reportf(
+         "keeps_boundary failed after %s on %S",
+         how,
+         source,
+       );
+  check("typing", typed)
+  && keeps_operator(~edit=Test_Editing.string_to_ltr_actions, example, typed)
+  && check("paste", Test_Editing.perform(Zipper.init(), [Paste(source)]))
+  && check(
+       "uncomment",
+       Test_Editing.perform(
+         PersistentZipper.from_backup_text("#" ++ source ++ "#\n", ~root=Exp),
+         [ToggleLineComment],
+       ),
+     );
+};
+
 let tests = (
   "Parser: pieces read as the whole",
   after_a_cut
+  @ QuickAndSlow.law(
+      ~quick=2,
+      ~count=60,
+      "A later key keeps the boundary of a probe",
+      QCheck.make(
+        ~print=
+          ((_, _, _, _, mark) as example) => probed_sum(example, mark, ""),
+        by_probe,
+      ),
+      probe_boundaries,
+    )
   @ [
+    same(
+      "a fold after a probed operand",
+      ~min_segment_size=1,
+      "1.^^probe(a+) ^^fold()",
+    ),
+    same(
+      "a fold after a probed tuple",
+      ~min_segment_size=1,
+      "1.^^probe(x,y) ^^fold(t)",
+    ),
+    same(
+      "a pasted comment before and after a probed operand",
+      ~min_segment_size=1,
+      "#c#1.^^probe(a#d#+b)#e# ^^fold(2)",
+    ),
+    Alcotest.test_case(
+      "a later key keeps the boundary of a probed operand",
+      `Quick,
+      () => {
+        let z = Test_RoundtripFuzz.type_string("probe", "1.^^probe(a+b) ");
+        Alcotest.(check(string))(
+          "the two operands still lack an operator",
+          "1. a+b ",
+          EditingPrelude.print_seg(Zipper.zip(z)),
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "comments around a probed sum keep its operator", `Quick, () => {
+      List.iter(
+        ["b", ""],
+        ~f=right => {
+          let example = ("1.", "a", "+", right, "#c#");
+          let source = probed_sum(example, "", "");
+          let z = Test_RoundtripFuzz.type_string("probe", source);
+          Alcotest.(check(bool))(
+            "keeps_operator",
+            true,
+            keeps_operator(~edit=c => [Action.Paste(c)], example, z),
+          );
+        },
+      )
+    }),
+    Alcotest.test_case(
+      "a pasted probe keeps the following dots separate",
+      `Quick,
+      () => {
+        let source = "^^probe(a+1)...2";
+        let z = Test_Editing.perform(Zipper.init(), [Paste(source)]);
+        Alcotest.(check(bool))(
+          "keeps_boundary",
+          true,
+          keeps_boundary(source, z),
+        );
+        let after = Test_Editing.perform(z, [Move(Start), Paste("#c#")]);
+        Alcotest.(check(string))(
+          "after a comment",
+          "#c#" ++ source,
+          Printer.of_zipper(~holes="", ~concave_holes="", after),
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "uncomment a long word following a probe",
+      `Slow,
+      () => {
+        let source = "^^probe(1)" ++ String.make(4096, 'x');
+        let z =
+          Test_Editing.perform(
+            PersistentZipper.from_backup_text(
+              "#" ++ source ++ "#\n",
+              ~root=Exp,
+            ),
+            [ToggleLineComment],
+          );
+        Alcotest.(check(string))(
+          "both operands",
+          source,
+          Printer.of_zipper(~holes="", ~concave_holes="", z),
+        );
+      },
+    ),
     same(
       "a module whose print binds a free name before the braces",
       ~root=Mod,
@@ -1328,8 +1624,14 @@ let tests = (
         let text = "1";
         let spent = ref(0);
         let observe = n => spent := n;
+        let before = Haz3lcore.TypingWork.total^;
         ignore(Recovery.recover(~observe, text, ~root=Exp));
         Alcotest.(check(bool))("one step", true, spent^ > 0);
+        Alcotest.(check(int))(
+          "all of the work is seen",
+          Haz3lcore.TypingWork.total^ - before,
+          spent^,
+        );
         switch (
           Recovery.recover(~limit=spent^, text, ~root=Exp),
           Recovery.recover(~limit=spent^ - 1, text, ~root=Exp),
@@ -1351,7 +1653,9 @@ let tests = (
   @ place_law
   @ lines_law
   @ growth_law
+  @ manual_law
   @ [
+    Alcotest.test_case("extra work per manual probe", `Slow, probe_work),
     Alcotest.test_case("inner bindings in a module member", `Slow, () =>
       each_line_costs_the_same(~n=64, n =>
         {

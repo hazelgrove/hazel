@@ -4,8 +4,6 @@
    site from the correct `Unicode.to_list` and silently splits any
    non-ASCII character into its bytes. */
 
-let repeat = (n, s) => String.concat(~sep="", List.init(n, ~f=_ => s));
-
 /* Truncates on a grapheme boundary: cutting mid-cluster would emit
    invalid UTF-8. */
 let abbreviate = (max_len, s) =>
@@ -105,8 +103,6 @@ let strip_final_newline = (s: string): string => {
   };
 };
 
-let isEmptyOrWhitespace = str => String.is_empty(String.strip(str));
-
 let compress = (s: string): string =>
   Js_of_ocaml.Js.encodeURIComponent(Js_of_ocaml.Js.string(s))
   |> Js_of_ocaml.Js.to_string;
@@ -121,6 +117,7 @@ let sanitize_filename = (s: string): string => {
 
 /* Trailing whitespace per line, which String.rstrip alone does not do
    (it would only strip the end of the whole string). */
+[@for_tests]
 let trim_trailing_whitespace = (str: string): string => {
   let is_trailing_ws = (c: char): bool =>
     Char.equal(c, ' ') || Char.equal(c, '\t') || Char.equal(c, '\r');

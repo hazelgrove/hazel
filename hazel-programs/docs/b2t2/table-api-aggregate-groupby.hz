@@ -63,7 +63,7 @@ test
       if r.age <= 12
       then "kid"
       else if r.age <= 18 then "teenager" else "adult" in
-  group_by@<GradebookEntry>@<?>@<String>@<Int>(
+  group_by@<GradebookEntry>@<Any>@<String>@<Int>(
     gradebook,
     abstract_age,
     fun r -> r.final,

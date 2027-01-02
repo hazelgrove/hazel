@@ -36,9 +36,9 @@ let typ = (src: string): Typ.t =>
   | _ => Alcotest.failf("could not parse the type `%s`", src)
   };
 
-/* What each value member of a signature says when it is read on its own: a
-   type member is in scope in its own definition and in the items after it, and
-   each use stands for that definition (2955/F16). */
+/* Read each value member on its own. It can name types already
+   declared, whose definitions can use the other type members anywhere
+   in this signature (2955/F16, #1128). */
 let members_read = (src: string): list((string, Typ.t)) => {
   let ty =
     switch (Test_Statics_Prelude.parse_exp("? : " ++ src).term) {
@@ -74,9 +74,14 @@ let signature_tests = [
     List.iter(
       [
         ("{ type T = Int; let x : T }", [("x", "Int")]),
-        /* A capitalized name that nothing binds is unknown, and not quantified. */
+        /* U is visible in a type definition above it. In a nonrec
+           definition or an earlier value, U remains unknown. */
         (
           "{ type T = U; type U = Int; let x : T; let y : U }",
+          [("x", "Int"), ("y", "Int")],
+        ),
+        (
+          "{ type nonrec T = U; type U = Int; let x : T; let y : U }",
           [("x", "?"), ("y", "Int")],
         ),
         (
@@ -474,7 +479,7 @@ let region_tests = [
       let src = "let f = fun (m : { module I : { type T = Int }; let x : I.T }) -> m in let it = f in it";
       let (ctx, ty) = Test_Statics_Naming.last(src);
       let ty =
-        switch (ty.term) {
+        switch (Typ.written_term(ty)) {
         | Arrow(arg, _) => arg
         | _ => fail("expected a function")
         };
@@ -538,8 +543,17 @@ let dynamic_ids_and_printed =
 };
 
 /* A type as statics gives one to be shown: with its signatures closed, which
-   applying a written type function to its arguments relies on. */
-let closed = QCheck.map_same_type(TypeDecl.close(Ctx.empty));
+   applying a written type function to its arguments relies on. Shrink
+   candidates must stay closed as well. */
+let closed = (arb: QCheck.arbitrary(Typ.t)): QCheck.arbitrary(Typ.t) => {
+  let close = TypeDecl.close(Ctx.empty);
+  let arb = QCheck.map_same_type(close, arb);
+  switch (arb.shrink) {
+  | None => arb
+  | Some(shrink) =>
+    QCheck.set_shrink(t => QCheck.Iter.map(close, shrink(t)), arb)
+  };
+};
 
 /* The ids of the holes that print as their one piece, with nothing of their
    own: the malformed label of `x. (?)` is one. */
@@ -561,84 +575,58 @@ let unprinted_ids = (ty: Typ.t): Id.Set.t => {
   Id.Set.of_list(ids^);
 };
 
-/* The full grammar reaches more forms but often draws a leaf. Mix in the
-   nested types that exercise parentheses and ids below the root. */
-let printed_types = depth =>
-  closed(
-    QCheck.oneof([
-      QCheck_Util.arb_typ(~minimal_idents=false, depth),
-      QCheck_Util.arb_typ_full(),
-    ]),
-  );
+let printed_types = closed(QCheck_Util.arb_typ_full());
 
-let quick_types =
-  closed(
-    QCheck.oneof([
-      QCheck_Util.arb_typ(~minimal_idents=false, 5),
-      QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ()),
-    ]),
-  );
+let quick_types = closed(QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ()));
 
 /* SOUNDNESS. Every id in the set must appear somewhere in the segment. An id that
    appears nowhere describes nothing, and means the dynamic_ids and the segment were
    computed from different types. */
-let qcheck_dynamic_ids_are_emitted =
+let qcheck_dynamic_ids_are_emitted = {
+  let hidden = QuickAndSlow.aim("types with an unprinted single-piece hole");
   QuickAndSlow.law(
+    ~aims=[hidden],
     ~quick=20,
     ~count=300,
-    ~slow_cases=QCheck.pair(printed_types(12), printed_types(12)),
+    ~slow_cases=QCheck.pair(printed_types, printed_types),
     "every dynamic id appears in the printed segment",
     QCheck.pair(quick_types, quick_types),
     ((static_typ, dynamic_typ)) => {
       let { dynamic_ids, emitted, _ } =
         dynamic_ids_and_printed(~static_typ, ~dynamic_typ);
       let unprinted = unprinted_ids(dynamic_typ);
+      if (!Id.Set.is_empty(unprinted)) {
+        QuickAndSlow.reach(hidden);
+      };
       Id.Set.to_list(dynamic_ids)
       |> List.for_all(~f=id =>
            Id.Set.mem(emitted, id) || Id.Set.mem(unprinted, id)
          );
     },
   );
+};
 
-/* COMPLETENESS, in the case that needs no oracle. If statics knew nothing, the
-   whole type came from runtime, and every tile of its print is green. */
-let every_tile_is_green = (dynamic_typ: Typ.t): bool => {
+/* Against a static hole, the whole displayed type comes from runtime
+   unless it too is a hole. Even ?(Void) contributes visible structure. */
+let runtime_colours = dynamic_typ => {
   let { dynamic_ids, tiles, _ } =
     dynamic_ids_and_printed(
       ~static_typ=Typ.fresh(Unknown(Internal)),
       ~dynamic_typ,
     );
-  Id.Set.is_subset(tiles, ~of_=dynamic_ids);
+  Typ.written_unknown(Typ.strip_wrappers(dynamic_typ))
+    ? Id.Set.is_empty(dynamic_ids)
+    : Id.Set.is_subset(tiles, ~of_=dynamic_ids);
 };
 
-/* Runtime learned nothing from an unknown type, nor from an application that is
-   one, `(abs t -> ?)(Int)`: nothing there should be green. */
-let rec says_nothing = (typ: Typ.t): bool => {
-  let is_unknown = (typ: Typ.t) =>
-    switch (Typ.term_of(typ)) {
-    | Unknown(_) => true
-    /* A name or a projection says something, whatever it stands for. */
-    | _ => false
-    };
-  switch (Typ.term_of(typ)) {
-  | TypParamAp(_) => is_unknown(Typ.head(Ctx.empty, typ))
-  | Parens(typ) => says_nothing(typ)
-  /* As above. */
-  | _ => is_unknown(typ)
-  };
-};
-
-let qcheck_fully_dynamic_colours_everything =
+let qcheck_runtime_colours =
   QuickAndSlow.law(
     ~quick=20,
     ~count=300,
-    ~slow_cases=printed_types(12),
-    "a wholly runtime-derived type has every tile green",
+    ~slow_cases=printed_types,
+    "runtime_colours: only new type information is green",
     quick_types,
-    dynamic_typ => {
-      QCheck.assume(!says_nothing(dynamic_typ));
-      every_tile_is_green(dynamic_typ);
-    },
+    runtime_colours,
   );
 
 /* A type runtime merely confirmed has nothing to colour. */
@@ -646,7 +634,7 @@ let qcheck_identical_colours_nothing =
   QuickAndSlow.law(
     ~quick=20,
     ~count=300,
-    ~slow_cases=printed_types(12),
+    ~slow_cases=printed_types,
     "a type identical to the static one dynamic_ids nothing",
     quick_types,
     typ => {
@@ -680,7 +668,7 @@ let qcheck_prepared_ids_are_sufficient =
   QuickAndSlow.law(
     ~quick=30,
     ~count=500,
-    ~slow_cases=printed_types(20),
+    ~slow_cases=printed_types,
     "a prepared type carries every id printing it consumes",
     quick_types,
     typ =>
@@ -701,13 +689,13 @@ let count_tests =
             Some(int()),
           );
         let hole = unknown(Hole(MultiHole([Typ(sum([variant]))])));
-        switch (PadIds.pad_typ_ids(hole).term) {
-        | Unknown(
-            Hole(
-              MultiHole([Typ({ term: Sum([Variant(_, ann, _)]), _ })]),
-            ),
-          ) =>
-          check(Alcotest.int, "name and argument", 2, List.length(ann.ids))
+        switch (Typ.written_term(PadIds.pad_typ_ids(hole))) {
+        | Unknown(Hole(MultiHole([Typ(ty)]))) =>
+          switch (Language.Typ.written_term(ty)) {
+          | Sum([Variant(_, ann, _)]) =>
+            check(Alcotest.int, "name and argument", 2, List.length(ann.ids))
+          | _ => fail("lost the variant")
+          }
         | _ => fail("lost the sum inside the hole")
         };
       },
@@ -835,15 +823,17 @@ let printed_vars = (~ctx=?, typ: Typ.t): list((string, string)) => {
 
 /* An implicit `poly a -> body`. */
 let implicit_poly = (body: Typ.t): Typ.t =>
-  IdTagged.mk_internal(
-    [Id.mk_implicit()],
-    Poly(
-      IdTagged.mk_internal(
-        [Id.mk_implicit()],
-        Var(TyVar.of_written("a")): TPat.term,
-      ),
-      body,
-    ): Typ.term,
+  Grammar.typ(
+    IdTagged.mk_internal(
+      [Id.mk_implicit()],
+      Poly(
+        IdTagged.mk_internal(
+          [Id.mk_implicit()],
+          Var(TyVar.of_written("a")): TPat.term,
+        ),
+        body,
+      ): Typ.term,
+    ),
   );
 
 let applied_tests = [
@@ -1022,18 +1012,22 @@ let shown_var_tests = [
     () => {
       /* An alias expanded twice repeats its rec binder node, ids and all. */
       let rec_e =
-        IdTagged.mk_internal(
-          [Id.mk()],
-          Rec(
-            IdTagged.mk_internal(
-              [Id.mk()],
-              Var(TyVar.of_written("E")): TPat.term,
-            ),
-            IdTagged.mk_internal(
-              [Id.mk()],
-              Var(TyVar.of_written("E")): Typ.term,
-            ),
-          ): Typ.term,
+        Grammar.typ(
+          IdTagged.mk_internal(
+            [Id.mk()],
+            Rec(
+              IdTagged.mk_internal(
+                [Id.mk()],
+                Var(TyVar.of_written("E")): TPat.term,
+              ),
+              Grammar.typ(
+                IdTagged.mk_internal(
+                  [Id.mk()],
+                  Var(TyVar.of_written("E")): Typ.term,
+                ),
+              ),
+            ): Typ.term,
+          ),
         );
       check(
         list(pair(string, string)),
@@ -1059,7 +1053,11 @@ let shown_var_tests = [
           IdTagged.mk_internal([binder], Var(bound): TPat.term),
           Prod([
             Unlabeled(arg),
-            Unlabeled(IdTagged.mk_internal([use], Var(bound): Typ.term)),
+            Unlabeled(
+              Grammar.typ(
+                IdTagged.mk_internal([use], Var(bound): Typ.term),
+              ),
+            ),
           ])
           |> Typ.temp,
         )
@@ -1389,9 +1387,43 @@ let tests = [
       labeled_singleton_sum_entry_ids_emitted,
       repeated_written_parens_kept,
       repeated_incomplete_type_keeps_masks,
+      test_case(
+        "closed shrink candidates contain no open signatures",
+        `Quick,
+        () => {
+          let closed_ty =
+            TypeDecl.close(Ctx.empty, typ("(abs a -> { let x : a })(Int)"));
+          check(bool, "seed is closed", false, Typ.has_open_sig(closed_ty));
+          let shrink = Option.value_exn(quick_types.shrink);
+          let count = ref(0);
+          shrink(
+            closed_ty,
+            cand => {
+              incr(count);
+              check(
+                bool,
+                "shrink candidate has no open signature: "
+                ++ Typ.pretty_print(cand),
+                false,
+                Typ.has_open_sig(cand),
+              );
+              ignore(
+                dynamic_ids_and_printed(~static_typ=cand, ~dynamic_typ=cand),
+              );
+              check(
+                bool,
+                "runtime colours on a closed shrink",
+                true,
+                runtime_colours(cand),
+              );
+            },
+          );
+          check(bool, "produced shrink candidates", true, count^ > 0);
+        },
+      ),
     ]
     @ qcheck_dynamic_ids_are_emitted
-    @ qcheck_fully_dynamic_colours_everything
+    @ qcheck_runtime_colours
     @ qcheck_identical_colours_nothing
     @ qcheck_prepared_ids_are_sufficient,
   ),

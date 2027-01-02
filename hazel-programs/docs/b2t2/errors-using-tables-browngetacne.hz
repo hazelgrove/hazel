@@ -3,9 +3,9 @@ type Image = ? in
 let scatter_plot
 : poly row -> ([row], row -> Int, row -> Int) -> Image =
   ? in
-# Using ? for the categorical variables #
+# Using Any for the categorical variables #
 let pie_chart
-: poly row -> ([row], row -> ?, row -> Int) -> Image =
+: poly row -> ([row], row -> Any, row -> Int) -> Image =
   ? in
 
 let brown_get_acne =

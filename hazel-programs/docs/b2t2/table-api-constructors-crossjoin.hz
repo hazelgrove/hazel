@@ -24,7 +24,7 @@ let ensures = [
   (enforced=("no"), "nrows(t3) is equal to nrows(t1) * nrows(t2)")
 ] in
 let cross_join =
-  fun (t1 : [?], t2 : [?]) ->
+  fun (t1 : [Any], t2 : [Any]) ->
     flat_map(t1, fun r1 -> map(t2, fun r2 -> r1 ... r2)) in
 # Examples #
 test

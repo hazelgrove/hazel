@@ -44,6 +44,8 @@ module Model = {
         ~ctx,
         ~settings: Language.CoreSettings.t,
         ~inline=false,
+        ~width=?,
+        ~preserve=?,
         ~root: Sort.t,
         term: Language.Exp.t,
       ) => {
@@ -54,8 +56,43 @@ module Model = {
         ~settings=ExpToSegment.Settings.of_core(~inline, settings),
       )
       |> ExpToSegment.with_operand_holes;
-    let seg = inline ? seg : PrettySegment.prettify(seg);
-    seg |> Zipper.unzip |> Editor.Model.mk(~root) |> mk;
+    let seg = inline ? seg : PrettySegment.prettify(~width?, seg);
+    let zipper =
+      switch (preserve) {
+      | None => Zipper.unzip(seg)
+      | Some(before) => CaretPreserving.transform(before, _ => seg)
+      };
+    zipper |> Editor.Model.mk(~root) |> mk;
+  };
+
+  /* What an editor whose syntax was dropped holds until calculate rebuilds
+     it: shared, and marked old. */
+  let stale_syntax =
+    lazy(
+      CachedSyntax.mark_old(
+        CachedSyntax.init(
+          Zipper.unzip(
+            ~direction=Left,
+            [
+              Piece.Grout({
+                id: Id.mk(),
+                shape: Convex,
+                spaces: 0,
+              }),
+            ],
+          ),
+        ),
+      )
+    );
+
+  let drop_caches = (model: t): t => {
+    ...model,
+    editor: {
+      ...model.editor,
+      syntax: Lazy.force(stale_syntax),
+    },
+    statics: CachedStatics.empty,
+    dynamics: Language.Dynamics.Map.empty,
   };
 
   let get_statics = (model: t) => model.statics;
@@ -144,23 +181,85 @@ module Model = {
     };
   };
 
+  /* The editor already has the term ranges. A segment such as 1+2 in
+     1+2*3 parses by itself but is no term of this program. */
+  let selected_piece = (content, term_data, measured) => {
+    open Util.OptUtil.Syntax;
+    let sel =
+      content
+      |> Segment.trim_secondary(Left)
+      |> Segment.trim_secondary(Right);
+    let* id = TermData.get_root_id_using_ranges(sel, term_data, measured);
+    let* segment = TermData.segment(id, term_data);
+    if (segment == sel) {
+      let+ piece = TermData.root_piece(id, term_data);
+      (id, Some(piece));
+    } else {
+      None;
+    };
+  };
+
+  /* Resolving each range walks the shared piece list. Keep just the
+     last lookup (even a miss) while these immutable inputs are unchanged.
+     Statics may finish later, so always read the current info map. */
+  let selected_term = {
+    let last = ref(None);
+    (model: t) => {
+      let z = model.editor.state.zipper;
+      if (Selection.is_empty(z.selection)
+          || Selection.is_buffer(z.selection)
+          || Zipper.has_char_selection(z)) {
+        last := None;
+        None;
+      } else {
+        let { term_data, measured, _ }: CachedSyntax.t = model.editor.syntax;
+        let content = z.selection.content;
+        switch (last^) {
+        | Some((s, d, m, piece))
+            when
+              phys_equal(s, content)
+              && phys_equal(d, term_data)
+              && phys_equal(m, measured) => piece
+        | Some(_)
+        | None =>
+          let piece = selected_piece(content, term_data, measured);
+          last := Some((content, term_data, measured, piece));
+          piece;
+        };
+      };
+    };
+  };
+
   let get_cursor_info = (model: t): Cursor.cursor(Action.t) => {
     let z = model.editor.state.zipper;
-    let info_map = model.statics.info_map;
-    let info = Indicated.ci_of(z, info_map);
-    let indicated_piece =
-      Indicated.for_decoration(z)
-      |> Option.map(~f=({ piece, _ }: Indicated.piece) => piece);
+    let map = model.statics.info_map;
+    let info = Indicated.ci_of(z, map);
+    let selection_info = {
+      open Util.OptUtil.Syntax;
+      let* (id, piece) = selected_term(model);
+      let+ selected = Language.Statics.Map.lookup(id, map);
+      (piece, Some(selected), Option.map(piece, ~f=Piece.id));
+    };
+    let (indicated_piece, inspected, entry_id) =
+      switch (selection_info) {
+      | Some(selection) => selection
+      | None => (
+          Indicated.for_decoration(z)
+          |> Option.map(~f=({ piece, _ }: Indicated.piece) => piece),
+          info,
+          Indicated.index(z),
+        )
+      };
     let (inspected, folded_error_ids) =
       inspect_fold(
-        info_map,
-        Indicated.presented(info_map, info),
+        map,
+        Indicated.presented(map, inspected),
         folded_error_ids(model, indicated_piece),
       );
     {
       info,
       inspected,
-      entry_value: Indicated.entry_value(z, info_map),
+      entry_value: Indicated.entry_value_of(entry_id, map),
       implied_hole: Lazy.from_val(None),
       indicated_piece,
       selection: Some(z.selection.content),
@@ -241,6 +340,7 @@ module Update = {
       (
         ~settings,
         ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
+        ~tail_probe=false,
         ~is_edited,
         ~statics_mode: StaticsMode.t=Normal,
         ~ctx=?,
@@ -253,52 +353,65 @@ module Update = {
       : Model.t => {
     /* Throttle gate for full statics recompute. Bypass the debounce when probe
      * ids change, else stale info_map probe_targets let IncrEval.reuse_check
-     * reuse old probes and a new probe shows ∅ until the next refresh. */
-    let probes_differ = (z, statics: CachedStatics.t) =>
-      !
-        Language.Id.Map.equal(
-          (==),
-          CachedStatics.probe_ids_of_zipper(z),
-          statics.probe_ids,
-        );
+     * reuse old probes and a new probe shows ∅ until the next refresh. Bypass
+     * it too when there are no statics yet, as in a restored undo entry
+     * (History.slim): there is nothing to show meanwhile, so types and errors
+     * would blink off. */
     /* editor passed as a param so this reads the *new* (post-autoprobe) zipper,
      * not a stale captured one. A recompute first takes the statics the agent
      * tool path OFFERED for this very program (CachedStatics.offered_for),
      * computed there for its error check — one statics pass per tool call
      * instead of several. */
-    let do_init = (editor: Editor.t) =>
-      switch (
-        ctx == None
-        && ana == None
-        && !is_dynamic_term
-        && editor.root == Sort.Exp
-          ? CachedStatics.offered_for(~settings, editor.state.zipper) : None
-      ) {
-      | Some(st) when phys_equal(stitch(st.term), st.term) => st
-      | Some(_)
-      | None =>
-        PerfMetrics.time_statics(() =>
-          CachedStatics.init(
-            ~settings,
-            ~stitch,
-            ~ctx?,
-            ~ana?,
-            ~is_dynamic_term,
-            ~root=editor.root,
-            editor.state.zipper,
+    let do_init = (~previous=?, editor: Editor.t) =>
+      try(
+        switch (
+          settings.Language.CoreSettings.statics
+          && ctx == None
+          && ana == None
+          && !is_dynamic_term
+          && editor.root == Sort.Exp
+            ? CachedStatics.offered_for(~settings, editor.state.zipper) : None
+        ) {
+        | Some(st)
+            when
+              phys_equal(stitch(st.term), st.term)
+              && Option.is_none(st.catch_up) =>
+          Option.iter(previous, ~f=CachedStatics.Walks.forget);
+          st;
+        | Some(_)
+        | None =>
+          PerfMetrics.time_statics(() =>
+            CachedStatics.init(
+              ~previous?,
+              ~settings,
+              ~stitch,
+              ~ctx?,
+              ~ana?,
+              ~is_dynamic_term,
+              ~root=editor.root,
+              editor.state.zipper,
+            )
           )
-        )
+        }
+      ) {
+      | Stack_overflow => CachedStatics.too_deep
       };
     let needs_refresh =
       statics_mode == StaticsMode.Force
-      || probes_differ(editor.state.zipper, statics)
+      /* Undoing a non-edit (e.g. a pin) can restore a deferred check
+         after its timer has fired. No further edit will be needed. */
+      || Option.is_some(statics.catch_up)
+      && statics_mode != StaticsMode.Defer
+      && !StaticsDebounce.pending()
+      || phys_equal(statics, CachedStatics.empty)
+      || CachedStatics.probes_differ(editor.state.zipper, statics)
       || is_edited
       && statics_mode != StaticsMode.Defer;
     /* A deferred edit can change external typing context even when this
        editor's source is unchanged. Implied-hole info must wait for refresh. */
     let statics =
       needs_refresh
-        ? do_init(editor)
+        ? do_init(~previous=statics, editor)
         : is_edited
             ? {
               ...statics,
@@ -327,6 +440,7 @@ module Update = {
         Editor.Update.calculate(
           ~settings,
           ~autoprobe_mode,
+          ~tail_probe,
           ~is_edited,
           statics,
           dynamics,
@@ -339,8 +453,8 @@ module Update = {
      * probe_targets match. Compared against the statics computed above, so
      * this fires only when calculate itself changed the probe set. */
     let statics =
-      probes_differ(editor.state.zipper, statics)
-        ? do_init(editor) : statics;
+      CachedStatics.probes_differ(editor.state.zipper, statics)
+        ? do_init(~previous=statics, editor) : statics;
 
     /* refresh only statics.targets against the new refractors (cheap; rest of
      * statics stays valid) */
@@ -348,6 +462,7 @@ module Update = {
       is_dynamic_term
         ? statics
         : CachedStatics.with_targets(~settings, editor.state.zipper, statics);
+    CachedStatics.Walks.keep(statics);
     {
       editor,
       statics,
@@ -411,7 +526,8 @@ module View = {
         ),
       );
     let warning_ids =
-      globals.settings.core.display_warnings ? model.statics.warning_ids : [];
+      Language.CoreSettings.showing_warnings(globals.settings.core)
+        ? model.statics.warning_ids : [];
     let warning_decos =
       Arms.Errors.of_ids(
         ~refine_sort,

@@ -37,6 +37,19 @@ if (typeof document === "undefined") {
       for (const [observer, entries] of changes) observer.callback(entries, observer);
     }
   };
+  // Like ResizeObserver, this constructor is captured at bundle load.
+  globalThis.IntersectionObserver ??= class IntersectionObserver {
+    constructor(callback) { this.callback = callback; }
+    observe(target) {
+      this.target = target;
+      target.reportIntersection = isIntersecting =>
+        this.callback([{target, isIntersecting}], this);
+    }
+    disconnect() {
+      if (this.target) delete this.target.reportIntersection;
+      this.target = null;
+    }
+  };
   globalThis.document = {
     documentElement: {constantSize: true, style: {setProperty: () => {}}},
     addEventListener: () => {},
@@ -47,9 +60,14 @@ if (typeof document === "undefined") {
     activeElement: null,
   };
 }
-// js_of_ocaml captures this one too. It never answers: a test reads what was
-// asked from WorkerClient.latest_request.
-globalThis.Worker ??= class Worker { postMessage() {} terminate() {} };
+// The page's evaluation worker, which js_of_ocaml also looks up when the bundle
+// loads. It says nothing unless a test answers for it (PlayedWorker).
+globalThis.Worker ??= class Worker {
+  postMessage(message) {
+    globalThis.on_worker_request?.(this, message);
+  }
+  terminate() {}
+};
 if (typeof IDBKeyRange === "undefined") {
   globalThis.IDBKeyRange = {
     only: () => ({}),

@@ -24,7 +24,7 @@ let ensures = [
 ] in
 #Lack of first class labels requires writing this with from_lvs and to_lvs. With a known column the higher-order version should be used#
 let build_column =
-  fun (t : [?], c : String, f : ? -> ?) ->
+  fun (t : [Any], c : String, f : Any -> Any) ->
     map(t, fun (r) -> from_lvs(to_lvs(r) @ [(c, f(r))])) in
 # Examples #
 test

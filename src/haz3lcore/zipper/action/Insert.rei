@@ -3,6 +3,7 @@
 let replace_shard:
   (
     ~auto_indent: bool=?,
+    ~partner: Util.Id.t=?,
     ~id: Util.Id.t=?,
     Util.Direction.t,
     Token.t,
@@ -40,5 +41,13 @@ let try_wrap_selection:
 /* What it leaves is not settled: see Settle. With [apart] the character joins
  * no token before it and fills no hole there. */
 let go:
-  (~auto_indent: bool=?, ~apart: bool=?, string, Zipper.t, ~root: Sort.t) =>
+  (
+    ~auto_indent: bool=?,
+    ~auto_reindent: bool=?,
+    ~partner: Util.Id.t=?,
+    ~apart: bool=?,
+    string,
+    Zipper.t,
+    ~root: Sort.t
+  ) =>
   option(Zipper.t);

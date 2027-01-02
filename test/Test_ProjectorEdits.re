@@ -37,23 +37,39 @@ let edit_card = (~idx, z, update) => {
   let parsed = MakeTerm.from_zip_for_sem(z, ~root=Exp);
   let id = List.nth_exn(parsed.projector_list, idx);
   let before_info = info(Id.Map.find_exn(parsed.projectors, id));
+  let (sort, cards) = CardProj.SyntaxTerm.get(before_info);
+  let (index, card) =
+    switch ((update: CardProj.update)) {
+    | ReplaceCard(card) => (None, card)
+    | ReplaceCardInHand(i, card) => (Some(i), card)
+    };
   let expected =
-    CardProj.update(CardProj.SyntaxTerm.get(before_info), update);
-  let seg =
-    CardProj.SyntaxTerm.put(before_info, expected) |> Option.value_exn;
-  let z =
-    ProjectorPerform.go(
-      parsed.term_data,
-      SetSyntax(idx, Card, seg),
-      z,
-      parsed.projector_list,
-      [],
-      ~elaborated=parsed.term,
-      ~root=Exp,
-    )
-    |> Result.ok
-    |> Option.value_exn
-    |> Settle.go(~was=z, ~root=Exp);
+    switch (cards, index) {
+    | (Card(_), None) => (sort, Card(card))
+    | (Hand(hand), Some(i)) =>
+      ignore(List.nth_exn(hand, i));
+      (sort, Hand(List.mapi(hand, ~f=(j, c) => i == j ? card : c)));
+    | (Card(_), Some(_))
+    | (Hand(_), None) => fail("pick must address an existing card")
+    };
+  let sent = ref([]);
+  let parent = action => {
+    switch (action) {
+    | ProjectorBase.SetSyntax(seg) => sent := [seg, ...sent^]
+    | SampleFocus(_)
+    | Probe(_)
+    | Remove
+    | Escape(_)
+    | EscapeToLineEnd(_)
+    | JoinTextLines(_)
+    | FocusById(_) => fail("expected a card edit")
+    };
+    Ui_effect.Ignore;
+  };
+  ignore(CardProj.Chooser.on_pick(before_info, parent, index, card));
+  check(int, "one pick sends one edit", 1, List.length(sent^));
+  let seg = List.hd_exn(sent^);
+  let z = Test_Editing.perform(z, [Project(SetSyntax(idx, Card, seg))]);
   let (after_id, actual) = read(z, idx);
   check(projector_id, "projector identity retained", id, after_id);
   check(state, "chosen card remains readable", expected, actual);
@@ -260,7 +276,9 @@ let transient_changes = (save, z) => {
       z,
     );
   Option.is_none(save(Zipper.move(Right, z) |> Option.value_exn))
-  && Option.is_none(save(Select.local(Right, z) |> Option.value_exn))
+  && Option.is_none(
+       save(Select.local(ByToken, Right, z) |> Option.value_exn),
+     )
   && Option.is_none(save(ephemeral));
 };
 
@@ -299,25 +317,43 @@ let multi_survives = (save, original, z) => {
   Option.is_none(save(toggle(restored)));
 };
 
+/* Every generated source must print unchanged before the first save. */
+let parse_losslessly = source => {
+  let original = parse(source);
+  check(
+    string,
+    "program before saving",
+    source,
+    PersistentZipper.to_string(original),
+  );
+  original;
+};
+
 /* The same printed program gets new ids on reload. The manuals list is
    ordered by when the probes were added, independently of their position. */
-let reload_law =
+let reload_law = {
+  let changed = QuickAndSlow.aim("sources changed by the initial parse");
   QuickAndSlow.law(
-    ~quick=2,
+    ~aims=[changed],
+    ~parts=20,
+    ~quick=1,
     ~count=200,
+    ~slow_cases=
+      QCheck.pair(QCheck.always(false), Test_MenhirFuzz.arb_fuzzed_full()),
     "a reload changes nothing, and changing any model survives a save",
-    Test_MenhirFuzz.arb_fuzzed,
-    ((text, choices)) => {
+    QCheck.pair(QCheck.always(true), Test_MenhirFuzz.arb_fuzzed),
+    ((exact, (text, choices))) => {
       let source =
         "let a = 1 in\nlet x = ^^probe("
         ++ QCheck_Util.fuzz_whitespace(choices, text)
         ++ ") in\n^^probe_table(^^fold(x)) + (^^fold(^^probe(2) + ^^fold(1)))";
-      let original = parse(source);
-      QCheck.assume(
-        String.equal(PersistentZipper.to_string(original), source),
-      );
+      let original = exact ? parse_losslessly(source) : parse(source);
+      /* Both reloads read the same input, even if typing normalizes it. */
+      if (!String.equal(PersistentZipper.to_string(original), source)) {
+        QuickAndSlow.reach(changed);
+      };
       let save = PersistentZipper.persist_changed(~original);
-      let reloaded = parse(source);
+      let reloaded = parse(PersistentZipper.to_string(original));
       let reordered = ZipperBase.update_manuals(List.rev, reloaded);
       let parsed = MakeTerm.from_zip_for_sem(reordered, ~root=Exp);
       let survives = model_survives(save, reordered, parsed);
@@ -330,10 +366,237 @@ let reload_law =
       && multi_survives(save, original, reloaded);
     },
   );
+};
+
+/* Ask for the same three parts of a projector as the editor. */
+let draw = (p: Piece.projector) => {
+  let (module P) = ProjectorInit.to_module(p.kind);
+  let info = info(p);
+  ignore((P.placeholder(p.model, info), P.error(p.model, info)));
+  ignore(
+    P.view({
+      model: p.model,
+      info,
+      local: _ => Ui_effect.Ignore,
+      parent: _ => Ui_effect.Ignore,
+      view_seg: ProjectorStubs.view_seg,
+      view_typ: ProjectorStubs.view_typ,
+      status: {
+        kind: p.kind,
+        sort: Exp,
+        editor_active: true,
+        indication: None,
+        selected: false,
+        error: false,
+        warning: false,
+      },
+      core_settings: CoreSettings.on,
+    }),
+  );
+};
+
+/* Integer sliders follow a promoted result. Both sliders save unit. */
+let displayed_kind = (kind: ProjectorCore.Kind.t, value: Exp.t) =>
+  switch (kind, value.term) {
+  | (Slider, Atom(Float(_))) => ProjectorCore.Kind.SliderF
+  | _ => kind
+  };
+
+/* A projector that survives printing must draw on the printed term. */
+let draws_on = (kind, model, term: Exp.t) => {
+  let printed =
+    QCheck_Util.editable_segment(
+      Exp.fresh(
+        Projector(
+          {
+            kind,
+            model,
+          },
+          term,
+        ),
+      ),
+    );
+  let plain = MakeTerm.go(QCheck_Util.editable_segment(term)).term;
+  check(
+    bool,
+    "same operand",
+    true,
+    Test_MenhirFuzz.equal_terms(plain, MakeTerm.go(printed).term),
+  );
+  switch (printed) {
+  | [Projector(p)] =>
+    check(string, "saved model", model, p.model);
+    check(
+      string,
+      "projector kind",
+      ProjectorCore.Kind.name(displayed_kind(kind, plain)),
+      ProjectorCore.Kind.name(p.kind),
+    );
+    draw(p);
+    true;
+  | [Tile(_) | Grout(_)] => false
+  | [Secondary(_)]
+  | [] => fail("lost the projected term")
+  | [_, _, ..._] => fail("expected a single printed piece")
+  };
+};
+
+let control_samples =
+  IdTagged.FreshGrammar.Exp.[int(1), float(1.), bool(true), string("x")];
+
+/* A saved control can still draw exactly when a fresh one would
+   accept the displayed value. Either way the operand must survive. */
+let controls_follow_value = value => {
+  let plain = MakeTerm.go(QCheck_Util.editable_segment(value)).term;
+  List.for_all(
+    [ProjectorCore.Kind.Slider, SliderF, Checkbox, TextArea],
+    ~f=kind => {
+      let (module P) = ProjectorInit.to_module(kind);
+      let model =
+        List.find_map_exn(control_samples, ~f=sample => P.init(Exp(sample)));
+      Bool.equal(
+        draws_on(kind, model, value),
+        {
+          let (module Display) =
+            ProjectorInit.to_module(displayed_kind(kind, plain));
+          Option.is_some(Display.init(Exp(plain)));
+        },
+      )
+      || QCheck.Test.fail_report(ProjectorCore.Kind.name(kind));
+    },
+  );
+};
+
+let control_law =
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=150,
+    "controls_follow_value",
+    QCheck.make(
+      ~print=QCheck_Util.show_core_exp,
+      Test_Abbreviate.source_atom,
+    ),
+    controls_follow_value,
+  );
+
+let on_any_term =
+  test_case(
+    "a projector is printed only on a term that it can draw",
+    `Quick,
+    () => {
+      let texts = [
+        "3",
+        "3.",
+        "true",
+        "\"a\"",
+        "x",
+        "(1, 2)",
+        "(Hearts, Two)",
+        "[]",
+        "[(a=1), (a=2)]",
+        "Rgb(1, 2, 3)",
+        "Unbound",
+        "^slider(3)",
+      ];
+      let terms =
+        List.map(texts, ~f=text =>
+          (text, Option.value_exn(Parser.to_term(text, ~root=Exp)))
+        );
+      let accepted = [
+        (ProjectorCore.Kind.Fold, texts),
+        (Slider, ["3", "3."]),
+        (SliderF, ["3."]),
+        (Checkbox, ["true"]),
+        (TextArea, ["\"a\""]),
+        (Card, ["(Hearts, Two)", "[]"]),
+        (Keybinding, ["Unbound"]),
+        (Color, ["Rgb(1, 2, 3)"]),
+        (Livelit, ["^slider(3)"]),
+        (Csv, texts),
+        (Table, texts),
+      ];
+      List.iter(
+        accepted,
+        ~f=((kind, expected)) => {
+          let (module P) = ProjectorInit.to_module(kind);
+          let model =
+            List.find_map_exn(terms, ~f=((_, term)) => P.init(Exp(term)));
+          let actual =
+            List.filter_map(terms, ~f=((text, term)) =>
+              draws_on(kind, model, term) ? Some(text) : None
+            );
+          check(
+            list(string),
+            ProjectorCore.Kind.name(kind),
+            expected,
+            actual,
+          );
+        },
+      );
+    },
+  );
+
+let nested_livelit =
+  test_case(
+    "what a livelit accepts as its printed operand",
+    `Quick,
+    () => {
+      let (module P) = ProjectorInit.to_module(Livelit);
+      let parse = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
+      let model = Option.value_exn(P.init(Exp(parse("^slider(3)"))));
+      let layers = text => {
+        let term =
+          Exp.fresh(
+            Projector(
+              {
+                kind: Livelit,
+                model,
+              },
+              parse(text),
+            ),
+          );
+        let printed = MakeTerm.go(QCheck_Util.editable_segment(term));
+        List.map(printed.projector_list, ~f=id =>
+          ProjectorCore.Kind.name(
+            Id.Map.find_exn(printed.projectors, id).kind,
+          )
+        )
+        |> List.sort(~compare=String.compare);
+      };
+      check(
+        list(string),
+        "both livelits and the fold survive",
+        ["fold", "livelit", "livelit"],
+        layers("^^fold((^^livelit(^slider(3))))"),
+      );
+      check(
+        list(string),
+        "a folded number is still just a number",
+        ["fold"],
+        layers("^^fold((3))"),
+      );
+      let inner = "^^livelit(^slider(3))";
+      List.iter(
+        [
+          ("a livelit in a model", "^slider(" ++ inner ++ ")", 2),
+          ("a deferred argument", "^slider(_, " ++ inner ++ ")", 1),
+          ("a livelit as the function", inner ++ "(4)", 1),
+        ],
+        ~f=((name, text, livelits)) =>
+        check(
+          int,
+          name,
+          livelits,
+          List.count(layers(text), ~f=String.equal("livelit")),
+        )
+      );
+    },
+  );
 
 let tests = (
   "Projector edits",
-  reload_law
+  control_law
+  @ [on_any_term, nested_livelit, ...reload_law]
   @ [
     case_(
       "single card can be changed repeatedly",

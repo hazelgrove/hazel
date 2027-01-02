@@ -195,6 +195,8 @@ module Field = {
       | Edit(Select(PointToPoint((p, q)))) =>
         current := range(f.text, point(f.text, p), point(f.text, q))
       | Edit(Select(Smart(2, side))) => current := clicked_word(f, side)
+      /* Shrinking can remove the double-click that chose the token. */
+      | Edit(Select(Smart(3, _))) when f.anchor == f.focus => ()
       | Edit(Select(Smart(3, _))) =>
         current :=
           range(
@@ -202,6 +204,11 @@ module Field = {
             edge(f.text, Left, f.focus),
             edge(f.text, Right, f.focus),
           )
+      | Edit(Select(ToggleFocus)) =>
+        current := range(f.text, f.focus, f.anchor)
+      | Edit(Select(SetFocus(d))) =>
+        let (i, j) = bounds(f);
+        current := d == Left ? range(f.text, j, i) : range(f.text, i, j);
       | Edit(Select(All)) =>
         current := range(f.text, 0, String.length(f.text))
       | Edit(Unselect) => current := at(f.text, f.focus)
@@ -220,11 +227,31 @@ module Field = {
         /* The first hash supplies the pair. The second steps past it. */
         let s = in_comment(f.text, f.focus) ? f.text : replace(f, "##").text;
         edit(at(s, f.focus + 1));
+      /* No text means no edit, even with a selection. Spaces alone
+         are text. Strip indentation only before a copied word. */
+      | Edit(Paste("")) => ()
       | Edit(Insert(s) | Paste(s)) => edit(replace(f, s))
-      /* The code clipboard removes leading indentation on each line.
-         Our copied selections are single lines without strings. */
-      | PasteClipboard => edit(replace(f, String.lstrip(clipboard^)))
-      | _ => invalid_arg("no text-field rule for " ++ show_key(key))
+      | PasteClipboard =>
+        if (!String.is_empty(clipboard^)) {
+          let trimmed = String.lstrip(clipboard^);
+          edit(replace(f, String.is_empty(trimmed) ? clipboard^ : trimmed));
+        }
+      /* The generator defines the subset this model supports. Any key
+         without a field rule must fail here, since ignoring it would
+         compare the editor and the field after different inputs. */
+      | Edit(
+          Select(Smart(_) | Tile(_) | Term(_)) | Reparse | Buffer(_) |
+          Project(_) |
+          Put_down |
+          ApplyCompletion(_) |
+          Introduce |
+          Probe(_) |
+          Format(_) |
+          AdjustIndent(_) |
+          ToggleLineComment |
+          Structural(_),
+        ) =>
+        invalid_arg("no text-field rule for " ++ show_key(key))
       };
       current^;
     };
@@ -297,6 +324,28 @@ let examples =
     )
   });
 
+/* Choosing which end moves keeps the selected characters. */
+let focus_ends =
+  Alcotest.test_case(
+    "Focus stays on the same two boundaries",
+    `Quick,
+    () => {
+      let replay = keys => run(~observe=start(), ~attempt=_ => (), keys);
+      replay([
+        Edit(Paste("ab+")),
+        Edit(Select(PointToPoint((at(1), at(3))))),
+        Edit(Select(SetFocus(Left))),
+        backspace,
+      ]);
+      replay([
+        Edit(Paste("ab")),
+        left,
+        Edit(Select(ToggleFocus)),
+        backspace,
+      ]);
+    },
+  );
+
 let at_boundary =
   Alcotest.test_case(
     "A line or word selection starts at the caret",
@@ -349,25 +398,12 @@ let plain = {
       ? ["xy", "wx", "xyz", "y", "zxyx"] : ["12", "345", "9", "111", "564"];
   let name = oneof_list(names);
   let* initial = name;
-  let move =
-    oneof_list(
-      Action.[
-        Start,
-        End,
-        Line(Left),
-        Line(Right),
-        Local(Left, ByChar),
-        Local(Right, ByChar),
-        Local(Left, ByToken),
-        Local(Right, ByToken),
-        Vertical(Up, ByChar),
-        Vertical(Down, ByChar),
-      ],
-    );
+  let move = oneof_list(EditorKeys.moves);
   let one = key => [key];
   let point = int_bound(String.length(initial)) >|= at;
   let block =
     oneof_weighted([
+      (2, oneof_list(EditorKeys.focus) >|= (a => one(Edit(a)))),
       (5, move >|= (m => one(Edit(Move(m))))),
       (6, move >|= (m => one(shift(m)))),
       (2, point >|= (p => one(click(p)))),
@@ -386,17 +422,7 @@ let plain = {
           [Undo, Redo],
         ]),
       ),
-      (
-        4,
-        oneof_list([
-          backspace,
-          Edit(Destruct(Local(Right, ByChar))),
-          Edit(Destruct(Local(Left, ByToken))),
-          Edit(Destruct(Local(Right, ByToken))),
-          Edit(Destruct(Line(Left))),
-        ])
-        >|= one,
-      ),
+      (4, oneof_list(EditorKeys.text_deletes) >|= (a => one(Edit(a)))),
       (4, name >|= (s => one(Edit(Paste(s))))),
       (4, name >|= type_keys),
       (
@@ -430,20 +456,8 @@ let gestures = {
   let* backwards = bool;
   let (i, j) = backwards ? (b, a) : (a, b);
   let span = Edit(Select(PointToPoint((at(i), at(j)))));
-  let* l = oneof_list(["(", "[", "{"]);
-  let* move =
-    oneof_list(
-      Action.[
-        Start,
-        End,
-        Line(Left),
-        Line(Right),
-        Local(Left, ByChar),
-        Local(Right, ByChar),
-        Local(Left, ByToken),
-        Local(Right, ByToken),
-      ],
-    );
+  let* l = oneof_list(EditorKeys.brackets);
+  let* move = oneof_list(EditorKeys.horizontal);
   let+ edits =
     oneof_list([
       [span, backspace],
@@ -465,18 +479,23 @@ let gestures = {
   [Edit(Paste(s)), ...edits] @ [Undo, Redo];
 };
 
-/* Triple-click selects the enclosing term. On these lines a single
-   binary expression fills the row, so the field can find it by scanning
+let word = QCheck.Gen.oneof_list(["abc", "numbers", "xy", "x", "42", "123"]);
+
+/* Each clicked row holds one expression, or one statement ending
+   in the clicked semicolon. The field can find either by scanning
    to the line breaks, without asking the editor for a term. */
 let clicks = {
   open QCheck.Gen;
-  let word = oneof_list(["abc", "numbers", "xy", "x", "42", "123"]);
   let* l = word;
   let* op = oneof_list(["+", "*"]);
   let* r = word;
   let line = l ++ op ++ r;
   let* row = int_bound(1);
-  let* i = int_bound(String.length(line) - 1);
+  let* separator = bool;
+  let* i =
+    separator
+      ? return(String.length(line)) : int_bound(String.length(line) - 1);
+  let line = separator ? line ++ ";\ny" : line;
   let* side = oneof_list(Direction.[Left, Right]);
   let+ triple = bool;
   let col = side == Left ? i + 1 : i;
@@ -504,6 +523,40 @@ let lines = {
     backspace,
     Undo,
     Redo,
+  ];
+};
+
+/* An empty row forces a vertical move to remember the column. Trailing
+   spaces distinguish End from Shift+End and a row from the document. */
+let through_blank = {
+  open QCheck.Gen;
+  let* a = word
+  and* b = word
+  and* spaces = int_range(1, 4)
+  and* down = bool;
+  let pad = String.make(spaces, ' ');
+  let s = a ++ ";" ++ pad ++ "\n\n" ++ b ++ pad;
+  let+ col = int_range(1, min(String.length(a), String.length(b)));
+  let here = click(Point.mk(~row=down ? 0 : 2, ~col));
+  let by_line = Action.Vertical(down ? Down : Up, ByChar);
+  [
+    Edit(Paste(s)),
+    here,
+    Edit(Move(Line(Left))),
+    Edit(Move(Line(Right))),
+    shift(Line(Right)),
+    shift(Line(Left)),
+    here,
+    Edit(Move(by_line)),
+    Edit(Move(by_line)),
+    here,
+    shift(by_line),
+    shift(by_line),
+    here,
+    shift(Start),
+    shift(End),
+    Edit(Move(Start)),
+    Edit(Move(End)),
   ];
 };
 
@@ -551,6 +604,7 @@ let tests = (
   "Text Field",
   [
     examples,
+    focus_ends,
     at_boundary,
     empty_delete,
     ...law(
@@ -559,5 +613,13 @@ let tests = (
          ~kinds=["text", "selection"],
          "Edits, selections and history agree with a text field",
        ),
-  ],
+  ]
+  @ law(
+      ~cases=through_blank,
+      ~quick=6,
+      ~count=100,
+      ~start,
+      ~kinds=["text", "selection"],
+      "Line and document jumps and vertical moves across a blank row agree with a text field",
+    ),
 );

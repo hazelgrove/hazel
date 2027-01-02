@@ -5,7 +5,7 @@ let ensures = [
 ] in
 # Only works for non-empty tables since we don't keep a schema #
 let ncols =
-  fun (t : [?]) ->
+  fun (t : [Any]) ->
     case t
     | (x::xs) => to_lvs(x) |> length
     | _ => 0

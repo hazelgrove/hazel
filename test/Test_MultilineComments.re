@@ -61,6 +61,55 @@ let check_extents = (expected, z) =>
          (r.row_num, r.left_col, r.right_col)
        ),
   );
+
+/* A syntax error immediately after a quoted token or comment is on the
+   line and at the byte column given by the source up to that error. */
+let error_at_end = text => {
+  let lines = String.split(Util.StringUtil.unix_linebreaks(text), ~on='\n');
+  let expected =
+    Printf.sprintf(
+      "line %d, column %d",
+      List.length(lines),
+      String.length(List.last_exn(lines)),
+    );
+  switch (Test_ParserAgreement.parse(() => FastParse.parse_program(text))) {
+  | Ok(_) => QCheck.Test.fail_reportf("error_at_end: accepted %S", text)
+  | Error(why) =>
+    String.is_suffix(why, ~suffix=" at: " ++ expected)
+    || QCheck.Test.fail_reportf(
+         "error_at_end: %S, expected %s, got %s",
+         text,
+         expected,
+         why,
+       )
+  };
+};
+
+/* A delimiter cannot occur inside its own token. Close it before an
+   unmatched ')', so every draw has a known error, even after a comment. */
+let misplaced_closer = (delim, newline, tokens, tail) => {
+  let body =
+    Test_ParserPieces.tokens_text(tokens)
+    |> String.substr_replace_all(~pattern=delim, ~with_="");
+  delim ++ newline ++ body ++ tail ++ delim ++ " )";
+};
+
+let quoted_positions =
+  QuickAndSlow.law(
+    ~quick=12,
+    ~count=300,
+    "an unexpected closing parenthesis after multiline text is located at its end",
+    QCheck.triple(
+      QCheck.oneof_list(["\n", "\r", "\r\n"]),
+      Test_ParserPieces.arb_tokens,
+      QCheck.oneof_list(["", "é", "日", "😀"]),
+    ),
+    ((newline, tokens, tail)) =>
+    List.for_all(["#", "\"", "`"], ~f=delim =>
+      error_at_end(misplaced_closer(delim, newline, tokens, tail))
+    )
+  );
+
 let tests = (
   "MultilineComments",
   [
@@ -154,6 +203,14 @@ let tests = (
         Token.trim_leading_code_whitespace(
           "  let x = \"#\" in\r\n  `#`\r\n  # a\r\n  b #\r\n  x",
         ),
+      )
+    }),
+    run("a backslash does not keep a string open", () => {
+      check(
+        string,
+        "a comment after it keeps its own indentation",
+        "\"\\\" # a\n  b #",
+        Token.trim_leading_code_whitespace("  \"\\\" # a\n    b #"),
       )
     }),
     run("segment cache distinguishes comment indentation", () => {
@@ -866,5 +923,6 @@ let tests = (
       "fast and typing parsers agree on multiline comment",
       "let x = # a\n\n  b # 1 in x",
     ),
-  ],
+  ]
+  @ quoted_positions,
 );

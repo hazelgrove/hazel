@@ -298,6 +298,9 @@ let self = [
   "The `⧖` symbol is an operator hole: a missing operator between two operands, as in `1 ⧖ 2`.",
   "Programs with holes still typecheck, evaluate, and provide meaningful feedback.",
   "Use holes as scaffolding when building programs incrementally.",
+  "In a type, `?` leaves a type to fill in. Write `"
+  ++ Language.BaseAtom.dynamic_token
+  ++ "` to accept any value and check its uses at run time. This is a complete type.",
   "",
   "```",
   "let f : ? -> ? = fun x -> x + 1 in",

@@ -124,11 +124,12 @@ let introduced_labels_parts =
     ]
   };
 
-let cls_view = (ci: Info.t): Node.t => {
+let cls_view =
+    (~projector: option(Haz3lcore.Base.projector), ci: Info.t): Node.t => {
   let cls = ci |> Info.cls_of;
   let cls_text =
-    switch (Info.projector_kind_of(ci)) {
-    | Some(kind) => "Projector (" ++ ProjectorKind.show(kind) ++ ")"
+    switch (projector) {
+    | Some({ kind, _ }) => ProjectorKind.label(kind)
     | None =>
       switch (cls) {
       | Typ(EmptyHole)
@@ -157,7 +158,7 @@ let ctx_toggle = (~globals: Globals.t): Node.t =>
     //[text("Γ")],
   );
 
-let term_view = (~globals: Globals.t, ~status, ci) => {
+let term_view = (~globals: Globals.t, ~status, ~projector, ci) => {
   /* Drv(_) sorts have verbose type-level names like "DrvJdmt"/"DrvProp"
      via Sort.to_string (needed for pretty-printing `DrvQuoteTy`). For the
      inspector header we prefer the terse form ("Jdmt", "Prop", ...),
@@ -178,7 +179,7 @@ let term_view = (~globals: Globals.t, ~status, ci) => {
       ctx_toggle(~globals),
       div_c("term-tag", [text(sort_text)]),
       div_c("divider", [text("/")]),
-      cls_view(ci),
+      cls_view(~projector, ci),
     ],
   );
 };
@@ -269,6 +270,16 @@ let for_label_view = (label: option(LabeledTuple.label)): list(Node.t) =>
   | Some(l) => [span([text(" for label "), label_view(l)])]
   };
 
+/* The types of elements that have no common one, as those of the branches. */
+let inconsistent_elements_view = (~globals, ~ctx, cls, tys: list(Typ.t)) => [
+  text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
+  ...List.intersperse(
+       List.map(tys, ~f=view_type(~globals, ~ctx, ~together=tys)),
+       ~sep=text(","),
+     )
+     @ hidden_label_view(~globals, ~ctx, tys),
+];
+
 let core_mark_err_view =
     (
       ~globals,
@@ -293,7 +304,11 @@ let core_mark_err_view =
     |> Option.map(~f=parts_view(~view_type));
   let expectation_view =
       (~written_size: option(int), ~is_undecided, ~ana: Typ.t, ~syn: Typ.t) =>
-    switch (shape_mismatch(~written_size, ~ana, ~syn), syn.term, ana.term) {
+    switch (
+      shape_mismatch(~written_size, ~ana, ~syn),
+      Typ.written_term(syn),
+      Typ.written_term(ana),
+    ) {
     | (Some(message), _, _) =>
       message @ lifted_view(~view_type, ~lifted_ty, ~introduced_labels)
     | (None, Label(syn_l), Label(an_label)) => [
@@ -324,6 +339,7 @@ let core_mark_err_view =
     };
   (
     switch (m) {
+    | DynamicError(err) => [text(InvalidOperationError.err_msg(err))]
     | BadToken(token) =>
       switch (Haz3lcore.Token.bad_token_cls(token)) {
       | BadInt => [text("Integer is too large or too small")]
@@ -335,6 +351,7 @@ let core_mark_err_view =
         code(name),
         text("needs an argument in a pattern"),
       ]
+    | CtrExtraArg(name) => [code(name), text("takes no argument")]
 
     | InvalidLabel(name, expected_labels) =>
       invalid_label_view(name, expected_labels)
@@ -359,30 +376,13 @@ let core_mark_err_view =
           ),
           ~f=text,
         )
-    | NoMeet(_, tys)
-        when
-          Typ.is_syn_switch(ana)
-          && Haz3lcore.ErrorPrint.is_stopped(ctx, Typ.of_source(tys)) => [
-        text(Haz3lcore.ErrorPrint.comparison_stopped),
-      ]
-    | NoMeet(PolyEq, tys)
-    | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
-      let tys = Typ.of_source(tys);
-      [
-        text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
-        ...List.intersperse(
-             List.map(~f=ty => view_type(~together=tys, ty), tys),
-             ~sep=text(","),
-           ),
-      ]
-      @ hidden_label_view(~globals, ~ctx, tys);
-    | NoMeet(wrap, _) =>
-      let syn: Typ.t = SynTy.meet_of(wrap, Unknown(Internal) |> Typ.temp);
-      switch (Typ.meet(ctx, ana, syn)) {
-      | Some(_) => [text("Type error")]
-      | None =>
-        switch (ana.term, syn.term) {
-        | (Label(_), _) => [
+    | NoMeet(wrap, tys) =>
+      switch (Haz3lcore.ErrorPrint.no_meet(ctx, ~ana, wrap, tys)) {
+      | Stopped => [text(Haz3lcore.ErrorPrint.comparison_stopped)]
+      | Elements(tys) => inconsistent_elements_view(~globals, ~ctx, cls, tys)
+      | Whole(syn) =>
+        switch (Typ.written_term(ana)) {
+        | Label(_) => [
             text("Malformed label: "),
             view_any(Typ(Typ.as_shown(syn))),
           ]
@@ -396,7 +396,7 @@ let core_mark_err_view =
             ~syn,
           )
         }
-      };
+      }
     | ExpectedSignatureName => [
         text("Expected a variable name in a signature"),
       ]
@@ -474,6 +474,37 @@ let warning_view = (~in_sidebar, warnings) => {
   div(~attrs=[clss(["status", warnc]), ...tooltip], nodes);
 };
 
+let view_definition = (~globals, ~ctx, name, ty) => {
+  let body =
+    Ctx.lookup_tvar_id(ctx, name)
+    |> Option.value_map(~default=ty, ~f=id =>
+         ContextInspector.alias_body(name, id, ty)
+       );
+  view_type(~globals, ~ctx=Naming.defining(ctx, name), body);
+};
+
+/* Use the name actually printed, and open just that binding once. */
+let hole_alias = (~globals, ~ctx, ty) => {
+  let shown = Naming.called_applied(ctx, ty);
+  switch (Typ.var_of(shown)) {
+  | Some(name) =>
+    switch (Ctx.lookup_tvar(ctx, name)) {
+    | Some(Singleton(body))
+        when Option.is_none(Typ.recursive_site(ctx, shown)) => [
+        /* This explains the one expected type. Keep it together when
+           space runs out, leaving the linked name in view. */
+        div_c(
+          "alias-definition",
+          [text(" = "), view_definition(~globals, ~ctx, name, body)],
+        ),
+      ]
+    | Some(Singleton(_) | Abstract | Called(_))
+    | None => []
+    }
+  | None => []
+  };
+};
+
 let common_ok_view =
     (
       ~globals,
@@ -501,13 +532,15 @@ let common_ok_view =
     | (Exp(EmptyHole), Expected(ana)) => [
         text("Fillable by any expression of type"),
         view_type(ana),
+        ...hole_alias(~globals, ~ctx, ana),
       ]
     | (Pat(EmptyHole), Expected(ana)) => [
         text("Fillable by any pattern of type"),
         view_type(ana),
+        ...hole_alias(~globals, ~ctx, ana),
       ]
     | (_, Self({ typ, of_constructor })) =>
-      switch (typ.term) {
+      switch (Typ.written_term(typ)) {
       | Label(l) => [label_view(l)]
       | _ =>
         colon_prefix(show_type_colon)
@@ -517,7 +550,7 @@ let common_ok_view =
     | (_, Expected(ana)) =>
       colon_prefix(show_type_colon) @ [view_type(ana)]
     | (_, Equal(syn)) =>
-      switch (syn.term) {
+      switch (Typ.written_term(syn)) {
       | Label(l) => [span([label_view(l), text(" is a valid label")])]
       /* Every type but a label is shown as a type. */
       | _ =>
@@ -546,7 +579,7 @@ let common_ok_view =
         introduced_labels_parts(~prefix="by", introduced_labels)
         @ (reordered ? [text(" after reordering by labels")] : []);
       (
-        switch (syn.term) {
+        switch (Typ.written_term(syn)) {
         | Label(l) => [span([label_view(l), text(" is a valid label")])]
         /* Every type but a label is shown as a type. */
         | _ =>
@@ -634,11 +667,14 @@ let underdetermined_typ_view =
 
 let typ_ok_view = (~globals, info: Info.typ, ok: Message.ok_typ) => {
   let { ctx, cls, _ }: Info.typ = info;
-  let view_definition = (name, ty) =>
-    view_type(~globals, ~ctx=Naming.defining(ctx, name), ty);
+  let view_definition = view_definition(~globals, ~ctx);
   let view_type = view_type(~globals, ~ctx);
   switch (ok) {
   | Default => []
+  | Type(ty) when cls == Typ(DynamicType) => [
+      view_type(ty),
+      text("accepts any value and checks its uses at run time."),
+    ]
   | Type(_) when cls == Typ(EmptyHole) => [text("Fillable by any type")]
   | Type(ty) =>
     [view_type(ty)]
@@ -654,31 +690,23 @@ let typ_ok_view = (~globals, info: Info.typ, ok: Message.ok_typ) => {
       }
     )
   | ModulePath({ path, signature }) =>
-    switch (Typ.head(ctx, signature).term) {
+    switch (Typ.view(ctx, signature)) {
     | Unknown(_) => [
         view_type(path),
         text("is of unknown type, so it may be a module"),
       ]
     | Atom(_)
     | DrvQuoteTy(_)
-    | Var(_)
+    | TypTuple(_)
+    | Variable(_)
     | List(_)
     | Arrow(_)
     | Sum(_)
     | Prod(_)
-    | Deferral
     | Label(_)
-    | Parens(_)
-    | Projector(_)
-    | Rec(_)
     | Poly(_)
     | TypAbs(_)
-    | TypParamAp(_)
-    | TypTuple(_)
-    | Path(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | TypeMember(_)
+    | Hidden(_)
     | Sig(_) => [
         view_type(path),
         text("is a module with signature"),
@@ -728,6 +756,9 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
         ~actual,
       ),
     )
+  | TypFreeTypeVariable(name)
+      when List.mem(ctx.type_items, name, ~equal=String.equal) =>
+    parts_view(~view_type, Haz3lcore.ErrorPrint.defined_later_parts(name))
   | TypFreeTypeVariable(name) when as_root =>
     parts_view(~view_type, Haz3lcore.ErrorPrint.free_path_root_parts(name))
   | TypFreeTypeVariable(name)
@@ -869,6 +900,7 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
      label's own node. */
   | InvalidLabel(_)
   | DuplicateLabel(_)
+  | DynamicError(_)
   | BuiltinError(_)
   | Free(_)
   | IsBadPartialAp(_)
@@ -888,6 +920,7 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
   | IsDeferral(_)
   | FreeConstructor(_)
   | CtrPatMissingArg(_)
+  | CtrExtraArg(_)
   | CompareFun(_)
   | NoMeet(_)
   | Redundant
@@ -940,7 +973,7 @@ let exp_mark_err_view =
     );
   let common_from_core = () => div_err(from_core());
   switch (m) {
-  | Free("abs") when Typ.is_arrow(Typ.head(ctx, ana)) =>
+  | Free("abs") when Typ.is_arrow(ctx, ana) =>
     div_err([
       code("abs"),
       text("not found; for integer absolute value, use"),
@@ -951,11 +984,16 @@ let exp_mark_err_view =
     let cls_str = Cls.show(cls);
     let additional =
       switch (Mark.highest(inner_marks)) {
-      | Some(NoMeet(PolyEq, tys)) => Some(Typ.of_source(tys))
-      | Some(NoMeet(Id | List, tys)) =>
-        Typ.is_syn_switch(ana) ? Some(Typ.of_source(tys)) : None
+      | Some(NoMeet(wrap, tys)) =>
+        switch (Haz3lcore.ErrorPrint.no_meet(ctx, ~ana, wrap, tys)) {
+        | Elements(tys) =>
+          Some(inconsistent_elements_view(~globals, ~ctx, cls, tys))
+        | Stopped => Some([text(Haz3lcore.ErrorPrint.comparison_stopped)])
+        | Whole(_) => None
+        }
       | Some(
-          BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
+          DynamicError(_) | BuiltinError(_) | Free(_) | IsBadPartialAp(_) |
+          InexhaustiveMatch(_) |
           InvalidUseMode(_) |
           BadTrivAp(_) |
           DotOperatorRequiresTuple |
@@ -1001,6 +1039,7 @@ let exp_mark_err_view =
           IsDeferral(_) |
           FreeConstructor(_) |
           CtrPatMissingArg(_) |
+          CtrExtraArg(_) |
           CompareFun(_) |
           Redundant |
           ExpectedConstructor |
@@ -1014,17 +1053,9 @@ let exp_mark_err_view =
       };
     switch (additional) {
     | None => div_err(inexhaustive_view(~globals, cls_str, example))
-    | Some(tys) =>
+    | Some(view) =>
       div_err([
-        div_err([
-          text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
-          ...List.intersperse(
-               List.map(~f=ty => view_type(~together=tys, ty), tys),
-               ~sep=text(","),
-             )
-             @ hidden_label_view(~globals, ~ctx, tys),
-        ])
-        |> code_box_container,
+        div_err(view) |> code_box_container,
         text(". "),
         ...inexhaustive_view(~globals, cls_str, example),
       ])
@@ -1195,6 +1226,7 @@ let exp_mark_err_view =
   | CtrPatMissingArg(_) =>
     div_err([text("(internal) pattern-only mark on expression")])
   | FreeConstructor(_)
+  | CtrExtraArg(_)
   | BadToken(_)
   | BadLabel(_)
   | UnexpectedLabelSort(_)
@@ -1203,7 +1235,8 @@ let exp_mark_err_view =
   | DuplicateLabel(_, _)
   | DuplicateVar(_, _)
   | NoMeet(_)
-  | CompareFun(_) => common_from_core()
+  | CompareFun(_)
+  | DynamicError(_) => common_from_core()
   | ExpectationMismatch(_) =>
     switch (suggestion) {
     | Some(parts) =>
@@ -1430,12 +1463,14 @@ let mod_view =
       IsDeferral(_) |
       FreeConstructor(_) |
       CtrPatMissingArg(_) |
+      CtrExtraArg(_) |
       CompareFun(_) |
       NoMeet(_) |
       Redundant |
       ExpectedConstructor |
       IsMulti |
       DuplicateLabel(_) |
+      DynamicError(_) |
       DuplicateVar(_),
     ) =>
     div_err([text("Type error")])
@@ -1549,6 +1584,7 @@ let tpat_view =
         ])
       | DuplicateVar(name, _) =>
         div_err([text("Duplicate type variable"), code(name)])
+      | DynamicError(_)
       | BuiltinError(_)
       | Free(_)
       | IsBadPartialAp(_)
@@ -1583,6 +1619,7 @@ let tpat_view =
       | IsDeferral(_)
       | FreeConstructor(_)
       | CtrPatMissingArg(_)
+      | CtrExtraArg(_)
       | CompareFun(_)
       | NoMeet(_)
       | Redundant
@@ -1696,7 +1733,8 @@ let label_info_view =
   | Some(BadLabel(_)) => div_err([text("Invalid label")])
   /* Not marks statics puts on a label. */
   | Some(
-      BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
+      DynamicError(_) | BuiltinError(_) | Free(_) | IsBadPartialAp(_) |
+      InexhaustiveMatch(_) |
       InvalidUseMode(_) |
       BadTrivAp(_) |
       DotOperatorRequiresTuple |
@@ -1733,6 +1771,7 @@ let label_info_view =
       IsDeferral(_) |
       FreeConstructor(_) |
       CtrPatMissingArg(_) |
+      CtrExtraArg(_) |
       CompareFun(_) |
       NoMeet(_) |
       Redundant |
@@ -1828,12 +1867,14 @@ let sig_view =
       IsDeferral(_) |
       FreeConstructor(_) |
       CtrPatMissingArg(_) |
+      CtrExtraArg(_) |
       CompareFun(_) |
       NoMeet(_) |
       Redundant |
       ExpectedTheoremName |
       ExpectedConstructor |
       DuplicateLabel(_) |
+      DynamicError(_) |
       DuplicateVar(_),
     ) =>
     div_err([text("Signature error")])
@@ -1851,7 +1892,8 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
     | TypeParams(_)
     | Asc(_) => div_ok([text(Cls.show(cls))])
     }
-  | Some(BadToken(_) | IsMulti) => div_err([text("Invalid module name")])
+  | Some(BadToken(_) | IsMulti | ExpectedSignatureName) =>
+    div_err([text("Invalid module name")])
   /* Not marks statics puts on a module's name. */
   | Some(
       InvalidLabel(_) | LabelNotFound(_) | BadLabel(_) | BuiltinError(_) |
@@ -1867,7 +1909,6 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
       SigDuplicateMember(_) |
-      ExpectedSignatureName |
       ExpectedTheoremName |
       BadOperator(_) |
       BadLivelitModel(_) |
@@ -1900,12 +1941,14 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
       IsDeferral(_) |
       FreeConstructor(_) |
       CtrPatMissingArg(_) |
+      CtrExtraArg(_) |
       CompareFun(_) |
       NoMeet(_) |
       Redundant |
       ExpectedConstructor |
       ExpectedStringLiteral |
       DuplicateLabel(_) |
+      DynamicError(_) |
       DuplicateVar(_),
     ) =>
     div_err([text("Invalid module name")])
@@ -1947,7 +1990,9 @@ let view_of_info =
     @ (
       switch (Info.warnings_of(ci)) {
       | [_, ..._] as warnings
-          when globals.settings.core.display_warnings && !Info.is_error(ci) => [
+          when
+            Language.CoreSettings.showing_warnings(globals.settings.core)
+            && !Info.is_error(ci) => [
           warning_view(~in_sidebar=false, warnings),
         ]
       | []
@@ -1983,13 +2028,45 @@ let view_of_info =
   };
 };
 
-let info_for_view = (~quiver: bool, cursor: Cursor.cursor('action)) =>
-  switch (
-    quiver && !cursor.editor_read_only
-      ? Lazy.force(cursor.implied_hole) : None
-  ) {
-  | Some(_) as info => info
-  | None => cursor.inspected
+/* Tokens joined as prose: `a` or `a and b`. No form in FormId has more than
+   three tokens, so an incomplete tile lacks at most two delimiters. */
+let join_and = (tokens: list(string)): list(Node.t) =>
+  List.intersperse(List.map(~f=code, tokens), ~sep=text("and"));
+
+/* The syntax error of the indicated piece: the delimiters a tile lacks,
+   as in `let x = 1` (no `in`), `case x` (no `end`), or an unmatched `(`
+   or `)`. Other malformed syntax is marked by statics: grout between
+   operands is a MultiHole, and other grout is an empty hole. Only a tile
+   can lack delimiters, so this never coincides with a projector error. */
+let syntax_error = (piece: Haz3lcore.Piece.t): option(Node.t) =>
+  switch (piece) {
+  | Tile(t) =>
+    switch (Haz3lcore.Tile.missing_tokens(t)) {
+    | [] => None
+    | missing => Some(div_err([text("Missing"), ...join_and(missing)]))
+    }
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => None
+  };
+
+/* The hole the caret implies, which the inspector describes instead of the
+   indicated piece when quiver is on. */
+let implied_hole = (~quiver: bool, cursor: Cursor.cursor('action)) =>
+  quiver && !cursor.editor_read_only ? Lazy.force(cursor.implied_hole) : None;
+
+/* The two diagnostics belong to the indicated piece. Neither applies
+   while the inspector describes an adjacent implied hole. */
+let inspection =
+    (~quiver, cursor)
+    : (option(Info.t), option(Haz3lcore.Base.projector), option(Node.t)) =>
+  switch (implied_hole(~quiver, cursor)) {
+  | Some(_) as hole => (hole, None, None)
+  | None => (
+      cursor.inspected,
+      Cursor.indicated_projector(cursor),
+      Option.bind(cursor.indicated_piece, ~f=syntax_error),
+    )
   };
 
 let hidden_errors_message = n =>
@@ -2012,12 +2089,17 @@ let inspector_view =
     (
       ~globals: Globals.t,
       ~entry_value,
+      ~projector,
       ~projector_error: option(Haz3lcore.ProjectorBase.error),
       ~folded_error_ids,
+      ~syntax_err,
       ci,
     ) => {
   let statics_error = Info.is_error(ci);
-  let own_error = statics_error || Option.is_some(projector_error);
+  let own_error =
+    statics_error
+    || Option.is_some(projector_error)
+    || Option.is_some(syntax_err);
   /* A statics error takes precedence over the projector's own message. */
   let contents =
     switch (statics_error, projector_error, folded_error_ids) {
@@ -2029,44 +2111,60 @@ let inspector_view =
   let status =
     own_error || !List.is_empty(folded_error_ids)
       ? errc
-      : Info.is_warning(ci) && globals.settings.core.display_warnings
+      : Info.is_warning(ci)
+        && Language.CoreSettings.showing_warnings(globals.settings.core)
           ? warnc : okc;
   div(
     ~attrs=[Attr.id("cursor-inspector"), clss([status])],
-    [term_view(~globals, ~status, ci), ...contents]
+    [term_view(~globals, ~status, ~projector, ci)]
+    @ Option.to_list(syntax_err)
+    @ contents
     @ hidden_errors_view(~own_error, folded_error_ids),
   );
 };
 
-let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
-  let bar_view = div(~attrs=[Attr.id("bottom-bar")]);
+/* [dynamics]: the slide program's, at the bar's right end */
+let view =
+    (
+      ~globals: Globals.t,
+      ~dynamics: option(Node.t)=?,
+      cursor: Cursor.cursor(Editors.Update.t),
+    ) => {
+  let bar_view = kids =>
+    div(~attrs=[Attr.id("bottom-bar")], kids @ Option.to_list(dynamics));
+  let no_info_bar = children =>
+    Cursor.has_caret(cursor) ? bar_view(children) : bar_view([]);
   let err_view = err =>
-    bar_view([
+    no_info_bar([
       div(
         ~attrs=[Attr.id("cursor-inspector"), clss(["no-info"])],
         [div_c("icon", [Icons.magnify]), text(err)],
       ),
     ]);
-  /* Look up projector error for the indicated piece */
+  let (info, projector, syntax_err) =
+    inspection(~quiver=globals.settings.quiver, cursor);
   let projector_err =
-    switch (cursor.indicated_piece, cursor.editor) {
-    | (Some(Projector({ id, _ })), Some(editor)) =>
+    switch (projector, cursor.editor) {
+    | (Some({ id, _ }), Some(editor)) =>
       Id.Map.find(editor.syntax.projector_errors, id)
-    | (Some(Projector(_)), None)
-    | (Some(Tile(_) | Grout(_) | Secondary(_)) | None, _) => None
+    | (None, _)
+    | (_, None) => None
     };
   if (!globals.settings.core.statics) {
-    div_empty;
+    dynamics == None ? div_empty : bar_view([]);
   } else {
-    switch (info_for_view(~quiver=globals.settings.quiver, cursor)) {
-    | None => err_view("Whitespace or Comment")
+    switch (info) {
+    | None => err_view(Cursor.syntax_label(cursor.indicated_piece))
     | Some(ci) =>
       bar_view([
         inspector_view(
           ~globals,
           ~entry_value=cursor.entry_value,
+          ~projector,
           ~projector_error=projector_err,
-          ~folded_error_ids=cursor.folded_error_ids,
+          ~syntax_err,
+          ~folded_error_ids=
+            Option.is_some(projector) ? cursor.folded_error_ids : [],
           ci,
         ),
       ])

@@ -20,6 +20,7 @@ module IdTag: {
   type t = {
     ids: list(Util.Id.t),
     secondary: secondary_runs,
+    after_name: list(Secondary.t),
     incomplete: incomplete_tiles,
     lexeme: option(string),
     /* Evidence from checking module paths. No runtime test or
@@ -61,6 +62,7 @@ module IdTag: {
     (
       ~incomplete: incomplete_tiles=?,
       ~lexeme: option(string)=?,
+      ~after_name: list(Secondary.t)=?,
       list(Util.Id.t),
       secondary_runs
     ) =>
@@ -94,6 +96,7 @@ let mk:
   (
     ~incomplete: IdTag.incomplete_tiles=?,
     ~lexeme: option(string)=?,
+    ~after_name: list(Secondary.t)=?,
     list(Util.Id.t),
     IdTag.secondary_runs,
     'a
@@ -122,11 +125,13 @@ let replace_temp: t('a) => t('a);
 let is_temp: t('a) => bool;
 /* Keep the selection's origin through substitution or opening a signature. */
 let checked_selection: t('a) => t('a);
-let names: t('a) => IdTag.names;
-let with_names: (IdTag.names, t('a)) => t('a);
+let names: Grammar.typ_t(IdTag.t) => IdTag.names;
+let with_names:
+  (IdTag.names, Grammar.typ_t(IdTag.t)) => Grammar.typ_t(IdTag.t);
 /* The names, none where they disagree. */
-let called: t('a) => list(IdTag.called);
-let with_called: (list(IdTag.called), t('a)) => t('a);
+let called: Grammar.typ_t(IdTag.t) => list(IdTag.called);
+let with_called:
+  (list(IdTag.called), Grammar.typ_t(IdTag.t)) => Grammar.typ_t(IdTag.t);
 let derived: (~salt: string, Util.Id.t, 'a) => t('a);
 /* A cast inserted by elaboration derives its id from the term it wraps. */
 let elab_ascription: (t('a), 'a) => t('a);

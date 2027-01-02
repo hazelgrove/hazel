@@ -5,14 +5,25 @@ open Language;
 /* --- Cell Rendering --- */
 
 let max_column_length: int;
-let value_view: (utility, (Sort.t, Segment.t) => Node.t, Exp.t) => Node.t;
+let value_view:
+  (
+    utility,
+    (~classes: Id.t => list(string), Sort.t, Segment.t) => Node.t,
+    Exp.t
+  ) =>
+  Node.t;
 
 /* --- Heading Rendering --- */
 
 /* A heading is its label as code writes it, backticks included, drawn as a
    label in the editor is. */
 let heading_view:
-  (utility, (Sort.t, Segment.t) => Node.t, LabeledTuple.label) => Node.t;
+  (
+    utility,
+    (~classes: Id.t => list(string), Sort.t, Segment.t) => Node.t,
+    LabeledTuple.label
+  ) =>
+  Node.t;
 /* Its width, in code columns. */
 let heading_width: (utility, LabeledTuple.label) => int;
 
@@ -27,7 +38,7 @@ let row_cells:
   (
     ~numeric: list(bool)=?,
     utility,
-    (Sort.t, Segment.t) => Node.t,
+    (~classes: Id.t => list(string), Sort.t, Segment.t) => Node.t,
     list(Exp.t)
   ) =>
   list(Node.t);
@@ -51,4 +62,4 @@ let table_preview:
 /* --- Table Parsing --- */
 
 type table_data = (list(option(string)), list(list(Exp.t)));
-let parse_table: Exp.t => option(table_data);
+let parse_table: (~ctx: Ctx.t=?, Exp.t) => option(table_data);

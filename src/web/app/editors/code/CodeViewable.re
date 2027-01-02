@@ -152,8 +152,16 @@ let view_typ_shown =
     )
     : Node.t => {
   let show = Language.Typ.show_vars_in(~ctx, ~beside?, together);
+  /* The broken type has no tile of its own. Mark its printed pieces.
+     The tagged display already has distinct ids for each occurrence. */
+  let broken = ref(Id.Set.empty);
+  let on_multi = ty =>
+    List.iter(Language.Typ.all_ids(ty), ~f=id =>
+      broken := Id.Set.add(broken^, id)
+    );
   let (segment, vars, dynamic_ids) =
     TypToSegment.shown_with_diff_ids(
+      ~on_multi,
       ~against,
       ~settings,
       ~show=
@@ -186,7 +194,9 @@ let view_typ_shown =
         after: Option.value_map(tag, ~default=[], ~f=after_tag),
       });
     };
-  let classes = id => Id.Set.mem(dynamic_ids, id) ? ["dynamic"] : [];
+  let classes = id =>
+    (Id.Set.mem(dynamic_ids, id) ? ["dynamic"] : [])
+    @ (Id.Set.mem(broken^, id) ? ["type-syntax-error"] : []);
   view_segment(~classes, ~extras, ~globals, segment);
 };
 

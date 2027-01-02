@@ -23,7 +23,7 @@ let ensures = [
   (enforced=("no"), "nrows(t2) is equal to nrows(t1)")
 ] in
 let add_column =
-  fun (t : [?], c : String, vs : [?]) ->
+  fun (t : [Any], c : String, vs : [Any]) ->
     zip(t, vs)
     |> map(_, fun (r, v) -> from_lvs(to_lvs(r) @ [(c, v)])) in
 let notes = [

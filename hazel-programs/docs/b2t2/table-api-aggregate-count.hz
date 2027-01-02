@@ -23,7 +23,7 @@ let ensures = [
   (enforced=("no"), "nrows(t2) is equal to length(removeDuplicates(getColumn(t1, c))) — Note: if there are missing values in the input, this constraint requires one row for missing values in the output.")
 ] in
 let count =
-  fun (t1 : [?], c : String) ->
+  fun (t1 : [Any], c : String) ->
     (
       flat_map(t1, to_lvs)
       |> filter(_, fun e -> e.label == c)
@@ -96,7 +96,7 @@ let ensures = [
   (enforced=("no"), "nrows(t2) is equal to length(removeDuplicates(getColumn(t1, c))) — Note: if there are missing values in the input, this constraint requires one row for missing values in the output.")
 ] in
 let count =
-  fun (t1 : [?], c : String) ->
+  fun (t1 : [Any], c : String) ->
     (
       flat_map(t1, to_lvs)
       |> filter(_, fun e -> e.label == c)

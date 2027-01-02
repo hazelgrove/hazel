@@ -14,7 +14,6 @@ module Model: {
     list((string, option(CellEditor.Model.persistent))),
   );
   let get_current_config: t => (config_type, CellEditor.Model.t);
-  let get_current_config_type: t => config_type;
   let switch_config: (config_type, t) => t;
   let config_name_of_type: config_type => string;
   let persistence_key: config_type => string;
@@ -23,6 +22,7 @@ module Model: {
   let expected_type: config_type => option(Language.Typ.t);
   let persist: t => persistent;
   let unpersist: (~settings: 'a, persistent) => t;
+  let map_editors: (~cell: CellEditor.Model.t => CellEditor.Model.t, t) => t;
 };
 module StoreConfig: {
   type t = Model.persistent;
@@ -57,7 +57,7 @@ module Update: {
   let update:
     (
       ~schedule_action: 'a,
-      ~schedule_global: Globals.Update.t => unit,
+      ~apply_settings: Settings.Update.t => unit,
       ~settings: Settings.t,
       t,
       Model.t

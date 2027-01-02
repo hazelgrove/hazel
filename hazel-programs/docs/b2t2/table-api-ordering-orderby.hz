@@ -29,7 +29,7 @@ let order_by =
   typfun row ->
     fun (
       t1 : [row],
-      comparators : [(get_key= row -> ?, comparator= ? -> Ord)]
+      comparators : [(get_key= row -> Any, comparator= Any -> Ord)]
     ) ->
       let compare =
         fun (a, b, comparators) ->

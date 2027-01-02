@@ -1,0 +1,192 @@
+/* A typed leading delimiter dedents its line.
+ *
+ * Indentation.re keeps a line inside the block it is typed in until a
+ * delimiter is actually typed (pending delimiters come last), so Enter
+ * puts the caret at the block's level. When typing then makes the first
+ * token of a line a delimiter of an enclosing tile (`in`, `end`, `then`,
+ * `else`, a closing paren or bracket, a case rule's `|` once its `=>` is
+ * typed, a tuple or list's `,`), that line moves to the level
+ * Indentation.re gives it: the enclosing tile's level (for `,`, its
+ * elements' level). Lines typed after it follow from there.
+ *
+ * Only lines whose leading delimiter changes with this edit move, so a
+ * line the user has re-indented by hand is not moved back on the next
+ * keystroke. That includes a delimiter going away: typing `input` at the
+ * start of a line makes `in` a delimiter for one keystroke, and the
+ * line returns to the block's level when it becomes `inp`. With auto_reindent
+ * off only the caret line is targeted. Comment rows follow their opening row. */
+
+/* The first token of a line, when it is a delimiter of a tile that
+   started before it: (tile id, shard index). */
+type key = option((Id.t, int));
+
+let is_delimiter = (t: Tile.t, shard: int): bool =>
+  switch (t.shards) {
+  | [] => false
+  | [first, ..._] when shard != first => true
+  | [_, ..._] => Tile.is_comma(t) || Indentation.is_rule_delimiter(t)
+  };
+
+let first_tokens = (~local=false, seg) => {
+  let map = ref(Id.Map.empty);
+  let line = (id, first) => {
+    switch (first) {
+    /* Erasing a brace before a member separator must not move that
+       separator into the reopened body. Only a line for the body
+       itself follows its indentation when it loses a delimiter. */
+    | Some((t, _)) when Tile.is_semi(t) => ()
+    | _ =>
+      let key: key =
+        Option.filter(first, ~f=((t, index)) => is_delimiter(t, index))
+        |> Option.map(~f=((t: Tile.t, index)) => (t.id, index));
+      map := Id.Map.set(map^, ~key=id, ~data=key);
+    };
+  };
+  let opening = Indentation.opening_indents(~local, ~line, seg);
+  (map^, opening);
+};
+
+/* Normal typing inside a token cannot change a leading delimiter.
+   Inspect both sides of the edit: an opener or a completed rule can
+   change a delimiter on a distant line. Skip whitespace and grout so
+   deleting whitespace after a leading delimiter (merging `in ¦x` or
+   `in\n¦x` into `inx`) still sees the delimiter. At a child boundary
+   the neighboring shard is in the parent, outside the siblings. */
+let touches_delimiter = (z: Zipper.t) => {
+  let content = (p: Piece.t) =>
+    switch (p) {
+    | Secondary({ content: Whitespace(_), _ })
+    | Grout(_) => false
+    | Tile(_)
+    | Secondary({ content: Comment(_), _ })
+    | Projector(_) => true
+    };
+  let candidate = (p: option(Piece.t)) =>
+    switch (p) {
+    | Some(Tile(t)) => Tile.is_multidelimiter(t) || Tile.is_comma(t)
+    | Some(Grout(_) | Secondary(_) | Projector(_)) => false
+    | None => !List.is_empty(z.relatives.ancestors)
+    };
+  let (l, r) = z.relatives.siblings;
+  !Selection.is_empty(z.selection)
+  || candidate(
+       List.fold(l, ~init=None, ~f=(last, p) =>
+         content(p) ? Some(p) : last
+       ),
+     )
+  || candidate(List.find(r, ~f=content));
+};
+
+type edit =
+  | Typing
+  | Deletion
+  | Paste
+  | Completion;
+
+/* Backspace on inp forms in at the caret. Backspace on the y of
+   yin leaves both letters to the right, so it only exposes in. */
+let corrected = (z: Zipper.t, (id, index)) => {
+  let side: Util.Direction.t =
+    switch (z.caret) {
+    | Inner(_) => Right
+    | Outer => Left
+    };
+  switch (Zipper.generalized_neighbor(side, z)) {
+  | Some(Tile(t)) =>
+    Id.equal(id, t.id) && List.mem(t.shards, index, ~equal=Int.equal)
+  | Some(Grout(_) | Secondary(_) | Projector(_))
+  | None => false
+  };
+};
+
+/* Share one level map with the optional completion reformat. When
+   enabled, the region trigger owns new pasted lines. Otherwise the
+   caret line can align even if the paste inserted its linebreak.
+   Deletion can reopen a tile but merely exposing an existing
+   delimiter should not move it. */
+let after_edit =
+    (
+      ~root: Sort.t,
+      ~enabled: bool,
+      ~edit: edit,
+      ~before_pieces=None,
+      ~before: Zipper.t,
+      z: Zipper.t,
+    )
+    : Zipper.t => {
+  let check_leading =
+    switch (edit) {
+    | Completion
+    | Paste => true
+    | Typing
+    | Deletion => touches_delimiter(before) || touches_delimiter(z)
+    };
+  if (!enabled && !check_leading) {
+    z;
+  } else {
+    let before = Zipper.unselect_and_zip(before);
+    let full = Zipper.unselect_and_zip(z);
+    let (changed, opening_indent) =
+      if (!check_leading) {
+        (Id.Map.empty, (_, level) => level);
+      } else {
+        let (old, _) = first_tokens(before);
+        let (current, opening) = first_tokens(~local=!enabled, full);
+        /* If the paste ends in indentation, any leading delimiter on
+           the caret line was already to its right. Keep that suffix. */
+        let skip_new_lines =
+          Poly.equal(edit, Paste)
+          && (
+            enabled || Option.is_some(Zipper.leading_whitespace_context(z))
+          );
+        let changed =
+          Id.Map.filteri(current, ~f=(~key as lb, ~data as k) =>
+            switch (k, Id.Map.find(old, lb)) {
+            | (Some(_), None) when skip_new_lines => false
+            | (Some(key), was) =>
+              !Poly.equal(was, Some(k))
+              && (!Poly.equal(edit, Deletion) || corrected(z, key))
+            | (None, Some(Some(_))) => true
+            | (None, Some(None) | None) => false
+            }
+          );
+        (changed, opening);
+      };
+    /* A newly completed form may pair with a closer many rows away. */
+    let changed =
+      if (enabled || Id.Map.is_empty(changed)) {
+        changed;
+      } else {
+        switch (LocalReformat.governing_lb(Zipper.unselect(z))) {
+        | None => Id.Map.empty
+        | Some(id) =>
+          Id.Map.filteri(changed, ~f=(~key, ~data as _) => Id.equal(key, id))
+        };
+      };
+    /* A lost delimiter left its line at the enclosing level. That
+       temporary indentation cannot be evidence of a sibling partition,
+       even when the previous line was the opener itself. */
+    let lost = Id.Map.filter(changed, ~f=Option.is_none);
+    let levels =
+      lazy(
+        Indentation.level_map(
+          ~root,
+          ~ignore_indent=Id.Map.mem(lost),
+          ~opening_indent,
+          full,
+        )
+      );
+    let leading =
+      Id.Map.filter_mapi(changed, ~f=(~key as lb, ~data as _) =>
+        Id.Map.find(Lazy.force(levels), lb)
+      );
+    LocalReformat.go_with_seg(
+      ~before=LocalReformat.snapshot_seg(~enabled, before),
+      ~before_pieces,
+      ~leading,
+      ~full,
+      ~levels,
+      z,
+    );
+  };
+};

@@ -25,7 +25,7 @@ let type_hole: float => Typ.t = {
 
 /* The bits of the literal in `type_hole(x)`. */
 let hole_bits = (t: Typ.t): int64 =>
-  switch (t.term) {
+  switch (Typ.written_term(t)) {
   | Unknown(Hole(MultiHole([Exp({ term: Atom(Float(x)), _ })]))) =>
     Util.FloatUtil.bits(x)
   /* Intentionally fails on any other shape: every type handed in here is
@@ -425,52 +425,34 @@ let path_argument =
     },
   );
 
-/* Every edit of a large program makes a new one, and what is kept of each is
-   large, so those of long ago are let go. Asked by whether the result is the
-   very same object. */
-let few_large_ones_kept =
-  test_case(
-    "A few large programs are remembered, beside many small ones",
-    `Quick,
-    () => {
-      /* Just over the 500 that Statics.by_key takes for large. */
-      let large = 510;
-      let program = size =>
-        IdTagged.FreshGrammar.Exp.(tuple(List.init(size, ~f=n => int(n))));
-      let run = e => fst(Statics.mk(CoreSettings.on, ctx_init(), e));
-      let kept = e => {
-        let result = run(e);
-        () => phys_equal(run(e), result);
-      };
-      let first = kept(program(large));
-      for (_ in 1 to 100) {
-        ignore(run(program(2)));
-      };
-      let small = kept(program(2));
-      let second = kept(program(large));
-      for (_ in 1 to 14) {
-        ignore(run(program(large)));
-      };
-      check(bool, "after 15 others", true, first());
-      /* After the second came these 14, the first again, and now one more. */
-      ignore(run(program(large)));
-      check(bool, "after 16 others", false, second());
-      check(bool, "a small one, after them", true, small());
-      for (_ in 1 to 63) {
-        ignore(run(program(2)));
-      };
-      check(bool, "after 63 small ones", true, small());
-      for (_ in 1 to 64) {
-        ignore(run(program(2)));
-      };
-      check(bool, "after 64 small ones", false, small());
-    },
-  );
+let run_statics = () => {
+  let ctx = ctx_init();
+  e => fst(Statics.mk(CoreSettings.on, ctx, e));
+};
+
+let atom = () => IdTagged.FreshGrammar.Exp.int(1);
 
 let tests = (
   "Statics.MemoKey",
   [
-    few_large_ones_kept,
+    test_case(
+      "Sixteen large programs are remembered separately",
+      `Slow,
+      () => {
+        /* Just over the 500 infos that Statics.by_key takes for large. */
+        let fresh = () =>
+          IdTagged.FreshGrammar.Exp.(tuple(List.init(501, ~f=n => int(n))));
+        Test_Memo.check_capacity(
+          ~bound=16,
+          ~other=atom(),
+          ~fresh,
+          run_statics(),
+        );
+      },
+    ),
+    test_case("128 small programs are remembered", `Quick, () =>
+      Test_Memo.check_capacity(~bound=128, ~fresh=atom, run_statics())
+    ),
     path_argument,
     closure_chain_linear(20),
     closure_chain_linear(2000),

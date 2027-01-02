@@ -48,7 +48,7 @@ let bin_int =
       fun (i, cnt) -> (group= (i, i + bin_size), count= cnt)
     ) in
 let bin =
-  fun (t1 : [?], c : String, n : Int) ->
+  fun (t1 : [Any], c : String, n : Int) ->
     let entries =
       flat_map(t1, to_lvs)
       |> filter(_, fun e -> e.label == c) in

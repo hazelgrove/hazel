@@ -50,44 +50,20 @@ type section = {
 [@deriving (sexp, yojson)]
 type chapter = list(section);
 
-let settings = CoreSettings.on; /* Statics and Dynamics on */
-
 let name_to_exercise_export = path => {
-  let all = path |> Yojson.Safe.from_file |> all_of_yojson;
-  all.exercise |> Sexp.of_string |> Store.exercise_export_of_sexp;
+  let file = In_channel.read_all(path);
+  try(read(file, all => Store.read_export(all.exercise))) {
+  | Web.ExportFormat.Refused =>
+    eprintf("%s\n%!", Web.ExportFormat.message);
+    exit(1);
+  };
 };
 
 /* ---- Code exercises ---- */
 
 let gen_code_grading_report = (exercise): report => {
   let zipper_pp = Printer.of_zipper;
-  let terms =
-    stitch_term(exercise.eds)
-    |> map_stitched((_, { term, _ }: TermItem.t) => term);
-  let stitched_tests =
-    map_stitched(
-      (_, term) => {
-        let evaluated =
-          term
-          |> CachedStatics.init_from_term(~settings, ~is_dynamic_term=false)
-          |> ((x: CachedStatics.t) => x.elaborated)
-          |> Evaluator.evaluate_and_limit(
-               ~step_limit=1000000,
-               ~env=Builtins.env_init,
-             );
-        switch (evaluated) {
-        | StepLimitExceeded => None
-        | LimitedCompleted((_, evaluated)) =>
-          evaluated
-          |> EvaluatorState.get_tests
-          |> TestResults.mk_results
-          |> Option.some
-        };
-      },
-      terms,
-    );
-  let grading_report = exercise.eds |> GradingReport.mk(~stitched_tests);
-  let details = grading_report;
+  let details = Web.GradeExercise.grade_code(exercise.eds);
   let point_distribution = details.point_distribution;
   let test_validation = {
     max: point_distribution.test_validation,
@@ -110,7 +86,7 @@ let gen_code_grading_report = (exercise): report => {
         details.syntax_report,
       ),
   };
-  let overall = grading_report |> GradingReport.overall_score;
+  let overall = details |> GradingReport.overall_score;
   let (a, b) = overall;
   let summary =
     sprintf("Overall: %.1f/%.1f\n\n", a, b)
@@ -124,7 +100,7 @@ let gen_code_grading_report = (exercise): report => {
 };
 
 let grade_code_exercise = (spec, persistent_state): report => {
-  let spec = unpersist(persistent_state, ~spec);
+  let spec = persistent_state |> students_part |> unpersist(~spec);
   let zipper_spec: p(ZipperBase.t) =
     Web.CodeExercise.map(spec.eds, e => e.state.zipper, e => e.state.zipper);
   { eds: zipper_spec |> eds_of_spec(~settings=CoreSettings.on) }
@@ -155,51 +131,58 @@ let grade_theorem_exercise =
 
 /* ---- Dispatch ---- */
 
-let find_spec = (id: Id.t) =>
-  List.findi(specs, ~f=(_, spec) => Id.equal(Web.Exercise.id_of(spec), id));
+let refuse = what => {
+  eprintf("Could not read %s.\n%!", what);
+  exit(1);
+};
 
-let grade_one =
-    (id: Uuidm.t, persistent: Model.persistent_exercise): option(section) => {
-  switch (find_spec(id)) {
-  | None => failwith("Invalid spec")
-  | Some((_, spec)) =>
-    let (name, report) =
-      switch (spec, persistent) {
-      | (Web.Exercise.Code(code_spec), Model.PCode(ps)) => (
-          code_spec.title,
-          grade_code_exercise(code_spec, ps),
-        )
-      | (Web.Exercise.Derivation(drv_spec), Model.PDerivation(ps)) => (
-          drv_spec.title,
-          grade_derivation_exercise(drv_spec, ps),
-        )
-      | (Web.Exercise.Theorem(thm_spec), Model.PTheorem(ps)) => (
-          thm_spec.title,
-          grade_theorem_exercise(thm_spec, ps),
-        )
-      /* Spec kind and persistent kind don't match; skip. */
-      | _ => (
-          "<mismatched persistent/spec>",
-          {
-            summary: "",
-            overall: (0., 0.),
-          },
-        )
-      };
-    Some({
-      name,
-      report,
-    });
+/* Prepare every section before grading any of them. Browser import can
+   skip an answer, but that would change the denominator of a grade. */
+let prepare_grade = ((id, raw)) => {
+  let spec =
+    switch (List.find(specs(), ~f=s => Id.equal(Web.Exercise.id_of(s), id))) {
+    | None => refuse("exercise " ++ Id.to_string(id))
+    | Some(spec) => spec
+    };
+  let name = Web.Exercise.title_of(spec);
+  let grade =
+    switch (spec, Store.decode_exercise(raw)) {
+    | (Web.Exercise.Code(s), Some(Model.PCode(p))) => (
+        () => grade_code_exercise(s, p)
+      )
+    | (Web.Exercise.Derivation(s), Some(Model.PDerivation(p))) => (
+        () => grade_derivation_exercise(s, p)
+      )
+    | (Web.Exercise.Theorem(s), Some(Model.PTheorem(p))) => (
+        () => grade_theorem_exercise(s, p)
+      )
+    | (
+        Web.Exercise.Code(_),
+        None | Some(Model.PDerivation(_) | Model.PTheorem(_)),
+      )
+    | (
+        Web.Exercise.Derivation(_),
+        None | Some(Model.PCode(_) | Model.PTheorem(_)),
+      )
+    | (
+        Web.Exercise.Theorem(_),
+        None | Some(Model.PCode(_) | Model.PDerivation(_)),
+      ) =>
+      refuse("exercise " ++ name)
+    };
+  () => {
+    name,
+    report: grade(),
   };
 };
 
-/* Grade a submission file and return the list of per-exercise sections. */
 let grade_submission = (submission_path: string): chapter => {
-  let hw = name_to_exercise_export(submission_path);
-  hw.exercise_data
-  |> List.filter_map(~f=((key, persistent_exercise)) =>
-       grade_one(key, persistent_exercise)
-     );
+  let hw =
+    switch (Result.try_with(() => name_to_exercise_export(submission_path))) {
+    | Ok(hw) => hw
+    | Error(_) => refuse("the submission")
+    };
+  hw.exercise_data |> List.map(~f=prepare_grade) |> List.map(~f=run => run());
 };
 
 /* ---- Output: JSON ---- */

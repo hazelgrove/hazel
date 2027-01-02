@@ -1,16 +1,75 @@
 open Haz3lcore;
 
-let programs = [|
-  "case x | 1 => 1 end",
-  "if x then 1 else 2",
-  "let abx = 1 in 22 + abx",
-  "1 + 23 + 4",
-  "^^fold(tu) + 25",
-  "^^fold(t)&&uv",
-  "f(abc, \"st\")",
-  "let y = ^^fold(ab) in\n(y, 12)",
-  "fun xy -> [xy, 10]",
-|];
+/* Each syntax projector kind carries an operand it must accept. Driven from
+   ProjectorKind.all so new syntax projector kinds cannot be skipped. The same
+   operands are used for random neighboring edits and for projection followed
+   by removal. */
+let projector_input =
+    (n: int, kind: Language.ProjectorKind.t): option(string) => {
+  let number = Int.to_string(n);
+  let deck = List.concat(CardView.Chooser.grid(Exp));
+  let (suit, rank) = List.nth_exn(deck, n mod List.length(deck));
+  let card =
+    "("
+    ++ CardTypes.show_suit(suit)
+    ++ ", "
+    ++ CardTypes.show_rank(rank)
+    ++ ")";
+  switch (kind) {
+  | Probe
+  | Statics => None
+  | Fold => Some(number ++ " + ?")
+  | Slider => Some(number)
+  | SliderF => Some(number ++ ".5")
+  | Checkbox => Some(Bool.to_string(n mod 2 == 0))
+  | TextArea => Some("\"中\\n" ++ number ++ "\"")
+  | Table => Some("[(a=" ++ number ++ ", b=?), (a=101, b=2)]")
+  | Card => Some("[" ++ card ++ ", (Clubs, Ace)]")
+  | Livelit => Some("^slider(" ++ number ++ ")")
+  | Csv => Some("[]")
+  | Keybinding => Some(n mod 2 == 0 ? "Unbound" : "Bound([Meta], \"z\")")
+  | Color =>
+    Some(
+      n mod 2 == 0
+        ? "Rgb(" ++ number ++ ", 64, 32)"
+        : "Oklch(0.5, 0.1, " ++ number ++ ".0)",
+    )
+  };
+};
+
+let projector_inputs = (n: int): list((Language.ProjectorKind.t, string)) =>
+  List.filter_map(Language.ProjectorKind.all, ~f=kind =>
+    Option.map(projector_input(n, kind), ~f=source => (kind, source))
+  );
+
+let programs =
+  Array.append(
+    [|
+      "case x | 1 => 1 end",
+      "if x then 1 else 2",
+      "let abx = 1 in 22 + abx",
+      "1 + 23 + 4",
+      "let b = \"red\nblue\" in b",
+      "^^fold(tu) + 25",
+      "^^fold(t)&&uv",
+      "f(abc, \"st\")",
+      "let a =",
+      "f(α, # β # é)",
+      "^^fold(t)",
+      "let y = ^^fold(ab) in\n(y, 12)",
+      "fun xy -> [xy, 10]",
+      "module M = {let x = 1; let y = 2} in M.y",
+    |],
+    projector_inputs(3)
+    |> List.map(~f=((kind, source)) =>
+         "^^"
+         ++ Language.ProjectorKind.name(kind)
+         ++ "("
+         ++ source
+         ++ ") + 25"
+       )
+    |> Array.of_list,
+  );
 
 let inner_caret = (z: Zipper.t): option(int) =>
   switch (z.caret) {
@@ -55,12 +114,12 @@ let without_selection = (z: Zipper.t) => {
       shared && Option.is_some(left) ? s : start ++ s
     );
   let sel = [Piece.mk_tile((Tok(head ++ tail), Exp), [])];
-  print(Relatives.zip(~sel, z.relatives));
+  Relatives.zip(~sel, z.relatives);
 };
 
 let deletions = [
   Action.Cut,
-  ...Test_RoundtripFuzz.(deletions(Left) @ deletions(Right)),
+  ...EditorKeys.(local_deletes(Left) @ local_deletes(Right)),
 ];
 /* With something selected, Cut and every deletion delete just that. */
 let selection_deletions = [Action.Destruct(Line(Left)), ...deletions];
@@ -81,40 +140,93 @@ let complete_cases = z =>
   )
   |> List.length;
 
-/* The one exception: a deletion that completes a `case` (the last `d` of
+/* In this corpus, removing a leading delimiter can restore
+   the block indent. Compare just that row with Format and every other
+   character with the splice, independently of the delimiter lookup. */
+let restores_block_indent = (before, splice, after) => {
+  let row = Zipper.Caret.point(CachedSyntax.init(after).measured, after).row;
+  let lines = String.split(~on='\n');
+  let at = s => List.nth(lines(s), row);
+  let formatted = Perform.reindent_zipper(after);
+  switch (at(text(before)), at(splice), at(text(formatted))) {
+  | (Some(old), Some(raw), Some(goal)) =>
+    let left = String.lstrip;
+    let first = line => List.hd(Form.tokens_of_run(left(line)));
+    let was = first(old);
+    row > 0
+    && !Option.equal(String.equal, was, first(raw))
+    && Option.exists(was, ~f=token =>
+         List.mem(
+           [
+             "|",
+             "=>",
+             ",",
+             "in",
+             "end",
+             "then",
+             "else",
+             "=",
+             "->",
+             ")",
+             "]",
+             "}",
+           ],
+           token,
+           ~equal=String.equal,
+         )
+       )
+    && String.equal(left(raw), left(goal))
+    && String.equal(
+         List.mapi(lines(splice), ~f=(i, line) => i == row ? goal : line)
+         |> String.concat(~sep="\n"),
+         text(after),
+       );
+  | _ => false
+  };
+};
+
+/* A deletion that completes a `case` (the last `d` of
    `endd`) indents the lines in it, as typing its `end` does. */
 let indents_the_completed_case = (before, expected, after) => {
-  let flush = Util.StringUtil.(replace(regexp("\n *"), _, "\n"));
+  let flush = EditingPrelude.unindent;
   complete_cases(after) > complete_cases(before)
   && String.equal(flush(text(after)), flush(expected));
 };
 let completed_case =
   QuickAndSlow.aim("deletions that completed and indented a case");
 
-/* A deletion away from a projector must keep its id in the term. */
-let projector_is_kept = (id, z) =>
-  Id.Map.mem(MakeTerm.from_zip_for_sem(z, ~root=Exp).projectors, id);
+let neighbors = QuickAndSlow.aim("neighboring projectors checked");
+let compared =
+  QuickAndSlow.aim(~minimum=10, "histories checking a neighboring projector");
 
-/* A deletion can reach the preceding projector only by going left from its edge. */
-let preceding_projector = (z: Zipper.t, a) =>
-  switch (List.last(fst(z.relatives.siblings))) {
-  | Some(Projector({ id, _ }))
-      when
-        !Selection.is_empty(z.selection)
-        || Option.is_some(inner_caret(z))
-        || List.mem(
-             Test_RoundtripFuzz.deletions(Right),
-             a,
-             ~equal=Poly.equal,
-           ) =>
-    Some(id)
-  | _ => None
-  };
+/* A deletion away from a projector keeps its identity, model and exact syntax. */
+let projector_is_kept = (before: Base.projector, z) =>
+  Id.Map.find(MakeTerm.from_zip_for_sem(z, ~root=Exp).projectors, before.id)
+  |> Option.exists(~f=Poly.equal(before));
+
+/* Only deletion towards an adjacent projector can reach it, and a
+   selection limits deletion to its own contents. */
+let keeps_neighbors = (z: Zipper.t, a, after) => {
+  let kept = (piece, away) =>
+    switch (piece) {
+    | Some(Base.Projector(pr))
+        when
+          !Selection.is_empty(z.selection)
+          || Option.is_some(inner_caret(z))
+          || List.mem(EditorKeys.local_deletes(away), a, ~equal=Poly.equal) =>
+      QuickAndSlow.reach(neighbors);
+      projector_is_kept(pr, after);
+    | Some(Base.Projector(_) | Tile(_) | Grout(_) | Secondary(_))
+    | None => true
+    };
+  let (left, right) = z.relatives.siblings;
+  kept(List.last(left), Right) && kept(List.hd(right), Left);
+};
 
 let faults = (z: Zipper.t) => {
   let selected = !Selection.is_empty(z.selection);
   let apply = Test_RoundtripFuzz.apply_from(z);
-  let expected = selected ? Some(without_selection(z)) : None;
+  let expected = selected ? Some(print(without_selection(z))) : None;
   let keys = selected ? selection_deletions : deletions;
   let check = a => {
     let after = apply(a);
@@ -123,13 +235,12 @@ let faults = (z: Zipper.t) => {
       fault("caret_is_in_a_token");
     } else if (List.mem(unselecting, a, ~equal=Poly.equal)) {
       None;
-    } else if (Option.exists(preceding_projector(z, a), ~f=id =>
-                 !projector_is_kept(id, after)
-               )) {
+    } else if (!keeps_neighbors(z, a, after)) {
       fault("projector_is_kept");
     } else {
       switch (expected) {
       | Some(t) when deletes_the_selection(t, after) => None
+      | Some(splice) when restores_block_indent(z, splice, after) => None
       | Some(t) when indents_the_completed_case(z, t, after) =>
         QuickAndSlow.reach(completed_case);
         None;
@@ -150,11 +261,8 @@ let faults = (z: Zipper.t) => {
 };
 
 /* Check carets, deletion and projectors before and after extending the selection. */
-let selection_edits = (((start, _, _) as case, last)) => {
-  let (actions, z) =
-    Test_RoundtripFuzz.(
-      edited(programs, ~edit=n => [wide_action_of(n)], case)
-    );
+let selection_edits = (((start, _, _) as case, select)) => {
+  let (actions, z) = Test_RoundtripFuzz.edited(programs, case);
   let check = (actions, z) =>
     switch (faults(z)) {
     | [] => true
@@ -167,20 +275,26 @@ let selection_edits = (((start, _, _) as case, last)) => {
         text(z),
       )
     };
-  let select = Test_RoundtripFuzz.select_of(last);
-  check(actions, z)
-  && check(actions @ [select], Test_RoundtripFuzz.apply(z, select));
+  let before = neighbors.reached;
+  let ok =
+    check(actions, z)
+    && check(actions @ [select], Test_RoundtripFuzz.apply(z, select));
+  if (neighbors.reached > before) {
+    QuickAndSlow.reach(compared);
+  };
+  ok;
 };
 
 let law =
   QuickAndSlow.law(
-    ~quick=18,
+    ~quick=3,
+    ~parts=34,
     ~count=1000,
-    ~aims=[completed_case],
-    "inner carets stay in tokens and deletions remove the selection, keeping literal delimiters",
+    ~aims=[completed_case, neighbors, compared],
+    "inner carets stay in tokens and deletions remove the selection, keeping literal delimiters and adjacent projectors",
     QCheck.pair(
       Test_RoundtripFuzz.edits_of(programs),
-      QCheck.int_bound(1000),
+      QCheck.make(~print=Action.show, EditorKeys.selection),
     ),
     selection_edits,
   );
@@ -245,6 +359,91 @@ let delete_suffix =
     },
   );
 
+/* Only failure in the requested direction ends the reference walk. */
+let rec walk = (step, z) =>
+  switch (step(z)) {
+  | None => z
+  | Some(next) => walk(step, next)
+  };
+
+/* Select All must reach the same end with every piece of a walked selection
+   (ids, holes, spaces and projector contents) and cover the original source. */
+let select_all_matches_walked_and_covers_source = (z: Zipper.t): bool => {
+  let all = Select.all(z);
+  let walked =
+    z
+    |> Zipper.unselect
+    |> walk(Move.local(ByToken, Left))
+    |> walk(Select.local(ByToken, Right));
+  Poly.equal(all, walked)
+  && String.equal(print(all.selection.content), text(z));
+};
+
+let select_all_law =
+  QuickAndSlow.law(
+    ~quick=6,
+    ~count=1000,
+    "Select All covers the source and keeps every piece of a walked selection",
+    Test_RoundtripFuzz.edits_of(programs),
+    ((start, _, _) as case) => {
+      let (actions, z) = Test_RoundtripFuzz.(edited(programs, case));
+      select_all_matches_walked_and_covers_source(z)
+      || QCheck.Test.fail_reportf(
+           "select_all_matches_walked_and_covers_source failed on %s, after %s: `%s`",
+           programs[start],
+           Test_RoundtripFuzz.show_actions(actions),
+           Test_Editing.printer(z),
+         );
+    },
+  );
+
+/* `{let }y = 1 in y`: the braces cut the `let` off from its `=` and `in`. */
+let select_all_crossing = () => {
+  let z =
+    List.fold(
+      [
+        Action.Select(Resize(Local(Left, ByToken))),
+        Select(Resize(Local(Left, ByToken))),
+        Insert("{"),
+      ],
+      ~init=
+        Test_Editing.perform(
+          Zipper.init(),
+          Test_Editing.mk("let ¦y = 1 in y"),
+        ),
+      ~f=Test_RoundtripFuzz.apply,
+    );
+  Alcotest.(check(string))("program", "{let }y = 1 in y", text(z));
+  Alcotest.(check(bool))(
+    "as walked",
+    true,
+    select_all_matches_walked_and_covers_source(z),
+  );
+};
+
+/* A selection that already reaches the start, made by going left. */
+let select_all_from_start = (): unit =>
+  List.iter(
+    [
+      "fun x -> x¦",
+      "1 + 2¦",
+      "let x = 1 in x¦",
+      "1 + ¦23 + 4",
+      "let abx = 1 in ¦22 + abx",
+      "(1, 2)¦",
+    ],
+    ~f=prog => {
+      let z =
+        Test_Editing.parse_zipper(prog)
+        |> Test_Editing.perform(_, [Select(Resize(Start))]);
+      Alcotest.(check(bool))(
+        prog,
+        true,
+        select_all_matches_walked_and_covers_source(z),
+      );
+    },
+  );
+
 let tests = (
   "Editing.Selections",
   [
@@ -254,9 +453,43 @@ let tests = (
       probe_follows_projector,
     ),
     delete_suffix,
+    Alcotest.test_case(
+      "Deleting part of a name cannot justify a change in indentation",
+      `Quick,
+      () => {
+        let before = Test_Editing.parse_zipper("f(\n§i¦nabc, \"st\")");
+        let splice = print(without_selection(before));
+        let after = Test_Editing.parse_with_caret("f(\n  ¦nabc, \"st\")");
+        Alcotest.check(
+          Alcotest.bool,
+          "inabc is a name",
+          false,
+          restores_block_indent(before, splice, after),
+        );
+      },
+    ),
     ...law,
   ]
+  @ select_all_law
   @ [
+    Alcotest.test_case(
+      "Select All preserves focus when there are no pieces", `Quick, () =>
+      Alcotest.(check(bool))(
+        "as walked",
+        true,
+        select_all_matches_walked_and_covers_source(Zipper.unzip([])),
+      )
+    ),
+    Alcotest.test_case(
+      "Select All from a selection that reaches the start",
+      `Quick,
+      select_all_from_start,
+    ),
+    Alcotest.test_case(
+      "Select All with a form that crosses another",
+      `Quick,
+      select_all_crossing,
+    ),
     Alcotest.test_case("select by token past an inner anchor", `Quick, () =>
       List.iter(
         [

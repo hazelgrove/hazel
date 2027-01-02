@@ -27,7 +27,7 @@ let ensures = [
   (enforced=("live"), "schema(t2) is a subsequence of schema(t1)")
 ] in
 let drop_columns =
-  fun (t : [?], cs : [String]) ->
+  fun (t : [Any], cs : [String]) ->
     map(
       t,
       fun row ->
@@ -38,7 +38,7 @@ let drop_columns =
         )
         |> from_lvs
     )
-    : [?] in
+    : [Any] in
 test
   drop_columns(gradebook, ["final", "midterm"])
   == [

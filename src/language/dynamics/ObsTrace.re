@@ -54,18 +54,14 @@ type open_span = {
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type fold = {
-  probes: Sample.Map.t,
+  probes: Sample.Log.t,
   opens: list(open_span),
 };
 
 let init: fold = {
-  probes: Sample.Map.empty,
+  probes: Sample.Log.empty,
   opens: [],
 };
-
-let add_sample = (probes, sample: Sample.t) =>
-  Sample.Map.dominated(sample, probes)
-    ? probes : Sample.Map.extend(sample.syntax_id, sample, probes);
 
 /* The single fold transition, used incrementally by
  * EvaluatorState.record_event (the live minting path) and replayed by
@@ -132,20 +128,21 @@ let fold_step = (acc: fold, ev: event): fold =>
         spec,
       );
     {
-      probes: add_sample(acc.probes, sample),
+      probes: Sample.Log.add(sample, acc.probes),
       opens,
     };
   | Minted(sample) => {
       ...acc,
-      probes: add_sample(acc.probes, sample),
+      probes: Sample.Log.add(sample, acc.probes),
     }
   };
 
 /* Batch-assemble a probe map from a chronological event sequence. */
+[@for_tests]
 let assemble = (events: list(event)): Sample.Map.t => {
   let final = List.fold_left(~f=fold_step, ~init, events);
   switch (final.opens) {
-  | [] => final.probes
+  | [] => Sample.Log.to_map(final.probes)
   | _ => failwith("ObsTrace.assemble: spans left open at end of trace")
   };
 };

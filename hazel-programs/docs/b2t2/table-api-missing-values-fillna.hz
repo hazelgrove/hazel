@@ -23,7 +23,7 @@ let ensures = [
   (enforced=("no"), "nrows(t2) is equal to nrows(t1)")
 ] in
 let fillna =
-  fun (t1 : [?], c : String, v) ->
+  fun (t1 : [Any], c : String, v) ->
     let rows = map(t1, to_lvs) in
     let mapped =
       map(
@@ -42,7 +42,7 @@ let fillna =
             ]
           )
       )
-      : [?] in
+      : [Any] in
     mapped in
 test
   fillna(studentsMissing, "favorite_color", "white")

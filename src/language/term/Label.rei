@@ -10,6 +10,8 @@ type cls =
   | ExplicitNonlabel;
 include (module type of TermBase.Label);
 let rep_id: t => Id.t;
+/* A copied label hole is filled where the original was written. */
+let site: t => Id.t;
 let ids: t => list(Id.t);
 let temp: term => t;
 /* The label's name, if it is a well-formed one */

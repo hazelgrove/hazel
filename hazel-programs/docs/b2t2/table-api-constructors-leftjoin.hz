@@ -61,7 +61,7 @@ let left_join =
       to_lvs(v)
       |> map(_, fun e -> e ... (value= Some(e.value)))
       |> from_lvs in
-  fun (t1 : [?], t2 : [?], cs : [String]) ->
+  fun (t1 : [Any], t2 : [Any], cs : [String]) ->
     let right_columns =
       case hd_opt(t2)
       |None => []
@@ -111,12 +111,12 @@ test
           name= String,
           age= Int,
           favorite_color= String,
-          quiz1= Option(?),
-          quiz2= Option(?),
-          midterm= Option(?),
-          quiz3= Option(?),
-          quiz4= Option(?),
-          final= Option(?)
+          quiz1= Option(Any),
+          quiz2= Option(Any),
+          midterm= Option(Any),
+          quiz3= Option(Any),
+          quiz4= Option(Any),
+          final= Option(Any)
         )
       ]
     )

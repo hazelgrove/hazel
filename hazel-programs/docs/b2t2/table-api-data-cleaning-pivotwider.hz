@@ -85,7 +85,7 @@ let pivot_wider =
           |> from_lvs
         )
     )
-    : [?] in
+    : [Any] in
 type Student = (
   name= String,
   age= Int,

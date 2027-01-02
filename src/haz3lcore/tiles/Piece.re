@@ -141,6 +141,15 @@ let is_secondary: t => bool =
   | Secondary(_) => true
   | _ => false;
 
+/* Whether the piece is something the user wrote: a tile, or a projector
+   standing in for one. Grout and secondary (whitespace, comments) are not. */
+let is_content: t => bool =
+  fun
+  | Tile(_)
+  | Projector(_) => true
+  | Grout(_)
+  | Secondary(_) => false;
+
 let is_tile: t => option(Tile.t) =
   fun
   | Tile(t) => Some(t)
@@ -160,6 +169,11 @@ let is_semi: t => bool =
   fun
   | Tile(t) => Tile.is_semi(t)
   | _ => false;
+
+let is_sequence_separator = (p: t): bool =>
+  Option.exists(is_tile(p), ~f=t =>
+    Sort.equal(t.sort, Exp) && Tile.is_semi(t)
+  );
 
 let is_dot: t => bool =
   fun

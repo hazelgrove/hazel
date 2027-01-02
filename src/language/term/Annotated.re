@@ -18,10 +18,3 @@ type t('a, 'b) = {
 //     };
 
 let term_of = x => x.term;
-let unwrap = x => (
-  x.term,
-  term' => {
-    ...x,
-    term: term',
-  },
-);

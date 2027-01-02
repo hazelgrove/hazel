@@ -31,12 +31,16 @@ let step: (~was: Zipper.t, Zipper.t, ~root: Sort.t) => Zipper.t;
  * they are settled, and is settled itself. */
 let trigger:
   (
+    ~on_projector: (Util.Id.t, Util.Id.t) => unit=?,
     ~loading: bool=?,
     ~ci: option(Language.Info.t)=?,
     Zipper.t,
     ~root: Sort.t
   ) =>
   Zipper.t;
+/* A closing quote or the end of a probe invocation separates the
+ * next key in a text from the preceding operand. */
+let ended_operand: (~last: string, Zipper.t) => bool;
 /* Type the characters `cs` one by one, as the user would. `was` is the settled
  * code before, if some of it is gone since. */
 let type_text:
@@ -48,10 +52,10 @@ let type_text:
     ~apart: bool=?,
     /* Leave expansion to Perform while holes are temporarily marked. */
     ~defer_triggers: bool=?,
+    ~partner: Util.Id.t=?,
+    ~on_projector: (Util.Id.t, Util.Id.t) => unit=?,
     list(string),
     Zipper.t,
     ~root: Sort.t
   ) =>
   option(Zipper.t);
-/* Brackets with only a hole between are an empty pair, one token. */
-let close_empty_pairs: Zipper.t => Zipper.t;

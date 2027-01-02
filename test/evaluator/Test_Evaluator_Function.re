@@ -46,6 +46,14 @@ let tests = (
     test_case("Preservation: negating a case that yields a float", `Quick, () =>
       one_step_preserves("- case 1.5 : ? | x => x end")
     ),
+    /* Stepping substitutes a constructor under a module binding of the same
+       name; read back by name, it would mean the module. */
+    test_case("Preservation: let y = A in module A = 1 in y", `Quick, () =>
+      one_step_preserves("let y = A in module A = 1 in y")
+    ),
+    test_case("Preservation: { module y = A; module A = 1 }", `Quick, () =>
+      one_step_preserves("{ module y = A; module A = 1 }")
+    ),
     test_case("Function deferral", `Quick, () =>
       evaluation_test(
         "string_sub(\"hello\", 1, _)(2)",
@@ -96,8 +104,25 @@ let tests = (
         );
         parse_and_evaluate_test(
           {|[1.0 : Int, 2.0 : Int]|},
-          {|let f : [Int] -> ? = map(_, fun i -> i) in f([1.0, 2.0] : ?)|},
+          {|let f : [Int] -> ? = map(_, fun i -> i) in f([1.0 : ?, 2.0 : ?] : ?)|},
         );
+        /* A known conflict stops before map can take the list apart. */
+        switch (
+          parse_and_evaluate(
+            {|let f : [Int] -> ? = map(_, fun i -> i) in f([1.0, 2.0] : ?)|},
+          ).
+            term
+        ) {
+        | Match(v, _) =>
+          check(
+            testable_core_exp,
+            "the input cast",
+            parse_exp("[1.0, 2.0] : [Int]"),
+            v,
+          )
+        /* Any other form means map did not wait for its input. */
+        | _ => fail("map must wait for its input")
+        };
         parse_and_evaluate_test(
           {|[1.0 : Int, 2.0 : Int]|},
           {|let f : ? ->  [Int]  = map(_, fun i -> i) in f([1.0, 2.0] : ?)|},
@@ -248,6 +273,47 @@ Ok(Lam("yo", Var("yo"))))|},
           DHExp.assign_name_if_none(
             parens(fn(Pat.var("x"), var("x"), None, None)),
             Some("f@<Int>"),
+          ),
+        ),
+      )
+    ),
+    /* The stepper substitutes rather than keeping environments, but a term
+       it is handed can still hold a closure: applying it substitutes the
+       closure's environment too. */
+    test_case("Stepper applies a closure under its environment", `Quick, () =>
+      check(
+        step_limited,
+        "(fun x -> (x, y) with y = 1)(2)",
+        LimitedCompleted((tuple([int(2), int(1)]), EvaluatorState.empty)),
+        full_small_step_reduction(
+          ap(
+            Forward,
+            Language.Exp.fresh(
+              Closure(
+                Environment.of_list([("y", int(1))]),
+                fn(Pat.var("x"), tuple([var("x"), var("y")]), None, None),
+              ),
+            ),
+            int(2),
+          ),
+        ),
+      )
+    ),
+    /* Likewise a fixpoint the evaluator closed over its environment. */
+    test_case("Stepper unrolls a fixpoint under its environment", `Quick, () =>
+      check(
+        step_limited,
+        "(fix f -> fun x -> (x, y) with y = 1)(2)",
+        LimitedCompleted((tuple([int(2), int(1)]), EvaluatorState.empty)),
+        full_small_step_reduction(
+          ap(
+            Forward,
+            fix_f(
+              Pat.var("f"),
+              fn(Pat.var("x"), tuple([var("x"), var("y")]), None, None),
+              Some(Environment.of_list([("y", int(1))])),
+            ),
+            int(2),
           ),
         ),
       )

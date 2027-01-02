@@ -33,20 +33,20 @@ let ensures = [
   (enforced=("no"), "nrows(t2) == length(removeDuplicates(getColumn(t1, c)))")
 ] in
 let group_by_retentive =
-  fun (t1 : [?], c : String) ->
+  fun (t1 : [Any], c : String) ->
     let get_value =
-      fun (r : ?, label : String) ->
+      fun (r : Any, label : String) ->
         find_opt(to_lvs(r), fun e -> e.label == label)
         |> option_map(_, fun e -> e.value) in
     let remove_duplicates =
-      fun (xs : [?]) ->
+      fun (xs : [Any]) ->
         fold_left(
           xs,
           fun (seen, x) -> if mem(seen, x) then seen else seen @ [x],
           []
         )
-        : [?] in
-    let get_key = fun (r : ?) -> get_value(r, c) in
+        : [Any] in
+    let get_key = fun (r : Any) -> get_value(r, c) in
     let keys =
       map(t1, get_key)
       |> filter_map(_, fun opt -> opt)
@@ -65,7 +65,7 @@ let group_by_retentive =
           ) in
         (key= k) ... (groups= rows)
     )
-    : [?] in
+    : [Any] in
 test
   group_by_retentive(students, "favorite_color")
   == expected end;

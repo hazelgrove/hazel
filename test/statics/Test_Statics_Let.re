@@ -302,6 +302,9 @@ let type_only_agrees = (what, code) =>
     )
   );
 
+let closed_leaf =
+  QCheck.Gen.oneof_list(["1", "true", "?", "(a=1)", "(b=true, a=1)"]);
+
 /* Programs of the forms a type-only pass leaves parts out of, and of those
    beside them that it must not: lets whose variables are ascribed, in all, in
    part or not at all, also with types that are partly unknown; labeled tuples
@@ -331,11 +334,7 @@ let gen_labeled = (size: int): QCheck.Gen.t(string) => {
       "A -> (a=A)",
       "poly A -> A -> (a=A)",
     ]);
-  let leaf =
-    oneof_weighted([
-      (4, name),
-      (3, oneof_list(["1", "true", "?", "(a=1)", "(b=true, a=1)"])),
-    ]);
+  let leaf = oneof_weighted([(4, name), (3, closed_leaf)]);
   let rec go = size => size <= 0 ? leaf : compound(size)
   and compound = size => {
     let e = go(size - 1);
@@ -380,6 +379,11 @@ let gen_labeled = (size: int): QCheck.Gen.t(string) => {
         map(sp("omit_labels(%s, `a`)"), labels),
         map(sp("omit_all_labels(%s)"), labels),
         map(sp("to_lvs(%s)"), labels),
+        map2(
+          sp({|from_lvs([(label="a", value=%s), (label="%s", value=true)])|}),
+          e,
+          oneof_list(["a", "b"]),
+        ),
         map(sp("select_labels(%s, _)"), labels),
       ]);
     let module_ = {
@@ -488,6 +492,11 @@ let recursive_use_is_checked = (what, use) =>
     },
   );
 
+let has_free_f = code =>
+  List.exists(errors(statics(parse_exp(code))), ~f=((_, marks)) =>
+    List.mem(marks, Language.Mark.Free("f"), ~equal=Poly.equal)
+  );
+
 /* An ascribed definition's own type says whether its let is recursive: only
    then is F in scope in it. The definition is `fun x -> f(x)`, ascribed TY,
    and WRITE puts wrappers around that. */
@@ -501,10 +510,6 @@ let ascription_decides = (~write=Fn.id, ty, ~recursive) => {
     ),
     `Quick,
     () => {
-      let has_free_f = code =>
-        List.exists(errors(statics(parse_exp(code))), ~f=((_, marks)) =>
-          List.mem(marks, Language.Mark.Free("f"), ~equal=Poly.equal)
-        );
       let code =
         Printf.sprintf(
           "type F = Int -> Int in type N = Int in let f = %s in 1",
@@ -714,9 +719,165 @@ let binder_repaired_everywhere_inside = (name, code, kinds) =>
 
 let fact = {|let fact = fun n -> if n == 0 then 1 else n * fact(n - 1) in fact(5)|};
 
+/* Nest a partly annotated pattern inside pairs and singleton lists. */
+let sibling_program = {
+  open QCheck.Gen;
+  let* layers = list_size(int_range(0, 4), int_range(0, 2));
+  let* inner = bool;
+  let+ shape = int_range(0, 5);
+  let pair =
+    switch (shape) {
+    | 0 => ("(? : T)", "(a : String, b)")
+    | 1 => ("(y=1, x=true)", "(x=a : String, y=b)")
+    | 2 => ("(true, 1)", "(a : String, ?=b)")
+    | 3 => ("(true, ?=(1, 2))", "(a : String, (b, _))")
+    | 4 => ("(true, ?=[1])", "(a : String, [b])")
+    | _ =>
+      inner
+        ? ("(true, [1])", "(a : String, [b])")
+        : ("(true, 1)", "(a : String, b)")
+    };
+  let (value, pat) =
+    List.fold(
+      layers,
+      ~init=pair,
+      ~f=((v, p), layer) => {
+        let wrap = (s, other) =>
+          switch (layer) {
+          | 0 => "[" ++ s ++ "]"
+          | 1 => "(" ++ s ++ ", " ++ other ++ ")"
+          | _ => "(" ++ other ++ ", " ++ s ++ ")"
+          };
+        (wrap(v, "1"), wrap(p, "_"));
+      },
+    );
+  Printf.sprintf(
+    "type T = (Bool, Int) in let t = %s in let %s = t in (a,b)",
+    value,
+    pat,
+  );
+};
+
+/* A mismatch keeps the annotation on a and the corresponding inferred type on b. */
+let sibling_keeps_type = code => {
+  let e = AtOnce.exp(code);
+  let s = statics(e);
+  Option.exists(
+    synthesized_type(s, e),
+    ~f=Language.Typ.fast_equal(prod([string(), int()])),
+  );
+};
+
+let sibling_law =
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=80,
+    "an unannotated sibling keeps its type on mismatch (#2742)",
+    QCheck.make(~print=Fn.id, sibling_program),
+    sibling_keeps_type,
+  );
+
 let tests = (
   "Statics.Let",
-  [
+  sibling_law
+  @ [
+    Alcotest.test_case(
+      "a written poly with an open tuple entry keeps its body",
+      `Quick,
+      () => {
+        let written = parse_typ("poly c -> (?, Int)");
+        let inferred = parse_typ("poly b -> Bool");
+        Alcotest.check(
+          testable_typ,
+          "written poly",
+          written,
+          Language.Typ.match_synswitch(written, inferred),
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "a wrapped synthesis request takes the inferred poly",
+      `Quick,
+      () => {
+        let request = poly(TPat.var("c"), parens(unknown(SynSwitch)));
+        let inferred = parse_typ("poly b -> Bool");
+        Alcotest.check(
+          testable_typ,
+          "inferred poly",
+          inferred,
+          Language.Typ.match_synswitch(request, inferred),
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "the definition and the use of b both mismatch (#2742)",
+      `Quick,
+      () => {
+        let s =
+          statics(
+            AtOnce.exp(
+              "let t = (true, 1) in let (a : Int, b) = t in (b : String)",
+            ),
+          );
+        let mismatches =
+          marked(s)
+          |> List.map(
+               ~f=
+                 fun
+                 | Language.Info.InfoExp({
+                     user_term: { term: Var(name), _ },
+                     marks: [ExpectationMismatch(_) as m],
+                     _,
+                   }) => {
+                     if (String.equal(name, "b")) {
+                       Alcotest.(
+                         check(
+                           bool,
+                           "b is Int against String",
+                           true,
+                           Test_Statics_Modules.is_atom_vs(String, Int, m),
+                         )
+                       );
+                     };
+                     name;
+                   }
+                 | _ => Alcotest.fail("unexpected mark"),
+             );
+        Alcotest.(
+          check(
+            list(string),
+            "mismatches",
+            ["b", "t"],
+            List.sort(mismatches, ~compare=String.compare),
+          )
+        );
+      },
+    ),
+    reports_errors(
+      2,
+      "a label hole keeps the type of an unlabeled sibling",
+      "let t=(true,1) in let (a:String,?=b)=t in b&&true",
+    ),
+    reports_errors(
+      2,
+      "a label hole in the value keeps the types of nested siblings",
+      "let t = (true, ?=(1, 2)) in let (a:String, (b, c)) = t in b && true",
+    ),
+    reports_errors(
+      1,
+      "an unrelated label gives no type to b",
+      "let t=(x=1,z=true) in let (x=a:Int,y=b)=t in b+1",
+    ),
+    reports_errors(
+      1,
+      "a reordered label does not give b the type of x",
+      "let t=(y=1,x=true) in let (x=a:Bool,y=b)=t in b+1",
+    ),
+    reports_errors(
+      2,
+      "the inferred component is visible through a type alias",
+      "type T=(Bool,Int) in let (a:Int,b)=(?:T) in b&&true",
+    ),
     synthesizes(
       "inexhaustive let synthesizes its body type (#1671)",
       {|let [x] = [1] in 1|},
@@ -741,6 +902,72 @@ let tests = (
       "a let-bound function",
       {|let f = fun x -> x + 1 in f(2)|},
       Some(int()),
+    ),
+    Alcotest.test_case(
+      "A pattern hole leaves the function recursive", `Quick, () =>
+      Alcotest.check(
+        Alcotest.int,
+        "errors",
+        0,
+        List.length(
+          errors(statics(AtOnce.exp("let (f, ?) = (fun _ -> f, 0) in f"))),
+        ),
+      )
+    ),
+    Alcotest.test_case("A singleton definition keeps its name", `Quick, () =>
+      Alcotest.check(
+        Alcotest.int,
+        "errors",
+        0,
+        List.length(
+          errors(statics(AtOnce.exp("let f = (a=fun _ -> f) in f"))),
+        ),
+      )
+    ),
+    Alcotest.test_case(
+      "Only the eager call is unbound",
+      `Quick,
+      () => {
+        let code = "let (len, two) = (fun n -> if n < 1 then 0 else len(n - 1), len(2)) in len(two)";
+        let exp = AtOnce.exp(code);
+        let marks = errors(statics(exp));
+        Alcotest.check(Alcotest.int, "one error", 1, List.length(marks));
+        switch (exp.term) {
+        | Let(_, rhs, _) =>
+          let entry =
+            switch (Language.Exp.strip_wrappers(rhs).term) {
+            | Tuple([_, entry]) => TupleEntry.value(entry)
+            | _ => Alcotest.fail("expected a pair")
+            };
+          switch (Language.Exp.strip_wrappers(entry).term) {
+          | Ap(_, fn, _) =>
+            Alcotest.check(
+              Alcotest.bool,
+              "on the eager len",
+              true,
+              Id.equal(Language.Exp.rep_id(fn), fst(List.hd_exn(marks))),
+            )
+          | _ => Alcotest.fail("expected an application")
+          };
+        | _ => Alcotest.fail("expected a tuple")
+        };
+      },
+    ),
+    Alcotest.test_case(
+      "a strict entry cannot force its own group, even under a projection",
+      `Quick,
+      () =>
+      List.iter(
+        ["f(2)", "(a=1, b=f(2)).a", "[fun m -> f(m)]"],
+        ~f=entry => {
+          let code =
+            Printf.sprintf(
+              "let (f, x) = (fun n -> if n < 1 then 0 else 1 + f(n - 1), %s) in x",
+              entry,
+            );
+          Alcotest.check(Alcotest.bool, code, true, has_free_f(code));
+        },
+      )
     ),
     Alcotest.test_case(
       "a let-bound function that calls itself is still recursive",
@@ -1194,6 +1421,15 @@ let tests = (
     ),
   ]
   @ [
+    fully_consistent_typecheck(
+      "A closed derivation leaves the projected function recursive",
+      "let $f = (a=fun n -> if n < 1 then 0 else $f(n - 1), b=of_alfa_exp 1 end).a in $f(1)",
+      Some(int()),
+    ),
+    quote_is_checked(
+      "a quote in an eager sibling reads the outer scope",
+      "let $f = (a=fun n -> if n < 1 then 0 else $f(n - 1), b=of_alfa_exp $f end).a in $f(1)",
+    ),
     quote_is_checked(
       "unannotated",
       "let $f = fun x : Int -> (let d = of_alfa_exp $f end in 1) in $f(1)",
