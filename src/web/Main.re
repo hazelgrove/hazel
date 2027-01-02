@@ -17,6 +17,15 @@ let pending_scroll_restore: ref(option(unit => unit)) = ref(None);
    close would otherwise lose the last edits. */
 let latest_page: ref(option(Page.Model.t)) = ref(None);
 
+/* Read the page at the same time as the log callback. A slide left while
+   IndexedDB was reading has already saved its latest edits. */
+let get_log_and = reply =>
+  Log.get_and(log =>
+    if (Option.is_none(CrashHandling.current_exception^)) {
+      Option.iter(latest_page^, ~f=page => reply(log, page));
+    }
+  );
+
 /* The current tutorial slide index, if the app is in tutorial mode. */
 let tutorial_slide = (m: CrashHandling.Model.t): option(int) =>
   switch (m.model.current.current.editors) {
@@ -88,7 +97,7 @@ let apply =
   let updated: Updated.t(CrashHandling.Model.t) =
     CrashHandling.Update.update(
       ~import_log=Log.import,
-      ~get_log_and=Log.get_and,
+      ~get_log_and,
       ~schedule_action,
       action,
       model,
@@ -337,13 +346,7 @@ let start = default_model => {
   // View function
   let%arr app_model = app_model
   and app_inject = app_inject;
-  try(
-    CrashHandling.View.view(
-      ~get_log_and=Log.get_and,
-      ~inject=app_inject,
-      app_model,
-    )
-  ) {
+  try(CrashHandling.View.view(~get_log_and, ~inject=app_inject, app_model)) {
   | exc =>
     print_endline("ERROR: Exception during view: " ++ Exn.to_string(exc));
     WebUtil.Node.div(
@@ -398,6 +401,7 @@ let boot = (): unit =>
           model,
           model,
         );
+      latest_page := Some(default_model.model.current.current);
       /* index.html ends this phase when the editor replaces the loading
          screen, and the list when that frame is drawn */
       LoadTimeline.phase("first view");
