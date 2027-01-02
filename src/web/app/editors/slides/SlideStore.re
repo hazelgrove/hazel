@@ -296,7 +296,7 @@ let save_items = (mode, name, ~root, ~result, z) => {
        replace the remaining definitions on an autosave or a move. */
     || Option.is_none(saved)
     && Poly.equal(Zipper.zip(old), Zipper.zip(z));
-  if (!Option.exists(last, ~f=unchanged)) {
+  if (HazelDB.kv_journaled(key) || !Option.exists(last, ~f=unchanged)) {
     let prev = Option.bind(last, ~f=snd);
     if (Option.is_none(prev)) {
       replace_items(key);
@@ -575,24 +575,27 @@ let save_slide = (~autosave: bool, mode: mode, sp: Slide.t): unit =>
        equality gate saved (and serialized, several MB) many times a
        second while the model spoke; gate on the fields that persist */
     let unchanged =
-      switch (last) {
-      | Some(prev) =>
-        let prev: Agent.Model.t = prev;
-        phys_equal(prev, agent)
-        || phys_equal(prev.chat_system, agent.chat_system)
-        && phys_equal(prev.prompting, agent.prompting)
-        && Option.equal(
-             Int.equal,
-             prev.active_timeline_node,
-             agent.active_timeline_node,
-           )
-        && Option.equal(
-             Id.equal,
-             prev.awaiting_response,
-             agent.awaiting_response,
-           );
-      | None => false
-      };
+      !HazelDB.kv_journaled(agent_key_str)
+      && (
+        switch (last) {
+        | Some(prev) =>
+          let prev: Agent.Model.t = prev;
+          phys_equal(prev, agent)
+          || phys_equal(prev.chat_system, agent.chat_system)
+          && phys_equal(prev.prompting, agent.prompting)
+          && Option.equal(
+               Int.equal,
+               prev.active_timeline_node,
+               agent.active_timeline_node,
+             )
+          && Option.equal(
+               Id.equal,
+               prev.awaiting_response,
+               agent.awaiting_response,
+             );
+        | None => false
+        }
+      );
     /* while the agent works (tools landing every few hundred ms) one save
        per 10 s is enough; the final save comes when it goes idle */
     let busy =

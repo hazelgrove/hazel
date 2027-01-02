@@ -377,6 +377,10 @@ let kv_load_all:
    the store: the next journal applies with them or without them. */
 let kv_journal: (unit => unit) => unit;
 let journaling: unit => bool;
+/* True when a key was written to an earlier journal entry of this tab
+   that another tab took, so save gates must not skip an undo back to
+   the pre-hide value. */
+let kv_journaled: string => bool;
 
 /* Browser state, exposed so tests can switch tabs on one database. */
 type tab;

@@ -12,6 +12,7 @@
    directly — they just use kv_save/kv_get/kv_clear. */
 
 open Ezjs_idb;
+module Js = Js_of_ocaml.Js;
 
 module IDBStore = Ezjs_idb.Store(StringTr, StringTr);
 
@@ -35,6 +36,7 @@ let db_name_for_branch = (branch: string): string =>
 let db_name = db_name_for_branch(BuildInfo.branch);
 let log_table = "log";
 let kv_table = "kv";
+let db_version = 2;
 
 let log_store = (db: db): IDBStore.store =>
   IDBStore.store(~mode=READWRITE, db, log_table);
@@ -52,12 +54,20 @@ let with_db = (~failed=() => (), f): unit => {
       failed();
       print_endline("ERROR: HazelDB.open");
     };
-  let upgrade = (db: db, e: db_upgrade): unit =>
-    if (e.new_version >= 1 && e.old_version == 0) {
+  /* Format version 2 stores a (writer, seq) stamp with every KV value.
+     Upgrading from version 1 drops the old unstamped kv store. */
+  let upgrade = (db: db, e: db_upgrade): unit => {
+    if (e.old_version < 1) {
       ignore(IDBStore.create(db, log_table));
+    };
+    if (e.old_version < db_version) {
+      if (e.old_version >= 1) {
+        db##deleteObjectStore(Js.string(kv_table));
+      };
       ignore(IDBStore.create(db, kv_table));
     };
-  try(openDB(~upgrade, ~error=_ => error(), ~version=1, db_name, f)) {
+  };
+  try(openDB(~upgrade, ~error=_ => error(), ~version=db_version, db_name, f)) {
   | _ => error()
   };
 };
@@ -65,7 +75,58 @@ let with_db = (~failed=() => (), f): unit => {
 /* === KV operations === */
 
 module KV = Util.Maps.StringMap;
-module Js = Js_of_ocaml.Js;
+
+/* Every stored KV record carries the (writer, seq) stamp of the page that
+   produced it. Unstamped records do not parse and are ignored. */
+[@deriving sexp]
+type stamp = (string, int);
+
+let stamp_equal = ((w1, s1): stamp, (w2, s2): stamp) =>
+  Int.equal(s1, s2) && String.equal(w1, w2);
+
+let encode_record = ((writer, seq): stamp, value: string): string =>
+  writer ++ ":" ++ Int.to_string(seq) ++ "\000" ++ value;
+
+let decode_record = (raw: string): option((stamp, string)) =>
+  switch (String.lsplit2(raw, ~on='\000')) {
+  | None => None
+  | Some((header, value)) =>
+    switch (String.rsplit2(header, ~on=':')) {
+    | None => None
+    | Some((writer, seq_str)) =>
+      switch (Int.of_string_opt(seq_str)) {
+      | Some(seq) when seq > 0 && !String.is_empty(writer) =>
+        Some(((writer, seq), value))
+      | Some(_)
+      | None => None
+      }
+    }
+  };
+
+/* The one rule by which a page decides, on open or save, whether the store
+   holds something newer than a write from (writer, seq) built on base. */
+type store_freshness =
+  | Matches_base
+  | Own_earlier
+  | Own_newer
+  | Other_newer;
+
+let classify_store =
+    (~writer, ~seq, ~base, ~allow_absent, found: option(stamp))
+    : store_freshness =>
+  if (Option.equal(stamp_equal, found, base)) {
+    Matches_base;
+  } else {
+    switch (found) {
+    | None => allow_absent ? Own_earlier : Other_newer
+    | Some((w, s)) =>
+      if (String.equal(w, writer)) {
+        s < seq ? Own_earlier : Own_newer;
+      } else {
+        Other_newer;
+      }
+    };
+  };
 
 type reconcile =
   (~writing: string => bool, option(string), option(string)) => string;
@@ -74,40 +135,58 @@ type change = {
   dependencies: option(unit => list(string)),
   guard: option(string),
   reconcile: option((option(string), reconcile)),
+  was_deleted: bool,
 };
 type batch = KV.t(change);
+type stamped_batch = {
+  seq: int,
+  changes: batch,
+};
 
 /* The page sees writes immediately in cache. Only a successful transaction
-   advances committed, the base for this tab's unload journal. */
+   advances committed, recording each key's last observed (stamp, value). */
 type tab = {
+  id: string,
+  mutable seq: int,
   mutable cache: KV.t(string),
-  mutable committed: KV.t(string),
+  mutable committed: KV.t((stamp, string)),
   mutable staged: option(batch),
-  mutable writing: batch,
-  mutable queue: list(batch),
+  mutable writing: option(stamped_batch),
+  mutable queue: list(stamped_batch),
   journaling: bool,
   mutable entries: list((string, batch)),
-  mutable recovered: list(batch),
+  /* Concrete keys from this tab's earlier journal entries that another tab
+     took (no longer in localStorage), grouped by independent batch.
+     The bool records whether any taken journal deleted that key. */
+  mutable taken: list(KV.t(bool)),
   mutable suspended: bool,
   mutable warned: bool,
 };
 
 let new_tab = () => {
+  id: Util.Id.to_string(Util.Id.mk()),
+  seq: 0,
   cache: KV.empty,
   committed: KV.empty,
   staged: None,
-  writing: KV.empty,
+  writing: None,
   queue: [],
   journaling: false,
   entries: [],
-  recovered: [],
+  taken: [],
   suspended: false,
   warned: false,
 };
 
 let tab = ref(new_tab());
+let next_seq = t => {
+  t.seq = t.seq + 1;
+  t.seq;
+};
 let kv_get = key => KV.find(tab^.cache, key);
-let kv_committed = key => KV.find(tab^.committed, key);
+let kv_committed = key => Option.map(KV.find(tab^.committed, key), ~f=snd);
+let committed_stamp = (t, key) =>
+  Option.map(KV.find(t.committed, key), ~f=fst);
 let kv_keys = () => KV.keys(tab^.cache);
 let journaling = () => tab^.journaling;
 
@@ -141,11 +220,6 @@ let on_settle =
     );
 };
 
-let apply = (view, changes) =>
-  KV.fold(changes, ~init=view, ~f=(~key, ~data, view) =>
-    KV.change(view, key, ~f=_ => data.value)
-  );
-
 /* Coalesce only saves of the same keys (including a slide and its
    conversation). A failed write or a stale journal entry for a setting
    must never veto the program next to it. */
@@ -166,97 +240,291 @@ let touches = (a, b) =>
 let related = (a, b) => touches(a, b) || touches(b, a);
 /* Keep the initial list and compose consecutive changes. Across an
    independent save use the newer base, so a combined write of b, c, b
-   does not publish c if the save of c failed. */
-let overlay = (~key as _, old, next) =>
+   does not publish c if the save of c failed. Preserve was_deleted so an
+   in-flight removal followed by a restore still knows this tab deleted it. */
+let overlay = (~key as _, old, next) => {
+  let was_deleted =
+    old.was_deleted
+    || next.was_deleted
+    || Option.is_none(old.value)
+    || Option.is_none(next.value);
+  let dependencies =
+    Option.is_some(next.dependencies) ? next.dependencies : old.dependencies;
+  let guard = Option.is_some(next.guard) ? next.guard : old.guard;
   switch (old.reconcile, next.reconcile) {
   | (Some((before, _)), Some((base, f)))
       when Option.is_none(before) || same(old.value, base) => {
       ...next,
+      dependencies,
+      guard,
       reconcile: Some((before, f)),
+      was_deleted,
     }
-  | _ => next
+  | (None, None | Some(_))
+  | (Some(_), None | Some(_)) => {
+      ...next,
+      dependencies,
+      guard,
+      was_deleted,
+    }
   };
-let enqueue = (~writing=KV.empty, queue, changes) =>
+};
+let is_writing = (writing, b) =>
+  Option.exists(writing, ~f=w => phys_equal(w, b));
+let enqueue = (~writing=None, ~seq, queue, changes) =>
   if (!KV.exists(changes, ~f=writes)) {
     queue;
   } else {
     let (same, other) =
       List.partition_tf(queue, ~f=old =>
-        !phys_equal(old, writing) && related(changes, old)
+        !is_writing(writing, old) && related(changes, old.changes)
+      );
+    let combined =
+      List.fold_right(same, ~init=changes, ~f=(old, next) =>
+        KV.add_all(old.changes, next, ~combine=overlay)
       );
     other
     @ [
-      List.fold_right(same, ~init=changes, ~f=(old, next) =>
-        KV.add_all(old, next, ~combine=overlay)
-      ),
+      {
+        seq,
+        changes: combined,
+      },
     ];
   };
 
-let queue_requests = (t, st: IDBStore.store, view, changes, written) => {
+/* Unload journal. Chrome may drop IndexedDB writes as the page closes.
+   A build has its own prefix, and each tab replaces only its own entries
+   when hidden again. Reading localStorage can itself throw. */
+let journal_prefix = "hazel-unsaved:" ++ db_name ++ " ";
+let local_storage = () =>
+  try(Js.Optdef.to_option(Js_of_ocaml.Dom_html.window##.localStorage)) {
+  | _ => None
+  };
+
+let concrete_keys = (changes: batch): KV.t(bool) =>
+  KV.filter_map(changes, ~f=data =>
+    Option.is_some(data.reconcile)
+      ? None : Some(Option.is_none(data.value) || data.was_deleted)
+  );
+
+/* Entries removed from localStorage were taken by an opening tab. Track
+   their concrete keys (never via guard) so an undo back to the pre-hide
+   state bypasses save gates and emits a fresh write with allow_absent.
+   Merge overlapping groups so repeated hides never duplicate keys. */
+let merge_taken = (groups, next) => {
+  let overlaps = (a, b) =>
+    KV.existsi(a, ~f=(~key, ~data as _) => KV.mem(b, key));
+  let (same, other) = List.partition_tf(groups, ~f=overlaps(next));
+  let merged =
+    List.fold(same, ~init=next, ~f=(acc, g) =>
+      KV.add_all(acc, g, ~combine=(~key as _, a, b) => a || b)
+    );
+  other @ [merged];
+};
+
+let sync_taken = t =>
+  if (!List.is_empty(t.entries)) {
+    Option.iter(
+      local_storage(),
+      ~f=ls => {
+        let (kept, gone) =
+          List.partition_tf(t.entries, ~f=((k, _)) =>
+            Js.Opt.test(ls##getItem(Js.string(k)))
+          );
+        t.entries = kept;
+        List.iter(
+          List.rev(gone),
+          ~f=((_, b)) => {
+            let ks = concrete_keys(b);
+            if (!KV.is_empty(ks)) {
+              t.taken = merge_taken(t.taken, ks);
+            };
+          },
+        );
+      },
+    );
+  };
+
+let drop_entries = t => {
+  sync_taken(t);
+  if (!List.is_empty(t.entries)) {
+    Option.iter(local_storage(), ~f=ls =>
+      List.iter(t.entries, ~f=((k, _)) => ls##removeItem(Js.string(k)))
+    );
+    t.entries = [];
+  };
+};
+
+let clear_taken = (t, written) =>
+  t.taken =
+    List.filter_map(
+      t.taken,
+      ~f=ks => {
+        let rest =
+          KV.filteri(ks, ~f=(~key, ~data as _) => !KV.mem(written, key));
+        KV.is_empty(rest) ? None : Some(rest);
+      },
+    );
+
+let is_taken = (t, key) => List.exists(t.taken, ~f=ks => KV.mem(ks, key));
+
+let was_taken_deleted = (t, key) =>
+  List.exists(t.taken, ~f=ks =>
+    Option.value(KV.find(ks, key), ~default=false)
+  );
+
+let kv_journaled = key => {
+  let t = tab^;
+  sync_taken(t);
+  is_taken(t, key);
+};
+
+/* Live save transaction: read the store's current stamps for this batch's
+   keys, classify each with classify_store, skip the batch if our own newer
+   write already landed, and otherwise write with (t.id, batch.seq) while
+   restoring dependencies/guard when the store moved from base. */
+let queue_requests =
+    (
+      t,
+      st: IDBStore.store,
+      view: KV.t(string),
+      batch: stamped_batch,
+      written: ref(KV.t((stamp, option(string)))),
+      superseded: ref(bool),
+    ) => {
   let safely = f =>
     try(f()) {
     | _ =>
       st##.transaction##abort;
       warn(t);
     };
-  let put = (key, v) => IDBStore.put(~key, st, v);
+  let stamp = (t.id, batch.seq);
+  let put = (~at=stamp, key, v) => {
+    IDBStore.put(~key, st, encode_record(at, v));
+    written := KV.set(written^, ~key, ~data=(at, Some(v)));
+  };
+  let del = key => {
+    IDBStore.delete(st, IDBStore.K(key));
+    written := KV.set(written^, ~key, ~data=(stamp, None));
+  };
   let get = (key, f) =>
-    IDBStore.get(st, found => safely(() => f(found)), IDBStore.K(key));
-  /* A different tab can have collected definitions this tab still uses.
-     Read the old list before replacing it, in this same transaction. */
-  let check = (key, guard, keys) =>
-    get(key, found =>
-      if (!same(found, KV.find(t.committed, key))) {
-        List.iter(keys(), ~f=k =>
-          if (!KV.mem(changes, k)) {
-            put(k, KV.find_exn(view, k));
-          }
-        );
-        /* A deletion may also have removed the conversation. */
-        if (Option.is_none(found)) {
-          Option.iter(guard, ~f=k =>
-            if (!KV.mem(changes, k)) {
-              get(k, v =>
-                if (Option.is_none(v)) {
-                  Option.iter(KV.find(view, k), ~f=put(k));
+    IDBStore.get(
+      st,
+      raw => safely(() => f(Option.bind(raw, ~f=decode_record))),
+      IDBStore.K(key),
+    );
+  let changes = batch.changes;
+  let keys = KV.keys(changes);
+  let found = Hashtbl.create(~size=List.length(keys), (module String));
+  let apply_all = () => {
+    let has_concrete =
+      KV.exists(changes, ~f=data => Option.is_none(data.reconcile));
+    let freshness_of = (key, data) => {
+      let found_stamp =
+        Option.bind(Hashtbl.find(found, key), ~f=Option.map(~f=fst));
+      let allow_absent =
+        Option.is_none(data.value)
+        || data.was_deleted
+        || was_taken_deleted(t, key);
+      classify_store(
+        ~writer=t.id,
+        ~seq=batch.seq,
+        ~base=committed_stamp(t, key),
+        ~allow_absent,
+        found_stamp,
+      );
+    };
+    let is_superseded =
+      KV.existsi(changes, ~f=(~key, ~data) =>
+        if (has_concrete && Option.is_some(data.reconcile)) {
+          false;
+        } else {
+          switch (freshness_of(key, data)) {
+          | Own_newer => true
+          | Matches_base
+          | Own_earlier
+          | Other_newer => false
+          };
+        }
+      );
+    if (is_superseded) {
+      superseded := true;
+    } else {
+      KV.iteri(
+        changes,
+        ~f=(~key, ~data) => {
+          let found_rec = Option.join(Hashtbl.find(found, key));
+          Option.iter(data.dependencies, ~f=deps =>
+            switch (freshness_of(key, data)) {
+            | Matches_base => ()
+            | Own_earlier
+            | Own_newer
+            | Other_newer =>
+              List.iter(deps(), ~f=k =>
+                if (!KV.mem(changes, k)) {
+                  put(k, KV.find_exn(view, k));
                 }
               );
+              /* A deletion may also have removed the conversation. */
+              if (Option.is_none(found_rec)) {
+                Option.iter(data.guard, ~f=k =>
+                  if (!KV.mem(changes, k)) {
+                    get(k, v =>
+                      if (Option.is_none(v)) {
+                        Option.iter(KV.find(view, k), ~f=put(k));
+                      }
+                    );
+                  }
+                );
+              };
             }
           );
-        };
-      }
-    );
-  safely(() =>
-    KV.iteri(
-      changes,
-      ~f=(~key, ~data) => {
-        Option.iter(data.dependencies, ~f=check(key, data.guard));
-        switch (data.value, data.reconcile) {
-        | (Some(_), Some((before, merge))) =>
-          get(
-            key,
-            found => {
-              let value = merge(~writing=KV.mem(changes), before, found);
-              if (!same(Some(value), found)) {
-                put(key, value);
-              };
-              written :=
-                KV.set(
-                  written^,
-                  ~key,
-                  ~data={
-                    ...data,
-                    value: Some(value),
-                  },
-                );
-            },
-          )
-        | (Some(v), None) => put(key, v)
-        | (None, _) => IDBStore.delete(st, IDBStore.K(key))
-        };
-      },
-    )
-  );
+          switch (data.value, data.reconcile) {
+          | (Some(_), Some((before, merge))) =>
+            let found_val = Option.map(found_rec, ~f=snd);
+            let value = merge(~writing=KV.mem(changes), before, found_val);
+            if (!same(Some(value), found_val)) {
+              let at =
+                switch (Option.map(found_rec, ~f=fst)) {
+                | Some((w, s)) when String.equal(w, t.id) && s >= batch.seq => (
+                    t.id,
+                    next_seq(t),
+                  )
+                | Some(_)
+                | None => stamp
+                };
+              put(~at, key, value);
+            } else {
+              Option.iter(found_rec, ~f=((st, v)) =>
+                written := KV.set(written^, ~key, ~data=(st, Some(v)))
+              );
+            };
+          | (Some(v), None) => put(key, v)
+          | (None, None | Some(_)) => del(key)
+          };
+        },
+      );
+    };
+  };
+  safely(() => {
+    let remaining = ref(List.length(keys));
+    if (remaining^ == 0) {
+      apply_all();
+    } else {
+      List.iter(keys, ~f=k =>
+        get(
+          k,
+          rec_opt => {
+            Hashtbl.set(found, ~key=k, ~data=rec_opt);
+            decr(remaining);
+            if (remaining^ == 0) {
+              apply_all();
+            };
+          },
+        )
+      );
+    };
+  });
 };
 
 /* One ordered queue. Try each batch once per pass, leaving refused
@@ -264,29 +532,36 @@ let queue_requests = (t, st: IDBStore.store, view, changes, written) => {
    a waiting batch but never the one already in flight. */
 let rec flush = (t, pending) =>
   switch (pending) {
-  | [changes, ..._] when KV.is_empty(t.writing) =>
+  | [batch, ..._] when Option.is_none(t.writing) =>
     /* A later save may remove pieces from the cache before open returns. */
     let view = t.cache;
-    let written = ref(changes);
-    t.writing = changes;
-    let current = () => phys_equal(t.writing, changes);
+    let written = ref(KV.empty);
+    let superseded = ref(false);
+    t.writing = Some(batch);
+    let current = () => is_writing(t.writing, batch);
     let finish = ok =>
       if (current()) {
-        t.writing = KV.empty;
+        t.writing = None;
         let (earlier, rest) =
-          List.split_while(t.queue, ~f=b => !phys_equal(b, changes));
+          List.split_while(t.queue, ~f=b => !phys_equal(b, batch));
         let later = List.tl_exn(rest);
         /* A later edit of the same keys may reuse writes that just failed. */
-        let retry = !ok && List.exists(later, ~f=related(changes));
+        let retry =
+          !ok && List.exists(later, ~f=b => related(batch.changes, b.changes));
         let ready =
           retry
-            ? List.fold(later, ~init=[changes], ~f=(q, b) => enqueue(q, b))
+            ? List.fold(later, ~init=[batch], ~f=(q, b) =>
+                enqueue(~seq=b.seq, q, b.changes)
+              )
             : later;
-        t.queue = earlier @ (ok || retry ? ready : [changes, ...ready]);
-        if (ok) {
-          t.committed = apply(t.committed, written^);
-          t.recovered =
-            List.filter(t.recovered, ~f=c => !related(c, changes));
+        t.queue = earlier @ (ok || retry ? ready : [batch, ...ready]);
+        if (ok && ! superseded^) {
+          t.committed =
+            KV.fold(
+              written^, ~init=t.committed, ~f=(~key, ~data as (st, v), acc) =>
+              KV.change(acc, key, ~f=_ => Option.map(v, ~f=v => (st, v)))
+            );
+          clear_taken(t, written^);
         };
         flush(t, ready);
       };
@@ -299,47 +574,12 @@ let rec flush = (t, pending) =>
       if (current()) {
         let st = kv_store(db);
         on_settle(~saving=t, st, ~aborted, () => finish(true));
-        queue_requests(t, st, view, changes, written);
+        queue_requests(t, st, view, batch, written, superseded);
       }
     );
-  | _ => ()
+  | []
+  | [_, ..._] => ()
   };
-
-/* Unload journal. Chrome may drop IndexedDB writes as the page closes.
-   A build has its own prefix, and each tab replaces only its own entries
-   when hidden again. Reading localStorage can itself throw. */
-let journal_prefix = "hazel-unsaved:" ++ db_name ++ " ";
-let local_storage = () =>
-  try(Js.Optdef.to_option(Js_of_ocaml.Dom_html.window##.localStorage)) {
-  | _ => None
-  };
-
-/* Another tab that opens takes the entries of this page. It may have
-   replayed them, so the store can hold this page's own unsaved edit. */
-let note_recovered = t =>
-  if (!List.is_empty(t.entries)) {
-    Option.iter(
-      local_storage(),
-      ~f=ls => {
-        let (kept, taken) =
-          List.partition_tf(t.entries, ~f=((k, _)) =>
-            Js.Opt.test(ls##getItem(Js.string(k)))
-          );
-        t.entries = kept;
-        t.recovered = t.recovered @ List.map(taken, ~f=snd);
-      },
-    );
-  };
-
-let drop_entries = t => {
-  note_recovered(t);
-  if (!List.is_empty(t.entries)) {
-    Option.iter(local_storage(), ~f=ls =>
-      List.iter(t.entries, ~f=((k, _)) => ls##removeItem(Js.string(k)))
-    );
-    t.entries = [];
-  };
-};
 
 let kv_batch = (f: unit => unit) => {
   let t = tab^;
@@ -357,7 +597,6 @@ let kv_batch = (f: unit => unit) => {
       | () =>
         let changes = Option.value_exn(t.staged);
         t.staged = None;
-        t.queue = enqueue(~writing=t.writing, t.queue, changes);
         if (!t.journaling) {
           /* An editor update can still call save_left after pagehide.
              Only a save on the visible page supersedes the journal. */
@@ -366,7 +605,11 @@ let kv_batch = (f: unit => unit) => {
               && !Util.JsUtil.page_hidden()) {
             drop_entries(t);
           };
+          t.queue =
+            enqueue(~writing=t.writing, ~seq=next_seq(t), t.queue, changes);
           flush(t, t.queue);
+        } else {
+          t.queue = enqueue(~writing=None, ~seq=0, t.queue, changes);
         };
       };
     };
@@ -375,8 +618,11 @@ let kv_batch = (f: unit => unit) => {
 
 let change = (~dependencies=?, ~guard=?, ~reconcile=?, key, value) => {
   let t = tab^;
+  if (!t.journaling) {
+    sync_taken(t);
+  };
   let before = KV.find(t.cache, key);
-  if (!same(before, value) || Option.is_some(reconcile)) {
+  if (!same(before, value) || Option.is_some(reconcile) || is_taken(t, key)) {
     kv_batch(() => {
       t.cache = KV.change(t.cache, key, ~f=_ => value);
       t.staged =
@@ -389,12 +635,22 @@ let change = (~dependencies=?, ~guard=?, ~reconcile=?, key, value) => {
               dependencies,
               guard,
               reconcile: Option.map(reconcile, ~f=f => (before, f)),
+              was_deleted:
+                Option.is_none(value) || was_taken_deleted(t, key),
             },
           ),
         );
     });
-  } else if (KV.is_empty(t.writing) && !List.is_empty(t.queue)) {
-    kv_batch(() => ());
+  } else {
+    if (!t.journaling
+        && !List.is_empty(t.entries)
+        && !Util.JsUtil.page_hidden()
+        && List.exists(t.entries, ~f=((_, b)) => KV.mem(b, key))) {
+      drop_entries(t);
+    };
+    if (Option.is_none(t.writing) && !List.is_empty(t.queue)) {
+      kv_batch(() => ());
+    };
   };
 };
 
@@ -402,21 +658,24 @@ let kv_remove = key => change(key, None);
 let kv_save = (~dependencies=?, ~guard=?, ~reconcile=?, key, value) =>
   change(~dependencies?, ~guard?, ~reconcile?, key, Some(value));
 
-/* A list is a change relative to the page's previous list. Only the
-   concrete writes need to match a single previous state exactly. */
+/* A journal patch carries this page's (writer, seq) stamp and each concrete
+   key's expected base stamp so startup applies the exact same freshness rule
+   as a live save. Reconciled lists carry their local before and after. */
+[@deriving sexp]
+type patch_entry = {
+  key: string,
+  value: option(string),
+  base: option(stamp),
+  allow_absent: bool,
+};
+
 [@deriving sexp]
 type patch = {
-  bases: list(string),
-  entries: list((string, option(string))),
+  writer: string,
+  seq: int,
+  entries: list(patch_entry),
   lists: list((string, option(string), string)),
 };
-let fingerprint = (entries, view) =>
-  List.map(entries, ~f=((k, _)) =>
-    Option.value_map(KV.find(view, k), ~default="-", ~f=Stdlib.Digest.string)
-  )
-  |> String.concat(~sep=" ")
-  |> Stdlib.Digest.string
-  |> Stdlib.Digest.to_hex;
 
 /* localStorage counts UTF-16 code units. On quota failure, two ASCII
    characters fit in one, never a surrogate. A space after the sexp pads
@@ -438,20 +697,29 @@ let journal_string = (~pack, s: Js.t(Js.js_string)): Js.t(Js.js_string) =>
     [|Js.Unsafe.inject(Js.bool(pack)), Js.Unsafe.inject(s)|],
   );
 
-let encode_patch = (views, changes) => {
+let encode_patch = (t, seq, changes: batch) => {
   let (entries, lists) =
     KV.to_alist(changes)
-    |> List.partition_map(~f=((key, data)) =>
+    |> List.partition_map(~f=((key, data: change)) =>
          switch (data.value, data.reconcile) {
          | (Some(v), Some((before, _))) => Second((key, before, v))
          | (Some(_), None)
-         | (None, None | Some(_)) => First((key, data.value))
+         | (None, None | Some(_)) =>
+           First({
+             key,
+             value: data.value,
+             base: committed_stamp(t, key),
+             allow_absent:
+               Option.is_none(data.value)
+               || data.was_deleted
+               || was_taken_deleted(t, key),
+           })
          }
        );
-  let bases = List.map(views, ~f=fingerprint(entries));
   Sexplib.Sexp.to_string(
     sexp_of_patch({
-      bases,
+      writer: t.id,
+      seq,
       entries,
       lists,
     }),
@@ -461,62 +729,49 @@ let encode_patch = (views, changes) => {
 
 let kv_journal = save => {
   let t = tab^;
-  note_recovered(t);
+  sync_taken(t);
   /* The final save sees the page's cache, but its changes and the
      editor's gates must not advance if the tab becomes visible again. */
-  let queue = List.fold(t.queue, ~init=[], ~f=(q, b) => enqueue(q, b));
+  let queue =
+    List.fold(t.queue, ~init=[], ~f=(q, b) => enqueue(~seq=0, q, b.changes));
   let snapshot = {
     ...t,
     queue,
-    writing: KV.empty,
+    writing: None,
     journaling: true,
   };
   Ref.set_temporarily(tab, snapshot, ~f=save);
-  /* Write every key of a recovered entry again, so that the patch gives
-     this page's state whether or not the entry was replayed. */
+  /* Write every key of a previously taken journal entry at this page's
+     current state, so a hide after recovery carries both edits and undos. */
   List.iter(
-    snapshot.recovered,
-    ~f=recovered => {
+    snapshot.taken,
+    ~f=keys => {
       let again =
-        KV.filter_mapi(recovered, ~f=(~key, ~data) =>
-          Option.is_some(data.reconcile)
-            ? None
-            : Some({
-                value: KV.find(snapshot.cache, key),
-                dependencies: None,
-                guard: None,
-                reconcile: None,
-              })
+        KV.mapi(keys, ~f=(~key, ~data as was_deleted) =>
+          {
+            value: KV.find(snapshot.cache, key),
+            dependencies: None,
+            guard: None,
+            reconcile: None,
+            was_deleted,
+          }
         );
-      snapshot.queue = enqueue(snapshot.queue, again);
+      snapshot.queue = enqueue(~seq=0, snapshot.queue, again);
     },
   );
   drop_entries(t);
   Option.iter(
     local_storage(),
     ~f=ls => {
-      /* The open transaction and its successors can still commit. */
-      let views = [t.committed, apply(t.committed, t.writing), t.cache];
-      /* An entry may have been replayed before or after them. */
-      let recover = view => List.fold(t.recovered, ~init=view, ~f=apply);
-      let first = recover(t.committed);
-      let views =
-        List.is_empty(t.recovered)
-          ? views
-          : views
-            @ List.map(views, ~f=recover)
-            @ [
-              apply(first, t.writing),
-              List.fold(t.queue, ~init=first, ~f=apply),
-            ];
       /* localStorage does not guarantee enumeration order. */
       let group = journal_prefix ++ Util.Id.to_string(Util.Id.mk());
       List.iteri(
         snapshot.queue,
-        ~f=(i, changes) => {
+        ~f=(i, batch) => {
+          let seq = next_seq(t);
           let key = group ++ Printf.sprintf(" %08d", i);
           let put = s => ls##setItem(Js.string(key), s);
-          let s = encode_patch(views, changes);
+          let s = encode_patch(t, seq, batch.changes);
           try(
             {
               try(put(s)) {
@@ -526,7 +781,7 @@ let kv_journal = save => {
                 | _ => put(Js.string(""))
                 }
               };
-              t.entries = [(key, changes), ...t.entries];
+              t.entries = [(key, batch.changes), ...t.entries];
             }
           ) {
           | _ => warn(t)
@@ -564,8 +819,8 @@ let clear_kv = (~failed=?, callback) => {
   );
   let t = tab^;
   t.entries = [];
-  t.recovered = [];
-  t.writing = KV.empty;
+  t.taken = [];
+  t.writing = None;
   t.queue = [];
   t.cache = KV.empty;
   t.committed = KV.empty;
@@ -573,17 +828,51 @@ let clear_kv = (~failed=?, callback) => {
 };
 let kv_clear = (~callback=() => (), ()) => clear_kv(callback);
 
-let restore_patch = (replay_list, view, text) => {
-  let { bases, entries, lists } =
+let restore_patch = (replay_list, view: KV.t((stamp, string)), text) => {
+  let { writer, seq, entries, lists } =
     journal_string(~pack=false, text)
     |> Js.to_string
     |> Sexplib.Sexp.of_string
     |> patch_of_sexp;
-  if (!List.mem(bases, fingerprint(entries, view), ~equal=String.equal)) {
+  let concrete_stale =
+    List.exists(
+      entries,
+      ~f=({ key, value, base, allow_absent }) => {
+        let found = Option.map(KV.find(view, key), ~f=fst);
+        switch (
+          classify_store(
+            ~writer,
+            ~seq,
+            ~base,
+            ~allow_absent=allow_absent || Option.is_none(value),
+            found,
+          )
+        ) {
+        | Matches_base
+        | Own_earlier => false
+        | Own_newer
+        | Other_newer => true
+        };
+      },
+    );
+  let list_only_stale =
+    List.is_empty(entries)
+    && !List.is_empty(lists)
+    && List.for_all(lists, ~f=((key, _, _)) =>
+         switch (Option.map(KV.find(view, key), ~f=fst)) {
+         | Some((w, s)) => String.equal(w, writer) && s >= seq
+         | None => false
+         }
+       );
+  if (concrete_stale || list_only_stale) {
     None;
   } else {
-    let writes = KV.of_list(entries);
-    let get = KV.find(view);
+    let stamp = (writer, seq);
+    let writes =
+      List.fold(entries, ~init=KV.empty, ~f=(acc, { key, value, _ }) =>
+        KV.set(acc, ~key, ~data=value)
+      );
+    let get = key => Option.map(KV.find(view, key), ~f=snd);
     let merge = (out, (key, before, value)) => {
       let merged =
         replay_list(~get, ~writing=KV.mem(writes), key, before, value);
@@ -591,27 +880,24 @@ let restore_patch = (replay_list, view, text) => {
         ? out : KV.set(out, ~key, ~data=Some(merged));
     };
     let changes = List.fold(lists, ~init=writes, ~f=merge);
-    Some(
-      KV.map(changes, ~f=value =>
-        {
-          value,
-          dependencies: None,
-          guard: None,
-          reconcile: None,
-        }
-      ),
-    );
+    Some((stamp, changes));
   };
 };
 
+let apply_stamped = (view, stamp, changes) =>
+  KV.fold(changes, ~init=view, ~f=(~key, ~data, view) =>
+    KV.change(view, key, ~f=_ => Option.map(data, ~f=v => (stamp, v)))
+  );
+
 /* Replay each independent patch in the transaction which checked
-   its bases. Leave refused patches for a later startup. */
+   its stamps. Leave refused patches for a later startup. */
 let kv_load_all = (~unreferenced, ~replay_list, callback) => {
   let t = tab^;
-  let ready = view => {
-    t.cache = view;
+  let ready = (view: KV.t((stamp, string))) => {
+    let values = KV.map(view, ~f=snd);
+    t.cache = values;
     t.committed = view;
-    callback(KV.to_alist(view));
+    callback(KV.to_alist(values));
   };
   let journal =
     Option.value_map(local_storage(), ~default=[], ~f=ls =>
@@ -620,20 +906,29 @@ let kv_load_all = (~unreferenced, ~replay_list, callback) => {
   with_db(db => {
     let rec load = journal => {
       let st = kv_store(db);
-      let sweep = (view, keys) =>
+      let sweep = (view: KV.t((stamp, string)), keys) =>
         List.fold(
-          unreferenced(~get=KV.find(view), keys),
+          unreferenced(
+            ~get=k => Option.map(KV.find(view, k), ~f=snd),
+            keys,
+          ),
           ~init=view,
           ~f=(view, key) => {
             IDBStore.delete(st, IDBStore.K(key));
             KV.remove(view, key);
           },
         );
-      let recover = (keys, values) => {
-        let view = KV.of_list(List.zip_exn(keys, values));
+      let recover = (keys, raw_values) => {
+        let view =
+          List.fold2_exn(keys, raw_values, ~init=KV.empty, ~f=(acc, k, raw) =>
+            switch (decode_record(raw)) {
+            | Some(entry) => KV.set(acc, ~key=k, ~data=entry)
+            | None => acc
+            }
+          );
         let rec next =
           fun
-          | [] => ready(sweep(view, keys))
+          | [] => ready(sweep(view, KV.keys(view)))
           | [(ls, key), ...rest] =>
             switch (Js.Opt.to_option(ls##getItem(key))) {
             | None => next(rest)
@@ -646,8 +941,8 @@ let kv_load_all = (~unreferenced, ~replay_list, callback) => {
               | None =>
                 ls##removeItem(key);
                 next(rest);
-              | Some(changes) =>
-                let updated = apply(view, changes);
+              | Some((stamp, changes)) =>
+                let updated = apply_stamped(view, stamp, changes);
                 let last = List.is_empty(rest);
                 let updated =
                   last ? sweep(updated, KV.keys(updated)) : updated;
@@ -663,7 +958,19 @@ let kv_load_all = (~unreferenced, ~replay_list, callback) => {
                   ~aborted=() => finish(false),
                   () => finish(true),
                 );
-                queue_requests(t, st, view, changes, ref(changes));
+                try(
+                  KV.iteri(changes, ~f=(~key, ~data) =>
+                    switch (data) {
+                    | Some(v) =>
+                      IDBStore.put(~key, st, encode_record(stamp, v))
+                    | None => IDBStore.delete(st, IDBStore.K(key))
+                    }
+                  )
+                ) {
+                | _ =>
+                  st##.transaction##abort;
+                  warn(t);
+                };
               };
             };
         next(journal);
@@ -708,7 +1015,12 @@ let clear_all = (~callback, ()): unit => {
   let t = tab^;
   /* If the KV clear aborts, dormant editors still need their old keys.
      The queue already includes the batch that was in progress. */
-  let (cache, committed, queue) = (t.cache, t.committed, t.queue);
+  let (cache, committed, queue, taken) = (
+    t.cache,
+    t.committed,
+    t.queue,
+    t.taken,
+  );
   t.suspended = true;
   let remaining = ref(2);
   let ok = ref(true);
@@ -728,6 +1040,7 @@ let clear_all = (~callback, ()): unit => {
     t.cache = cache;
     t.committed = committed;
     t.queue = queue;
+    t.taken = taken;
     finish(false);
   };
   clear_kv(~failed, () => finish(true));
