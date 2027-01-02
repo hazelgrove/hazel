@@ -1277,9 +1277,9 @@ let has_type = (d: DHExp.t, t: Typ.t): bool =>
 /* Use the complete immutable term as key. Lists now carry their element
    type, so two wrappers around the same cells can have different casts.
    The ordinary has_type check handles typed list tails directly. */
-let known_types: Util.IdentityTable.t(Obj.t, list(TypHash.t)) =
-  Util.IdentityTable.create();
-let forget_known_types = (): unit => Util.IdentityTable.clear(known_types);
+let known_types: ref(Util.IdentityTable.t(Obj.t, list(TypHash.t))) =
+  TypHash.global_cache(Util.IdentityTable.create);
+let forget_known_types = (): unit => Util.IdentityTable.clear(known_types^);
 let type_key = (d: DHExp.t): option(Obj.t) => {
   let term = DHExp.term_of(d);
   switch (term) {
@@ -1304,7 +1304,6 @@ let type_key = (d: DHExp.t): option(Obj.t) => {
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -1332,10 +1331,17 @@ let type_key = (d: DHExp.t): option(Obj.t) => {
   | ModuleExp(_) => Some(Obj.repr(term))
   };
 };
+let has_guard: Typ.t => bool =
+  Typ.somewhere(ty => Option.is_some(guard(ty)));
+/* Cast caches must distinguish signature hole sites (Typ.hash_for_cast) and
+   must not share keys between Unknown(SynSwitch) and Unknown(Internal), nor
+   between a guard signature and an unguarded one. */
+let hash_for_known = (t: Typ.t): option(TypHash.t) =>
+  Typ.has_synswitch(t) || has_guard(t) ? None : Typ.hash_for_cast(t);
 let same_hash = ((a, b, c): TypHash.t, (x, y, z): TypHash.t): bool =>
   Int.equal(a, x) && Int.equal(b, y) && Int.equal(c, z);
 let known = (k: Obj.t, h: TypHash.t): bool =>
-  switch (Util.IdentityTable.find_opt(known_types, k)) {
+  switch (Util.IdentityTable.find_opt(known_types^, k)) {
   | Some(hs) => List.exists(hs, ~f=same_hash(h))
   | None => false
   };
@@ -1343,7 +1349,7 @@ let known_to_have = (d: DHExp.t, t: Typ.t): bool =>
   switch (type_key(d)) {
   | None => false
   | Some(k) =>
-    switch (TypHash.hash(t)) {
+    switch (hash_for_known(t)) {
     | Some(h) => known(k, h)
     | None => false
     }
@@ -1352,11 +1358,11 @@ let known_to_have = (d: DHExp.t, t: Typ.t): bool =>
    whether that was new. */
 let remember_has = (key: Obj.t, h: TypHash.t): bool => {
   let hs =
-    Util.IdentityTable.find_opt(known_types, key)
+    Util.IdentityTable.find_opt(known_types^, key)
     |> Option.value(~default=[]);
   let added = !List.exists(hs, ~f=same_hash(h));
   if (added) {
-    Util.IdentityTable.replace(known_types, key, [h, ...hs]);
+    Util.IdentityTable.replace(known_types^, key, [h, ...hs]);
   };
   added;
 };
@@ -1368,7 +1374,7 @@ let rec transition_at = (~recursive=false, ~depth=0, d: DHExp.t) =>
   | Asc(e, t) when recursive && depth <= 1 =>
     switch (
       Option.bind(type_key(e), ~f=k =>
-        Option.map(TypHash.hash(t), ~f=h => (k, h))
+        Option.map(hash_for_known(t), ~f=h => (k, h))
       )
     ) {
     | None => step(~recursive, ~depth, d)
@@ -1427,7 +1433,8 @@ and step = (~recursive, ~depth, d: DHExp.t): option(DHExp.t) => {
       | Unknown(_) => forget()
       | Sig(_) when Typ.is_any_module(t_head) => forget()
       | Sig(s) => seal(~recur, ~known=Some(known), ~assumed, e, items, s)
-      | Parens(t) => transition(~recursive, Asc(e, t) |> DHExp.fresh)
+      | Parens(t) =>
+        transition_at(~recursive, ~depth, Asc(e, t) |> DHExp.fresh)
       /* A module has no other type. */
       | _ => None
       };

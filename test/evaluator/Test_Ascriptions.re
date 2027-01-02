@@ -357,8 +357,7 @@ let with_parts = (): list((string, Exp.t)) => {
     ("a dynamic error", Exp.fresh(DynamicErrorHole(one, DivideByZero))),
     ("a deferral", Exp.fresh(Deferral(InAp))),
     ("a livelit name", Exp.fresh(LivelitName("x"))),
-    ("a theorem", Exp.fresh(Theorem(p, one, one))),
-    ("a proof object", Exp.fresh(ProofObject(one))),
+    ("a theorem", Exp.fresh(Theorem(Hyp.fresh(Var("t")), one, one))),
     ("a forall", Exp.fresh(Forall(p, one))),
     ("a use", Exp.fresh(Use(int_t, one))),
     ("a type application", Exp.fresh(TypAp(one, int_t))),
@@ -543,15 +542,29 @@ let key_tests = [
       );
     },
   ),
-  /* A signature type has no hash (TypHash), so a list cannot be remembered
-     at a list of it. Its elements do not have it and stay cast. */
+  /* A closed signature with an invalid item has no hash (TypHash), so a
+     list cannot be remembered at a list of it. A list of `?` is walked and
+     its elements stay cast. */
   test_case(
     "at a type with no hash, a push walks the value and remembers nothing",
     `Quick,
     () => {
       Ascriptions.forget_known_types();
-      let t = Typ.temp(List(Typ.temp(Sig([]))));
-      let v = parse_and_evaluate("[1, 2]");
+      let t =
+        Typ.temp(
+          List(
+            Typ.temp(
+              Sig(Closed(ClosedSig.of_items([Sig.temp(Invalid("x"))]))),
+            ),
+          ),
+        );
+      check(
+        bool,
+        "type has no hash",
+        true,
+        Option.is_none(TypHash.hash(t)),
+      );
+      let v = parse_and_evaluate("[1 : ?, 2 : ?]");
       let pushed = push(v, t);
       check(bool, "a new list", false, phys_equal(pushed, v));
       check(
@@ -571,6 +584,90 @@ let key_tests = [
         "nor its result",
         false,
         Ascriptions.known_to_have(pushed, t),
+      );
+    },
+  ),
+  test_case(
+    "Unknown(SynSwitch) does not cache a module with a hole item at Unknown(Internal)",
+    `Quick,
+    () => {
+      Ascriptions.forget_known_types();
+      let m =
+        DHExp.fresh(
+          Module([
+            Mod.fresh(ModVal("a", parse_and_evaluate("1"))),
+            Mod.fresh(EmptyHole),
+          ]),
+        );
+      let syn = Typ.temp(Unknown(SynSwitch));
+      let unknown = Typ.temp(Unknown(Internal));
+      check(
+        bool,
+        "SynSwitch leaves module as is",
+        true,
+        phys_equal(push(m, syn), m),
+      );
+      check(
+        bool,
+        "not remembered at ?",
+        false,
+        Ascriptions.known_to_have(m, unknown),
+      );
+      switch (DHExp.term_of(push(m, unknown))) {
+      | Asc(inner, ty) =>
+        check(bool, "wraps original module", true, phys_equal(inner, m));
+        check(bool, "guarded by any_module", true, Typ.is_any_module(ty));
+      /* A module with a hole item must be guarded when cast to ?. */
+      | _ => fail("expected a guarded module cast")
+      };
+    },
+  ),
+  test_case(
+    "signatures with different hole sites do not collide in known_types",
+    `Quick,
+    () => {
+      Ascriptions.forget_known_types();
+      let sig_with_hole = () =>
+        Typ.temp(
+          Sig(
+            Closed(
+              ClosedSig.of_items([
+                Sig.fresh(
+                  SigLet(
+                    Pat.fresh(Asc(Pat.fresh(Var("a")), typ("Int"))),
+                  ),
+                ),
+                Sig.fresh(EmptyHole),
+              ]),
+            ),
+          ),
+        );
+      let s1 = sig_with_hole();
+      let s2 = sig_with_hole();
+      let v = DHExp.fresh(Asc(DHExp.fresh(EmptyHole), s1));
+      check(
+        bool,
+        "same hole site passes",
+        true,
+        phys_equal(push(v, s1), v),
+      );
+      check(
+        bool,
+        "known at first site",
+        true,
+        Ascriptions.known_to_have(v, s1),
+      );
+      check(
+        bool,
+        "not known at second site",
+        false,
+        Ascriptions.known_to_have(v, s2),
+      );
+      check(
+        bool,
+        "second site stays stuck",
+        false,
+        phys_equal(push(v, s2), v),
       );
     },
   ),
@@ -1210,7 +1307,7 @@ let tests = (
     ),
     known_type_case(
       "[Int], then [String]",
-      "(1, [1 : String, 2 : String, 3 : String])",
+      "(1, [1, 2, 3] : [String])",
       {|let v : ? = [1, 2, 3] in
 let f = fun (xs : [Int]) -> 1 in
 let g = fun (xs : [String]) -> xs in
@@ -1218,7 +1315,7 @@ let g = fun (xs : [String]) -> xs in
     ),
     known_type_case(
       "?, [Int], then [String], twice",
-      "(1, 1, [1 : String, 2 : String], 1, [1 : String, 2 : String])",
+      "(1, 1, [1, 2] : [String], 1, [1, 2] : [String])",
       {|let v : ? = [1, 2] in
 let f = fun (xs : ?) -> 1 in
 let g = fun (xs : [Int]) -> 1 in
@@ -1227,25 +1324,43 @@ let h = fun (xs : [String]) -> xs in
     ),
     known_type_case(
       "[Int], then [Float] and [Bool]",
-      "(1, [1 : Float, 2 : Float], [1 : Bool, 2 : Bool], 1)",
+      "(1, [1, 2] : [Float], [1, 2] : [Bool], 1)",
       {|let v : ? = [1, 2] in
 let f = fun (xs : [Int]) -> 1 in
 let g = fun (xs : [Float]) -> xs in
 let h = fun (xs : [Bool]) -> xs in
 (f(v), g(v), h(v), f(v))|},
     ),
-    known_type_case(
+    test_case(
       "a recursive function at [Int], then one at [String]",
-      "(3, [3 : String])",
-      {|let v : ? = [1, 2, 3] in
+      `Quick,
+      () => {
+        Ascriptions.forget_known_types();
+        let value =
+          parse_and_evaluate(
+            {|let v : ? = [1, 2, 3] in
 let len = fun (xs : [Int]) -> case xs | [] => 0 | _ :: t => 1 + len(t) end in
 let last = fun (xs : [String]) ->
   case xs | [] => [] | [x] => [x] | _ :: t => last(t) end in
 (len(v), last(v))|},
+          );
+        switch (DHExp.term_of(value)) {
+        | Tuple([Unlabeled(n), Unlabeled({ term: Match(scrut, _), _ })]) =>
+          check(dhexp_typ, "length", parse_exp("3"), n);
+          check(
+            dhexp_typ,
+            "stuck cast in match",
+            parse_exp("[1, 2, 3] : [String]"),
+            scrut,
+          );
+        /* Anything else is the wrong value shape and fails the test. */
+        | _ => failf("unexpected value: %s", Exp.show(value))
+        };
+      },
     ),
     known_type_case(
       "a nested list at [[Int]], then its head at [String]",
-      "(1, [1 : String])",
+      "(1, [1] : [String])",
       {|let v : ? = [[1], [2]] in
 let f = fun (xs : [[Int]]) -> 1 in
 let hd = fun (xs : [[Int]]) -> case xs | h :: _ => h | [] => [] end in
@@ -1254,7 +1369,7 @@ let g = fun (xs : [String]) -> xs in
     ),
     known_type_case(
       "a pair holding a list at (Int, [Int]), then (Int, [String])",
-      "(1, (1, [2 : String, 3 : String]))",
+      "(1, (1, [2, 3] : [String]))",
       {|let v : ? = (1, [2, 3]) in
 let f = fun (p : (Int, [Int])) -> 1 in
 let g = fun (p : (Int, [String])) -> p in
@@ -1281,7 +1396,7 @@ let g = fun (xs : [String]) -> xs in
         check(
           dhexp_typ,
           "the failed casts",
-          parse_exp("(1, [1 : String, 2 : String])"),
+          parse_exp("(1, [1, 2] : [String])"),
           first,
         );
       },
