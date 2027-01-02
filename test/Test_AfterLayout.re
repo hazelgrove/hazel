@@ -702,7 +702,7 @@ let sample_step = (~remount=false, ()) => {
       ~editor_key,
       ~editor,
       ~cells,
-      ~reveal=false,
+      ~reveal=None,
       ~restore=None,
       ~animate=false,
       ~follow_rows=((), ()) =>
@@ -808,6 +808,7 @@ let sample_step = (~remount=false, ()) => {
             Js.Unsafe.get(prop("bar"), "reads"),
           );
           layout(~resized=[display, prop("bar")], ());
+          check(int, "breadcrumb width", 830, JsUtil.focus_bar_width());
           /* The first render removes the last display and queues a
              release of its width. Another render brings the display
              back, now spanning the long line, before either paints. */
@@ -1067,9 +1068,7 @@ module Display = {
 };
 
 /* After every change the mounted displays match a fresh layout, clear
-   the code and each other, and read exactly the newly sized boxes.
-   The breadcrumb width is outside this law. SampleFocusBar.view
-   reads it during render to choose the calls to show. */
+   the code and each other, and read exactly the newly sized boxes. */
 let display_law =
   QuickAndSlow.law(
     ~quick=12,

@@ -452,12 +452,21 @@ let adjust_scroll = (container: Js.t(Dom_html.element), delta: float) =>
     container##.scrollTop := Js.float(target);
   };
 
+type reveal =
+  | Minimal
+  | WithMargin;
+
 /* Give up padding before hiding part of a row. If even the unpadded
    row cannot fit, keep its start in view on every request. */
-let reveal_delta = (~viewport as (lo, hi), ~element as (first, last)): float => {
+let reveal_delta =
+    (mode, ~viewport as (lo, hi), ~element as (first, last)): float => {
   let size = hi -. lo;
   let spare = size -. (last -. first);
-  let margin = Float.min(size *. 0.10, Float.max(0., spare /. 2.));
+  let margin =
+    switch (mode) {
+    | Minimal => 0.
+    | WithMargin => Float.min(size *. 0.10, Float.max(0., spare /. 2.))
+    };
   let before = first -. (lo +. margin);
   let after = last -. (hi -. margin);
   if (Float.(before < 0. || spare < 0.)) {
@@ -513,7 +522,11 @@ let scroll_vertically_into_view =
   };
   adjust_scroll(
     container,
-    reveal_delta(~viewport=edges(container), ~element=edges(el)),
+    reveal_delta(
+      WithMargin,
+      ~viewport=edges(container),
+      ~element=edges(el),
+    ),
   );
 };
 
@@ -569,7 +582,12 @@ let caret_in_view = (): bool =>
    the destination, in pixels relative to the code container, on the caret
    itself. Its inline position and size are unaffected by the transform. */
 let reveal_caret =
-    (caret: Js.t(Dom_html.element), code: Js.t(Dom_html.element)) => {
+    (
+      ~row_height,
+      mode,
+      caret: Js.t(Dom_html.element),
+      code: Js.t(Dom_html.element),
+    ) => {
   let origin = code##getBoundingClientRect;
   let style = caret##.style;
   let span = (start, offset, size) => {
@@ -580,6 +598,7 @@ let reveal_caret =
     CodeScroll.scroll_by(
       scroller,
       reveal_delta(
+        WithMargin,
         ~viewport=CodeScroll.visible_x(scroller),
         ~element=span(origin##.left, style##.left, style##.width),
       ),
@@ -589,22 +608,26 @@ let reveal_caret =
     find_scroll_container(caret),
     ~f=container => {
       let bounds = container##getBoundingClientRect;
-      adjust_scroll(
-        container,
-        reveal_delta(
-          ~viewport=(
-            Js.to_float(bounds##.top),
-            Js.to_float(bounds##.bottom),
-          ),
-          ~element=span(origin##.top, style##.top, style##.height),
-        ),
-      );
+      let top = Js.to_float(bounds##.top);
+      let bottom = Js.to_float(bounds##.bottom);
+      let (first, last) = span(origin##.top, style##.top, style##.height);
+      let delta =
+        reveal_delta(mode, ~viewport=(top, bottom), ~element=(first, last));
+      /* The caret shadow scales with the font. Even a shadow taller
+         than the one-pixel edge tolerance must not move a visible row. */
+      let fits = Float.(row_height <= bottom - top);
+      let visible = Float.(first >= top && first + row_height <= bottom);
+      switch (mode) {
+      | Minimal when visible || fits && Float.(abs(delta) <= 1.) => ()
+      | Minimal
+      | WithMargin => adjust_scroll(container, delta)
+      };
     },
   );
 };
 
 /* Resolve the caret in the selected cell after layout. */
-let scroll_cursor_into_view_if_needed = () => {
+let scroll_cursor_into_view_if_needed = (~row_height, mode, ()) => {
   let caret =
     switch (get_elem_in_selected_cell("caret")) {
     | Some(_) as el => el
@@ -613,7 +636,7 @@ let scroll_cursor_into_view_if_needed = () => {
   Option.iter(caret, ~f=caret =>
     Option.iter(
       find_ancestor_with_class(caret, "code-container"),
-      ~f=reveal_caret(caret),
+      ~f=reveal_caret(~row_height, mode, caret),
     )
   );
 };
@@ -728,11 +751,15 @@ let scroll_main_by = (dy: float): unit =>
  * Uses float arithmetic throughout: scrollTop is sub-pixel (especially with
  * trackpad scrolling), and OCaml int ops compile to JS `| 0` which truncates
  * the fractional part, causing visible drift on each toggle. */
+let bar_width = ref(None);
+let focus_bar_width = () => Option.value(bar_width^, ~default=600);
 let setup_focus_bar_scroll_compensation = {
   let current = ref(None);
   let height = ref(None);
   let measure = (bar: Js.t(Dom_html.element)) => {
-    let h = Js.to_float(bar##getBoundingClientRect##.height);
+    let rect = AfterLayout.bounds(bar);
+    bar_width := Some(int_of_float(Js.to_float(rect##.width)));
+    let h = Js.to_float(rect##.height);
     let delta = h -. Option.value(height^, ~default=h);
     height := Some(h);
     if (!Float.equal(delta, 0.) && Float.(main_scroll_top() > 0.)) {
@@ -764,6 +791,7 @@ let setup_focus_bar_scroll_compensation = {
     if (!Option.equal(phys_equal, bar, current^)) {
       Option.iter(current^, ~f=AfterLayout.unwatch(watcher));
       current := bar;
+      bar_width := None;
       height := None;
       Option.iter(
         bar,
@@ -975,6 +1003,51 @@ module QueryParams = {
            Js.some(Js.string(href)),
          );
        });
+  };
+
+  /* Keep the raw page and fragment, including any escapes and the #. */
+  let parts = () => {
+    let href = Js.to_string(Dom_html.window##.location##.href);
+    let (address, fragment) =
+      switch (String.lsplit2(href, ~on='#')) {
+      | Some((address, fragment)) => (address, "#" ++ fragment)
+      | None => (href, "")
+      };
+    switch (String.lsplit2(address, ~on='?')) {
+    | Some((page, query)) => (page, query, fragment)
+    | None => (address, "", fragment)
+    };
+  };
+
+  /* Re-encoding the query would drop bare flags and rewrite escapes. Decode
+     only the keys, just as get_param does. */
+  let remove_params = (names: list(string)): unit => {
+    let (page, query, fragment) = parts();
+    let kept =
+      String.split(query, ~on='&')
+      |> List.filter(~f=param => {
+           let key =
+             switch (String.lsplit2(param, ~on='=')) {
+             | Some((key, _)) => key
+             | None => param
+             };
+           !List.mem(names, Url.urldecode(key), ~equal=String.equal);
+         });
+    let href =
+      page
+      ++ (List.is_empty(kept) ? "" : "?" ++ String.concat(~sep="&", kept))
+      ++ fragment;
+    /* A sandboxed frame may not change its address. */
+    let history = Dom_html.window##.history;
+    try(
+      history##replaceState(
+        history##.state,
+        Js.string(""),
+        Js.some(Js.string(href)),
+      )
+    ) {
+    | Js_error.Exn(_) => ()
+    };
   };
 };
 

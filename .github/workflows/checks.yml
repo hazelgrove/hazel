@@ -1,4 +1,4 @@
-# The checks, called by ci.yml (branch pushes, the merge queue), fork-ci.yml
+# The checks, called by ci.yml (pushes, working PRs, queue), fork-ci.yml
 # (fork PRs) and pre-land-full-tests.yml (on demand, before landing), which
 # choose which to run. The three checks start together. Static
 # and Fast are separate jobs because they build different dune profiles
@@ -9,6 +9,10 @@ name: Checks
 on:
   workflow_call:
     inputs:
+      ref:
+        description: Head commit for Static and Fast checks on working-branch PRs.
+        type: string
+        default: ''
       run-static:
         description: Run Static checks (interface files, formatting, release-profile warnings).
         type: boolean
@@ -30,9 +34,8 @@ on:
         default: true
       runs-on:
         description: >
-          JSON array of runner labels for Static checks and Fast checks.
-          Defaults to GitHub's ubuntu-24.04-arm so fork-ci.yml and
-          pre-land-full-tests.yml never run on self-hosted runners. Coverage and
+          JSON array of runner labels for Static checks and Fast checks on
+          the first attempt of a push. Defaults to ubuntu-24.04-arm. Coverage and
           Full tests always run on ubuntu-24.04-arm: the former leaves the
           self-hosted runners to the required checks, the latter keeps the
           hosted fallback switch cache warm on dev.
@@ -50,7 +53,11 @@ jobs:
   Static:
     name: Static checks
     if: ${{ inputs.run-static }}
-    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    # Check again here: a single-job re-run can reuse the original choice.
+    # Never accept self-hosted labels for a PR or a merge group.
+    runs-on: &check-runner >-
+      ${{ github.event_name == 'push' && github.run_attempt == 1
+          && fromJSON(inputs.runs-on) || 'ubuntu-24.04-arm' }}
     # Without this, GitHub's 360-min default applies.
     timeout-minutes: 45
     permissions:
@@ -58,6 +65,8 @@ jobs:
     steps:
       - name: Checkout the hazel repo
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
 
       # Offline and instant, so it runs before the toolchain setup. The second
       # script tests the first against fixture trees it should reject.
@@ -97,7 +106,7 @@ jobs:
   Fast:
     name: Fast checks
     if: ${{ inputs.run-fast }}
-    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    runs-on: *check-runner
     # Without this, GitHub's 360-min default applies.
     timeout-minutes: 45
     permissions:
@@ -105,6 +114,8 @@ jobs:
     steps:
       - name: Checkout the hazel repo
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
 
       # Offline and about a second, so it runs before the toolchain setup.
       - name: Test opam repository pinning
@@ -167,7 +178,9 @@ jobs:
         id: times
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         continue-on-error: true
-        run: python3 bench/test_times.py measure --head "$GITHUB_SHA" --github-output
+        env:
+          HEAD_SHA: ${{ inputs.ref || github.sha }}
+        run: python3 bench/test_times.py measure --head "$HEAD_SHA" --github-output
 
       - name: Keep test times
         if: ${{ !cancelled() && steps.times.outcome == 'success' }}
@@ -175,7 +188,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           # Looked up by this name, on dev.
-          name: test-times-${{ steps.times.outputs.kind }}-${{ github.sha }}
+          name: test-times-${{ steps.times.outputs.kind }}-${{ inputs.ref || github.sha }}
           path: test-times.json
           retention-days: 30
           overwrite: true

@@ -45,6 +45,9 @@ include (module type of {
 
 let term_of: t => term;
 
+/* The name of a single token, including a built-in type spelling. */
+let name_token: term => option(TyVar.t);
+
 let unwrap: t => (term, term => t);
 
 /* Walk the value occurrences of a type. In addition to expressions a
@@ -475,6 +478,7 @@ let spelled_path: (~at: Ctx.t, Ctx.t, t) => t;
    first, then by the names, as `A.I` for the `I` that ended in
    `module A = {module I : S = E}`. One that has none stays. */
 let hidden_in_scope: (Ctx.t, t) => t;
+/* Whether two paths are one, by what they are made of. */
 let same_path: (~same_type: (t, t) => bool, t, t) => bool;
 
 /* Change a prefix. A caller closing a path over local bindings
@@ -590,6 +594,9 @@ let project_entry:
 /* The type of a product's field, or None if it has no such field. It is
    unknown while an open entry (is_open_entry) may be that field. */
 let project_type: (list(TupleEntry.t(t)), string) => option(t);
+/* Also give the field's position when its label is known. */
+let project_type_at:
+  (list(TupleEntry.t(t)), string) => option((option(int), t));
 
 let drop_explicit_nonlabel: list(TupleEntry.t(t)) => list(TupleEntry.t(t));
 
@@ -630,9 +637,9 @@ let written_head: (Ctx.t, t) => option(t);
    it comes to, if it is written, and as the operand that it is. */
 let operands_of_variable: (Ctx.t, TyVar.t, t) => (list(list(t)), t);
 
-/* A table for each meaning of the type names in scope (Ctx.normal_scope). */
-type normal_forms;
-let normal_forms_in: Ctx.t => normal_forms;
+/* How many normal forms this scope keeps by name or by hash, in tables that let go
+   of nothing. For the test that they do not grow with each type that comes by. */
+let forms_held: Ctx.t => int;
 
 /* The members of a closed signature, each read on its own: a reference to a
    sibling (`this.T`, `this.I.T`) is replaced by the member's definition or,
@@ -827,28 +834,50 @@ let recursive_def: (TPat.t, t) => alias_def;
    `shared_holes`), and a hole of a signature fits only a copy of that one. */
 let compare: (~labels_known: bool=?, Ctx.t, t, t) => Compare.answer;
 
-/* Which things the branches of an `if` or a `case` hide, what two are joined to
-   among them, and what one of the first and one of the second are joined to (the
-   page, §6). With it a meet is such a join. */
-type joining = {
-  of_branches: TyVar.t => bool,
-  with_a_hole: t => t,
-  of_two:
-    (Grammar.hidden(IdTagged.IdTag.t), Grammar.hidden(IdTagged.IdTag.t)) =>
-    Grammar.hidden(IdTagged.IdTag.t),
-};
+/* What two things that branches hid are joined to if they agree (the page, §6, and
+   [Thing.union]). The same two give one object. [known]: how what is known of them is
+   joined, where their types are joined to the one given. Without it nothing is known of
+   the parts of a vector that a meet makes. [branching]: whose branches they are of. */
+type joining;
+let joining:
+  (
+    ~branching: Id.t=?,
+    ~known: (~joining: joining, Ctx.t, t, Known.t, Known.t) => Known.t=?,
+    Ctx.t
+  ) =>
+  joining;
+/* Whether a path is made of a thing with a gap ([Thing]). */
+let has_a_gap: (~of_other: Id.t=?, t) => bool;
+let is_some_hidden: t => bool;
+/* `[·]` for the thing at a path: a hidden thing, not known which, with the type that
+   this one has there, of which [ended] is what is left. */
+let some_hidden: (~ended: t => t=?, Ctx.t, t) => t;
 /* The path that two are joined to, where they are ([Compare.paths]). */
 let join_paths: (~part: (t, t) => t, ~joining: joining, Ctx.t, t, t) => t;
 
 /* The most precise type that both stand for, if they are consistent, and None
    too where the comparison was stopped. A message that they are not says which
-   ([compare]). A signature has the members of the first in their order. */
+   ([compare]). A signature has the members of the first in their order.
+   [beside_a_hole]: what is left of a type where the other has a `?`, all of it if this
+   is not given. */
 let meet:
-  (~labels_known: bool=?, ~joining: joining=?, Ctx.t, t, t) => option(t);
+  (
+    ~labels_known: bool=?,
+    ~joining: joining=?,
+    ~beside_a_hole: t => t=?,
+    Ctx.t,
+    t,
+    t
+  ) =>
+  option(t);
 
 /* Fill unknowns in a public definition from the checked private
    instance. The definition keeps its own abstract sibling references. */
 let refine_member: (Ctx.t, t, t) => t;
+
+/* A checked payload type with the requested signature restored at
+   each signature hole. Other parts keep their refinements. */
+let guarded_payload: (Ctx.t, t, t) => option(t);
 
 /* As TypHash.hash, distinguishing signature holes by site as a cast does. */
 let hash_for_cast: t => option(TypHash.t);
@@ -857,9 +886,9 @@ let hash_for_cast: t => option(TypHash.t);
 let has_synswitch: t => bool;
 let synswitch_to_internal: t => t;
 
-/* REQUIRES NORMALIZED TYPES
-   Remove synswitches from t1 by matching against t2 */
-let match_synswitch: (t, t) => t;
+/* Fill synthesis requests from corresponding parts of the second type.
+   Supply ctx when its structure can be hidden by a name. */
+let match_synswitch: (~ctx: Ctx.t=?, t, t) => t;
 
 /* [met], the meet of the two, by the names that both were written by, or by those
    of the one that has any, at each place; the order of the two does not matter. */
@@ -869,16 +898,6 @@ let shared_names: (Ctx.t, ~met: t, t, t) => t;
 let in_message_order: t => t;
 /* The first type, by the names it shares with the second, unless it says less. */
 let called_as: (Ctx.t, t, t) => t;
-/* The things [of_branches], and how what is [known] of two of them is joined where
-   their types are joined to the one given. */
-let joining:
-  (
-    Ctx.t,
-    ~of_branches: TyVar.t => bool,
-    ~without: (TyVar.t => bool, t) => t,
-    ~known: (~joining: joining, Ctx.t, t, Known.t, Known.t) => Known.t
-  ) =>
-  joining;
 /* The meet of all, by the names they share. */
 let meet_all: (~joining: joining=?, ~empty: t, Ctx.t, list(t)) => option(t);
 

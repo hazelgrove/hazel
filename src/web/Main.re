@@ -4,7 +4,7 @@ open Web;
 module Bonsai = Bonsai_web_proc.Bonsai;
 open Bonsai.Let_syntax;
 
-let scroll_to_caret = ref(true);
+let scroll_to_caret = ref(Some(JsUtil.Minimal));
 
 /* Per-slide scroll memory for tutorial mode. Each slide remembers where the
    user last left it; revisiting a slide restores that scroll position, while
@@ -103,6 +103,12 @@ let apply =
       updated.model,
     );
 
+  /* The initial render runs without evaluation. Wait for Start to finish
+     calculating before saving what the link opened. */
+  if (Poly.equal(action, Page.Update.Start)
+      && Option.is_none(CrashHandling.current_exception^)) {
+    Editors.Store.link_followed(model'.model.current.current.editors);
+  };
   latest_page := Some(model'.model.current.current);
   if (updated.is_edit) {
     schedule_autosave(
@@ -120,8 +126,11 @@ let apply =
   /* Runs before the re-render, so caret_in_view sees the layout the user is
      looking at, not the one this action is about to make. */
   switch (updated.scroll) {
-  | Updated.Always => scroll_to_caret := true
-  | IfCaretVisible when JsUtil.caret_in_view() => scroll_to_caret := true
+  | Updated.Jump => scroll_to_caret := Some(JsUtil.WithMargin)
+  | Always => scroll_to_caret := Some(JsUtil.Minimal)
+  | IfCaretVisible
+      when Option.is_none(scroll_to_caret^) && JsUtil.caret_in_view() =>
+    scroll_to_caret := Some(JsUtil.Minimal)
   | IfCaretVisible
   | Never => ()
   };
@@ -150,7 +159,7 @@ let apply =
           JsUtil.set_main_scroll_top(top);
         },
       );
-    scroll_to_caret := false;
+    scroll_to_caret := None;
   | (Some(_), None) => pending_scroll_restore := None
   | (Some(_), Some(_))
   | (None, Some(_))
@@ -318,7 +327,7 @@ let start = default_model => {
               );
           },
         );
-        scroll_to_caret := false;
+        scroll_to_caret := None;
       },
       (),
     );

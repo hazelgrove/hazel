@@ -202,27 +202,23 @@ let gen_definition = {
   open QCheck.Gen;
   let+ keyword = oneof_list(["let f", "module F"])
   and+ item = bool
-  and+ before = bool
+  and+ (before, first) =
+    oneof_list([("", ""), ("(x : Int)", "(2)"), ("(x : c)", "@<Int>(2)")])
   and+ binders = oneof_list(["a", "a, b", "b, a", "a, a"])
   and+ after = bool
   and+ result = oneof_list(["", "a", "Int"])
   and+ body = oneof_list(["x", "1", "true"]);
   let name = String.suffix(keyword, 1);
-  let params =
-    (before ? "(x : Int)" : "")
-    ++ "@<"
-    ++ binders
-    ++ ">"
-    ++ (after ? "(x : a)" : "");
+  let params = before ++ "@<" ++ binders ++ ">" ++ (after ? "(x : a)" : "");
   let funs =
-    (before ? "fun (x : Int) -> " : "")
+    (String.is_empty(before) ? "" : "fun " ++ before ++ " -> ")
     ++ "typfun "
     ++ binders
     ++ " -> "
     ++ (after ? "fun (x : a) -> " : "");
   let call =
     name
-    ++ (before ? "(2)" : "")
+    ++ first
     ++ (
       switch (binders) {
       | "a" => "@<Int>"
@@ -408,31 +404,40 @@ let tests = (
   "Statics.FunctionSugar",
   [
     test_case(
-      "a probe on a written header is visible to its enclosing expression",
+      "a probe on a written header targets the name and delivers samples",
       `Quick,
       () =>
       List.iter(
         [
-          "let f(x) = x in f",
-          "let f@<a> = 1 in f",
-          "module F@<a>(x:a) : a = x in F",
+          "let f(x) = x in f(1)",
+          "let f(x) : Int = x in f(1)",
+          "let f@<a> = 1 in f@<Int>",
+          "module F@<a>(x:a) : a = x in F@<Int>(1)",
           "{ let f@<a>(x:a) = x }",
           "{ module F(x:Int) = { let n = x } }",
         ],
         ~f=src => {
           open Language;
           let e = AtOnce.exp(src);
-          let id =
+          let (header_id, name_id) =
             switch (e.term) {
             | Let(p, _, _)
-            | Module([{ term: ModLet(p, _), _ }]) => Pat.rep_id(p)
+            | Module([{ term: ModLet(p, _), _ }]) => (
+                Pat.rep_id(p),
+                Pat.rep_id(SugaredLet.binder(p)),
+              )
             | ModuleExp(mp, _, _)
-            | Module([{ term: ModuleMod(mp, _), _ }]) => MPat.rep_id(mp)
+            | Module([{ term: ModuleMod(mp, _), _ }]) => (
+                MPat.rep_id(mp),
+                Pat.rep_id(SugaredLet.binder(MPat.to_pat(mp))),
+              )
+            /* Each fixture has one header at the root or as the only
+               module item. Any other parse would test a different site. */
             | _ => Alcotest.fail(src)
             };
-          let (m, _) =
+          let (m, elab) =
             Statics.mk(
-              ~probe_ids=Id.Map.singleton(id, ()),
+              ~probe_ids=Id.Map.singleton(header_id, ()),
               CoreSettings.on,
               Builtins.ctx_init(Some(Int)),
               e,
@@ -440,7 +445,7 @@ let tests = (
           switch (Id.Map.find_exn(m, Exp.rep_id(e))) {
           | InfoExp(info) =>
             Alcotest.(check(bool))(
-              src,
+              src ++ ": probe_targets non-empty",
               false,
               SubexpProbeTargets.equal(
                 info.probe_targets,
@@ -449,6 +454,47 @@ let tests = (
             )
           | _ => Alcotest.fail(src)
           };
+          /* Targeting the header resolves to the function name. */
+          Alcotest.(check(list(string)))(
+            src ++ ": target_subterm_ids resolves header to name",
+            [Id.to_string(name_id)],
+            Haz3lcore.ProbeTargets.target_subterm_ids(header_id, m)
+            |> List.map(~f=Id.to_string),
+          );
+          /* Evaluating with a probe on either header_id or target_subterm_ids
+             delivers the samples of the name. */
+          let run_samples = probe_id => {
+            let targets =
+              Haz3lcore.CachedStatics.compute_targets(
+                ~settings=CoreSettings.on,
+                ~term=e,
+                ~info_map=m,
+                ~probe_ids=Id.Map.singleton(probe_id, ()),
+              );
+            let (_, state) =
+              Evaluator.evaluate(
+                ~eval_info=EvalInfo.of_targets(targets),
+                ~env=Builtins.env_init,
+                elab,
+              );
+            let probe_map =
+              EvaluatorState.get_probes(state) |> Sample.Map.finalize;
+            Dynamics.Map.lookup(
+              FunctionSugar.sample_id(probe_id, m),
+              probe_map,
+            )
+            |> Option.value(~default=[]);
+          };
+          Alcotest.(check(bool))(
+            src ++ ": probing target_subterm_ids delivers samples",
+            true,
+            !List.is_empty(run_samples(name_id)),
+          );
+          Alcotest.(check(bool))(
+            src ++ ": probing header_id directly delivers samples",
+            true,
+            !List.is_empty(run_samples(header_id)),
+          );
         },
       )
     ),
@@ -472,9 +518,10 @@ let tests = (
       "module A = { module Make@<a>(x : a) = { let v = x } } in A.Make@<Int>(4).v",
       Some(int()),
     ),
-    inconsistent_typecheck(
-      "a module parameter type is not implicitly quantified",
-      "module M(x : a) = x in M",
+    fully_consistent_typecheck(
+      "a module function quantifies its parameter types in order",
+      "module M(x : b, y : a) = {let pair=(y,x)} in M@<Bool,Int>(true,1).pair",
+      Some(prod([int(), bool()])),
     ),
     fully_consistent_typecheck(
       "explicit type arguments keep their order",
@@ -676,6 +723,58 @@ let tests = (
       Some(int()),
     ),
   ]
+  @ QuickAndSlow.law(
+      ~quick=6,
+      ~count=50,
+      "All header prefixes capture the name even alongside ambient probes",
+      QCheck.make(
+        ~print=fst,
+        QCheck.Gen.(
+          let* n = int_range(1, 4);
+          let+ annotate = bool;
+          let args =
+            List.init(n, ~f=i => Printf.sprintf("(x%d : a)", i))
+            |> String.concat(~sep="");
+          let src =
+            "let f@<a>" ++ args ++ (annotate ? " : a" : "") ++ " = x0 in f";
+          (src, n + 1 + (annotate ? 1 : 0))
+        ),
+      ),
+      ((src, count)) => {
+        open Language;
+        let term = AtOnce.exp(src);
+        let info_map = statics(term);
+        let targets = (id, probe_all) =>
+          Haz3lcore.CachedStatics.compute_targets(
+            ~settings={
+              ...CoreSettings.on,
+              probe_all,
+            },
+            ~term,
+            ~info_map,
+            ~probe_ids=Id.Map.singleton(id, ()),
+          );
+        let prefixes =
+          collect_ids(term)
+          |> List.filter_map(~f=id =>
+               Statics.Map.lookup_pat(id, info_map)
+               |> Option.bind(~f=(info: Language.Info.pat) =>
+                    Id.equal(id, Pat.rep_id(info.user_term))
+                      ? SugaredLet.detect(info.user_term) : None
+                  )
+               |> Option.map(~f=((name, _, _)) =>
+                    (id, Language.Pat.rep_id(name))
+                  )
+             );
+        List.length(prefixes) == count
+        && List.for_all(prefixes, ~f=((id, name)) =>
+             Id.equal(FunctionSugar.sample_id(id, info_map), name)
+             && List.for_all([false, true], ~f=all =>
+                  Sample.equal_targets(targets(id, all), targets(name, all))
+                )
+           );
+      },
+    )
   @ binding_tests
   @ roundtrip
   @ parity,

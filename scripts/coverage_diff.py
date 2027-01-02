@@ -24,22 +24,28 @@ import sys
 import xml.etree.ElementTree as ET
 
 
+def changed_hunks(base: str, head: str) -> dict[str, list[tuple[int, int]]]:
+    """Start and length of each nonempty new-side hunk under src/."""
+    diff = subprocess.check_output(
+        ["git", "-c", "core.quotePath=false", "diff", "-M", "--unified=0",
+         "--inter-hunk-context=0", "--no-ext-diff", "--no-textconv", "--no-color",
+         "--dst-prefix=b/", f"{base}...{head}", "--", "src"], text=True,
+    )
+    hunks: dict[str, list[tuple[int, int]]] = {}
+    for patch in re.split(r"^diff --git ", diff, flags=re.M):
+        path = re.search(r"^\+\+\+ b/(.*?)(?:\t)?$", patch, re.M)
+        if not path:
+            continue
+        for start, size in re.findall(r"^@@ -[\d,]+ \+(\d+)(?:,(\d+))? @@", patch, re.M):
+            if size != "0":
+                hunks.setdefault(path[1], []).append((int(start), int(size or 1)))
+    return hunks
+
+
 def changed_lines(base: str) -> dict[str, set[int]]:
     """New-side line numbers of every added or modified line, per file."""
-    diff = subprocess.run(
-        ["git", "diff", "--unified=0", "--no-color", f"{base}...HEAD", "--", "src"],
-        check=True, capture_output=True, text=True,
-    ).stdout
-    lines: dict[str, set[int]] = {}
-    path = None
-    for line in diff.splitlines():
-        if line.startswith("+++ "):
-            path = None if line.endswith("/dev/null") else line[len("+++ b/"):]
-        elif line.startswith("@@") and path is not None:
-            m = re.match(r"@@ -\S+ \+(\d+)(?:,(\d+))? @@", line)
-            start, count = int(m.group(1)), int(m.group(2) or "1")
-            lines.setdefault(path, set()).update(range(start, start + count))
-    return lines
+    return {path: {i for start, size in spans for i in range(start, start + size)}
+            for path, spans in changed_hunks(base, "HEAD").items()}
 
 
 def hits(cobertura: str) -> dict[str, dict[int, int]]:

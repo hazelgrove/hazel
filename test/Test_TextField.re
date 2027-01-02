@@ -1,7 +1,7 @@
 /* An independent text field. The only inputs from Hazel are the names of
    keys and points. Positions are offsets in the source, and a range has
-   a fixed anchor even when the moving end crosses it. Generate ASCII so
-   byte, character and column offsets agree. */
+   a fixed anchor even when the moving end crosses it. The field uses byte offsets.
+   Literal selections also draw combining marks in single-column clusters. */
 open Util;
 open Haz3lcore;
 open Test_EditSequence;
@@ -43,6 +43,30 @@ module Field = {
     range(g.text, i + 1, j + 1);
   };
 
+  /* A blank range or a lone quote under a quote key is replaced. */
+  let surround = (f, key) => {
+    let text = selected(f);
+    let quote = s => List.mem(["'", "\"", "`"], s, ~equal=String.equal);
+    /* A mark at either boundary can attach to the new delimiter. */
+    let suffix = String.drop_prefix(f.text, snd(bounds(f)));
+    if (Unicode.length("a" ++ text) == Unicode.length(text)
+        || Unicode.length("a" ++ suffix) == Unicode.length(suffix)
+        || String.for_all(text, ~f=c => c == ' ' || c == '\t')
+        || quote(key)
+        && quote(text)) {
+      replace(f, key);
+    } else {
+      let close =
+        switch (key) {
+        | "(" => ")"
+        | "[" => "]"
+        | "{" => "}"
+        | _ => key
+        };
+      wrap(f, key, close);
+    };
+  };
+
   let scan = (s, d, i, pred) => {
     let rec go = i => {
       let j = d == Direction.Left ? i - 1 : i;
@@ -65,7 +89,9 @@ module Field = {
       n <= 0 || i >= String.length(s)
         ? i : row(edge(s, Right, i) + 1, n - 1);
     let i = min(String.length(s), row(0, p.row));
-    min(i + p.col, edge(s, Right, i));
+    let line = String.sub(s, ~pos=i, ~len=edge(s, Right, i) - i);
+    let col = min(p.col, Unicode.length(line));
+    i + String.length(fst(Unicode.split_nth(line, col)));
   };
 
   let move = (f, extend, m: Action.move) => {
@@ -195,6 +221,8 @@ module Field = {
       | Edit(Select(PointToPoint((p, q)))) =>
         current := range(f.text, point(f.text, p), point(f.text, q))
       | Edit(Select(Smart(2, side))) => current := clicked_word(f, side)
+      /* Shrinking can remove the double-click that chose the token. */
+      | Edit(Select(Smart(3, _))) when f.anchor == f.focus => ()
       | Edit(Select(Smart(3, _))) =>
         current :=
           range(
@@ -214,8 +242,10 @@ module Field = {
         if (g.text != f.text) {
           edit(g);
         };
-      | Edit(Insert(("(" | "[" | "{") as l)) when f.anchor != f.focus =>
-        edit(wrap(f, l, l == "(" ? ")" : l == "[" ? "]" : "}"))
+      | Edit(Insert(("(" | "[" | "{" | "'" | "\"" | "`") as l))
+          when f.anchor != f.focus =>
+        edit(surround(f, l))
+      | Edit(Insert("#")) when f.anchor != f.focus => edit(replace(f, "#"))
       | Edit(Insert("#")) =>
         /* The first hash supplies the pair. The second steps past it. */
         let s = in_comment(f.text, f.focus) ? f.text : replace(f, "##").text;
@@ -224,6 +254,9 @@ module Field = {
       /* The code clipboard removes leading indentation on each line.
          Our copied selections are single lines without strings. */
       | PasteClipboard => edit(replace(f, String.lstrip(clipboard^)))
+      /* The generator defines the subset this model supports. Any key
+         without a field rule must fail here, since ignoring it would
+         compare the editor and the field after different inputs. */
       | _ => invalid_arg("no text-field rule for " ++ show_key(key))
       };
       current^;
@@ -296,6 +329,27 @@ let examples =
       )
     )
   });
+
+let literal_history = (s, span, keys) =>
+  [Edit(Paste(s)), Edit(Select(PointToPoint(span)))]
+  @ List.concat_map(keys, ~f=key => [Edit(Insert(key)), Undo, Redo]);
+
+let undo_wrap =
+  Alcotest.test_case(
+    "Undo a pair inside a literal in one step",
+    `Quick,
+    () => {
+      let replay = (s, a, b, keys) =>
+        run(
+          ~observe=start(),
+          ~attempt=_ => (),
+          literal_history(s, (at(a), at(b)), keys),
+        );
+      replay("# abcdef #", 6, 4, ["(", "["]);
+      replay({|"abcd"|}, 2, 4, ["["]);
+      replay("# abcd #", 3, 5, ["\""]);
+    },
+  );
 
 let at_boundary =
   Alcotest.test_case(
@@ -465,8 +519,8 @@ let gestures = {
   [Edit(Paste(s)), ...edits] @ [Undo, Redo];
 };
 
-/* Triple-click selects the enclosing term. On these lines a single
-   binary expression fills the row, so the field can find it by scanning
+/* Each clicked row holds one expression, or one statement ending
+   in the clicked semicolon. The field can find either by scanning
    to the line breaks, without asking the editor for a term. */
 let clicks = {
   open QCheck.Gen;
@@ -476,7 +530,11 @@ let clicks = {
   let* r = word;
   let line = l ++ op ++ r;
   let* row = int_bound(1);
-  let* i = int_bound(String.length(line) - 1);
+  let* separator = bool;
+  let* i =
+    separator
+      ? return(String.length(line)) : int_bound(String.length(line) - 1);
+  let line = separator ? line ++ ";\ny" : line;
   let* side = oneof_list(Direction.[Left, Right]);
   let+ triple = bool;
   let col = side == Left ? i + 1 : i;
@@ -551,6 +609,7 @@ let tests = (
   "Text Field",
   [
     examples,
+    undo_wrap,
     at_boundary,
     empty_delete,
     ...law(
