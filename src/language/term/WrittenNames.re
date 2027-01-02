@@ -325,41 +325,19 @@ let apart =
       | Projector(_, t) => head(t)
       | _ => ty
       };
-    let alias_head_and_params = (tp: TPat.t) =>
-      switch (TPat.unwrap_parens(tp).term) {
-      | Var(x) => (Some((x, TPat.declared_name(tp, x), tp)), [])
-      | Param(head, params) =>
-        let head = TPat.unwrap_parens(head);
-        let head_opt =
-          switch (head.term) {
-          | Var(x) => Some((x, TPat.declared_name(head, x), head))
-          | Param(_)
-          | Tuple(_)
-          | Parens(_)
-          | Invalid(_)
-          | EmptyHole
-          | MultiHole(_) => None
+    let declared_family = (tp: TPat.t, ty: T.t) =>
+      switch (TPat.alias_head(tp)) {
+      | None => (None, 0, ty)
+      | Some((x, head_tp, params)) =>
+        let site = TPat.declared_name(head_tp, x);
+        let family =
+          switch (params) {
+          | [] => ty
+          | [param] => Make.Typ.typ_abs(param, ty)
+          | [_, ..._] => Make.Typ.typ_abs(Make.TPat.tuple(params), ty)
           };
-        (head_opt, params);
-      | Parens(_)
-      | Tuple(_)
-      | Invalid(_)
-      | EmptyHole
-      | MultiHole(_) => (None, [])
-      };
-    let declared_family = (tp: TPat.t, ty: T.t) => {
-      let (head_opt, params) = alias_head_and_params(tp);
-      let family =
-        switch (params) {
-        | [] => ty
-        | [param] => Make.Typ.typ_abs(param, ty)
-        | [_, ..._] => Make.Typ.typ_abs(Make.TPat.tuple(params), ty)
-        };
-      let family =
-        switch (head_opt) {
-        | None => family
-        | Some((x, site, head_tp)) =>
-          let free = TypWalk.free_vars(family);
+        let free = TypWalk.free_vars(family);
+        let family =
           if (List.mem(free, site, ~equal=TyVar.equal)) {
             Make.Typ.rec_(TPat.rename(site, head_tp), family);
           } else if (List.mem(free, x, ~equal=TyVar.equal)) {
@@ -367,9 +345,8 @@ let apart =
           } else {
             family;
           };
-        };
-      (head_opt, List.length(params), family);
-    };
+        (Some((x, site, head_tp)), List.length(params), family);
+      };
     let extend_type =
         (~arity=0, ctx: Ctx.t, name: TyVar.t, tp: TPat.t, kind: Ctx.kind) =>
       Ctx.extend_tvar(
