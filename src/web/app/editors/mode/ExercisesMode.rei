@@ -44,6 +44,13 @@ module Model: {
   let get_problem_editors:
     (~instructor_mode: bool, t) =>
     list((option(string), list(CodeEditable.Model.t)));
+  let map_editors:
+    (
+      ~editor: Haz3lcore.Editor.t => Haz3lcore.Editor.t,
+      ~cell: CellEditor.Model.t => CellEditor.Model.t,
+      t
+    ) =>
+    t;
 };
 module StoreExerciseKey: {
   type t = Haz3lcore.Id.t;

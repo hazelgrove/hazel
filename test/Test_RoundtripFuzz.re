@@ -115,7 +115,7 @@ let deletions = (d: Util.Direction.t): list(Action.t) =>
   );
 /* action_of's edits, and selecting, unselecting, deleting both ways and by
    word, projecting and probing: for laws whose domain includes projectors. */
-let wide_action_of = (~other_paste="^^probe()", n: int): Action.t => {
+let wide_action_of = (~other_paste=?, n: int): Action.t => {
   let k = n / 10;
   switch (n mod 10) {
   | 5 => select_of(k)
@@ -136,7 +136,12 @@ let wide_action_of = (~other_paste="^^probe()", n: int): Action.t => {
         Action.Put_down,
         ApplyCompletion(Next),
         Paste("1"),
-        Paste(other_paste),
+        Paste(
+          Option.value(
+            other_paste,
+            ~default=k / 6 mod 2 == 0 ? "^^probe()" : {|"x"|},
+          ),
+        ),
         Probe(ToggleManual),
         Probe(RemoveAll),
       ],
@@ -177,14 +182,17 @@ let wide_action_of = (~other_paste="^^probe()", n: int): Action.t => {
   };
 };
 
+/* What each of some edits is drawn from. */
+let edit_seeds = (~number=QCheck.Gen.int_range(1, 8), ()) =>
+  QCheck.(list_size(number, int_bound(1000000)));
 /* Edits of one of these programs: which, how many tokens from its end the
    caret starts, and what each edit is drawn from. */
-let edits_of = (programs: array(string)) =>
+let edits_of = (~number=?, programs: array(string)) =>
   QCheck.(
     triple(
       int_bound(Array.length(programs) - 1),
       int_bound(24),
-      list_size(Gen.int_range(1, 8), int_bound(1000000)),
+      edit_seeds(~number?, ()),
     )
   );
 let edit_program = (source, ~left, edits): (list(Action.t), Zipper.t) => {

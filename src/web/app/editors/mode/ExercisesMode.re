@@ -241,6 +241,35 @@ module Model = {
     | Theorem(e) => TheoremExerciseMode.Model.get_problem_editors(e)
     };
   };
+
+  module Slides =
+    Store.Slides({
+      type t = exercise;
+    });
+
+  let map_editors =
+      (
+        ~editor: Haz3lcore.Editor.t => Haz3lcore.Editor.t,
+        ~cell: CellEditor.Model.t => CellEditor.Model.t,
+        model: t,
+      )
+      : t => {
+    current: model.current,
+    exercises:
+      Slides.map_caches(
+        model.exercises,
+        ~f=
+          fun
+          | Code(e) =>
+            Code(CodeExerciseMode.Model.map_editors(~editor, ~cell, e))
+          | Derivation(e) =>
+            Derivation(
+              DerivationExerciseMode.Model.map_editors(~editor, ~cell, e),
+            )
+          | Theorem(e) =>
+            Theorem(TheoremExerciseMode.Model.map_editors(~cell, e)),
+      ),
+  };
 };
 
 module StoreExerciseKey =
@@ -297,7 +326,7 @@ module Store = {
   };
 
   let save_left = (~from: Model.t, to_: Model.t) =>
-    Store.off_screen_unsaved(
+    Model.Slides.off_screen_unsaved(
       ~from=(from.current, from.exercises),
       (to_.current, to_.exercises),
     )

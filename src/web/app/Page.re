@@ -99,6 +99,8 @@ module Model = {
   };
 };
 
+type log_reader = ((string, Model.t) => unit) => unit;
+
 module Store = {
   let load = (): Model.t => {
     let globals = Globals.Model.load();
@@ -122,12 +124,10 @@ module Store = {
     ExplainThisModel.Store.save(m.explain_this);
   };
 
-  /* An export reads the store, so the page is saved first. */
-  let export_submission =
-      (~get_log_and: (string => unit) => unit, m: Model.t, ~filename: string)
-      : unit => {
-    let settings = m.globals.settings;
-    get_log_and(log =>
+  /* Save the current page only after the asynchronous log read succeeds. */
+  let export_submission = (~get_log_and: log_reader, ~filename: string): unit => {
+    get_log_and((log, m) => {
+      let settings = m.globals.settings;
       switch (
         Export.export_all(
           ~save=() => save(m),
@@ -136,10 +136,11 @@ module Store = {
           ~log,
         )
       ) {
-      | exception ExportFormat.Refused => ExportFormat.alert()
+      | exception ExportFormat.Refused =>
+        ExportFormat.alert(ExportFormat.export_message)
       | file => JsUtil.download_json(filename, file)
-      }
-    );
+      };
+    });
   };
 };
 
@@ -507,7 +508,7 @@ module Update = {
       ) => {
     let globals = {
       ...model.globals,
-      export_submission: Store.export_submission(~get_log_and, model),
+      export_submission: Store.export_submission(~get_log_and),
     };
     switch (action) {
     | Globals(action) =>
@@ -1127,7 +1128,7 @@ module View = {
 
   let main_view =
       (
-        ~get_log_and: (string => unit) => unit,
+        ~get_log_and: log_reader,
         ~log_model,
         ~inject: Update.t => Ui_effect.t(unit),
         ~cursor: Cursor.cursor(Editors.Update.t),
@@ -1137,7 +1138,7 @@ module View = {
     let globals = {
       ...globals,
       inject_global: x => inject(Globals(x)),
-      export_submission: Store.export_submission(~get_log_and, model),
+      export_submission: Store.export_submission(~get_log_and),
       get_log_count: _ =>
         failwith("get_log_count is deprecated, use Log.get_count_sync"),
     };

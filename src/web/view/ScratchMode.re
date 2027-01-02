@@ -103,6 +103,8 @@ module Model = {
   let scratchpad_names = (model: t): list(string) =>
     List.map(~f=(s: Scratchpad.t) => s.name, model.scratchpads);
 
+  module Slides = Store.Slides(Scratchpad);
+
   /* The selected timeline node and Restore Original target describe the
      program being previewed, even though the chat stays live. */
   let with_preview = (~from: Agent.Model.t, agent: Agent.Model.t) =>
@@ -121,7 +123,7 @@ module Model = {
   let without_chats = (m: t): t => {
     ...m,
     scratchpads:
-      List.map(m.scratchpads, ~f=(s: Scratchpad.t) =>
+      Slides.map_caches(m.scratchpads, ~f=(s: Scratchpad.t) =>
         switch (s.kind) {
         | Code(c) => {
             ...s,
@@ -164,6 +166,36 @@ module Model = {
       }
     );
   };
+
+  let map_editors =
+      (
+        ~editor: Editor.t => Editor.t,
+        ~cell: CellEditor.Model.t => CellEditor.Model.t,
+        model: t,
+      )
+      : t => {
+    current: model.current,
+    scratchpads:
+      Slides.map_caches(
+        model.scratchpads, ~f=(sp: Scratchpad.t): Scratchpad.t =>
+        {
+          name: sp.name,
+          dormant: sp.dormant,
+          kind:
+            switch (sp.kind) {
+            | Code(code) =>
+              Code({
+                agent: code.agent,
+                editor: cell(code.editor),
+              })
+            | Drv(dm) =>
+              Drv(
+                DerivationExerciseMode.Model.map_editors(~editor, ~cell, dm),
+              )
+            },
+        }
+      ),
+  };
 };
 
 /* Per-slide IndexedDB persistence. Each scratchpad's editor and agent
@@ -172,7 +204,7 @@ module Model = {
 
    Key layout:
      <prefix>:_meta         → slide_meta (current_index, names)
-     <prefix>:<name>        → CellEditor.Model.persistent
+     <prefix>:<name>        → Scratchpad.kind_persistent
      <prefix>:<name>:agent  → Agent.Persistent.t */
 module Persist = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -223,28 +255,20 @@ module Persist = {
     HazelDB.kv_save(key, serialized);
   };
 
-  /* Load a slide blob. Tries the new schema first; on parse failure,
-     falls back to legacy CellEditor-only blobs and wraps them as a Code kind. */
   let load_slide_kind =
       (prefix: string, name: string): option(Scratchpad.kind_persistent) =>
     switch (HazelDB.kv_get(slide_key(prefix, name))) {
     | None => None
     | Some(data) =>
-      let sexp = Sexplib.Sexp.of_string(data);
-      switch (Scratchpad.kind_persistent_of_sexp(sexp)) {
-      | k => Some(k)
-      | exception _ =>
-        switch (CellEditor.Model.persistent_of_sexp(sexp)) {
-        | e =>
-          Some(
-            Scratchpad.CodePersist({
-              editor: Some(e),
-              agent: Agent.Persistent.persist(Agent.Utils.init()),
-            }),
-          )
-        | exception _ => None
-        }
-      };
+      try(
+        Some(
+          data |> Sexplib.Sexp.of_string |> Scratchpad.kind_persistent_of_sexp,
+        )
+      ) {
+      /* `exn` is open; Sexplib/deserializers can raise arbitrary exceptions,
+         and unreadable stored slide data is dropped (as in Store.F.deserialize). */
+      | _ => None
+      }
     };
 
   let save_agent =
@@ -362,7 +386,7 @@ module Persist = {
   };
 
   let save_left = (prefix: string, ~from: Model.t, to_: Model.t): unit => {
-    Store.off_screen_unsaved(
+    Model.Slides.off_screen_unsaved(
       ~from=(from.current, from.scratchpads),
       (to_.current, to_.scratchpads),
     )
@@ -529,8 +553,15 @@ module Persist = {
       };
     let scratchpads =
       if (List.length(m.scratchpads) == List.length(present)) {
-        List.map2_exn(m.scratchpads, present, ~f=(s, now) =>
-          restore(s, Some(now))
+        let present = Array.of_list(present);
+        let i = ref(0);
+        Model.Slides.map_caches(
+          m.scratchpads,
+          ~f=s => {
+            let now = present[i^];
+            incr(i);
+            restore(s, Some(now));
+          },
         );
       } else {
         let by_name =
@@ -538,7 +569,7 @@ module Persist = {
             (module String),
             List.map(present, ~f=s => (s.name, s)),
           );
-        List.map(m.scratchpads, ~f=s =>
+        Model.Slides.map_caches(m.scratchpads, ~f=s =>
           restore(s, Map.find(by_name, s.name))
         );
       };

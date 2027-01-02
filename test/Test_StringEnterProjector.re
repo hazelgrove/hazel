@@ -2,6 +2,7 @@ open Alcotest;
 open Haz3lcore;
 
 let parse = Test_Editing.parse_with_caret;
+
 let convert = z => {
   let elaborated = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
   let (projected, id, offset) =

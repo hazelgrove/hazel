@@ -51,7 +51,7 @@ module Update = {
         LogSidebar.log_error("Log import failed");
         model |> Updated.return_quiet;
       | FinishImport(Some(data)) =>
-        let actions = Log.read(data);
+        let actions = Export.read_log(data);
         let previous = model.current.current;
         let current = History.Model.reset();
         WorkerClient.cancel();
@@ -215,7 +215,7 @@ module Update = {
   let update = (~import_log, ~get_log_and, ~schedule_action, action, model) =>
     try(apply(~import_log, ~get_log_and, ~schedule_action, action, model)) {
     | ExportFormat.Refused =>
-      ExportFormat.alert();
+      ExportFormat.alert(ExportFormat.message);
       Updated.return_quiet(model);
     };
 

@@ -362,7 +362,7 @@ let test_quoted_vars = () => {
         list(string),
         code,
         sort(expected),
-        sort(List.map(Util.VarMap.to_list(info.co_ctx), ~f=fst)),
+        sort(List.map(Util.VarMap.to_list(info.co_ctx.uses), ~f=fst)),
       );
     },
   );
@@ -1331,11 +1331,7 @@ let test_scratch_drv_refresh_statics = () => {
       ~settings,
       ~is_documentation=false,
       ~schedule_action=_ => (),
-      DrvAction(
-        MapEditor(
-          Web.DerivationExercise.switch_rule(~pos=goal, ~rule=Some(Truth_I)),
-        ),
-      ),
+      DrvAction(MapEditor(SwitchRule(goal, Some(Truth_I)))),
       scratch,
     ).
       model;

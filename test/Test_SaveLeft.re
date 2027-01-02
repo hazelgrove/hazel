@@ -101,31 +101,31 @@ let kind_of = (e: ExercisesMode.Model.exercise) =>
   | Theorem(_) => `Theorem
   };
 
+let spec_kind =
+  fun
+  | Exercise.Code(_) => `Code
+  | Derivation(_) => `Derivation
+  | Theorem(_) => `Theorem;
+
 let index_of_kind = kind =>
   List.findi_exn(ExerciseSettings.exercises, ~f=(_, spec) =>
-    Poly.equal(
-      kind,
-      kind_of(
-        ExercisesMode.Model.exercise_of_spec(
-          ~settings=Language.CoreSettings.on,
-          ~instructor_mode=true,
-          spec,
-        ),
-      ),
-    )
+    Poly.equal(spec_kind(spec), kind)
   )
   |> fst;
 
-let answer = (kind): Page.Update.t =>
-  MakeActive(
-    Exercises(
-      switch (kind) {
-      | `Code => Code(Cell(YourImpl, MainEditor))
-      | `Derivation => Derivation(InCell(Setup, MainEditor))
-      | `Theorem => TheoremExercise(Lemmas(MainEditor))
-      },
-    ),
+let first_spec = kind =>
+  List.nth_exn(ExerciseSettings.exercises, index_of_kind(kind));
+
+/* The editor of the answer to an exercise. */
+let answer_editor = (kind): Editors.Selection.t =>
+  Exercises(
+    switch (kind) {
+    | `Code => Code(Cell(YourImpl, MainEditor))
+    | `Derivation => Derivation(InCell(Setup, MainEditor))
+    | `Theorem => TheoremExercise(Lemmas(MainEditor))
+    },
   );
+let answer = (kind): Page.Update.t => MakeActive(answer_editor(kind));
 
 let config_cell: Page.Update.t =
   MakeActive(Configuration(Cell(MainEditor)));
@@ -221,8 +221,10 @@ let editing_does_not_save =
    ago has to be there too. */
 let export_saves_the_page =
   with_clean_store(() => {
-    let m = open_in(Exercises);
+    let i = index_of_kind(`Code);
+    let m = run_all(open_in(Exercises), [exercise(i), answer(`Code)]);
     let before = m.current.globals.settings.core.statics;
+    let at_click = run(m, Globals(Set(Statics)));
     Test_ExportAll.leave_out_lessons();
     /* Return a checked empty log and let the real export click a fake link. */
     module Js = Js_of_ocaml.Js;
@@ -249,15 +251,19 @@ let export_saves_the_page =
                 before,
                 Settings.Store.load().core.statics,
               );
-              reply("()");
+              /* The user edits this answer and leaves before the read finishes. */
+              let latest = run_all(at_click, [paste, exercise_after(i)]);
+              check(bool, "saved on departure", true, in_store(Exercises));
+              reply("()", latest.current);
             },
           ~schedule_action=_ => (),
           Editors(Exercises(ExportSubmission)),
-          run(m, Globals(Set(Statics))),
+          at_click,
         ),
       )
     );
     check(bool, "export completed", true, exported^);
+    check(bool, "export kept the newer answer", true, in_store(Exercises));
     check(bool, "statics", !before, Settings.Store.load().core.statics);
   });
 
@@ -368,7 +374,7 @@ let undo_of_instructor_toggle =
   });
 
 let stored_exercise = kind =>
-  List.nth_exn(ExerciseSettings.exercises, index_of_kind(kind))
+  first_spec(kind)
   |> ExercisesMode.Model.id_of_spec
   |> (id => Store.key_to_string(Exercise(id)))
   |> HazelDB.kv_get
@@ -385,9 +391,7 @@ let instructor_edits = () => {
     paste,
   ];
   let goal =
-    switch (
-      List.nth_exn(ExerciseSettings.exercises, index_of_kind(`Derivation))
-    ) {
+    switch (first_spec(`Derivation)) {
     | Derivation(spec) =>
       DerivationExercise.Trees(List.length(spec.trees) - 1, Value)
     | Code(_)
@@ -447,8 +451,7 @@ let instructor_edits_survive_student_mode =
 /* Cells left as the exercise has them are left to the exercise. */
 let untouched_instructor_cells_are_not_stored =
   with_clean_store(() => {
-    let spec =
-      List.nth_exn(ExerciseSettings.exercises, index_of_kind(`Code));
+    let spec = first_spec(`Code);
     switch (
       ExercisesMode.Model.exercise_of_spec(
         ~settings=Language.CoreSettings.on,
@@ -546,13 +549,12 @@ let retry_log =
       bool,
       "same requests in order",
       true,
-      Poly.equal(entries, Log.read(file(log))),
+      Poly.equal(entries, Export.read_log(file(log))),
     );
     check_raises("unreadable action", ExportFormat.Refused, () =>
-      ignore(Log.read(file("((1 UnknownAction))")))
+      ignore(Export.read_log(file("((1 UnknownAction))")))
     );
   });
-
 /* An incompatible file is refused before even the pre-import save. */
 let incompatible_import =
   with_clean_store(() => {
@@ -586,12 +588,35 @@ let incompatible_import =
       let payload = List.Assoc.find_exn(fields, "data", ~equal=String.equal);
       refuse(payload);
       refuse(`Assoc([("format", `Int(2)), ("data", payload)]));
+    /* Only a JSON object can have the format and data fields we need. */
     | _ => fail("expected a versioned export")
     };
     refuse(
       Export.to_json({
         ...all,
         settings: "(999 ())",
+      }),
+    );
+    let incomplete_settings =
+      switch (Sexplib.Sexp.of_string(all.settings)) {
+      | List(fields) =>
+        Sexplib.Sexp.List(
+          List.filter(
+            fields,
+            ~f=
+              fun
+              | Sexplib.Sexp.List([Atom("quiver_flagpole"), _]) => false
+              | Atom(_)
+              | List(_) => true,
+          ),
+        )
+        |> Sexplib.Sexp.to_string
+      | Atom(_) => fail("expected settings field list")
+      };
+    refuse(
+      Export.to_json({
+        ...all,
+        settings: incomplete_settings,
       }),
     );
   });
@@ -608,7 +633,39 @@ let saved_log_version =
         log,
       })
       |> Yojson.Safe.to_string;
-    check(bool, "replay", true, Poly.equal(entries, Log.read(file(log))));
+    check(
+      bool,
+      "replay",
+      true,
+      Poly.equal(entries, Export.read_log(file(log))),
+    );
+    let nested = earlier => {
+      let outer: Log.Entry.s = [
+        (0., Save),
+        (2., Globals(FinishImportAll(Some(file(earlier))))),
+        (3., Refresh),
+      ];
+      file(Log.Entry.sexp_of_s(outer) |> Sexplib.Sexp.to_string);
+    };
+    check(
+      bool,
+      "the import replaces earlier actions and keeps later ones",
+      true,
+      Poly.equal(
+        entries @ [(3., Page.Update.Refresh)],
+        Export.read_log(nested(log)),
+      ),
+    );
+    let incompatible = nested("((3 (1 Start)))");
+    check_raises("nested log refused for replay", ExportFormat.Refused, () =>
+      ignore(Export.read_log(incompatible))
+    );
+    let edited = run(open_in(Scratch), paste);
+    let before = HazelDB.cache^;
+    check_raises("nested log refused for import", ExportFormat.Refused, () =>
+      ignore(run(edited, Globals(FinishImportAll(Some(incompatible)))))
+    );
+    check(bool, "no save", true, phys_equal(before, HazelDB.cache^));
     let page = run(open_in(Scratch), paste).current;
     let stored = HazelDB.cache^;
     let alert = ref("");
@@ -616,13 +673,145 @@ let saved_log_version =
     FakePage.with_props(
       FakePage.window, [("alert", Js.Unsafe.inject(record))], () =>
       Page.Store.export_submission(
-        ~get_log_and=f => f("((4 (1 Start)) (3 (2 Save)))"),
-        page,
+        ~get_log_and=f => f("((4 (1 Start)) (3 (2 Save)))", page),
         ~filename="refused.json",
       )
     );
-    check(string, "refused mixed log", ExportFormat.message, alert^);
+    check(string, "refused mixed log", ExportFormat.export_message, alert^);
     check(bool, "before saving", true, phys_equal(stored, HazelDB.cache^));
+  });
+
+/* Upgrading from a pre-versioned database starts a fresh local action log
+   while keeping saved work intact, so a later edit and export succeed. */
+let upgraded_log_allows_export =
+  with_clean_store(() => {
+    module Js = Js_of_ocaml.Js;
+    /* Seed an old version-1 database with saved work and one legacy log row. */
+    let seed_key = "upgrade-marker";
+    let seed_val = "saved-work";
+    let fake_idb =
+      Js.Unsafe.eval_string(
+        {|(() => {
+          const dbs = new Map();
+          const queue = [];
+          const enqueue = fn => queue.push(fn);
+          const dbFor = name => {
+            if (!dbs.has(name)) {
+              const stores = new Map([["kv", new Map([["upgrade-marker", "saved-work"]])], ["log", new Map([["1234", "(1234 Start)"]])]]);
+              const names = () => { const a = [...stores.keys()]; return { get length() { return a.length; }, item: i => a[i], contains: k => stores.has(k) }; };
+              dbs.set(name, {
+                version: 1,
+                stores,
+                get objectStoreNames() { return names(); },
+                createObjectStore(n) { stores.set(n, new Map()); return {}; },
+                deleteObjectStore(n) { stores.delete(n); },
+                transaction([n]) {
+                  const tx = {};
+                  const st = stores.get(n);
+                  const finish = (req, res) => { enqueue(() => { req.result = res; req.onsuccess?.({}); tx.oncomplete?.({}); }); return req; };
+                  return { objectStore: () => ({
+                    transaction: tx,
+                    add: (v, k) => { st.set(k, v); return finish({}, k); },
+                    put: (v, k) => { st.set(k, v); return finish({}, v); },
+                    clear: () => { st.clear(); return finish({}, undefined); },
+                    getAll: () => finish({}, [...st.values()]),
+                    openCursor: () => {
+                      const req = {}; const entries = [...st.entries()]; let i = 0;
+                      const step = () => enqueue(() => {
+                        if (i < entries.length) { const [key, value] = entries[i++]; req.result = { key, value, continue: step }; }
+                        else req.result = null;
+                        req.onsuccess?.({});
+                      });
+                      step(); return req;
+                    },
+                  })};
+                },
+              });
+            }
+            return dbs.get(name);
+          };
+          return {
+            open(name, ver) {
+              const db = dbFor(name);
+              const req = { result: db };
+              enqueue(() => {
+                if (ver && ver > db.version) {
+                  const oldVersion = db.version; db.version = ver;
+                  req.onupgradeneeded?.({ oldVersion, newVersion: ver });
+                }
+                req.onsuccess?.({});
+              });
+              return req;
+            },
+            flush() { while (queue.length) queue.shift()(); },
+          };
+        })()|},
+      );
+    let flush = () => ignore(Js.Unsafe.meth_call(fake_idb, "flush", [||]));
+    let downloaded = ref(None);
+    let link =
+      Js.Unsafe.fun_call(
+        Js.Unsafe.eval_string(
+          {|(done => () => ({
+        setAttribute() {},
+        click() { URL.revokeObjectURL(this.href); done(); }
+      }))|},
+        ),
+        [|
+          Js.Unsafe.inject(Js.wrap_callback(() => downloaded := Some(true))),
+        |],
+      );
+    let alert = ref("");
+    let record_alert = Js.wrap_callback(msg => alert := Js.to_string(msg));
+    Test_ExportAll.leave_out_lessons();
+    FakePage.with_props(
+      FakePage.window,
+      [("indexedDB", fake_idb), ("alert", Js.Unsafe.inject(record_alert))],
+      () =>
+      FakePage.with_props(
+        FakePage.document(),
+        [("createElement", link)],
+        () => {
+          let loaded = ref(false);
+          HazelDB.kv_load_all(_ => loaded := true);
+          flush();
+          check(bool, "kv loaded", true, loaded^);
+          check(
+            option(string),
+            "saved work preserved",
+            Some(seed_val),
+            HazelDB.kv_get(seed_key),
+          );
+          let edited = run(open_in(Scratch), paste);
+          Log.update(paste, Updated.return(edited));
+          flush();
+          let exported_log = ref("");
+          Page.Store.export_submission(
+            ~get_log_and=
+              f =>
+                Log.get_and(log => {
+                  exported_log := log;
+                  f(log, edited.current);
+                }),
+            ~filename="after-upgrade.json",
+          );
+          flush();
+          let actions =
+            exported_log^
+            |> Sexplib.Sexp.of_string
+            |> Log.Entry.s_of_sexp
+            |> List.map(~f=snd);
+          check(
+            bool,
+            "fresh log has only the new edit",
+            true,
+            Poly.equal([paste], actions),
+          );
+        },
+      )
+    );
+    check(string, "no export refusal alert", "", alert^);
+    check(option(bool), "submission downloaded", Some(true), downloaded^);
   });
 
 let with_undo_and_redo = () => {
@@ -1774,12 +1963,39 @@ let quick = (name, f) => test_case(name, `Quick, f);
 let tests = (
   "SaveLeft",
   [
+    quick("derivation tree edits survive submission and replay", () => {
+      let edit =
+        DerivationExerciseMode.Update.MapEditor(
+          AddPremise(Trees(0, Value), 0),
+        );
+      let entries: Log.Entry.s = [
+        (1., Editors(Scratch(DrvAction(edit)))),
+        (2., Editors(Exercises(Derivation(edit)))),
+      ];
+      let log = Log.Entry.sexp_of_s(entries) |> Sexplib.Sexp.to_string;
+      let file =
+        Export.to_json({
+          ...Test_LivePage.small_export(Off),
+          log,
+        })
+        |> Yojson.Safe.to_string;
+      check(
+        bool,
+        "same edits",
+        true,
+        Poly.equal(entries, Export.read_log(file)),
+      );
+    }),
     quick("log replay preserves retry requests", retry_log),
     quick(
       "incompatible imports leave history and storage alone",
       incompatible_import,
     ),
     quick("check stored actions before exporting", saved_log_version),
+    quick(
+      "upgrading drops old local log entries while preserving saved work",
+      upgraded_log_allows_export,
+    ),
     quick("leaving a code exercise", leaving_an_exercise(`Code)),
     quick("leaving a derivation exercise", leaving_an_exercise(`Derivation)),
     quick("leaving a theorem exercise", leaving_an_exercise(`Theorem)),

@@ -555,6 +555,7 @@ let customized =
   |> with_state(Exercises, state(Problems, true))
   |> with_state(Config, state(HelpfulAssistant, true));
 
+/* A saved settings record must load with every field unchanged. */
 let store_round_trip = () => {
   HazelDB.kv_clear();
   Exn.protect(
@@ -566,10 +567,11 @@ let store_round_trip = () => {
           Settings.Store.load(),
         );
         Settings.Store.save(customized);
-        check_all_modes(
-          "saved per-mode sidebars round-trip",
-          mode => state_in(mode, customized),
-          Settings.Store.load(),
+        check(
+          string,
+          "saved settings round-trip",
+          Settings.Store.serialize(customized),
+          Settings.Store.serialize(Settings.Store.load()),
         );
         /* Corrupt data falls back to the defaults rather than throwing */
         HazelDB.kv_save(settings_key, "((not valid sexp");
@@ -596,7 +598,7 @@ let with_sidebar_fields =
     };
   switch (Settings.Store.sexp_of_t(settings)) {
   | List(fields) => List(List.map(fields, ~f=rewrite)) |> to_string
-  | Atom(_) => fail("settings should serialize to a record")
+  | Atom(_) => fail("expected versioned settings")
   };
 };
 
@@ -607,45 +609,56 @@ let is_by_mode_field = (field: Sexplib.Sexp.t) =>
   | List(_) => false
   };
 
-let legacy_settings_load = () => {
+/* An incompatible sidebar must reset the whole record without throwing. */
+let incompatible_settings = () => {
   HazelDB.kv_clear();
   Exn.protect(
     ~f=
       () => {
-        /* A blob from before per-mode sidebars: one global `show`/`panel`,
-           no `by_mode`. It still loads, keeping its other settings, with
-           every mode at its default sidebar. */
-        let other = {
-          ...Settings.Model.init,
-          captions: false,
-        };
-        HazelDB.kv_save(
-          settings_key,
-          other
+        let data =
+          customized
           |> with_sidebar_fields(fields =>
                Sexplib.Sexp.[
-                 List([Atom("show"), Atom("true")]),
-                 List([Atom("panel"), Atom("Probes")]),
-                 ...List.filter(fields, ~f=f => !is_by_mode_field(f)),
+                 List([Atom("unknown"), Atom("true")]),
+                 ...fields,
                ]
-             ),
-        );
-        let loaded = Settings.Store.load();
+             );
         check(
           bool,
-          "legacy blob keeps other settings",
+          "sidebar changed",
           false,
-          loaded.captions,
+          String.equal(data, Settings.Store.serialize(customized)),
         );
-        check_all_modes(
-          "legacy blob loads per-mode defaults",
-          default_for,
-          loaded,
+        HazelDB.kv_save(settings_key, data);
+        check(
+          string,
+          "incompatible settings load the store default",
+          Settings.Store.serialize(Settings.Store.default()),
+          Settings.Store.serialize(Settings.Store.load()),
         );
+      },
+    ~finally=() => HazelDB.kv_clear(),
+  );
+};
 
-        /* A blob whose by_mode lacks some modes defaults just those */
-        HazelDB.kv_save(
-          settings_key,
+let without_field = (name: string, fields: list(Sexplib.Sexp.t)) =>
+  List.filter(
+    fields,
+    ~f=
+      fun
+      | Sexplib.Sexp.List([Atom(k), _]) => !String.equal(k, name)
+      | Atom(_)
+      | List(_) => true,
+  );
+
+/* Incomplete settings are not filled in with invented defaults: unreadable
+   local settings fall back as a whole, and imports are refused before saving. */
+let incomplete_settings_rejected = () => {
+  HazelDB.kv_clear();
+  Exn.protect(
+    ~f=
+      () => {
+        let partial_by_mode =
           customized
           |> with_sidebar_fields(
                List.map(~f=(field: Sexplib.Sexp.t) =>
@@ -665,14 +678,48 @@ let legacy_settings_load = () => {
                      )
                    : field
                ),
-             ),
-        );
-        check_all_modes(
-          "partial by_mode defaults missing modes",
-          m =>
-            EditorMode.equal(m, Scratch)
-              ? state(Probes, true) : default_for(m),
-          Settings.Store.load(),
+             );
+        let missing_sidebar_field =
+          customized |> with_sidebar_fields(without_field("settings_folded"));
+        let missing_flagpole =
+          switch (Settings.Store.sexp_of_t(customized)) {
+          | List(fields) =>
+            Sexplib.Sexp.List(without_field("quiver_flagpole", fields))
+            |> Sexplib.Sexp.to_string
+          | Atom(_) => fail("expected versioned settings")
+          };
+        List.iter(
+          [
+            ("partial by_mode", partial_by_mode),
+            ("missing settings_folded", missing_sidebar_field),
+            ("missing quiver_flagpole", missing_flagpole),
+          ],
+          ~f=((label, data)) => {
+            HazelDB.kv_save(settings_key, data);
+            check(
+              string,
+              label ++ " falls back as a whole",
+              Settings.Store.serialize(Settings.Store.default()),
+              Settings.Store.serialize(Settings.Store.load()),
+            );
+            Settings.Store.save(customized);
+            let refused =
+              try(
+                {
+                  Settings.Store.import(data);
+                  false;
+                }
+              ) {
+              | Settings.Store.Unsupported_format(_) => true
+              };
+            check(bool, label ++ " refused on import", true, refused);
+            check(
+              string,
+              label ++ " kept saved settings",
+              Settings.Store.serialize(customized),
+              Settings.Store.serialize(Settings.Store.load()),
+            );
+          },
         );
       },
     ~finally=() => HazelDB.kv_clear(),
@@ -1196,9 +1243,14 @@ let tests = (
       store_round_trip,
     ),
     test_case(
-      "legacy and partial settings blobs load",
+      "incompatible settings load the store default",
       `Quick,
-      legacy_settings_load,
+      incompatible_settings,
+    ),
+    test_case(
+      "incomplete settings fall back to defaults and are refused on import",
+      `Quick,
+      incomplete_settings_rejected,
     ),
     test_case(
       "TaskReference outside Tutorial is normalized on load",

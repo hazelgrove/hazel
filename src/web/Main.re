@@ -4,7 +4,7 @@ open Web;
 module Bonsai = Bonsai_web_proc.Bonsai;
 open Bonsai.Let_syntax;
 
-let scroll_to_caret = ref(true);
+let scroll_to_caret = ref(Some(JsUtil.Minimal));
 
 /* Per-slide scroll memory for tutorial mode. Each slide remembers where the
    user last left it; revisiting a slide restores that scroll position, while
@@ -16,6 +16,15 @@ let pending_scroll_restore: ref(option(unit => unit)) = ref(None);
    unloaded: autosave waits for a second of quiet, so a quick reload or
    close would otherwise lose the last edits. */
 let latest_page: ref(option(Page.Model.t)) = ref(None);
+
+/* Read the page at the same time as the log callback. A slide left while
+   IndexedDB was reading has already saved its latest edits. */
+let get_log_and = reply =>
+  Log.get_and(log =>
+    if (Option.is_none(CrashHandling.current_exception^)) {
+      Option.iter(latest_page^, ~f=page => reply(log, page));
+    }
+  );
 
 /* The current tutorial slide index, if the app is in tutorial mode. */
 let tutorial_slide = (m: CrashHandling.Model.t): option(int) =>
@@ -88,7 +97,7 @@ let apply =
   let updated: Updated.t(CrashHandling.Model.t) =
     CrashHandling.Update.update(
       ~import_log=Log.import,
-      ~get_log_and=Log.get_and,
+      ~get_log_and,
       ~schedule_action,
       action,
       model,
@@ -126,8 +135,11 @@ let apply =
   /* Runs before the re-render, so caret_in_view sees the layout the user is
      looking at, not the one this action is about to make. */
   switch (updated.scroll) {
-  | Updated.Always => scroll_to_caret := true
-  | IfCaretVisible when JsUtil.caret_in_view() => scroll_to_caret := true
+  | Updated.Jump => scroll_to_caret := Some(JsUtil.WithMargin)
+  | Always => scroll_to_caret := Some(JsUtil.Minimal)
+  | IfCaretVisible
+      when Option.is_none(scroll_to_caret^) && JsUtil.caret_in_view() =>
+    scroll_to_caret := Some(JsUtil.Minimal)
   | IfCaretVisible
   | Never => ()
   };
@@ -156,7 +168,7 @@ let apply =
           JsUtil.set_main_scroll_top(top);
         },
       );
-    scroll_to_caret := false;
+    scroll_to_caret := None;
   | (Some(_), None) => pending_scroll_restore := None
   | (Some(_), Some(_))
   | (None, Some(_))
@@ -324,7 +336,7 @@ let start = default_model => {
               );
           },
         );
-        scroll_to_caret := false;
+        scroll_to_caret := None;
       },
       (),
     );
@@ -334,13 +346,7 @@ let start = default_model => {
   // View function
   let%arr app_model = app_model
   and app_inject = app_inject;
-  try(
-    CrashHandling.View.view(
-      ~get_log_and=Log.get_and,
-      ~inject=app_inject,
-      app_model,
-    )
-  ) {
+  try(CrashHandling.View.view(~get_log_and, ~inject=app_inject, app_model)) {
   | exc =>
     print_endline("ERROR: Exception during view: " ++ Exn.to_string(exc));
     WebUtil.Node.div(
@@ -395,6 +401,7 @@ let boot = (): unit =>
           model,
           model,
         );
+      latest_page := Some(default_model.model.current.current);
       /* index.html ends this phase when the editor replaces the loading
          screen, and the list when that frame is drawn */
       LoadTimeline.phase("first view");

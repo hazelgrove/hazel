@@ -22,7 +22,6 @@ module Model = {
     show_debug_panel: bool,
     explainThis: ExplainThisModel.Settings.t,
     sidebar: SidebarModel.Settings.t,
-    [@sexp.default false]
     quiver_flagpole: bool,
     quiver: bool, /* Show completion visualization (quiver arrows) */
     autoprobe_mode: Haz3lcore.AutoProbe.t,
@@ -30,7 +29,6 @@ module Model = {
     agent_globals: AgentGlobals.Model.t,
     line_numbers: bool,
     relative_line_numbers: bool,
-    cap_undo_stack: bool,
     show_row_lines: bool,
     show_incremental_deco: bool,
     /* Shortcut overrides derived from the Shortcuts config slide: a
@@ -109,7 +107,6 @@ module Model = {
     agent_globals: AgentGlobals.init(),
     line_numbers: false,
     relative_line_numbers: false,
-    cap_undo_stack: false,
     show_row_lines: false,
     show_incremental_deco: false,
     shortcut_overrides: [],
@@ -193,7 +190,6 @@ module Model = {
       show_log_panel: from.show_log_panel,
       show_debug_panel: from.show_debug_panel,
       benchmark: from.benchmark,
-      cap_undo_stack: from.cap_undo_stack,
       autoprobe_mode: from.autoprobe_mode,
       agent_globals: from.agent_globals,
     };
@@ -210,7 +206,8 @@ module Model = {
 module Store = {
   exception Unsupported_format(string);
 
-  let version = "2";
+  /* The optional history cap was removed from the settings record. */
+  let version = "3";
   let reject = () =>
     raise(
       Unsupported_format(
@@ -296,7 +293,6 @@ module Update = {
     | SampleStickyInPlace
     | ToggleLineNumbers
     | ToggleRelativeLineNumbers
-    | CapUndoStack
     | ShowRowLines
     | ShowIncrementalDeco
     | SetShortcutOverrides(list((string, option(string))))
@@ -725,10 +721,6 @@ module Update = {
       | ToggleRelativeLineNumbers => {
           ...settings,
           relative_line_numbers: !settings.relative_line_numbers,
-        }
-      | CapUndoStack => {
-          ...settings,
-          cap_undo_stack: !settings.cap_undo_stack,
         }
       | ShowRowLines => {
           ...settings,

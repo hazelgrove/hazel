@@ -52,26 +52,63 @@ let to_json = all => ExportFormat.write(yojson_of_all(all));
 let read_file = (file, decode) =>
   ExportFormat.read(json => decode(all_of_yojson(json)), file);
 
-/* Replay can follow an earlier import. Check those actions too, before
-   replacing the page or exporting a log that could not be replayed. */
-let rec decode_log = data =>
-  try({
-    let entries = data |> Sexplib.Sexp.of_string |> ActionLog.Entry.s_of_sexp;
-    List.iter(
-      entries,
-      ~f=
-        fun
-        | (_, Globals(FinishImportAll(Some(file)))) =>
-          read_file(file, all => ignore(decode_log(all.log)))
-        | _ => (),
+/* Storage keeps the original entries. For replay a successful import
+   replaces everything before it. Decode each embedded log once, including
+   those superseded by later imports, so every stored entry is checked. */
+let rec decode_log = data => {
+  let entries =
+    try(data |> Sexplib.Sexp.of_string |> ActionLog.Entry.s_of_sexp) {
+    /* `exn` is open and Sexplib/deserializers can raise arbitrary exceptions;
+       any unreadable action (including inside an earlier import) refuses the
+       whole log so replay stays all-or-nothing. */
+    | _ => raise(ExportFormat.Refused)
+    };
+  let replay_rev =
+    List.fold(entries, ~init=[], ~f=(acc, entry) =>
+      switch (entry) {
+      | (_, Globals(FinishImportAll(Some(file)))) =>
+        read_file(file, all => snd(decode_log(all.log)))
+      | (
+          _,
+          Globals(
+            FinishImportAll(None) | SetFontMetrics(_) | Set(_) |
+            SetAgentGlobals(_) |
+            JumpToTile(_) |
+            JumpToTileInActiveEditor(_) |
+            InitImportAll(_) |
+            ExportForInit |
+            ActiveEditor(_) |
+            Undo |
+            Redo |
+            Log(_) |
+            SetMetaDown(_) |
+            SetSettingsFilter(_) |
+            UpdateVisibleRows(_) |
+            Redraw |
+            RethrowException |
+            ClearException |
+            RestoreLastKnownGood,
+          ),
+        )
+      | (
+          _,
+          Editors(_) | ExplainThis(_) | MakeActive(_) | Benchmark(_) | Refresh |
+          Start |
+          Save,
+        ) => [
+          entry,
+          ...acc,
+        ]
+      }
     );
-    entries;
-  }) {
-  | _ => raise(ExportFormat.Refused)
-  };
+  (entries, replay_rev);
+};
 
 let read = (file, decode) =>
-  read_file(file, all => decode(all, decode_log(all.log)));
+  read_file(file, all => decode(all, fst(decode_log(all.log))));
+
+let read_log = file =>
+  read_file(file, all => List.rev(snd(decode_log(all.log))));
 
 /* Check the settings version too, before saving the page or changing history. */
 let parse_all = file =>
