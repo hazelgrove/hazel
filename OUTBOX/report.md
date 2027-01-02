@@ -106,3 +106,65 @@ Exercised directly through `Web.CodeEditable.Update.update` in a temporary test 
 - `CaretReveal` (`-q`): PASS (20 tests)
 - `CodeScroll` (`-q`): PASS (17 tests)
 - `ProbeKeys` (`-q`): PASS (9 tests)
+
+---
+
+4050 7ec4d414e803e69b55a676d997183e33139f6d29 clean
+
+### 1. Claim and code argument
+Commit `7ec4d414e803e69b55a676d997183e33139f6d29` ("F15: Take the coverage of an annotated list tail from the pass that elaborated it", at PR head `516db690874709d89026d7494397fa65ccb7992c`) changes `list_pass`'s `Unrefined` constructor to `Unrefined(Map.t)` carrying the statics map `made_by` from the elaboration pass. When `constraint_of_elab` re-walks an elaborated list element or tail at the unrefined `known` type (`~list_pass=Unrefined(m)`), reaching `Asc(p, ann)` looks up `Pat.rep_id(p)` in `made_by` and reuses `info` when `phys_equal(info.elab_term, p)`, instead of recursively re-analyzing `p`.
+
+By code inspection, both the soundness and linearity claims hold:
+- **Soundness:** In `Asc(p, ann)`, `go` always analyzes `p` with hardcoded `~under_ascription=true`, `~is_of_value=false`, `~from_call=false`, `~cast_variables=false`, and `~ana=ann_ty` (in `constraint_of_elab`, `not_a_name` is always `false`). Because `p` is checked at the written annotation `ann_ty` rather than the enclosing `ana` from siblings, its coverage constraint is independent of whether siblings refined the enclosing list's element type. If `p` itself refined internally (e.g. under `: [?]`), `made_by` already ran `constraint_of_elab` inside `p` to compute `info.constraint_` at `ann_ty`.
+- **Guard safety:** Checking `phys_equal(info.elab_term, p)` rejects synthetic `guard_pattern` wrappers (derived `elab_ascription` IDs are absent from `made_by`, and an inner `Asc` wrapped by a guard has `info.elab_term` equal to the outer guard rather than itself), so `Unrefined` steps through any guard ascriptions and stops at the unguarded inner `p_elab`.
+- **Mismatch preservation:** Even when `checked` hits `Some(info)`, `Asc` still checks `misfit = !Typ.is_consistent(ctx, ana, ann_ty)` and calls `add(~rule_ty=ann_ty, ~mark_mismatch=!marked_in_type, ~constraint_=p.constraint_, m)` against `ana = known`, so any mismatch against `known` still marks `ill_fitting` and wraps `constraint_` in `Hole(...)`.
+- **`PreviewTail` isolation:** `PreviewTail` sets `nested_pass = Unrefined(Map.empty)`, so `checked` cannot fire during tail previews.
+- **No silent divergence:** An instrumented differential run in `$TMPDIR/wt-4050` that compared every `checked = Some(info)` hit against full uncached recomputation (`~list_pass=Unrefined(Map.empty)`) found zero constraint differences across `Coverage`, `Pattern Coverage Laws` (QCheck seeds 42, 1, 7, 99), `Module holes`, `Statics.Lists`, and all 37 CLI programs below.
+- **Linearity:** Verified on all 4 chains in `Test_Statics_Lists` plus 4 extra shapes (alternating `[Int]`/`[?]` without inner `Pat.parens`, `1 :: (rest : [?])`, double `Pat.asc` alternating, and alternating `[(a=Int)]`/`[?]`); all stayed within `2 * long < 5 * short`.
+
+### 2. Inputs tried (37 annotated-list-tail programs)
+Run via `cli.bc.js analyze -W -` on `516db69087` (#4050 head) and `origin/dev` (`f1ca050570`) (all 30 core cases produced identical results on both; 7 extra nested/shadowing cases were also verified with the uncached differential assertion):
+1. `fun (xs : [?]) -> case xs | [] => 0 | _ :: (tl : [Int]) => 1 end` — CLEAN (exhaustive).
+2. `fun (xs : [?]) -> case xs | [] => 0 | 1 :: (tl : [Int]) => 1 end` — `Match is not exhaustive` (plus unused `tl`).
+3. `fun (xs : [?]) -> case xs | [] => 0 | true :: (tl : [Bool]) => 1 | false :: (tl : [Bool]) => 2 end` — CLEAN (exhaustive).
+4. `fun (xs : [?]) -> case xs | [] => 0 | [_] => 1 | _ :: (_ :: (_ : [?]) : [Int]) => 2 end` — CLEAN (exhaustive).
+5. `fun (xs : [?]) -> case xs | [] => 0 | [_] => 1 | _ :: (true :: (_ : [?]) : [Bool]) => 2 end` — `Match is not exhaustive`.
+6. `fun (xs : [?]) -> case xs | [] => 0 | [_] => 1 | _ :: (true :: (_ : [?]) : [Bool]) => 2 | _ :: (false :: (_ : [?]) : [Bool]) => 3 end` — CLEAN (exhaustive).
+7. `fun (xs : [?]) -> case xs | [] => 0 | [_] => 1 | [_, _] => 2 | true :: (true :: (true :: (_ : [?]) : [Bool]) : [?]) => 3 | _ => 4 end` — CLEAN.
+8. `fun (xs : [?]) -> case xs | [] => 0 | 1 :: (tl : [Int]) => 1 | [1, 2] => 2 | _ => 3 end` — `Redundant` on `[1, 2]`.
+9. `fun (xs : [?]) -> case xs | [] => 0 | true :: (false :: tl : [Bool]) => 1 | [true, false] => 2 | _ => 3 end` — `Redundant` on `[true, false]`.
+10. `fun (xs : [?]) -> case xs | [] => 0 | (a=true) :: ([false] : [?]) => 1 | [(a=true), false] => 2 | _ => 3 end` — CLEAN.
+11. `fun (xs : [?]) -> case xs | [] => 0 | (a=true) :: (tl : [(a=Bool)]) => 1 | (a=false) :: (tl : [(a=Bool)]) => 2 end` — CLEAN (exhaustive).
+12. `fun (xs : [?]) -> case xs | [] => 0 | true :: (tl : [(a=Bool)]) => 1 | false :: (tl : [(a=Bool)]) => 2 end` — `Unexpected label a` + `Match is not exhaustive`.
+13. `fun (xs : [?]) -> case xs | [] => 0 | (a=true) :: (tl : [Bool]) => 1 | (a=false) :: (tl : [Bool]) => 2 end` — `Expecting type (a=Bool) but got inconsistent type Bool` + `Match is not exhaustive`.
+14. `fun (xs : [?]) -> case xs | [] => 0 | (a=true) :: (true :: (tl : [(a=Bool)]) : [?]) => 1 | [(a=true), (a=true)] => 2 | _ => 3 end` — CLEAN.
+15. `fun (xs : [?]) -> case xs | [] => 0 | (a=true) :: ([false] : [(a=Bool)]) => 1 | [(a=true), (a=false)] => 2 | _ => 3 end` — CLEAN on `[?]` (`Redundant` when `xs : [(a=Bool)]`).
+16. `fun (xs : [?]) -> case xs | [] => 0 | 1 :: (tl : [String]) => 1 | _ => 2 end` — `Expecting type Int but got inconsistent type String`.
+17. `fun (xs : [?]) -> case xs | [] => 0 | 1 :: ((tl : [String]) : [?]) => 1 | [1] => 2 | _ => 3 end` — `Redundant` on `[1]`.
+18. `fun (xs : [Int]) -> case xs | [] => 0 | _ :: (tl : [String]) => 1 end` — `Expecting type Int but got inconsistent type String`.
+19. `fun (xs : [Int]) -> case xs | [] => 0 | _ :: ((tl : [String]) : [?]) => 1 end` — CLEAN.
+20. `type T = +A + B in fun (xs : [?]) -> case xs | [] => 0 | A :: (A :: _ : [T]) => 1 | A :: (B :: _ : [T]) => 2 | [A] => 3 | B :: _ => 4 end` — CLEAN (exhaustive).
+21. `type T = +A + B in fun (xs : [?]) -> case xs | [] => 0 | A :: (A :: _ : [?]) => 1 | A :: (B :: _ : [?]) => 2 | [A] => 3 | B :: _ => 4 end` — CLEAN (exhaustive).
+22. `type T = +A(Bool) + B in fun (xs : [?]) -> case xs | [] => 0 | B :: (A(true) :: _ : [T]) => 1 | B :: (B :: _ : [T]) => 2 | [B] => 3 | A(_) :: _ => 4 end` — `Match is not exhaustive`.
+23. `fun (xs : [?]) -> case xs | [] => 0 | x :: (x : [Int]) => 1 | _ => 2 end` — `Duplicate variable`.
+24. `fun (xs : [?]) -> case xs | [] => 0 | 1 :: (x :: (x : [Int]) : [?]) => 1 | [1, 2] => 2 | _ => 3 end` — `Duplicate variable` (`[1, 2]` not marked redundant).
+25. `fun (xs : [[?]]) -> case xs | [] => 0 | [true] :: ([false] :: _ : [[Bool]]) => 1 | _ => 2 end` — CLEAN.
+26. `fun (xs : [?]) -> case xs | [] => 0 | true :: (((false :: _) : [Bool])) => 1 | [true, false] => 2 | _ => 3 end` — `Redundant` on `[true, false]`.
+27. `fun (xs : [?]) -> case xs | [] => 0 | 1 :: ([true] : [?]) => 1 | [1, true] => 2 | _ => 3 end` — `Redundant` on `[1, true]`.
+28. `fun (xs : [?]) -> case xs | [] => 0 | 1 :: ((true :: [2]) : [?]) => 1 | [1, true, 2] => 2 | _ => 3 end` — `Expecting type Bool but got inconsistent type Int` + `Redundant`.
+29. `fun (xs : [?]) -> case xs | [] => 0 | (a=1) :: ([(a=2), 3] : [?]) => 1 | [(a=1), (a=2), (a=3)] => 2 | _ => 3 end` — CLEAN.
+30. `fun (xs : [Bool]) -> case xs | [] => 0 | true :: (_ : [?]) => 1 | false :: (_ : [?]) => 2 | [true] => 3 end` — `Redundant` on `[true]`.
+31–37 (extra differential cases): module shadowing (`let m = { type t = Bool } in fun (xs : [?]) -> case xs | [(m : { type t = Int }, 1), (_, (2 : m.t))] => 1 | _ => 2 end` and `true : m.t`), nested `1 :: ((true :: (false :: [] : [Bool])) : [?])`, `(a=1) :: (([2] : [(a=Int)]) : [?])`, `1 :: (([true] : [Int]) : [?])`, `1 :: ((1 :: ([true] : [Int])) : [?])`, `_ :: (true :: (false :: (_ : [?]) : [Bool]) : [?])` — all matched uncached `Unrefined(Map.empty)` identically.
+
+### 3. Duplicated rules and test changes
+- No rule is duplicated: `Asc` reuses `made_by`'s recorded `Info.pat` rather than duplicating coverage logic.
+- `test/statics/Test_Statics_Lists.re` was strengthened (adding alternating `[Int]`/`[?]` and nested `Cons(_, alternating)` linearity checks); no test was weakened or had an expected value loosened.
+
+### 4. Test groups run on `516db69087`
+- `dune build @check`: PASS
+- `Statics.Lists` (`-q`): PASS (20 tests)
+- `Coverage` (`-q`): PASS (261 tests)
+- `Pattern Coverage Laws` (`-q`): PASS (15 tests; also verified with QCheck seeds 1, 7, 99 under differential instrumentation)
+- `Module holes` (`-q`): PASS (118 tests)
+- `Statics.Let` (`-q`): PASS (143 tests)
+- `Evaluator.List` (`-q`): PASS (217 tests)
