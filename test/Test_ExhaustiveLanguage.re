@@ -453,7 +453,7 @@ let reuse_effects = () => {
       ~rhs_reused=true,
       ~source_id=Id.mk(),
       F.Pat.var("z"),
-      ~reuse_map=IncrEval.empty_reuse_map,
+      ~reuse_map=IncrEval.empty_scope,
     );
   let fold = (~rhs_reused=_ => true, effects) =>
     EvaluatorState.update_reuse_map_after_effects(
@@ -468,8 +468,8 @@ let reuse_effects = () => {
       true,
       IncrEval.equal_reuse_map(
         ~same_typ=Equality.syntactic_with_annotations.typ,
-        seeded,
-        fold(effects),
+        seeded.bindings,
+        fold(effects).bindings,
       ),
     );
   same("no effects", []);
@@ -505,8 +505,8 @@ let reuse_effects = () => {
     false,
     IncrEval.equal_reuse_map(
       ~same_typ=Equality.syntactic_with_annotations.typ,
-      seeded,
-      fold([pat_match]),
+      seeded.bindings,
+      fold([pat_match]).bindings,
     ),
   );
   List.iter([true, false], ~f=reused =>
@@ -516,7 +516,7 @@ let reuse_effects = () => {
       true,
       IncrEval.equal_reuse_map(
         ~same_typ=Equality.syntactic_with_annotations.typ,
-        bind(reused),
+        bind(reused).bindings,
         fold(
           ~rhs_reused=id => Id.equal(id, DHExp.rep_id(rhs)) && reused,
           [
@@ -528,7 +528,8 @@ let reuse_effects = () => {
               hint: None,
             }),
           ],
-        ),
+        ).
+          bindings,
       ),
     )
   );

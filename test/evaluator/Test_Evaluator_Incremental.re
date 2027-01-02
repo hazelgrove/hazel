@@ -140,6 +140,67 @@ let test_populates_entries = () => {
   );
 };
 
+/* The body of a let inherits the changed name that the let's check found,
+   up to the last let that reads it: what follows is reused. */
+let test_reuses_after_the_last_read = () => {
+  let rec let_z = (code, e: Exp.t) =>
+    switch (e.term) {
+    | Let({ term: Var("z"), _ }, _, _) => e
+    | Let(_, _, body)
+    | ModuleExp(_, _, body) => let_z(code, body)
+    | _ => fail("no let binds z in " ++ code)
+    };
+  List.iter(
+    [
+      "let edit = 1 in let y = 0 in let w = edit in let z = 5 in z + y",
+      "let edit = 1 in let y = 0 in let edit = edit in let z = 5 in z + y",
+      "let edit = 1 in let y = 0 in let (w, edit) = (edit, 2) in let z = 5 in z + y",
+      "module M = { type T = Int; let v = 1 } in let y : M.T = 0 in let z = 5 in z + y",
+      "module M = { type T = Int; let v = 1 } in let a = 10 in let y : M.T = 0 in let z = 5 in z + y + a",
+      "module A = { type T = +C(Int) } in module M = { type T = A.T; let v = 1 } in let c = A.C(0) in let M.C(y) = c in let z = 5 in z + y",
+    ],
+    ~f=code => {
+      let exp = parse_exp(code);
+      let edited = replace_int_lit(~from=1, ~to_=7, exp);
+      let (_, _, prev) = eval_incr(exp);
+      let (_, _, incr) = eval_incr(~prev, edited);
+      let reused = e => Id.Map.mem(incr.reused, Exp.rep_id(e));
+      check(
+        bool,
+        "the program is not reused: " ++ code,
+        false,
+        reused(edited),
+      );
+      check(
+        bool,
+        "let z is reused: " ++ code,
+        true,
+        reused(let_z(code, edited)),
+      );
+    },
+  );
+  /* When both the pattern and the body read the changed module, stopping
+     stale propagation at the pattern must still re-evaluate the body. */
+  let code = "module M = { type T = Int; let v = 1 } in let y : M.T = 0 in let z = 5 in M.v + z + y";
+  let exp = parse_exp(code);
+  let edited = replace_int_lit(~from=1, ~to_=7, exp);
+  let (_, _, prev) = eval_incr(exp);
+  let (incr_val, _, incr) = eval_incr(~prev, edited);
+  let (fresh_val, _, _) = eval_incr(edited);
+  check(
+    bool,
+    "let z is not reused when body also reads M",
+    false,
+    Id.Map.mem(incr.reused, Exp.rep_id(let_z(code, edited))),
+  );
+  check(
+    bool,
+    "body result matches fresh evaluation",
+    true,
+    DHExp.fast_equal(fresh_val, incr_val),
+  );
+};
+
 let eval_info_of_statics = StandaloneProgram.eval_info;
 
 /* What a run reused, as it notes it: an expression reused as a whole is there,
@@ -159,7 +220,10 @@ let test_add_stream_keeps_the_streams_entry = () => {
         IncrEval.{
           prev_program_term: parse_exp("1"),
           prev_ascribed: None,
-          prev_reuse_map: empty_reuse_map,
+          prev_dependencies: {
+            scope: empty_scope,
+            names: [],
+          },
           prev_probe_targets: ProbeTargets(SubexpProbeTargets.empty),
           value: parse_exp("1"),
           state,
@@ -2550,32 +2614,50 @@ let test_malformed_type_pattern_edit = () => {
   check_shown_edit(exp, edited);
 };
 
-/* Filter the whole scope independently, so even a mistake shared by
-   fresh and extended projections has to agree with the definition. */
-let matches_scope = (names, scope, projected) => {
+/* Reuse depends exactly on the bindings read, with dirtiness checked
+   only in the new scope. Filter the whole scope as an independent oracle. */
+let agrees_with_filtered_scopes =
+    (before: IncrEval.dependencies, now: IncrEval.dependencies) => {
   open IncrEval;
   module M = Util.Maps.StringMap;
-  let used =
-    M.filter_keys(scope, ~f=name =>
+  let used = ({ scope, names }: dependencies) =>
+    M.filter_keys(scope.bindings, ~f=name =>
       List.Assoc.mem(names, name, ~equal=String.equal)
     );
-  let dirty =
-    M.exists(used, ~f=(p: provenance) => Poly.equal(p.flag, Dirty));
-  let expected =
-    M.map(used, ~f=(p: provenance) =>
+  let recorded =
+    M.map(used(before), ~f=(p: provenance) =>
       {
         ...p,
         flag: Clean,
       }
     );
-  Bool.equal(dirty, is_dirty(projected))
-  && M.equal(Poly.equal, expected, bindings(projected));
+  let now_used = used(now);
+  let same = M.equal(Poly.equal, recorded, now_used);
+  switch (
+    changed_dependency(
+      ~same_typ=Equality.syntactic.typ,
+      remember_dependencies(before),
+      now,
+    )
+  ) {
+  | None => same
+  | Some(name) =>
+    !same
+    && !
+         Option.equal(
+           Poly.equal,
+           M.find(recorded, name),
+           M.find(now_used, name),
+         )
+  };
 };
 
 let qcheck_dependencies = {
   open IncrEval;
   let vars =
     QCheck.(list_size(Gen.int_bound(6), pair(int_bound(3), bool)));
+  let keys = QCheck.(list_size(Gen.int_bound(6), int_bound(3)));
+  let names = List.map(~f=n => (Int.to_string(n), []));
   let apply = (init, vars) =>
     List.fold(vars, ~init, ~f=(map, (n, dirty)) =>
       Util.Maps.StringMap.set(
@@ -2591,36 +2673,47 @@ let qcheck_dependencies = {
   QuickAndSlow.law(
     ~quick=50,
     ~count=1000,
-    "A parent projection does not change the dependencies",
-    QCheck.(triple(vars, vars, list_size(Gen.int_bound(6), int_bound(3)))),
-    ((a, b, keys)) => {
-      let before = apply(empty_reuse_map, a);
-      let next_scopes = [
-        apply(empty_reuse_map, b),
-        apply(before, b),
-        Util.Maps.StringMap.remove(before, "0"),
-      ];
-      let names = List.map(keys, ~f=n => (Int.to_string(n), []));
-      let check = matches_scope(names);
-      /* A name missing through one extension may be bound at the next. */
+    "Reuse agrees with filtering both scopes to the names read",
+    QCheck.(pair(pair(vars, vars), pair(keys, keys))),
+    (((a, b), (xs, ys))) => {
+      let scope = apply(empty_reuse_map, a);
+      let before = {
+        scope: bind(scope, empty_scope),
+        names: names(xs),
+      };
+      let clean =
+        Util.Maps.StringMap.map(scope, ~f=(p: provenance) =>
+          {
+            ...p,
+            flag: Clean,
+          }
+        );
+      /* The same definitions, now bound by other parts of them */
+      let moved =
+        Util.Maps.StringMap.map(clean, ~f=(p: provenance) =>
+          {
+            ...p,
+            path: [ConsHead],
+          }
+        );
       List.for_all(
-        [0, 1, 2],
-        ~f=n => {
-          let tail = project(~parent=None, before, List.drop(names, n));
-          let extended = project(~parent=Some(tail), before, names);
-          check(before, extended)
-          && List.for_all(
-               next_scopes,
-               ~f=now => {
-                 let fresh = project(~parent=None, now, names);
-                 let after = parent =>
-                   project(~parent=Some(parent), now, names);
-                 check(now, fresh)
-                 && check(now, after(tail))
-                 && check(now, after(extended));
-               },
-             );
-        },
+        [
+          scope,
+          clean,
+          moved,
+          apply(clean, b),
+          Util.Maps.StringMap.remove(clean, "0"),
+        ],
+        ~f=scope =>
+        List.for_all([xs, List.rev(xs), ys], ~f=keys =>
+          agrees_with_filtered_scopes(
+            before,
+            {
+              scope: bind(scope, empty_scope),
+              names: names(keys),
+            },
+          )
+        )
       );
     },
   );
@@ -4551,6 +4644,11 @@ let tests = (
   module_annotation_edits
   @ [
     test_case(
+      "What follows the last read of an edited name is reused",
+      `Quick,
+      test_reuses_after_the_last_read,
+    ),
+    test_case(
       "only the same environment shares its clean bindings",
       `Quick,
       () => {
@@ -4558,7 +4656,8 @@ let tests = (
         let base = Builtins.env_init;
         let original = clean(base);
         let more = Environment.extend(base, ("local", parse_exp("1")));
-        let has_local = env => Util.Maps.StringMap.mem(clean(env), "local");
+        let has_local = env =>
+          Util.Maps.StringMap.mem(clean(env).bindings, "local");
         check(bool, "extended", true, has_local(more));
         check(bool, "original", false, has_local(base));
         check(bool, "empty", false, has_local(Environment.empty));

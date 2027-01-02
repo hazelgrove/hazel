@@ -98,7 +98,7 @@ let group_uses = bindings =>
 
 let union = (co_ctxs: list(t)): t => {
   /* As in List.concat, append to the right. Appending [] keeps the
-     original list for IncrEval.project even when a later child is a hole. */
+     original list even when a later child is a hole. */
   let (uses, has_hole) =
     List.fold_right(co_ctxs, ~init=([], false), ~f=(c, (rest, hole)) =>
       (List.append(c.uses, rest), c.has_hole || hole)
@@ -110,8 +110,7 @@ let union = (co_ctxs: list(t)): t => {
 };
 
 /* For Info.program, collect just the names with empty use lists, sharing
-   the very same list tail across successive calls so IncrEval.project
-   can recognize it by physical equality. */
+   the list tail across successive calls while names are only added. */
 let program_names = (extra: t) => {
   module Index = Stdlib.Hashtbl;
   let seen = Index.create(16);
