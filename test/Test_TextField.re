@@ -1,7 +1,7 @@
 /* An independent text field. The only inputs from Hazel are the names of
    keys and points. Positions are offsets in the source, and a range has
-   a fixed anchor even when the moving end crosses it. Generate ASCII so
-   byte, character and column offsets agree. */
+   a fixed anchor even when the moving end crosses it. The field uses byte offsets.
+   Literal selections also draw combining marks in single-column clusters. */
 open Util;
 open Haz3lcore;
 open Test_EditSequence;
@@ -41,6 +41,30 @@ module Field = {
     let g = replace(f, l ++ selected(f) ++ r);
     let (i, j) = bounds(f);
     range(g.text, i + 1, j + 1);
+  };
+
+  /* A blank range or a lone quote under a quote key is replaced. */
+  let surround = (f, key) => {
+    let text = selected(f);
+    let quote = s => List.mem(["'", "\"", "`"], s, ~equal=String.equal);
+    /* A mark at either boundary can attach to the new delimiter. */
+    let suffix = String.drop_prefix(f.text, snd(bounds(f)));
+    if (Unicode.length("a" ++ text) == Unicode.length(text)
+        || Unicode.length("a" ++ suffix) == Unicode.length(suffix)
+        || String.for_all(text, ~f=c => c == ' ' || c == '\t')
+        || quote(key)
+        && quote(text)) {
+      replace(f, key);
+    } else {
+      let close =
+        switch (key) {
+        | "(" => ")"
+        | "[" => "]"
+        | "{" => "}"
+        | _ => key
+        };
+      wrap(f, key, close);
+    };
   };
 
   let scan = (s, d, i, pred) => {
@@ -119,7 +143,9 @@ module Field = {
       n <= 0 || i >= String.length(s)
         ? i : row(edge(s, Right, i) + 1, n - 1);
     let i = min(String.length(s), row(0, p.row));
-    min(i + p.col, edge(s, Right, i));
+    let line = String.sub(s, ~pos=i, ~len=edge(s, Right, i) - i);
+    let col = min(p.col, Unicode.length(line));
+    i + String.length(fst(Unicode.split_nth(line, col)));
   };
 
   let move = (f, extend, m: Action.move) => {
@@ -319,8 +345,10 @@ module Field = {
           edit(g);
         };
       | Edit(Transpose) => Option.iter(transpose(f), ~f=edit)
-      | Edit(Insert(("(" | "[" | "{") as l)) when f.anchor != f.focus =>
-        edit(wrap(f, l, l == "(" ? ")" : l == "[" ? "]" : "}"))
+      | Edit(Insert(("(" | "[" | "{" | "'" | "\"" | "`") as l))
+          when f.anchor != f.focus =>
+        edit(surround(f, l))
+      | Edit(Insert("#")) when f.anchor != f.focus => edit(replace(f, "#"))
       | Edit(Insert("#")) =>
         /* The first hash supplies the pair. The second steps past it. */
         let s = in_comment(f.text, f.focus) ? f.text : replace(f, "##").text;
@@ -404,6 +432,27 @@ let examples =
       )
     )
   });
+
+let literal_history = (s, span, keys) =>
+  [Edit(Paste(s)), Edit(Select(PointToPoint(span)))]
+  @ List.concat_map(keys, ~f=key => [Edit(Insert(key)), Undo, Redo]);
+
+let undo_wrap =
+  Alcotest.test_case(
+    "Undo a pair inside a literal in one step",
+    `Quick,
+    () => {
+      let replay = (s, a, b, keys) =>
+        run(
+          ~observe=start(),
+          ~attempt=_ => (),
+          literal_history(s, (at(a), at(b)), keys),
+        );
+      replay("# abcdef #", 6, 4, ["(", "["]);
+      replay({|"abcd"|}, 2, 4, ["["]);
+      replay("# abcd #", 3, 5, ["\""]);
+    },
+  );
 
 let at_boundary =
   Alcotest.test_case(
@@ -917,6 +966,7 @@ let tests = (
   "Text Field",
   [
     examples,
+    undo_wrap,
     at_boundary,
     Alcotest.test_case(
       "Word selection crosses the original anchor in either direction",

@@ -5116,13 +5116,14 @@ let probe_edit = {
   ]);
 };
 
-/* Exactly one probe remains, and it is live. */
-let edited_probe_is_live = (z: Zipper.t) =>
-  switch (z.refractors.manuals) {
-  | [(id, _)] =>
-    List.mem(Segment.ids(Zipper.unselect_and_zip(z)), id, ~equal=Id.equal)
-  | _ => false
-  };
+/* The expected number of pins remain on distinct, live targets. */
+let pins_are_live = (count, z: Zipper.t) => {
+  let ids = Segment.IDs.all(Zipper.unselect_and_zip(z));
+  let targets = List.map(z.refractors.manuals, ~f=fst);
+  List.length(targets) == count
+  && !List.contains_dup(targets, ~compare=Id.compare)
+  && List.for_all(targets, ~f=id => List.mem(ids, id, ~equal=Id.equal));
+};
 
 /* The probe is on all that stands where the operand was, or still on the
    operand itself, if what was typed stands beside it. */
@@ -5208,9 +5209,9 @@ let compare_probe_edit = ((prefix, target, i, actions)) => {
       },
     );
   (
-    edited_probe_is_live(final)
+    pins_are_live(1, final)
     || QCheck.Test.fail_reportf(
-         "edited_probe_is_live: after %s",
+         "pins_are_live: after %s",
          Test_RoundtripFuzz.show_actions(actions),
        )
   )
@@ -5553,6 +5554,53 @@ let suggestions = {
   ];
 };
 
+let refractor_names =
+  List.filter(ProjectorKind.all, ~f=ProjectorKind.is_refractor)
+  |> List.map(~f=Token.mk_projector_invoke)
+  |> List.append(_, ["^^probe_table"]);
+
+let check_fold = z =>
+  switch (List.last(Zipper.zip(z))) {
+  | Some(Projector({ kind: Fold, _ })) => ()
+  /* Only a Fold projector proves expansion. The printed
+     trigger alone cannot establish the kind of the last piece. */
+  | _ => Alcotest.fail("expected a fold")
+  };
+
+/* Each written pin must name a distinct surviving piece, also after reload. */
+let check_saved_pins = (~structure=_ => (), count, expected, z) => {
+  open Alcotest;
+  let check_pins = (z: Zipper.t) => {
+    structure(z);
+    check(bool, "pins_are_live", true, pins_are_live(count, z));
+    check(string, "written targets", expected, MarkerParse.to_text(z));
+  };
+  check_pins(z);
+  check_pins(
+    PersistentZipper.from_backup_text(MarkerParse.to_text(z), ~root=Exp),
+  );
+};
+
+/* The last trigger closed on a name wins, both when typed and on fast load. */
+let outer_pin_wins = (prefix, outer, inner) => {
+  open Alcotest;
+  let bind = name => prefix ++ name ++ " = true in ()";
+  let text = bind(outer ++ "(" ++ inner ++ "(t))");
+  let expected = bind(outer ++ "(t)");
+  let check_pin = (how, z: Zipper.t) => {
+    check(bool, "pins_are_live", true, pins_are_live(1, z));
+    check(string, how ++ text, expected, MarkerParse.to_text(z));
+  };
+  check_pin(
+    "typed ",
+    MarkerParse.of_text(text, ~root=Exp) |> Option.value_exn,
+  );
+  switch (PersistentZipper.fast_load(~root=Exp, text)) {
+  | Error(why) => fail(why)
+  | Ok((_, z)) => check_pin("loaded ", z)
+  };
+};
+
 let tests = [
   (
     "Typing Order: Probe Edits",
@@ -5745,6 +5793,81 @@ let tests = [
   (
     "Typing Order: Triggers",
     [
+      Alcotest.test_case(
+        "paste keeps a pinned hole beside a name",
+        `Quick,
+        () => {
+          check_saved_pins(
+            1,
+            "^^probe(x)",
+            enter(Typed, Zipper.init(), "^^probe()x"),
+          );
+          check_saved_pins(
+            1,
+            "^^probe(¿)⧖x",
+            enter(Pasted, Zipper.init(), "^^probe()x"),
+          );
+        },
+      ),
+      Alcotest.test_case("a folded probe keeps its hole", `Quick, () =>
+        List.iter([Typed, Pasted], ~f=entry =>
+          check_saved_pins(
+            ~structure=check_fold,
+            1,
+            "^^fold(^^probe(¿))",
+            enter(entry, Zipper.init(), "^^fold(^^probe())"),
+          )
+        )
+      ),
+      Alcotest.test_case("adjacent triggers keep both targets", `Quick, () =>
+        List.iter([Typed, Pasted], ~f=entry =>
+          List.iter(refractor_names, ~f=next =>
+            check_saved_pins(
+              2,
+              "^^probe(¿)⧖" ++ next ++ "(¿)",
+              enter(entry, Zipper.init(), "^^probe()" ++ next ++ "()"),
+            )
+          )
+        )
+      ),
+      Alcotest.test_case(
+        "an empty fold after other code still expands",
+        `Quick,
+        () => {
+          let z = enter(Typed, Zipper.init(), "1 + ^^fold()");
+          Alcotest.(check(string))(
+            "folded hole",
+            "1 + ^^fold(¿)",
+            MarkerParse.to_text(z),
+          );
+          check_fold(z);
+        },
+      ),
+      Alcotest.test_case(
+        "empty refractors pin the hole they print", `Quick, () =>
+        List.iter(
+          refractor_names,
+          ~f=name => {
+            let text = name ++ "()";
+            let check = check_saved_pins(1, name ++ "(¿)");
+            check(
+              Test_Editing.perform(
+                Test_Editing.parse_zipper("¦#" ++ text ++ "#"),
+                [Destruct(Local(Right, ByChar))],
+              ),
+            );
+            check(enter(Typed, Zipper.init(), text));
+          },
+        )
+      ),
+      Alcotest.test_case(
+        "nested refractors on one name load as typed", `Quick, () =>
+        List.iter(["theorem ", "let "], ~f=prefix =>
+          List.iter(refractor_names, ~f=outer =>
+            List.iter(refractor_names, ~f=outer_pin_wins(prefix, outer))
+          )
+        )
+      ),
       Alcotest.test_case(
         "a livelit before an operand",
         `Quick,
@@ -6346,19 +6469,26 @@ let tests = [
         () => {
           let back = Action.Destruct(Local(Left, ByChar));
           let check = (root, text, edits, left, right) => {
-            /* Quoting the last # leaves two loose hashes around the code. */
-            let actions =
-              Test_Editing.string_to_ltr_actions(text)
-              @ [
-                Action.ToggleLineComment,
-                Select(Resize(Local(Left, ByChar))),
-                Insert("\""),
-              ]
-              @ edits;
-            let z =
-              List.fold(actions, ~init=Zipper.init(), ~f=(z, a) =>
+            /* Explicitly wrap the last hash to leave two loose hashes.
+               Typing a quote there now keeps the comment closed. */
+            let play = (z, actions) =>
+              List.fold(actions, ~init=z, ~f=(z, a) =>
                 perform_at(~root, ~syntax=CachedSyntax.init(z), z, a)
               );
+            let was =
+              play(
+                Zipper.init(),
+                Test_Editing.string_to_ltr_actions(text)
+                @ [
+                  Action.ToggleLineComment,
+                  Select(Resize(Local(Left, ByChar))),
+                ],
+              );
+            let split =
+              Insert.try_wrap_selection("\"", was, ~root)
+              |> Option.value_exn
+              |> Settle.go(~was, ~d=Left, ~root);
+            let z = play(split, edits);
             Alcotest.(check(string))(
               text,
               left ++ right,
