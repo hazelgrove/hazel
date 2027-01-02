@@ -1,3 +1,4 @@
+let inexhaustive: (string, Language.Any.t) => string;
 let only_itself: string => string;
 let comparison_stopped: string;
 /* Whether the comparison of two of these types was stopped. */
@@ -32,6 +33,8 @@ let dot_requires_module_or_tuple_parts: list(part);
 let free_path_root_parts: string => list(part);
 /* For a name no type has: a module's says that it is one. */
 let free_type_parts: (~ctx: Language.Ctx.t, string) => option(list(part));
+let tpat_mark_string: Language.Mark.t => string;
+let module_syntax_error: option(string) => string;
 let sig_mark_string: Language.Mark.t => string;
 let dot_on_type_parts:
   (~ctx: Language.Ctx.t, Language.Typ.t, Language.Label.t) => list(part);

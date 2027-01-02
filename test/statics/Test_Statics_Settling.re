@@ -358,7 +358,7 @@ let other_marks_on_a_typ =
           DuplicateLabel("a", ty),
           UnexpectedLabelSort("a"),
           TPatShadowsType("Int", BaseTyp),
-          TPatNotAVar(NotCapitalized),
+          TPatNotAVar(Other),
           IsDeferral(InAp),
           FreeConstructor("A"),
           CtrPatMissingArg("A"),
@@ -1422,7 +1422,7 @@ let tests = (
     marked_once(
       "A parenthesized valid constructor head still requires the other cases",
       "type T = A(Int) + B in case B | (A)(x) => 1 end",
-      "Match is not exhaustive",
+      "Case expression is inexhaustive. An example of a missing pattern is B",
     ),
     marked_with(
       "A repeated label in a tuple pattern is marked as a duplicate, not as a mismatch",
@@ -1539,7 +1539,7 @@ let tests = (
       {|case [1] | "s" :: xs => 1 end|},
       [
         "Expecting type Int but got inconsistent type String",
-        "Match is not exhaustive",
+        "Case expression is inexhaustive. An example of a missing pattern is []",
       ],
     ),
     marked_with(
