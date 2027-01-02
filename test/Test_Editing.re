@@ -1224,13 +1224,13 @@ let insertion_tests = [
 ];
 
 /* Removing a whole operand leaves its ID on a hole at exactly that
-   position, with the caret on the same side as the deletion key. */
+   position, with the caret on the same side as the final deletion key. */
 let replacement_in_place = ((before, operand, after, offset)) => {
-  let check_key = (operand, d, chunk, pos) => {
+  let check_acts = (operand, d: Direction.t, acts, pos) => {
     let (l, r) = Token.split_nth(operand, pos);
     let start = before ++ l ++ caret_char ++ r ++ after;
     let z = parse_with_caret(start);
-    let result = perform(z, [Destruct(Local(d, chunk))]);
+    let result = perform(z, acts);
     let hole = Poly.(d == Right) ? "?¦" : "¦?";
     check(string, start, before ++ hole ++ after, printer(result));
     let ids = z => Segment.IDs.all(Zipper.zip(z));
@@ -1241,10 +1241,20 @@ let replacement_in_place = ((before, operand, after, offset)) => {
       List.equal(Id.equal, ids(z), ids(result)),
     );
   };
-  check_key(operand, Right, ByToken, offset);
-  check_key(operand, Left, ByToken, offset);
-  check_key("1", Right, ByChar, 0);
-  check_key("1", Left, ByChar, 1);
+  let by = (d, chunk) => [Action.Destruct(Local(d, chunk))];
+  check_acts(operand, Right, by(Right, ByToken), 0);
+  check_acts(operand, Left, by(Left, ByToken), String.length(operand));
+  /* Inside a token, a word cut removes only up to the caret; removing the
+     rest still leaves the replacement hole in place with the same ID. */
+  check_acts(
+    operand,
+    Right,
+    by(Left, ByToken) @ by(Right, ByToken),
+    offset,
+  );
+  check_acts(operand, Left, by(Right, ByToken) @ by(Left, ByToken), offset);
+  check_acts("1", Right, by(Right, ByChar), 0);
+  check_acts("1", Left, by(Left, ByChar), 1);
   true;
 };
 
