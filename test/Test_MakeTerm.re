@@ -2722,6 +2722,82 @@ x",
            MenhirParser.AST.invalid_token_examples,
          ),
     ]
+    @ [
+      test_case(
+        "fresh_copy preserves freed delimiter ids across a caret split",
+        `Quick,
+        () => {
+          open Haz3lcore;
+          let token_id = (tok, seg) =>
+            List.find_map(seg, ~f=p =>
+              switch (p) {
+              | Piece.Tile(t)
+                  when Poly.equal(Tile.effective_label(t), [tok]) =>
+                Some(t.id)
+              | Piece.Tile(_)
+              | Grout(_)
+              | Secondary(_)
+              | Projector(_) => None
+              }
+            );
+          let has_token = (tok, seg) => Option.is_some(token_id(tok, seg));
+          /* Break `let` so `=` is freed from the remaining `in` shard, then
+             place the caret between them so they lie in different segments. */
+          let broken =
+            EditorWork.zipper_of("let x = 1 in x")
+            |> Zipper.zip
+            |> Zipper.unzip(~direction=Left)
+            |> (
+              z =>
+                EditorWork.perform(
+                  z,
+                  [
+                    Move(Local(Right, ByToken)),
+                    Destruct(Local(Left, ByChar)),
+                  ],
+                )
+            );
+          let rec move_past = (steps, z: Zipper.t) =>
+            if (steps == 0 || has_token("=", fst(z.relatives.siblings))) {
+              z;
+            } else {
+              move_past(
+                steps - 1,
+                EditorWork.perform(z, [Move(Local(Right, ByToken))]),
+              );
+            };
+          let z = move_past(10, broken);
+          let (left, right) = z.relatives.siblings;
+          check(
+            bool,
+            "`=` is left of the caret",
+            true,
+            has_token("=", left),
+          );
+          check(
+            bool,
+            "`in` is right of the caret",
+            true,
+            has_token("in", right),
+          );
+          let minted = ref([]);
+          let make = () => {
+            let id = Util.Id.mk();
+            minted := [id, ...minted^];
+            id;
+          };
+          let copy = EditorWork.fresh_copy(~make, z);
+          let eq_id =
+            Option.value_exn(token_id("=", fst(copy.relatives.siblings)));
+          check(
+            bool,
+            "freed `=` keeps an id derived from `in`, not a fresh id from make",
+            false,
+            List.mem(minted^, eq_id, ~equal=Util.Id.equal),
+          );
+        },
+      ),
+    ]
     @ fuzz_parse
     @ fuzz_zipper_hash,
   );
