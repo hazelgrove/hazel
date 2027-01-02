@@ -2224,6 +2224,24 @@ R.Val.read(R.sum(R.add(R.Key.one, R.Val.zero, R.empty)))|},
         }),
       ),
       row(
+        "a hole in each branch of a dependent arrow",
+        a
+        ++ "let f=if true then (fun (m:Counter) -> (m.start,(1 : ?))) else (fun (q:Counter) -> ((q.start : ?),2)) in let (x,n)=f(A) in A.read(x)+n",
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
+      ),
+      row(
+        "two dependent components each with a hole in one branch",
+        a
+        ++ "let f=if true then (fun (m:Counter) -> (m.start,(m.start : ?))) else (fun (q:Counter) -> ((q.start : ?),q.start)) in let (x,y)=f(A) in A.read(x)+A.read(y)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
         "a result that needs no path",
         two
         ++ "let f : (m:Counter) -> Int = fun m -> m.read(m.start) in f(if true then A else O)",

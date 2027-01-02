@@ -4175,6 +4175,31 @@ let dependent_results =
       "a projection with a hole in its type still identifies the argument",
       projected_client,
     ),
+    [
+      Alcotest.test_case(
+        "shadowless hole projection and narrowed hole projection",
+        `Quick,
+        () => {
+          let mk = rhs =>
+            fmt(
+              "type W={let x:Int;let y:?} in fun (p:W,q:W) -> fun (h:W -> %s) -> let it=h({let x=p.x;let y=%s}).x in ",
+              sig0,
+              rhs,
+            );
+          let direct = mk("p.y");
+          let accepted = direct ++ "h(p).read(it)";
+          let (ctx, ty) = Laws.at_it(Laws.clean(accepted));
+          Laws.reads(accepted, ctx, ty, "h(p).T");
+          refuse(
+            ~property="shadowless hole projection distinguishes p from q",
+            direct ++ "h(q).read(it)",
+          );
+          let narrowed = mk("(p.y : Int)");
+          ignore(Laws.clean(narrowed ++ "h(p).read(it)"));
+          ignore(Laws.clean(narrowed ++ "h(q).read(it)"));
+        },
+      ),
+    ],
   ]);
 
 let tests = (
