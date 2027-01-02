@@ -1299,7 +1299,12 @@ let line_has_content = (rest: Segment.t): bool => {
    After the first incomplete tile, a blank line or a line no deeper
    than that tile can start a new partition. */
 let partition_segment =
-    (~use_indent_heuristic=true, ~absorb_empty_lines=false, seg: Segment.t)
+    (
+      ~use_indent_heuristic=true,
+      ~absorb_empty_lines=false,
+      ~ignore_indent: Id.t => bool=_ => false,
+      seg: Segment.t,
+    )
     : list((Segment.t, list(Tile.t))) => {
   /* [parts], the partitions before, last one first, keeps the recursion a tail
      call: each line of a paste can be a partition. */
@@ -1345,6 +1350,7 @@ let partition_segment =
           when
             use_indent_heuristic
             && List.length(spaces) <= indent
+            && !ignore_indent(w.id)
             && (!absorb_empty_lines || line_has_content(after_spaces))
             && !continuation_line(incomplete_acc, after_spaces) =>
         let current = List.rev(acc);
