@@ -7,9 +7,9 @@ open Poly;
 /* The exercises mode interface for a single exercise. Composed of multiple editors and results. */
 /* This file follows conventions in [docs/ui-architecture.md] */
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
-    spec: Tutorial.spec, // The spec that the model will be reset to on ResetExercise
+    spec: Tutorial.spec, // The spec that the model will be reset to on ResetTutorial
     /* We keep a separate editors field below (even though each cell technically also has its own editor)
        for two reasons:
          1. There are two synced cells that have the same internal `editor` model
@@ -36,22 +36,37 @@ module Model = {
       cells,
     };
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = Tutorial.persistent_tutorial_mode;
 
-  let persist = (exercise: t, ~instructor_mode: bool) => {
+  /* Instructor mode decides what is shown and can be edited, not what is
+     saved. */
+  let persist = (exercise: t): persistent =>
     Tutorial.positioned_editors(exercise.editors)
-    |> List.filter(~f=((pos, _)) =>
-         Tutorial.is_editable(pos, ~instructor_mode)
-       )
-    |> List.map(~f=((pos, editor: Editor.t)) =>
-         (pos, editor.state.zipper |> PersistentZipper.persist)
-       );
-  };
+    |> List.filter_map(~f=((pos, editor: Editor.t)) => {
+         let zipper = editor.state.zipper;
+         (
+           switch (pos) {
+           | Tutorial.HiddenTests =>
+             PersistentZipper.persist_changed(
+               ~original=exercise.spec.hidden_tests.tests,
+               zipper,
+             )
+           | YourImpl => Some(PersistentZipper.persist(zipper))
+           }
+         )
+         |> Option.map(~f=persisted => (pos, persisted));
+       });
 
-  let unpersist = (~instructor_mode, positioned_zippers, spec) => {
-    let spec = Tutorial.unpersist(~instructor_mode, positioned_zippers, spec);
-    of_spec(~instructor_mode, spec);
+  let unpersist = (~instructor_mode, positioned_zippers, spec, ~settings) => {
+    let saved = Tutorial.unpersist(positioned_zippers, spec);
+    /* The editors hold the saved work; `spec` stays the lesson's own, which
+       is what a reset restores. */
+    let exercise = of_spec(~settings, ~instructor_mode, saved);
+    {
+      ...exercise,
+      spec,
+    };
   };
 
   let all_tests_passed = (exercise: t) => {
@@ -78,7 +93,7 @@ module Model = {
 
 module Update = {
   open Updated;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Editor(Tutorial.pos, CellEditor.Update.t)
     | RefreshStatics
@@ -228,14 +243,14 @@ module Update = {
       );
 
     let stitched_elabs = Tutorial.stitch_term(model.editors);
-    let worker_request = ref([]);
-    let queue_worker = (pos, req_value: WorkerServer.Request.value) => {
-      worker_request :=
-        worker_request^ @ [(pos |> Tutorial.key_for_statics, req_value)];
-    };
+    let requests = EvalRequest.mk();
     let cells =
       Tutorial.map2_stitched(
-        (pos, {term, editor}: Tutorial.TermItem.t, cell: CellEditor.Model.t) =>
+        (
+          pos,
+          { term, editor }: Tutorial.TermItem.t,
+          cell: CellEditor.Model.t,
+        ) =>
           {
             editor: {
               editor,
@@ -250,33 +265,26 @@ module Update = {
                ~autoprobe_mode,
                ~is_edited,
                ~statics_mode,
-               ~queue_worker=Some(queue_worker(pos)),
+               ~queue_worker=
+                 Some(
+                   EvalRequest.queue(
+                     requests,
+                     Tutorial.key_for_statics(pos),
+                   ),
+                 ),
                ~stitch=_ =>
                term
              ),
         stitched_elabs,
         model.cells,
       );
-    EvalRequest.request(
-      worker_request^,
+    EvalRequest.send(
+      requests,
       ~pos_of_key=Tutorial.pos_of_key,
+      ~asked=pos => Tutorial.get_stitched(pos, cells).result.asked,
       ~dispatch=
         (pos, action) =>
           schedule_action(Editor(pos, ResultAction(action))),
-      ~on_timeout=
-        _ =>
-          ignore(
-            Tutorial.map_stitched(
-              (pos, _) =>
-                schedule_action(
-                  Editor(
-                    pos,
-                    ResultAction(UpdateResult(ResultFail(Timeout))),
-                  ),
-                ),
-              model.cells,
-            ),
-          ),
     );
     /* The following section pulls statics back from cells into the editors
        There are many ad-hoc things about this code, including the fact that
@@ -324,7 +332,7 @@ module Update = {
 
 module Selection = {
   open Cursor;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Cell(Tutorial.pos, CellEditor.Selection.t)
     | TextBox;
@@ -493,7 +501,7 @@ module View = {
        (whose only test is the default `test true end`) do not. */
     let show_task_ui = model.spec.show_report && !text_only;
     //let has_checkmark = Model.all_tests_passed(model);
-    let {user_impl, hidden_tests}: Tutorial.stitched('a) = model.cells;
+    let { user_impl, hidden_tests }: Tutorial.stitched('a) = model.cells;
 
     let stitched_tests =
       Tutorial.map_stitched(
@@ -534,9 +542,9 @@ module View = {
             ~f=c => CellCommon.caption(c, ~rest=?subcaption),
             caption,
           ),
-        ~lines=true,
         /* the culling range is measured on the user cell; the instructor
            hidden-tests cell must not be culled with it */
+        ~lines=true,
         ~cull=this_pos == Tutorial.YourImpl,
         cell,
       );
@@ -622,10 +630,7 @@ module View = {
         ~key="tasks-" ++ eds.module_name,
         ~attrs=[Attr.class_("tasks-cell")],
         [
-          summary(
-            ~attrs=[Attr.class_("tasks-title")],
-            [text("📋 Tasks")],
-          ),
+          summary(~attrs=[Attr.class_("tasks-title")], [text("📋 Tasks")]),
           div(
             ~attrs=[Attr.class_("tasks-content")],
             render_markdown(body),
@@ -707,15 +712,10 @@ module View = {
               if (test_results.total == test_results.passing) {
                 div(
                   ~attrs=[Attr.class_("checkmark-container")],
-                  [
-                    div(~attrs=[Attr.class_("checkmark")], [text("🤩")]),
-                  ],
+                  [div(~attrs=[Attr.class_("checkmark")], [text("🤩")])],
                 );
               } else {
-                div(
-                  ~attrs=[Attr.class_("checkmark-grey")],
-                  [text("🤔")],
-                );
+                div(~attrs=[Attr.class_("checkmark-grey")], [text("🤔")]);
               }
             | _ => div([])
             };

@@ -7,7 +7,7 @@ open Calc.Syntax;
 /* Types are defined outside the module to make it
    easier to use them in other files. */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type model'('stepper) = {
   // Constant
   persistent_evalobj: EvaluatorStep.persistent,
@@ -16,16 +16,53 @@ type model'('stepper) = {
   next_exp: Calc.saved(Exp.t),
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent'('stepper) = EvaluatorStep.persistent;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type action'('step) =
   |;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type focus'('step) =
   |;
+
+/* A step's label. The names it binds are code. If they are too long for the
+   line, they pop up over the steps below, on hover or keyboard focus. */
+let justification_view = (kind: Transition.step_kind) => {
+  let Transition.{ label, names, names_fit, heading } =
+    Transition.stepper_justification(kind);
+  let text = WebUtil.Node.text;
+  switch (names) {
+  | [] => text(label)
+  | [_, ..._] when names_fit =>
+    WebUtil.Node.div([
+      text(label),
+      ...names
+         |> List.map(~f=x => WebUtil.span_c("substituted-var", [text(x)]))
+         |> List.intersperse(~sep=text(", ")),
+    ])
+  | [_, ..._] =>
+    WebUtil.(
+      Node.div(
+        ~attrs=[clss(["stepper-justification"]), Attr.tabindex(0)],
+        [
+          span_c("substitutions-hint", [text(label ++ "...")]),
+          div_c(
+            "substitutions-popup",
+            [
+              div_c("substitutions-label", [text(heading)]),
+              ...List.map(
+                   ~f=x => div_c("substituted-var", [text(x)]),
+                   names,
+                 ),
+            ],
+          ),
+        ],
+      )
+    )
+  };
+};
 
 /* The methods in this file, like the other step files, are
    parameterized by a Stepper module that implements the
@@ -42,13 +79,13 @@ module F =
              type action = action'(Stepper.action) and
              type focus = focus'(Stepper.focus)
        ) => {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = model'(Stepper.model);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = persistent'(Stepper.persistent);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = action'(Stepper.action);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type focus = focus'(Stepper.focus);
 
   let persist = (model: model) => {
@@ -79,7 +116,7 @@ module F =
         ~ana as _,
         model: model,
       ) => {
-    let {persistent_evalobj, evalobj, next_exp} = model;
+    let { persistent_evalobj, evalobj, next_exp } = model;
     let* hidden_and_eo =
       Calc.saved_pair((hidden, evalobj))
       |> Calc.map_saved(Option.some)
@@ -144,12 +181,10 @@ module F =
         ~is_toplevel as _: bool,
         m: model,
       ) =>
-    WebUtil.Node.text(
-      m.evalobj
-      |> Calc.get_saved_exc(~print="EvaluatorStep not calculated")
-      |> EvaluatorStep.get_step_kind
-      |> Transition.stepper_justification,
-    );
+    m.evalobj
+    |> Calc.get_saved_exc(~print="EvaluatorStep not calculated")
+    |> EvaluatorStep.get_step_kind
+    |> justification_view;
 
   let view_content =
       (

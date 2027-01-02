@@ -1,28 +1,35 @@
 open Poly;
 let continue = x => x;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type any_t = DrvGrammar.any_t(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type exp_t = DrvGrammar.exp_t(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type exp_term = DrvGrammar.exp_term(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type pat_t = DrvGrammar.pat_t(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type pat_term = DrvGrammar.pat_term(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type typ_t = DrvGrammar.typ_t(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type typ_term = DrvGrammar.typ_term(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type tpat_t = DrvGrammar.tpat_t(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type tpat_term = DrvGrammar.tpat_term(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type type_hole = DrvGrammar.type_hole(IdTagged.IdTag.t);
 
+/* What to put in place of a name that is quoted, `$x` */
+type unquoted =
+  | Name(Var.t)
+  /* a term, which has to be of the sort that is quoted there */
+  | Term(any_t)
+  | NoTerm(type_hole);
+
 module rec Any: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = any_t;
 
   let map_term:
@@ -38,13 +45,14 @@ module rec Any: {
 
   let eq: (t, t, ~skip_hole: bool) => bool;
 
-  let annotation_trace: t => list(IdTagged.annotation_entry);
-
-  let eq_with_annotations: (t, t, ~skip_hole: bool) => bool;
+  let annotation_trace: t => IdTagged.annotation_trace;
 
   let sort: t => DrvSort.t;
+
+  let map_quoted: (Var.t => unquoted, t) => t;
+  let quoted_names: t => list(Var.t);
 } = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = any_t;
 
   let map_term =
@@ -82,23 +90,118 @@ module rec Any: {
     | (TPat(_), _) => false
     };
 
-  let annotation_trace = (any: t): list(IdTagged.annotation_entry) => {
-    let acc = ref([]);
+  let annotation_trace = (any: t): IdTagged.annotation_trace => {
+    let acc = ref(IdTagged.no_annotations);
     let f = (continue, t: IdTagged.t(_)) => {
-      acc := [IdTagged.annotation_entry_of(t), ...acc^];
+      acc := IdTagged.trace_node(~leading_plus=false, acc^, t);
       continue(t);
     };
     let _ = map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, any);
     acc^;
   };
 
-  let eq_with_annotations = (x: t, y: t, ~skip_hole: bool): bool =>
-    IdTagged.with_annotation_trace(
-      ~trace=annotation_trace,
-      ~eq=eq(~skip_hole),
-      x,
-      y,
-    );
+  let map_quoted = (unquote: Var.t => unquoted, any: t): t => {
+    /* `of_name` and `of_hole` make terms of the sort of the name, and `of_sort`
+       finds the one of that sort. */
+    let put = (x, ~of_name, ~of_hole, ~of_sort) =>
+      switch (unquote(x)) {
+      | Name(y) => of_name(y)
+      | Term(any) =>
+        Option.value(
+          of_sort(any),
+          ~default=of_hole(DrvGrammar.AbbrNotDrvTerm),
+        )
+      | NoTerm(hole) => of_hole(hole)
+      };
+    /* In each sort, no other form is a name that is quoted. */
+    let f_exp = (continue, e: exp_t): exp_t =>
+      switch (e.term) {
+      | Quote(x) => {
+          ...e,
+          term:
+            put(
+              x,
+              ~of_name=(x): exp_term => Quote(x),
+              ~of_hole=(hole): exp_term => Hole(hole),
+              ~of_sort=
+                fun
+                | Exp({ term, _ }) => Some(term)
+                | Pat(_)
+                | Typ(_)
+                | TPat(_) => None,
+            ),
+        }
+      | _ => continue(e)
+      };
+    let f_pat = (continue, p: pat_t): pat_t =>
+      switch (p.term) {
+      | Quote(x) => {
+          ...p,
+          term:
+            put(
+              x,
+              ~of_name=(x): pat_term => Quote(x),
+              ~of_hole=(hole): pat_term => Hole(hole),
+              ~of_sort=
+                fun
+                | Pat({ term, _ }) => Some(term)
+                | Exp(_)
+                | Typ(_)
+                | TPat(_) => None,
+            ),
+        }
+      | _ => continue(p)
+      };
+    let f_typ = (continue, t: typ_t): typ_t =>
+      switch (t.term) {
+      | Quote(x) => {
+          ...t,
+          term:
+            put(
+              x,
+              ~of_name=(x): typ_term => Quote(x),
+              ~of_hole=(hole): typ_term => Hole(hole),
+              ~of_sort=
+                fun
+                | Typ({ term, _ }) => Some(term)
+                | Exp(_)
+                | Pat(_)
+                | TPat(_) => None,
+            ),
+        }
+      | _ => continue(t)
+      };
+    let f_tpat = (continue, tp: tpat_t): tpat_t =>
+      switch (tp.term) {
+      | Quote(x) => {
+          ...tp,
+          term:
+            put(
+              x,
+              ~of_name=(x): tpat_term => Quote(x),
+              ~of_hole=(hole): tpat_term => Hole(hole),
+              ~of_sort=
+                fun
+                | TPat({ term, _ }) => Some(term)
+                | Exp(_)
+                | Pat(_)
+                | Typ(_) => None,
+            ),
+        }
+      | _ => continue(tp)
+      };
+    map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, any);
+  };
+
+  let quoted_names = (any: t): list(Var.t) => {
+    let names = ref([]);
+    let note = x => {
+      names := [x, ...names^];
+      Name(x);
+    };
+    ignore(map_quoted(note, any));
+    names^;
+  };
 
   let sort = (any: t): DrvSort.t =>
     switch (any) {
@@ -109,9 +212,9 @@ module rec Any: {
     };
 }
 and Exp: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = exp_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = exp_t;
 
   let map_term:
@@ -137,9 +240,9 @@ and Exp: {
 
   let cons_ctx: (list(t), t) => list(t);
 } = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = exp_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = exp_t;
 
   let map_term =
@@ -155,7 +258,7 @@ and Exp: {
     let pat_map_term = Pat.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_any);
     let typ_map_term = Typ.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_any);
     let any_map_term = Any.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_any);
-    let rec_call = ({term, _} as exp: t): t => {
+    let rec_call = ({ term, _ } as exp: t): t => {
       ...exp,
       term:
         switch (term) {
@@ -353,7 +456,7 @@ and Exp: {
       List.length(es1) == List.length(es2)
       && List.for_all2_exn(es1, es2, ~f=eq)
     | (Tuple(_), _) => false
-    | (NumLit(n1), NumLit(n2)) => n1 == n2
+    | (NumLit(n1), NumLit(n2)) => Util.Bigint.equal(n1, n2)
     | (NumLit(_), _) => false
     | (Neg(e1), Neg(e2)) => eq(e1, e2)
     | (Neg(_), _) => false
@@ -407,12 +510,11 @@ and Exp: {
   };
 
   let eq_with_annotations = (x: t, y: t, ~skip_hole: bool): bool =>
-    IdTagged.with_annotation_trace(
-      ~trace=e => Any.annotation_trace(Exp(e)),
-      ~eq=eq(~skip_hole),
-      x,
-      y,
-    );
+    eq(~skip_hole, x, y)
+    && IdTagged.equal_annotation_trace(
+         Any.annotation_trace(Exp(x)),
+         Any.annotation_trace(Exp(y)),
+       );
 
   let rec splice_on_exist = (p, l) =>
     switch (l) {
@@ -456,9 +558,9 @@ and Exp: {
   };
 }
 and Pat: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = pat_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = pat_t;
 
   let map_term:
@@ -473,12 +575,10 @@ and Pat: {
     t;
 
   let eq: (t, t, ~skip_hole: bool) => bool;
-
-  let eq_with_annotations: (t, t, ~skip_hole: bool) => bool;
 } = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = pat_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = pat_t;
 
   let map_term =
@@ -493,7 +593,7 @@ and Pat: {
     let pat_map_term = Pat.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_any);
     let typ_map_term = Typ.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_any);
     let any_map_term = Any.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_any);
-    let rec_call = ({term, _} as exp: t): t => {
+    let rec_call = ({ term, _ } as exp: t): t => {
       ...exp,
       term:
         switch (term) {
@@ -537,19 +637,11 @@ and Pat: {
     | (Pair(_), _) => false
     };
   };
-
-  let eq_with_annotations = (x: t, y: t, ~skip_hole: bool): bool =>
-    IdTagged.with_annotation_trace(
-      ~trace=p => Any.annotation_trace(Pat(p)),
-      ~eq=eq(~skip_hole),
-      x,
-      y,
-    );
 }
 and Typ: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = typ_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = typ_t;
 
   let map_term:
@@ -568,12 +660,10 @@ and Typ: {
   let glb: (t, t) => t;
 
   let eq: (t, t, ~skip_hole: bool) => bool;
-
-  let eq_with_annotations: (t, t, ~skip_hole: bool) => bool;
 } = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = typ_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = typ_t;
 
   let map_term =
@@ -589,7 +679,7 @@ and Typ: {
     let tpat_map_term =
       TPat.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_any);
     let any_map_term = Any.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_any);
-    let rec_call = ({term, _} as exp: t): t => {
+    let rec_call = ({ term, _ } as exp: t): t => {
       ...exp,
       term:
         switch (term) {
@@ -663,7 +753,7 @@ and Typ: {
     | (Sum(_), _) => false
     | (Var(v1), Var(v2)) => String.equal(v1, v2)
     | (Var(_), _) => false
-    | (Rec({term: Var(a1), _}, a2), Rec({term: Var(b1), _}, b2)) =>
+    | (Rec({ term: Var(a1), _ }, a2), Rec({ term: Var(b1), _ }, b2)) =>
       let rep_id = fresh(Var(Id.mk() |> Id.show));
       eq(subst(rep_id, a1, a2), subst(rep_id, b1, b2));
     | (Rec(_), _) => false
@@ -673,14 +763,6 @@ and Typ: {
     | (TypHole, _) => false
     };
   };
-
-  let eq_with_annotations = (x: t, y: t, ~skip_hole: bool): bool =>
-    IdTagged.with_annotation_trace(
-      ~trace=t => Any.annotation_trace(Typ(t)),
-      ~eq=eq(~skip_hole),
-      x,
-      y,
-    );
 
   let rec glb = (t1: t, t2: t): t => {
     switch (t1 |> IdTagged.term_of, t2 |> IdTagged.term_of) {
@@ -698,9 +780,9 @@ and Typ: {
   };
 }
 and TPat: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = tpat_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = tpat_t;
 
   let map_term:
@@ -715,12 +797,10 @@ and TPat: {
     t;
 
   let eq: (t, t, ~skip_hole: bool) => bool;
-
-  let eq_with_annotations: (t, t, ~skip_hole: bool) => bool;
 } = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = tpat_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = tpat_t;
 
   let map_term =
@@ -733,7 +813,7 @@ and TPat: {
         x: t,
       ) => {
     let any_map_term = Any.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_any);
-    let rec_call = ({term, _} as exp: t): t => {
+    let rec_call = ({ term, _ } as exp: t): t => {
       ...exp,
       term:
         switch (term) {
@@ -760,12 +840,4 @@ and TPat: {
     | (Var(_), _) => false
     };
   };
-
-  let eq_with_annotations = (x: t, y: t, ~skip_hole: bool): bool =>
-    IdTagged.with_annotation_trace(
-      ~trace=tp => Any.annotation_trace(TPat(tp)),
-      ~eq=eq(~skip_hole),
-      x,
-      y,
-    );
 };

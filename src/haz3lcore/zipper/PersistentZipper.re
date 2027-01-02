@@ -1,6 +1,6 @@
 open Util;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   zipper: string,
   backup_text: string,
@@ -22,6 +22,62 @@ let persist = (zipper: Zipper.t) => {
   };
 };
 
+/* A multi probe has no printed trigger. Compare its anchors and the
+   probes hidden by the user by piece position, ignoring automatic anchors
+   that follow the caret. Do no extra walk in the common case. */
+let multi_positions = (z: Zipper.t) => {
+  let r = z.refractors;
+  let anchors =
+    Id.Map.filteri(r.multis.ids, ~f=(~key, ~data as _) =>
+      !List.mem(r.autoprobe_target, key, ~equal=Id.equal)
+    );
+  if (Id.Map.is_empty(anchors)) {
+    [];
+  } else {
+    Zipper.unselect_and_zip(~erase_buffer=true, z)
+    |> Segment.IDs.all
+    |> List.filter_mapi(~f=(i, id) => {
+         let anchor = Id.Map.mem(anchors, id);
+         let hidden = Id.Map.mem(r.multis.suppressed, id);
+         anchor || hidden ? Some((i, anchor, hidden)) : None;
+       });
+  };
+};
+
+/* The printed triggers omit display state. Collect the models of manual
+   probes and syntax projectors in print order, including those inside other
+   projectors. The ids of the probed terms are left out: a text-backed
+   original mints fresh ones on every load. */
+let text_and_models = (z: Zipper.t) => {
+  let models = ref([]);
+  let record = model => models := [model, ...models^];
+  let projector_to_segment = (p: Base.projector) => {
+    record(p.model);
+    Triggers.projector_to_invoke(p);
+  };
+  let refractor_seg_to_seg =
+    Triggers.refractor_seg_to_seg_recording(~on_entry=entry =>
+      record(entry.model)
+    );
+  let text =
+    MarkerParse.to_text(~projector_to_segment, ~refractor_seg_to_seg, z);
+  (text, (models^, multi_positions(z)));
+};
+
+let changed = (~text, ~models, z) => {
+  let (current, current_models) = text_and_models(z);
+  !String.equal(current, text)
+  || !Poly.equal(current_models, Lazy.force(models));
+};
+
+/* Leave untouched instructor cells to the exercise so later changes to
+   the exercise are seen. Ignore caret, selection and transient probes. */
+let persist_changed = (~original: Zipper.t, zipper: Zipper.t): option(t) => {
+  let (text, models) = text_and_models(original);
+  changed(~text, ~models=lazy(models), zipper)
+    ? Some(persist(zipper)) : None;
+};
+
 /* A text-backed slide: the program text (a committed .hz file) is the
    only source. The empty zipper string marks the text path as
    intentional, so unpersist takes it without the stale-serialization
@@ -35,58 +91,66 @@ let of_text = (text: string): t => {
    editor no longer computes it at layout), so a committed .hz file keeps
    its indentation; only line endings are normalized */
 let of_slide_text = (text: string): t =>
-  of_text(
-    text
-    |> StringUtil.replace(StringUtil.regexp("\r\n"), _, "\n")
-    |> StringUtil.replace(StringUtil.regexp("\r"), _, "\n"),
-  );
+  of_text(StringUtil.unix_linebreaks(text));
+
+/* The note a slow parse logs. It goes to stderr, on one line: the CLI
+   prints programs to stdout, where a note quoting a multi-line program's
+   head would read as part of the output. Non-ASCII text stays as it is,
+   so the hole markers that often lead here remain readable. */
+let slow_parse_note = (~source: string, ~why: string, text: string): string =>
+  "SLOW PARSE ("
+  ++ HazelString.escaped(source)
+  ++ ", "
+  ++ string_of_int(String.length(text))
+  ++ " bytes): "
+  ++ HazelString.escaped(why)
+  ++ " | head: "
+  ++ HazelString.escaped(StringUtil.abbreviate(60, text));
+
+/* The segment before and the zipper after load-time molding. */
+let fast_load = (~root, text) =>
+  FastParse.parsed_of_text(
+    ~materialize=Triggers.invoked_projector,
+    ~loading=true,
+    ~collect_refractors=true,
+    ~root,
+    text,
+  )
+  |> Result.bind(~f=({ segment, refractors }: FastParse.parsed) => {
+       /* Caret starts at the top: unzip's default direction (Right) leaves
+          the caret after the whole program, and the editor scrolls the caret
+          into view on display — a freshly loaded slide would open at the
+          bottom.
+
+          Regrout as edits do: the append-a-hole retry strips the trailing
+          hole, and printing a hole-less fragment drops its refractors
+          (Segment.skel fails). First save adds the final marker. */
+       let loaded =
+         Zipper.unzip(~direction=Left, segment)
+         |> Triggers.apply_refractors(refractors)
+         |> Zipper.remold_regrout(Left, ~root);
+       /* MarkerParse puts the holes back when all the rest is molded. */
+       Segment.keeps_holes(~before=segment, Zipper.zip(loaded))
+         ? Ok((segment, loaded))
+         : Error("loading would take away a written hole");
+     });
 
 /* Fast-first text→zipper, shared by persistence load and the CLI:
    FastParse (linear, complete terms) with pin collection, then the
-   marker-aware recovering parser. Persisted programs are complete, so the
-   linear zip usually takes it — the simulated-typing parser is quadratic
-   in program size and can hang startup on big stale-sexp slides. Returns
-   None only when both parsers fail; the failure POLICY lives at the call
+   marker-aware recovering parser, which reads in settled pieces: much slower,
+   and quadratic in a long expression without blanks. Returns
+   None only when both parsers fail; the failure policy lives at the call
    sites (the CLI reports an error, persistence loads an empty buffer).
    Only the writer's final newline is stripped (see persist); all other
    edge whitespace is content — leading/trailing blank lines round-trip. */
 let parse_text = (~source: string, ~root, text: string): option(Zipper.t) => {
   let text = StringUtil.strip_final_newline(text);
-  switch (
-    FastParse.parsed_of_text(
-      ~materialize=Triggers.invoked_projector,
-      ~collect_refractors=true,
-      ~root,
-      text,
-    )
-  ) {
-  | Ok({segment, refractors}) =>
-    /* Caret starts at the TOP: unzip's default direction (Right) leaves
-       the caret after the whole program, and the editor scrolls the caret
-       into view on display — a freshly loaded slide would open at the
-       bottom.
-
-       Regrout as edits do: the append-a-hole retry strips the trailing
-       hole, and printing a hole-less fragment drops its refractors
-       (Segment.skel fails). First save adds the final marker. */
-    Some(
-      Zipper.unzip(~direction=Left, segment)
-      |> Zipper.remold_regrout(Left, ~root)
-      |> Triggers.apply_refractors(refractors),
-    )
+  switch (fast_load(~root, text)) {
+  | Ok((_, z)) => Some(z)
   | Error(why) =>
     /* MarkerParse subsumes the plain typing parse and also turns
        `¿`/`⧖` markers back into Grout (fast-path bails land here). Console-visible: every slow parse names itself. */
-    print_endline(
-      "SLOW PARSE ("
-      ++ source
-      ++ ", "
-      ++ string_of_int(String.length(text))
-      ++ " chars): "
-      ++ why
-      ++ " | head: "
-      ++ String.sub(text, ~pos=0, ~len=min(60, String.length(text))),
-    );
+    prerr_endline(slow_parse_note(~source, ~why, text));
     switch (MarkerParse.of_text(~root, text)) {
     | None => None
     | Some(z) =>
@@ -111,7 +175,7 @@ let from_backup_text = (backup_text: string, ~root): Zipper.t =>
   switch (parse_text(~source="persistence load", ~root, backup_text)) {
   | Some(z) => z
   | None =>
-    print_endline("PARSE FAILED (persistence load): loading empty buffer");
+    prerr_endline("PARSE FAILED (persistence load): loading empty buffer");
     Zipper.init();
   };
 
@@ -120,10 +184,20 @@ let unpersist = (persisted: t, ~root) =>
     from_backup_text(persisted.backup_text, ~root);
   } else {
     try(Sexplib.Sexp.of_string(persisted.zipper) |> Zipper.t_of_sexp) {
+    /* Exceptions are an open type, and whichever one decoding raises, the
+       backup text is what there is left to load. */
     | _ =>
-      print_endline(
+      prerr_endline(
         "Warning: using backup text! Serialization may be for an older version of Hazel.",
       );
       from_backup_text(persisted.backup_text, ~root);
     };
   };
+
+/* For a built-in slide, read the original models only once, and only if
+   the text matches. Keep no parsed editor or generated ids. */
+let changed_from_source = (~root, source) => {
+  let text = StringUtil.strip_final_newline(source.backup_text);
+  let models = lazy(unpersist(source, ~root) |> text_and_models |> snd);
+  changed(~text, ~models);
+};

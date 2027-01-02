@@ -105,17 +105,17 @@ You can use either a global opam switch or a switch local to the Hazel source di
   opam update
   ```
 
-- Install OCaml 5.2.0 (see the
+- Install OCaml 5.4.1 in a switch named `hazel` (see the
   ["Current version" section of `Updating-OCaml-Version.md`](docs/Updating-OCaml-Version.md) for
   why we may not use the newest version of OCaml).
 
   ```sh
-   opam switch create 5.2.0 ocaml-base-compiler.5.2.0
+  opam switch create hazel ocaml-base-compiler.5.4.1
   ```
 
 - Update the current switch (OCaml environment):
   ```sh
-  opam switch 5.2.0
+  opam switch hazel
   eval $(opam env)
   ```
 
@@ -125,7 +125,7 @@ If you are working on multiple OCaml projects, it may be helpful to set up a loc
 
   ```sh
   opam update
-  opam switch create ./ 5.2.0
+  opam switch create ./ ocaml-base-compiler.5.4.1
   eval $(opam env)
   make deps
   ```
@@ -194,6 +194,14 @@ build just leaves the PR link off), but it's also handy for working with PRs
   ```
 
   It is a good idea to run `make deps` whenever you pull new versions of the code from GitHub so you can be sure that you have the latest dependencies installed.
+
+  `make deps` first runs `scripts/opam-repos.sh`, which checks that the current
+  switch has OCaml 5.4.1 and selects two extra opam repositories for that switch
+  only: Jane Street's (pinned to a commit; it has the `v0.18~preview` packages
+  Hazel needs for js_of_ocaml 6, which are not on opam.ocaml.org yet) and
+  `opam-overlay/` from this repository (a few small patches, see
+  [opam-overlay/README.md](opam-overlay/README.md)). None of Hazel's
+  dependencies need OpenSSL.
 
 ## Build and Run Hazel
 

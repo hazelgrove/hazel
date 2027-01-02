@@ -1,6 +1,6 @@
 open Util;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type segment = list(piece)
 and piece =
   | Tile(tile)
@@ -54,7 +54,7 @@ let rec map_piece = (~f_piece, x: piece) => {
  * so it does not match here. */
 let unparenthesize = (piece: piece): segment =>
   switch (piece) {
-  | Tile({form: Form.Compound(Parens), children: [seg], _}) => seg
+  | Tile({ form: Form.Compound(Parens), children: [seg], _ }) => seg
   | _ => [piece]
   };
 
@@ -103,8 +103,16 @@ and piece_to_string =
       ~projector_to_segment,
       t,
     )
-  | Grout({shape: Concave, _}) => concave_holes
-  | Grout({shape: Convex, _}) => holes
+  /* The spaces that a hole stands in for are there, unless a mark is put in
+     their place. */
+  | Grout({ shape, spaces, _ }) =>
+    let hole =
+      switch (shape) {
+      | Concave => concave_holes
+      | Convex => holes
+      };
+    String.for_all(hole, ~f=Char.equal(' '))
+      ? String.make(max(spaces, String.length(hole)), ' ') : hole;
   | Secondary(w) => Secondary.get_string(w.content)
   | Projector(p) =>
     segment_to_string(
