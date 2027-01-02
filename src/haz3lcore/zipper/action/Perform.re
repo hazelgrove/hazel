@@ -509,32 +509,25 @@ let act =
     | None =>
       /* console-visible paste telemetry (dev): which parser ran and why */
       let n = string_of_int(String.length(clipboard)) ++ " chars";
-      switch (Parser.fast_paste(clipboard, z, ~root)) {
+      switch (Parser.paste_apart(clipboard, z, ~root)) {
       | Ok(z) =>
-        print_endline("FastParse paste (" ++ n ++ "): linear path");
+        print_endline("Paste (" ++ n ++ "): linear path");
         ok(z);
       | Error(why) =>
-        print_endline("FastParse paste fallback (" ++ n ++ "): " ++ why);
-        (
-          Parser.can_splice_paste(clipboard, z, ~root)
-            ? Parser.splice_paste(clipboard, z, ~root)
-            /* Typed over what is selected, a bracket or a quote would go
-               around it, which pasted text replaces. Read the first key
-               before joining the two sides. Otherwise replacing the space in
-               `hint a` starts by turning the keyword into `hinta`. */
-            : {
-              let (z, parts) =
-                Selection.is_empty(z.selection)
-                  ? (z, None)
-                  : Zipper.normalize_and_destroy_selection(
-                      z,
-                      ~replacement=clipboard,
-                      ~root,
-                    );
-              paste_text(clipboard, z, parts, ~root);
-            }
-        )
-        |> return(CantPaste);
+        print_endline("Paste (" ++ n ++ "): typed in, as " ++ why);
+        /* Typed over what is selected, a bracket or a quote would go
+           around it, which pasted text replaces. Read the first key
+           before joining the two sides. Otherwise replacing the space in
+           `hint a` starts by turning the keyword into `hinta`. */
+        let (z, parts) =
+          Selection.is_empty(z.selection)
+            ? (z, None)
+            : Zipper.normalize_and_destroy_selection(
+                z,
+                ~replacement=clipboard,
+                ~root,
+              );
+        paste_text(clipboard, z, parts, ~root) |> return(CantPaste);
       };
     };
   | Cut =>

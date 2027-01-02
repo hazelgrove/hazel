@@ -40,7 +40,6 @@ let to_pieces:
    regrouted as a whole: that can move a hole at the very end. */
 let to_segment:
   (~min_segment_size: int=?, string, ~root: Sort.t) => option(Segment.t);
-
 /* Only the assistant's fallback is limited. Tests can set a smaller
    limit and observe work at the boundaries of actual typing steps. */
 let recovery_limit: int;
@@ -50,8 +49,9 @@ type read_error =
 let recover:
   (~limit: int=?, ~observe: int => unit=?, string, ~root: Sort.t) =>
   Core.result((Segment.t, Refractors.RefractorList.t), read_error);
-let fast_paste:
+/* The text put in at the caret as one piece, in time linear in its length, if
+   it stands by itself there: then settling this gives what typing it gives,
+   up to ids. Otherwise why it does not. */
+let paste_apart:
   (string, Zipper.t, ~root: Sort.t) => Core.result(Zipper.t, string);
-let can_splice_paste: (string, Zipper.t, ~root: Sort.t) => bool;
-let splice_paste: (string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
 let to_term: (string, ~root: Sort.t) => option(Language.Exp.t);

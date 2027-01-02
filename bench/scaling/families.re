@@ -706,6 +706,38 @@ let typed_open = ((name, opening)): t => {
   probed: false,
 };
 
+/* Pastes of many items with the caret inside forms that are closed, between
+   [before] and [after]. Typed in a character at a time, as text that does not
+   stand by itself has to be, they grow as n^2: 12.5 s for 1000 into `[0|]`
+   (#3288). */
+type paste = {
+  before: string,
+  after: string,
+  items: int => string,
+};
+
+let pastes: list(paste) = {
+  let items = (sep, n) => String.concat(sep, List.init(n, string_of_int));
+  let paste = (before, after, items) => {
+    before,
+    after,
+    items,
+  };
+  let more = n => ", " ++ items(", ", n);
+  [
+    paste("[", "]", items(", ")),
+    paste("[0", "]", more),
+    paste("[0, ", "1]", n => items(", ", n) ++ ", "),
+    paste("[0", ", 1]", n => "," ++ items(",", n)),
+    paste("[0", "\n]", n => ",\n" ++ items(",\n", n)),
+    paste("(", ")", items(", ")),
+    paste("f(", ")", items(", ")),
+    paste("(a=", ")", n => items(", ", n) ++ ", "),
+    paste("[[1], [2", "], [3]]", more),
+    paste("let f = fun x -> (x", ") in f(1)", more),
+  ];
+};
+
 let editor_families: list(t) = [
   {
     name: "typed let chain",

@@ -30,6 +30,9 @@ let symbolic_edge: (Util.Direction.t, Token.t, Zipper.t) => bool;
 let will_merge: Zipper.t => option((Token.t, Token.t));
 let read_on: (Zipper.t, ~root: Sort.t) => Zipper.t;
 let merge_or_noop: (Zipper.t, ~root: Sort.t) => Zipper.t;
+/* With the caret inside `[]`, `()` or `{}`, which is one token: the caret
+ * between two brackets, as typing there makes them. None anywhere else. */
+let open_empty_brackets: (Zipper.t, ~root: Sort.t) => option(Zipper.t);
 /* Text actually covered by the selection: a char-level selection keeps whole
  * boundary pieces in `selection.content`, so trim their unselected parts.
  * As it goes between the given quotes. */
