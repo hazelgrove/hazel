@@ -728,6 +728,73 @@ let undo_redo_across_mode_clears_jumps =
     );
   });
 
+let dormant_after_undo =
+  TestStore.with_clean_store(() => {
+    let m = Test_Undo.mk_model();
+    let settings = m.current.globals.settings.core;
+    let pad_a = pad("A", Test_Editing.mk_zipper("a¦bc"));
+    let pad_b = pad("B", Test_Editing.mk_zipper("d¦ef"));
+    ScratchMode.Persist.save_current(
+      ~autosave=false,
+      "scratch",
+      {
+        current: 0,
+        scratchpads: [pad_a, pad_b],
+      },
+    );
+    ScratchMode.Persist.save_current(
+      ~autosave=false,
+      "scratch",
+      {
+        current: 1,
+        scratchpads: [pad_a, pad_b],
+      },
+    );
+    ScratchMode.Persist.save_meta(
+      "scratch",
+      {
+        current: 0,
+        names: ["A", "B"],
+      },
+    );
+    let loaded =
+      ScratchMode.Persist.load_all(
+        "scratch",
+        ~settings,
+        ~default_names=["A", "B"],
+        ~default_current=0,
+      );
+    let m = {
+      ...m,
+      current: {
+        ...m.current,
+        editors: Scratch(loaded),
+      },
+    };
+    let edited_a = apply(m, Test_Undo.insert("1"));
+    let on_b =
+      go(
+        edited_a,
+        [Test_SaveLeft.slide(1), edit(Move(Local(Right, ByChar)))],
+      );
+    let back_on_a = apply(on_b, Test_SaveLeft.slide(0));
+    let undone = apply(back_on_a, Test_Undo.undo);
+    check(
+      bool,
+      "Undo restores dormant placeholder for B",
+      true,
+      List.nth_exn(Test_SaveLeft.scratchpads(undone).scratchpads, 1).dormant,
+    );
+    let returned = apply(undone, back);
+    check(
+      int,
+      "Back switches to hydrated B",
+      1,
+      Test_SaveLeft.scratchpads(returned).current,
+    );
+    same_place("Back lands on B's saved caret", on_b, returned);
+  });
+
 let tests = (
   "Jump history",
   [
@@ -743,6 +810,11 @@ let tests = (
       "cross-mode undo and redo clear jump history",
       `Quick,
       undo_redo_across_mode_clears_jumps,
+    ),
+    test_case(
+      "Back hydrates a dormant scratchpad restored by Undo",
+      `Quick,
+      dormant_after_undo,
     ),
     test_case("independent undo and redo", `Quick, undo_redo),
     test_case("skip a deleted slide", `Quick, slides),

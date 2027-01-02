@@ -416,14 +416,14 @@ module Persist = {
   let hydrate_current = (~settings, prefix: string, model: Model.t): Model.t => {
     let sp = List.nth_exn(model.scratchpads, model.current);
     if (sp.dormant) {
+      let loaded = {
+        ...load_scratchpad(~settings, prefix, sp.name),
+        session_id: sp.session_id,
+      };
       {
         ...model,
         scratchpads:
-          Util.ListUtil.put_nth(
-            model.current,
-            load_scratchpad(~settings, prefix, sp.name),
-            model.scratchpads,
-          ),
+          Util.ListUtil.put_nth(model.current, loaded, model.scratchpads),
       };
     } else {
       model;
