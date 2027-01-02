@@ -64,18 +64,11 @@ let parse_table_tests = {
             [Some("x"), Some("y")],
             headers,
           );
-          check(int, "row count", 2, List.length(rows));
           check(
-            int,
-            "col count row 0",
-            2,
-            List.length(List.nth_exn(rows, 0)),
-          );
-          check(
-            int,
-            "col count row 1",
-            2,
-            List.length(List.nth_exn(rows, 1)),
+            list(list(testable_exp)),
+            "each cell stays in its row and column",
+            [[G.int(1), G.int(2)], [G.int(3), G.int(4)]],
+            rows,
           );
         | None => fail("Expected Some table data")
         };
@@ -140,7 +133,7 @@ let parse_table_tests = {
             Exp.map_term(
               ~f_typ=
                 (continue, ty) => {
-                  switch (ty.term) {
+                  switch (Language.Typ.written_term(ty)) {
                   | Unknown(Hole(Invalid(_))) => found := true
                   /* Only this invalid hole marks failed resolution.
                      The walk still visits every type's children. */
@@ -433,7 +426,7 @@ let type_utility_tests = {
             bool,
             "is Float",
             true,
-            switch (col_ty.term) {
+            switch (Typ.written_term(col_ty)) {
             | Atom(Float) => true
             | _ => false
             },
@@ -599,6 +592,7 @@ let mk_info = (elaborated: option(Exp.t)): ProjectorBase.info => {
   statics: None,
   dynamics: None,
   elaborated,
+  program_value: false,
   utility: ProjectorInfo.utility_shown,
 };
 
@@ -806,19 +800,20 @@ let tests = (
         let parse = text =>
           Parser.to_term(text, ~root=Sort.Exp) |> Option.value_exn;
         switch (TableCore.parse_table(~ctx, parse(source))) {
-        | Some((
-            _,
-            [[{ term: Asc(inner, { term: Sig(Closed(s)), _ }), _ }, _]],
-          )) =>
-          Equality.syntactic.exp(
-            Exp.strip_wrappers(inner),
-            Exp.strip_wrappers(parse(cell)),
-          )
-          && Option.exists(
-               Sig.find_value(Typ.sig_members(~ctx, Closed(s)), "x"),
-               ~f=actual =>
-               Typ.equal_up_to_aliases(ctx, actual, ty)
-             )
+        | Some((_, [[{ term: Asc(inner, cast), _ }, _]])) =>
+          switch (Typ.written_term(cast)) {
+          | Sig(Closed(s)) =>
+            Equality.syntactic.exp(
+              Exp.strip_wrappers(inner),
+              Exp.strip_wrappers(parse(cell)),
+            )
+            && Option.exists(
+                 Sig.find_value(Typ.sig_members(~ctx, Closed(s)), "x"),
+                 ~f=actual =>
+                 Typ.equal_up_to_aliases(ctx, actual, ty)
+               )
+          | _ => false
+          }
         /* Each generated row must expose the first field under its closed cast. */
         | _ => false
         };

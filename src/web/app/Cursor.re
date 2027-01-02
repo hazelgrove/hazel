@@ -41,6 +41,8 @@ let map_opt = (f: 'a => option('b), cursor) => {
   contextual_actions: cursor.contextual_actions,
 };
 
+let has_caret = cursor => Option.is_some(cursor.editor);
+
 let empty = {
   info: None,
   inspected: None,
@@ -61,9 +63,29 @@ let empty = {
 let indicated_id = (cursor: cursor(_)): option(Id.t) =>
   Option.map(~f=Piece.id, cursor.indicated_piece);
 
+let indicated_projector = (cursor: cursor(_)): option(Base.projector) =>
+  switch (cursor.indicated_piece) {
+  | Some(Projector(pr)) => Some(pr)
+  | Some(Tile(_) | Grout(_) | Secondary(_))
+  | None => None
+  };
+
 let with_actions = (actions: list(ContextualAction.t), cursor) => {
   ...cursor,
   contextual_actions: cursor.contextual_actions @ actions,
 };
 
 let (let+) = (cursor, f) => map(f, cursor);
+
+/* An incomplete term can have a visible piece with no entry in statics. */
+let syntax_label = (piece: option(Piece.t)) =>
+  switch (piece) {
+  | None
+  | Some(Secondary(_)) => "Whitespace or Comment"
+  | Some(Grout({ shape: Convex, _ })) => "Empty hole"
+  | Some(Grout({ shape: Concave, _ })) => "Missing operator"
+  | Some(Projector(p)) =>
+    "Projector (" ++ ProjectorCore.Kind.name(p.kind) ++ ")"
+  | Some(Tile(t)) =>
+    "Syntax " ++ String.concat(~sep=" ", Tile.effective_label(t))
+  };

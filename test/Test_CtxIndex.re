@@ -233,9 +233,10 @@ let gen_tyvar =
     ),
   );
 
+let gen_atom = QCheck.Gen.oneof_list([(Int: Atom.cls), Bool]);
 let gen_entry: QCheck.Gen.t(Ctx.entry) =
   QCheck.Gen.(
-    let atom = oneof_list([(Int: Atom.cls), Bool]) >|= Typ.fresh_atom;
+    let atom = gen_atom >|= Typ.fresh_atom;
     /* Values that may be modules and values that are not. */
     let typ = oneof([atom, return(Typ.fresh(Unknown(Internal)))]);
     let var = (name, typ): Ctx.var_entry => {
@@ -360,7 +361,7 @@ let gen_step: QCheck.Gen.t((string, Ctx.t => (Ctx.t, list(Ctx.entry)))) =
               (ctx: Ctx.t) => {
                 let onto = extend_all(Ctx.empty, onto);
                 (
-                  Ctx.retail(~from=ctx, ~onto, extend_all(ctx, es))
+                  Ctx.retail(~from=ctx, ~onto, (), extend_all(ctx, es))
                   |> Option.value_exn,
                   List.rev(es) @ onto.entries,
                 );
@@ -390,6 +391,20 @@ let gen_step: QCheck.Gen.t((string, Ctx.t => (Ctx.t, list(Ctx.entry)))) =
     ])
   );
 
+/* A scope can contain both a real $hole and an unfinished expression. */
+let gen_co_ctx = bindings =>
+  QCheck.Gen.(
+    map2(
+      (uses, has_hole) =>
+        CoCtx.{
+          uses,
+          has_hole,
+        },
+      bindings,
+      bool,
+    )
+  );
+
 /* Compare the temporary index in CoCtx.union with reading off all uses
    of each name, including repeated names within a single input. */
 let union_keeps_uses = {
@@ -404,8 +419,9 @@ let union_keeps_uses = {
             },
           oneof_list([(Int: Atom.cls), Bool]),
         );
-      let binding = pair(gen_name, list_size(0 -- 3, use));
-      list_size(0 -- 6, list_size(0 -- 5, binding))
+      let binding =
+        pair(oneof([gen_name, pure("$hole")]), list_size(0 -- 3, use));
+      list_size(0 -- 6, gen_co_ctx(list_size(0 -- 5, binding)))
     );
   QuickAndSlow.law(
     ~quick=50,
@@ -413,7 +429,7 @@ let union_keeps_uses = {
     "a co-context union keeps names and all their uses in order",
     QCheck.make(~print=QCheck.Print.list(CoCtx.show), cases),
     ctxs => {
-      let bindings = List.concat(ctxs);
+      let bindings = List.concat_map(ctxs, ~f=(c: CoCtx.t) => c.uses);
       let names =
         List.map(bindings, ~f=fst)
         |> List.stable_dedup(~compare=String.compare)
@@ -423,8 +439,9 @@ let union_keeps_uses = {
           String.equal(name, n) ? entries : []
         );
       let merged = CoCtx.union(ctxs);
-      List.equal(String.equal, names, List.map(merged, ~f=fst))
-      && List.for_all(merged, ~f=((n, entries)) =>
+      Bool.equal(merged.has_hole, List.exists(ctxs, ~f=c => c.has_hole))
+      && List.equal(String.equal, names, List.map(merged.uses, ~f=fst))
+      && List.for_all(merged.uses, ~f=((n, entries)) =>
            List.equal(phys_equal, uses(n), entries)
          );
     },
@@ -434,15 +451,17 @@ let union_keeps_uses = {
 /* Every name of [extra] and [local] appears once, with an empty use list. */
 let has_exact_program_names =
     (extra: CoCtx.t, local: CoCtx.t, result: CoCtx.t) => {
-  let keys = List.map(result, ~f=fst);
-  let expected = List.map(extra @ local, ~f=fst) |> String.Set.of_list;
-  List.length(keys) == Set.length(expected)
+  let keys = List.map(result.uses, ~f=fst);
+  let expected =
+    List.map(extra.uses @ local.uses, ~f=fst) |> String.Set.of_list;
+  Bool.equal(result.has_hole, extra.has_hole || local.has_hole)
+  && List.length(keys) == Set.length(expected)
   && String.Set.equal(String.Set.of_list(keys), expected)
-  && List.for_all(result, ~f=((_, uses)) => List.is_empty(uses));
+  && List.for_all(result.uses, ~f=((_, uses)) => List.is_empty(uses));
 };
 
 /* [prev] is physically a tail of [next]. */
-let rec shares_tail = (prev: CoCtx.t, next: CoCtx.t): bool =>
+let rec shares_tail = (prev, next): bool =>
   phys_equal(prev, next)
   || (
     switch (next) {
@@ -453,7 +472,9 @@ let rec shares_tail = (prev: CoCtx.t, next: CoCtx.t): bool =>
 
 let program_names_law = {
   let gen_names =
-    QCheck.Gen.(list_size(0 -- 5, map(name => (name, []), gen_name)));
+    gen_co_ctx(
+      QCheck.Gen.(list_size(0 -- 5, map(name => (name, []), gen_name))),
+    );
   QuickAndSlow.law(
     ~quick=50,
     ~count=500,
@@ -474,13 +495,16 @@ let program_names_law = {
         | [] => true
         | [local, ...rest] =>
           let result = collect(local);
-          let key_set = String.Set.of_list(List.map(result, ~f=fst));
+          let key_set = String.Set.of_list(List.map(result.uses, ~f=fst));
           let grew =
             Option.for_all(prev, ~f=p =>
-              List.for_all(p, ~f=((k, _)) => Set.mem(key_set, k))
+              List.for_all(p.uses, ~f=((k, _)) => Set.mem(key_set, k))
             );
           has_exact_program_names(extra, local, result)
-          && (!grew || Option.for_all(prev, ~f=p => shares_tail(p, result)))
+          && (
+            !grew
+            || Option.for_all(prev, ~f=p => shares_tail(p.uses, result.uses))
+          )
           && check(Some(result), rest);
         };
       check(None, steps);
@@ -534,14 +558,14 @@ let random_ctxs =
 
 /* --- Ctx.added_bindings: what was put in front of a ctx --- */
 
-let var = (name): Ctx.entry =>
-  VarEntry({
-    name: TyVar.of_written(name),
-    id: Id.mk(),
-    typ: Typ.fresh_atom(Int),
-    custom_statics: None,
-    known: Known.nothing,
-  });
+let var_entry = (~atom=(Int: Atom.cls), name): Ctx.var_entry => {
+  name: TyVar.of_written(name),
+  id: Id.mk(),
+  typ: Typ.fresh_atom(atom),
+  custom_statics: None,
+  known: Known.nothing,
+};
+let var = (~atom=?, name) => Ctx.VarEntry(var_entry(~atom?, name));
 
 let check_added = (what, expected, ~after, ~before) =>
   check(
@@ -621,12 +645,84 @@ let sample = ctxs => {
   List.filteri(ctxs, ~f=(i, _) => i mod step == 0);
 };
 
+/* Under any common bindings, probes may reuse a copy of an ordinary
+   binding but only the original livelit, even with the same callbacks. */
+let binding_identity = ((before, after, name, l: LivelitCtx.raw_livelit)) => {
+  let base = extend_all(Ctx.empty, before);
+  let context = middle => extend_all(extend_all(base, middle), after);
+  let x = var_entry(name);
+  let copy = {
+    ...x,
+    typ: Typ.with_term(x.typ, Typ.written_term(x.typ)),
+  };
+  let other = {
+    ...l,
+    name: l.name,
+  };
+  let original = context([VarEntry(x), LivelitEntry(l)]);
+  let agrees = entries => {
+    let ctx = context(entries);
+    Ctx.same_entries(original, ctx) && Ctx.same_entries(ctx, original);
+  };
+  let differs = entries => {
+    let ctx = context(entries);
+    !Ctx.same_entries(original, ctx) && !Ctx.same_entries(ctx, original);
+  };
+  agrees([VarEntry(copy), LivelitEntry(l)])
+  && differs([VarEntry(x), LivelitEntry(other)])
+  && differs([
+       VarEntry(x),
+       LivelitEntry({
+         ...l,
+         expand: e => l.expand(e),
+       }),
+     ])
+  && differs([var(name), LivelitEntry(l)])
+  && differs([LivelitEntry(l), VarEntry(x)])
+  && differs([VarEntry(x)])
+  && differs([VarEntry(x), LivelitEntry(l), LivelitEntry(l)]);
+};
+
+let common_bindings =
+  QCheck.make(
+    ~print=es => String.concat(~sep=", ", List.map(es, ~f=entry_name)),
+    QCheck.Gen.(list_size(0 -- 8, gen_entry)),
+  );
+
+let binding_law =
+  QuickAndSlow.law(
+    ~quick=50,
+    ~count=1000,
+    "probe bindings distinguish sites, order and livelit identity under common extensions",
+    QCheck.quad(
+      common_bindings,
+      common_bindings,
+      QCheck.make(~print=Fn.id, gen_name),
+      QCheck.make(
+        ~print=(l: LivelitCtx.raw_livelit) => l.name,
+        QCheck.Gen.oneof_list(Livelit.livelits),
+      ),
+    ),
+    binding_identity,
+  );
+
 let tests = (
   "Ctx.Index",
   random_ctxs
+  @ binding_law
   @ union_keeps_uses
   @ program_names_law
   @ [
+    test_case(
+      "A hole adds no name to the shared list used for incremental evaluation",
+      `Quick,
+      () => {
+        let single = CoCtx.singleton("$hole", Id.mk(), Typ.fresh_atom(Int));
+        let merged = CoCtx.union([single, CoCtx.hole]);
+        check(bool, "same uses", true, phys_equal(single.uses, merged.uses));
+        check(bool, "contains a hole", true, merged.has_hole);
+      },
+    ),
     test_case(
       "local and builtin types keep distinct sites through shadowing",
       `Quick,

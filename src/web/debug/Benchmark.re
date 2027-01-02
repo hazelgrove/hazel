@@ -1,15 +1,15 @@
 open Util;
 
-let sample_1 = {|# Hazel Language Quick Reference #
+let sample_1 = "# Hazel Language Quick Reference\x20
 
-# Recursive Functions (arrow type annotation required) #
+# Recursive Functions (arrow type annotation required)\x20
 let double_recursively : Int -> Int =
   fun n ->
     if n == 0 then 0
     else double_recursively(n - 1) + 2
 in
 
-# Lists #
+# Lists\x20
 let empty_list : [Int] = [] in
 let non_empty_list : [Int] = 1::2::3::[] in
 let list_literals : [Int] = [1, 2, 3] in
@@ -29,16 +29,16 @@ let has_at_least_two_elements : [Int] -> Bool =
     end
 in
 
-# Strings #
-let string_lits = "Hello, world!" in
-let string_concat = string_lits ++ "!" in
+# Strings\x20
+let string_lits = \"Hello, world!\" in
+let string_concat = string_lits ++ \"!\" in
 
-# Non-empty holes are the red dotted boxes around errors #
-# (you can still run programs with non-empty holes) #
+# Non-empty holes are the red dotted boxes around errors\x20
+# (you can still run programs with non-empty holes)\x20
 let non_empty_hole : Int = true in
 
 2 + 2
-|};
+";
 
 let str_to_inserts = (str: string): list(Editors.Update.t) =>
   List.init(

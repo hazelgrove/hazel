@@ -98,10 +98,11 @@ def processes(events):
 
 
 def read_trace(events, root):
-    """({step: seconds}, seconds of the test processes or None, whether they
-    passed, seconds of the other tests that test-quick runs: those of scripts).
+    """({step: seconds}, seconds of the main test process or None, whether both
+    test processes ran and passed, seconds of the other tests (scripts)).
+    The last field is the separate small-stack test process's seconds or None.
     A step is a build action, named by its main output below `root`."""
-    steps, run, passed, scripts = {}, None, False, 0
+    steps, run, small, passed, scripts = {}, None, None, True, 0
     for targets, args, seconds, code in processes(events):
         # dune gives them relative to the workspace, unless --build-dir is not.
         paths = [os.path.abspath(t) for t in targets]
@@ -109,13 +110,18 @@ def read_trace(events, root):
         # First, as its report may be a target too.
         if args[-1:] == ["-q"] and any(a.endswith("run_node.sh") for a in args):
             # bash's own time has that of the processes it waited for.
-            run, passed = seconds, code == 0
+            run = seconds
+            passed &= code == 0
+        elif "test/junit_tests_small_quick.xml" in inside:
+            small = seconds
+            passed &= code == 0
         elif inside:
             main = next((t for t in inside if t.endswith(".cmo")), inside[0])
             steps[main] = steps.get(main, 0) + seconds
         elif not {"-modules", "-config", "--version", "--build-config"} & set(args):
             scripts += seconds
-    return steps, run, passed, scripts
+    # A cached process contributes no time here. Only compare complete runs.
+    return steps, run, passed and run is not None and small is not None, scripts, small
 
 
 def cached_seconds(entry, own_rate):
@@ -158,6 +164,12 @@ def read_tests(build_dir):
     files = [f for f in written if os.path.dirname(f) == latest]
     count = (1 if latest == f"{build_dir}/default/test"
              else len(glob.glob(f"{latest}/*.log")) if latest else 0)
+    counted = [read_instructions(f"{os.path.dirname(f)}/{os.path.basename(f)[:-6]}.perf")
+               for f in files]
+    return read_cases(files), count, sum(counted) if counted and None not in counted else None
+
+
+def read_cases(files):
     tests = {}
     for file in files:
         with open(file, encoding="utf-8") as f:
@@ -165,9 +177,7 @@ def read_tests(build_dir):
                 suite, name, seconds = line.rstrip("\n").split("\t")
                 test = f"{suite} › {name}"
                 tests[test] = round(tests.get(test, 0) + float(seconds), 4)
-    counted = [read_instructions(f"{os.path.dirname(f)}/{os.path.basename(f)[:-6]}.perf")
-               for f in files]
-    return tests, count, sum(counted) if counted and None not in counted else None
+    return tests
 
 
 def read_instructions(file):
@@ -189,16 +199,22 @@ def measure(args):
     trace = subprocess.run(["dune", "trace", "cat"], stdout=subprocess.PIPE,
                            text=True, check=True).stdout
     root = os.path.abspath(f"{args.build_dir}/default")
-    ran, run_secs, passed, scripts = read_trace(trace.split("\n"), root)
+    ran, run_secs, passed, scripts, small = read_trace(trace.split("\n"), root)
     if run_secs is None:
         # What is on disk is of an earlier run.
         tests, shards, instructions = {}, 0, None
-        print("The quick tests did not run here (dune had their result, or the build "
-              "stopped before them): there are no times of the run.")
+        if small is None:
+            print("The quick tests did not run here (dune had their result, or the build "
+                  "stopped before them): there are no times of the run.")
     else:
         tests, shards, instructions = read_tests(args.build_dir)
     run = {"secs": run_secs and round(run_secs, 1), "passed": passed,
            "instructions": instructions, "tests": tests}
+    if small is not None:
+        tests.update(read_cases(glob.glob(f"{root}/test/junit_tests_small_quick.times")))
+        # Only run_node.sh counts instructions. Keep its denominator for calibration.
+        run["counted_secs"] = run["secs"]
+        run["secs"] = round((run_secs or 0) + small, 1)
     own_rate = rate(run)
     steps = with_cached(ran, root, history, own_rate)
     data = {"version": VERSION, "head": args.head, "kind": machine(), "shards": shards,
@@ -341,7 +357,8 @@ def same_steps(base, head):
 def rate(run):
     """Instructions per second: how fast the machine ran the tests. Instructions
     hardly vary, whatever the machine; seconds do by half."""
-    return run["instructions"] / run["secs"] if run["instructions"] and run["secs"] else None
+    seconds = run.get("counted_secs", run["secs"])
+    return run["instructions"] / seconds if run["instructions"] and seconds else None
 
 
 def on_machine_of(base, head):

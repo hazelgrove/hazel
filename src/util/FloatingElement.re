@@ -177,8 +177,19 @@ let measure_one = (el: Js.t(Dom_html.element)): option(unit => unit) => {
         (Js.to_float(rect##.top), Js.to_float(rect##.bottom)),
       );
       let origin_top = fst(snd(spans));
-      let local_top = get_data_float(el, "local-top");
-      let local_left = get_data_float(el, "local-left");
+      let (local_left, local_top) =
+        switch (get_data_string(el, "pointer")) {
+        | Some(element) =>
+          OpenMenu.local_anchor(
+            ~origin=(fst(fst(spans)), origin_top),
+            element,
+          )
+          |> Option.value(~default=(0., 0.))
+        | None => (
+            get_data_float(el, "local-left"),
+            get_data_float(el, "local-top"),
+          )
+        };
       /* Raised completion flags stay in the viewport while their pole
          still reaches a visible caret. Other floating elements opt out. */
       let min_top =

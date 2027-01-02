@@ -164,7 +164,7 @@ This is why the cursor inspector can show things like "Expected a variable of so
 - `Rule.t` (in `Rule.re`) enumerates **every rule across every supported rule set**, with names following a `sort_judgement_form` convention (e.g. `T_Plus`, `S_Ap`, `A_Case`, `E_If_T`, `V_Num`, `TV_Arrow`, `C_UnkL`, `Truth_I`, `Assumption`, `Implies_I`, …).
 - `RuleImage.t` (in `RuleImage.re`) is the **display-level** image of a rule used in the UI (the rule's "icon" as it appears in command-palette listings and node labels). `RuleImage.to_rule(rule_set, image)` resolves an image to a concrete `Rule.t` *given a specific rule set*, handling rule-set-specific remappings (e.g. `T_LetAnn` is remapped to `T_LetAnn_TV` in `RecursiveALFA` where it needs an extra type-validity premise).
 - `RuleImage.rule_set` enumerates the supported rule sets: `PropositionalLogic`, `AL`, `ALB`, `ALF`, `ALFp`, `ALFA`, `RecursiveALFA`, `GradualALFA`. Each exercise pins one rule set (`DerivationExercise.spec.rule_set`), and scratch slides default to `PropositionalLogic` (changeable from the Rule Set cell).
-- `RuleImage.all_rules_of_rule_set(rule_set)` filters the universe of rules to those available in a given rule set — used to populate the command-palette list.
+- `RuleImage.all_rules_of_rule_set(rule_set)` pairs each available rule image with the rule it denotes in that set.
 
 ### Rule specifications (`RuleSpec.re`)
 
@@ -203,9 +203,13 @@ E_Plus => {
 Verification walks a spec term and the user's concrete derivation term **in lockstep**, binding each spec-side `Var(s)` to whatever subterm it matched against, then runs the side-condition tests against that binding:
 
 1. `go_spec` recurses structurally; constructors must match, and `Var(s)` calls `register(s)`.
-2. `register(s)` binds `s` to the matched `specced = (spec_term, user_term)` on first sight, and on subsequent sights requires the `user_term` to be `Drv.Any.eq` to the previously-bound term (producing `NotEqual(...)` otherwise).
+2. `register(s)` keeps incomplete matches for `s` until a complete occurrence fixes its value and reports `NotEqual` when matches disagree. Contexts must have the same hypotheses in any order (`Drv.Exp.eq_ctx`). Other terms use `Drv.Any.eq`, which allows consistent renaming of bound variables.
 3. Structural mismatches produce `FailMatch(specced)` (via `failunbox`). Arity mismatches in premise counts produce `Mismatch(expected, actual)`.
-4. Once `go_spec` is done, `go_test` evaluates each `RuleFormula.t(bool)` against the binding map and produces `FailTest(map, test)` on failure.
+4. After a partial match, `go_test` still checks side conditions whose inputs are known. A failed `EqCtx` can earn partial credit if filling blanks makes the extended context agree with the premise.
+
+`Subst` and `SubstPair` replace only free occurrences and rename binders to prevent capture. Pair substitution is simultaneous. Each branch of a case has its own scope.
+
+`Binds` adds a hypothesis for a variable. The body context must agree with the extended context, including when a variable shadows an older assumption. `T_Fun`, `T_Let` and `T_Fix` require a plain variable so an annotated binder goes through the annotated rule, including the type-validity premise in RecursiveALFA. Other binding checks compare any annotation with the type of the hypothesis. Evaluation ignores annotations.
 
 The final `res = list(failure)` is then classified:
 
@@ -213,7 +217,7 @@ The final `res = list(failure)` is then classified:
 - All failures are "hole-in-the-right-place" → `PartialCorrect(specced)` (the user's tree is consistent with the rule modulo one or more `?` holes)
 - Otherwise → `Incorrect(first_failure)`
 
-"Partial correct" detection lives in `RuleVerify.partial_correct_specced`; it essentially asks "is every failure just a `FailMatch`/`FailUnbox`/`NotEqual` where the user-side term is a hole?" — if so, filling the hole could plausibly finish the proof.
+`RuleVerify.partial_correct_specced` locates the incomplete match for the editor. Repeated contexts and context extensions both use `fillable_ctx` to check whether the hypotheses can agree.
 
 ### Grading (`DrvGrading.re`)
 
@@ -241,14 +245,14 @@ Each deduction node is a three-row layout:
 ```
   ┌──────── premises (child deductions) ────────┐
   │                                             │
-  ├─── horizontal bar + rule label (click to open ninja-keys-rules palette)
+  ├─── horizontal bar + rule label (choose Switch Rule from the label’s menu)
   │
   └──────── conclusion (a single CellEditor) ───┘
 ```
 
-`NinjaKeys.open_command_palette(~rule_set, ~pos, ~inject)` pops a ninja-keys palette of available rules (filtered by `all_rules_of_rule_set`) when the user clicks the rule label.
+`NinjaKeys.open_command_palette` opens the rule picker. After each successful render the palette requests a page redraw. `HoverRuleSpec.view` reads the active action while the palette is visible and uses its resolved rule for the preview. Confirming the choice applies the rule image to the selected proof node.
 
-`DrvCursorInspector` shows, for a node under the cursor, the chosen rule's spec via `HoverRuleSpec.view` — rendering the spec's premises and conclusion through `DrvExplainThis.exp_show` and side-conditions through `DrvExplainThis.test_show` (both of which build a read-only `Editor.Model.mk(..., ~root=Drv(Jdmt))` and reuse `CodeWithStatics.View.view` for syntax highlighting).
+The preview and the inspector share `DrvExplainThis.deduction_view`. It renders the premises and conclusion through `exp_show` and the side conditions through `test_show`. Both use read-only editors with `CodeWithStatics.View.view` for syntax highlighting.
 
 Highlight colors between the spec view and the user's derivation come from `ColorSteps` applied to `RuleVerify.specced` ids, so hovering a spec-side `e` lights up the user's matched subterm and vice versa.
 
@@ -289,11 +293,10 @@ Everything else inside a `DrvQuote` is carried through evaluation as-is. The res
 
 ### Persistence
 
-A derivation exercise's persistent form (`DerivationExercise.persistent_state = p(PersistentZipper.t)`) stores:
+A derivation has two persistent forms, both in `src/web/derivation/DerivationExercise.re`:
 
-- Title, module name, prompt, max points, rule-set selection.
-- Prelude and setup zippers.
-- Trees: nested `abbr_trees(deduction(PersistentZipper.t))`, i.e. per-node judgement zippers plus the rule choice.
+- `persistent_state` holds everything. It is for derivation slides and the shipped examples, which no exercise is behind.
+- `Saved.t` is a student's or instructor's work on an exercise. It records changes to cells, title, module name, prompt and rule set. In the current `Saved.t` format, untouched cells follow corrections to the exercise. A starter premise carries its original position through edits to the proof. New and copied cells are saved in full. Hazel refuses submissions in other formats. A student export omits instructor changes. The grader uses the assigned prelude, goal, rule set and maximum points.
 
 The `.ml` example files in `src/web/derivation/examples/` and `src/web/exercises/examples/` are the serialized form (one giant OCaml-literal record). They are loaded on app start by `Init.re`.
 
@@ -390,7 +393,7 @@ Regardless of which case you're in:
 | `src/language/term/TermBase.re`              | `DrvQuote(drv, sort)` / `DrvQuoteTy(sort)` constructors in Exp/Typ        |
 | `src/language/statics/Statics.re`            | `drv_to_info_map` — statics for every `Drv.Any.t` node                    |
 | `src/language/statics/Info.re`               | `InfoDrv`, `refine_sort_from_mold` helper                                 |
-| `src/language/term/Typ.re`                   | `DrvQuoteTy` type, `DrvSort.to_string` in pretty-printing                 |
+| `src/language/term/TypMessage.re`            | `DrvSort.to_string` when printing `DrvQuoteTy`                             |
 | `src/language/dynamics/transition/Transition.re` | `drv_transition`, `DrvQuote` traversal during evaluation             |
 | `src/haz3lcore/TyDi/TyDiForms.re`            | Drv-sort autocompletion (`leading_drv_exp`, `infix_drv_exp`, …)           |
 | `src/haz3lcore/pretty/ExpToSegment.re`       | `drv_exp_to_pretty`, `drv_typ_to_pretty`, `drv_formula_to_pretty`         |
@@ -404,7 +407,7 @@ Regardless of which case you're in:
 | `src/web/derivation/DrvGrading.re`           | `ProofTree` + `VerifiedTree` — turns editor trees into graded `info` trees |
 | `src/web/derivation/DrvCursorInspector.re`   | Cursor inspector panel content for a derivation node                      |
 | `src/web/derivation/DrvExplainThis.re`       | Spec/formula rendering used in the Explain-This pane                      |
-| `src/web/derivation/HoverRuleSpec.re`        | Hover preview of a rule's spec                                            |
+| `src/web/derivation/HoverRuleSpec.re`        | Preview of the active rule                                               |
 | `src/web/view/DerivationExerciseMode.re`     | The main derivation-mode view (cell layout, tree rendering, ninja keys)   |
 | `src/web/app/common/Icons.re`                | `entail` icon used in the scratchpad toolbar                              |
 

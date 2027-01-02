@@ -37,6 +37,16 @@ ALLOWED = {
     # The page's timers are played back by the test.
     ("test/Test_LoadTimeline.re", "var setInterval = function (f) { ticks.push(f); return f; };"),
     ("test/Test_LoadTimeline.re", "var setTimeout = function (f) { timeouts.push(f); };"),
+    ("test/Test_Pointer.re", '[("setTimeout", Js.Unsafe.inject(Js.wrap_callback(schedule)))],'),
+    ("test/Test_LateResults.re", '("setTimeout", Js.Unsafe.inject(Js.wrap_callback(set_timer))),'),
+    ("test/Test_LiveDrawers.re", '("setTimeout", Js.Unsafe.eval_string("(f => f())")),'),
+    # Choose a point at which to freeze the virtual browser clock.
+    ("test/layout_browser.js", "await page.clock.pauseAt(new Date(Date.now() + 1000));"),
+    # Interactive measurements only. The browser benchmark reports the
+    # time to paint a key and has no assertion about elapsed time.
+    ("bench/scaling/typing.js", "const start = performance.now();"),
+    ("bench/scaling/typing.js", "const total = performance.now() - start;"),
+    ("bench/scaling/typing.js", "window.keyTiming.next = performance.now() - start;"),
 }
 
 

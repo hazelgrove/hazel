@@ -127,28 +127,30 @@ module Ctr = {
   let default_ctr = mk("_", 0);
   let is_default = ctr => compare(ctr, default_ctr) == 0;
 
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  type arity = list(Typ.t);
-
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  type all_ctrs =
+  /* Share each column and its argument columns across every branch that
+     reaches them. Unfold on demand so recursive types have finite tables. */
+  type col_ty = Lazy.t((Typ.t, Typ.t, bool, all_ctrs))
+  and all_ctrs =
     | Infinite
-    | Finite(Map.t(arity));
+    | Finite(Map.t(list(col_ty)));
 
-  let arity_of = (ctr, all_ctrs: all_ctrs): arity => {
-    let unknown_arity = () =>
-      List.init(ctr.num_args, ~f=_ => Unknown(Internal) |> Typ.temp);
-    switch (all_ctrs) {
-    | Infinite => unknown_arity()
-    | Finite(all_ctrs) =>
-      Map.find(all_ctrs, ctr)
-      |> Option.value_or_thunk(~default=unknown_arity)
+  /* A missing variant is no witness of a missing case, but it can
+     reach a later arm. A sum without one is closed, even when empty. */
+  let open_sum = (ty: Typ.t) =>
+    switch (Typ.written_term(ty)) {
+    | Sum(entries) => ConstructorMap.has_bad_entry(entries)
+    /* Only a sum can have an unwritten variant. */
+    | _ => false
     };
-  };
 
-  /* [ty] normalized, with its recursive structure exposed. */
-  let all_ctrs_of_typ = (ty: Typ.t): all_ctrs => {
-    switch (ty.term) {
+  let rec col_ty = (ctx, ty: Typ.t): col_ty =>
+    lazy({
+      let head = Typ.head(ctx, ty);
+      (ty, head, open_sum(head), all_ctrs_of_typ(ctx, head));
+    })
+  and all_ctrs_of_typ = (ctx, ty: Typ.t): all_ctrs => {
+    let col_ty = col_ty(ctx);
+    switch (Typ.written_term(ty)) {
     | Sum(map) =>
       Finite(
         map
@@ -158,7 +160,7 @@ module Ctr = {
                | ConstructorMap.Variant(ctr, _, None) =>
                  Some((mk(ctr, 0), []))
                | Variant(ctr, _, Some(arg_ty)) =>
-                 Some((mk(ctr, 1), [arg_ty]))
+                 Some((mk(ctr, 1), [col_ty(arg_ty)]))
                | BadEntry(_) => None,
            )
         |> Map.of_list,
@@ -168,7 +170,7 @@ module Ctr = {
         Map.singleton(
           tuple_ctr(List.length(elts)),
           List.map(
-            ~f=entry => Typ.strip_wrappers(TupleEntry.value(entry)),
+            ~f=entry => col_ty(Typ.strip_wrappers(TupleEntry.value(entry))),
             elts,
           ),
         ),
@@ -179,7 +181,9 @@ module Ctr = {
           (nil_ctr, []),
           (
             cons_ctr,
-            [Prod([Unlabeled(elt_ty), Unlabeled(ty)]) |> Typ.temp],
+            [
+              Prod([Unlabeled(elt_ty), Unlabeled(ty)]) |> Typ.temp |> col_ty,
+            ],
           ),
         ]),
       )
@@ -216,24 +220,31 @@ module Ctr = {
     };
   };
 
-  /* A missing variant is no witness of a missing case, but it can
-     reach a later arm. A sum without one is closed, even when empty. */
-  let open_sum = (ty: Typ.t) =>
-    switch (ty.term) {
-    | Sum(entries) => ConstructorMap.has_bad_entry(entries)
-    /* Only a sum can have an unwritten variant. */
-    | _ => false
-    };
-
-  let seen_all_ctrs = (seen_ctrs, all_ctrs: all_ctrs) => {
+  let arg_cols = (ctx, ctr, all_ctrs: all_ctrs) => {
+    // A constructor from outside the table has arguments of unknown type.
+    let unknown = () =>
+      List.init(ctr.num_args, ~f=_ =>
+        Unknown(Internal) |> Typ.temp |> col_ty(ctx)
+      );
     switch (all_ctrs) {
-    | Infinite => false
-    | Finite(all_ctrs) =>
-      Map.for_alli(all_ctrs, ~f=(~key, ~data as _)
-        /* `Core.` because `Set` is shadowed by `Ctr.Set` above. */
-        => Core.Set.mem(seen_ctrs, key))
+    | Infinite => unknown()
+    | Finite(ctrs) =>
+      Map.find(ctrs, ctr) |> Option.value_or_thunk(~default=unknown)
     };
   };
+
+  let remove = (all_ctrs: all_ctrs, ctr: t): all_ctrs =>
+    switch (all_ctrs) {
+    | Infinite => Infinite
+    | Finite(ctrs) => Finite(Map.remove(ctrs, ctr))
+    };
+
+  /* Whether it is known that there are no constructors. */
+  let is_none = (all_ctrs: all_ctrs): bool =>
+    switch (all_ctrs) {
+    | Infinite => false
+    | Finite(ctrs) => Map.is_empty(ctrs)
+    };
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -263,9 +274,6 @@ module Matrix = {
       xis,
     );
   };
-
-  let contains_row = (idx: int, m: t): bool =>
-    List.exists(~f=(row: row) => row.idx == idx, m);
 };
 
 /* Holds Core sets, which carry comparator closures: do not derive eq or
@@ -278,23 +286,35 @@ module Seen = {
     seen_floats: Int64.Set.t, // by `FloatUtil.bits`: -0.0 is not 0.0
     seen_strings: String.Set.t,
     seen_ctrs: Ctr.Set.t,
-    seen_all_ctrs: bool,
+    /* The constructors of the column's type less `seen_ctrs`. Kept as rows
+       are seen: working it out again for each row, or for each constructor,
+       would be quadratic in the size of a sum type. */
+    unseen_ctrs: Ctr.all_ctrs,
     seen_truth: bool,
     seen_hole: bool,
     first_col_redundant_rows: redundant_rows,
   };
 
-  let init: t = {
+  let init = (all_ctrs: Ctr.all_ctrs): t => {
     seen_ints: Bigint.Set.empty,
     seen_sints: Int.Set.empty,
     seen_floats: Int64.Set.empty,
     seen_strings: String.Set.empty,
     seen_ctrs: Ctr.Set.empty,
-    seen_all_ctrs: false,
+    unseen_ctrs: all_ctrs,
     seen_truth: false,
     seen_hole: false,
     first_col_redundant_rows: [],
   };
+
+  let add_ctr = (seen: t, ctr: Ctr.t): t => {
+    ...seen,
+    seen_ctrs: Set.add(seen.seen_ctrs, ctr),
+    unseen_ctrs: Ctr.remove(seen.unseen_ctrs, ctr),
+  };
+
+  /* Whether every constructor of the column's type has been seen. */
+  let all_ctrs = (seen: t): bool => Ctr.is_none(seen.unseen_ctrs);
 };
 
 module type UnseenPatternList = {
@@ -317,7 +337,7 @@ module type UnseenPatternList = {
   let cons_ctr: (Ctr.t, Typ.t, Ctr.all_ctrs, t) => t;
 
   /* A wildcard for each of the given columns */
-  let wilds: list(Typ.t) => t;
+  let wilds: list('a) => t;
   let empty_witness: (Ctx.t, Typ.t, Typ.t, Ctr.all_ctrs) => t;
 
   /*
@@ -388,7 +408,7 @@ module UnseenPatternList: UnseenPatternList = {
     } else if (lacks_ctr) {
       None;
     } else {
-      switch (col_type.term) {
+      switch (Typ.written_term(col_type)) {
       | Sum(_) =>
         let pat_ctr = constructor(ctr.ctr, None);
         Some(
@@ -480,15 +500,13 @@ module UnseenPatternList: UnseenPatternList = {
 
   let cons_wild = cons_pat_t(wild());
 
-  let wilds = (col_tys: list(Typ.t)) => {
+  let wilds = (col_tys: list('a)) => {
     pat: List.map(col_tys, ~f=_ => wild()),
   };
 
-  let find_first_unseen_ctr = (seen_in_col: Seen.t, all_ctrs: Ctr.Map.t('a)) => {
-    /* Called only for an incomplete finite column. */
-    Ctr.Map.keys(all_ctrs)
-    |> List.find_exn(~f=ctr => !Set.mem(seen_in_col.seen_ctrs, ctr));
-  };
+  /* Called only for an incomplete finite column. */
+  let first_unseen_ctr = (unseen_ctrs: Ctr.Map.t('a)): Ctr.t =>
+    Ctr.Map.min_elt_exn(unseen_ctrs) |> fst;
 
   /* Adds a constructor of [col_type] that the list was not found under, with
      wildcards for its arguments */
@@ -523,19 +541,14 @@ module UnseenPatternList: UnseenPatternList = {
       : t => {
     let rest = drop_args(col_ctr, unseen_pattern);
 
-    switch (col_type.term) {
+    switch (Typ.written_term(col_type)) {
     | Sum(_)
     | Atom(Bool)
     | List(_) =>
-      switch (all_ctrs) {
+      switch (seen_in_col.unseen_ctrs) {
       | Infinite => cons_wild(rest)
-      | Finite(ctrs) =>
-        cons_new_ctr(
-          find_first_unseen_ctr(seen_in_col, ctrs),
-          col_type,
-          all_ctrs,
-          rest,
-        )
+      | Finite(unseen_ctrs) =>
+        cons_new_ctr(first_unseen_ctr(unseen_ctrs), col_type, all_ctrs, rest)
       }
     // it has one constructor, whose arguments hold what is unseen
     | Prod(_) => cons_ctr(col_ctr, col_type, all_ctrs, unseen_pattern)
@@ -582,15 +595,11 @@ module UnseenPatternList: UnseenPatternList = {
     };
   };
 
-  let cons_unseen = (seen_in_col, col_type, all_ctrs: Ctr.all_ctrs, rest) =>
-    switch (all_ctrs) {
+  let cons_unseen =
+      (seen_in_col: Seen.t, col_type, all_ctrs: Ctr.all_ctrs, rest) =>
+    switch (seen_in_col.unseen_ctrs) {
     | Finite(ctrs) =>
-      cons_new_ctr(
-        find_first_unseen_ctr(seen_in_col, ctrs),
-        col_type,
-        all_ctrs,
-        rest,
-      )
+      cons_new_ctr(first_unseen_ctr(ctrs), col_type, all_ctrs, rest)
     | Infinite =>
       cons_from_type(seen_in_col, col_type, all_ctrs, Ctr.default_ctr, rest)
     };
@@ -600,7 +609,7 @@ module UnseenPatternList: UnseenPatternList = {
      returning to a recursive definition, even with different arguments. */
   let empty_witness = (ctx, first, head, ctrs) => {
     let rec column = (sites, space, ty, head: Typ.t, ctrs: Ctr.all_ctrs, tail) =>
-      switch (ctrs, head.term) {
+      switch (ctrs, Typ.written_term(head)) {
       /* Whatever the type, an empty map gives find_first_unseen_ctr
          nothing to pick. A wildcard fills just this field, even for an
          open sum whose only variants are unknown. */
@@ -618,8 +627,8 @@ module UnseenPatternList: UnseenPatternList = {
           let sites = Option.to_list(site) @ sites;
           let share = (space - 1) / max(1, width);
           let field = (ty, tail) => {
-            let head = Typ.head(ctx, ty);
-            column(sites, share, ty, head, Ctr.all_ctrs_of_typ(head), tail);
+            let (ty, head, _, ctrs) = Lazy.force(ty);
+            column(sites, share, ty, head, ctrs, tail);
           };
           cons_ctr(
             ctr,
@@ -632,7 +641,8 @@ module UnseenPatternList: UnseenPatternList = {
          map is nonempty and Seen.init leaves every constructor available,
          so cons_unseen can pick one and wildcard its arguments. Infinite
          types use cons_from_type's exhaustive literal or wildcard rules. */
-      | (Finite(_) | Infinite, _) => cons_unseen(Seen.init, head, ctrs, tail)
+      | (Finite(_) | Infinite, _) =>
+        cons_unseen(Seen.init(ctrs), head, ctrs, tail)
       };
     /* 63 positions fit five complete levels of pairs and their leaves. */
     column([], 63, first, head, ctrs, empty);
@@ -647,7 +657,7 @@ module UnseenPatternList: UnseenPatternList = {
       ) => {
     let rest = drop_args(col_ctr, unseen_pattern);
 
-    switch (col_type.term) {
+    switch (Typ.written_term(col_type)) {
     | Sum(_) =>
       switch (all_ctrs) {
       | Infinite => cons_wild(rest)
@@ -714,7 +724,6 @@ module Submatrices = {
     /* Rows headed by a wildcard or hole, copied into every submatrix. */
     copied: list(int),
     first_col_exhaustive: bool,
-    first_col_redundant_rows: redundant_rows,
     seen_data: Seen.t,
   };
 
@@ -730,7 +739,7 @@ module Submatrices = {
       (~may_miss: Int.Set.t, ~open_sum, m: Matrix.t, all_ctrs: Ctr.all_ctrs)
       : Seen.t => {
     let covered = (seen: Seen.t) =>
-      seen.seen_truth || seen.seen_all_ctrs && !open_sum;
+      seen.seen_truth || Seen.all_ctrs(seen) && !open_sum;
     let seen' = (seen: Seen.t, row: Matrix.row) => {
       switch (row.cols) {
       | [] => seen
@@ -776,13 +785,8 @@ module Submatrices = {
         }
       | [Tuple(elts), ..._] =>
         let ctr = Ctr.tuple_ctr(List.length(elts));
-        let seen_ctrs = Set.add(seen.seen_ctrs, ctr);
-        let seen_all_ctrs =
-          seen.seen_all_ctrs || Ctr.seen_all_ctrs(seen_ctrs, all_ctrs);
         {
-          ...seen,
-          seen_ctrs,
-          seen_all_ctrs,
+          ...Seen.add_ctr(seen, ctr),
           first_col_redundant_rows:
             add_redundant_row_if(
               Set.mem(seen.seen_ctrs, ctr) || seen.seen_truth,
@@ -799,13 +803,8 @@ module Submatrices = {
             | None => 0
             },
           );
-        let seen_ctrs = Set.add(seen.seen_ctrs, ctr);
-        let seen_all_ctrs =
-          seen.seen_all_ctrs || Ctr.seen_all_ctrs(seen_ctrs, all_ctrs);
         {
-          ...seen,
-          seen_ctrs,
-          seen_all_ctrs,
+          ...Seen.add_ctr(seen, ctr),
           first_col_redundant_rows:
             add_redundant_row_if(
               Set.mem(seen.seen_ctrs, ctr) || seen.seen_truth,
@@ -837,34 +836,33 @@ module Submatrices = {
     };
     /* A row that may miss counts for exhaustiveness, but makes no later row
        redundant, also by the columns where it has no hole. */
-    let init =
-      open_sum && Ctr.seen_all_ctrs(Ctr.Set.empty, all_ctrs)
-        ? {
-          ...Seen.init,
-          seen_all_ctrs: true,
-        }
-        : Seen.init;
-    let (seen, surely_seen) =
-      List.fold_left(
-        ~f=
-          ((seen, surely_seen), row: Matrix.row) => {
-            let with_row = seen'(surely_seen, row);
-            (
-              seen'(seen, row),
-              Set.mem(may_miss, row.idx)
-                ? {
-                  ...surely_seen,
-                  first_col_redundant_rows: with_row.first_col_redundant_rows,
-                }
-                : with_row,
-            );
-          },
-        ~init=(init, init),
-        m,
-      );
-    {
-      ...seen,
-      first_col_redundant_rows: surely_seen.first_col_redundant_rows,
+    let init = Seen.init(all_ctrs);
+    if (Set.is_empty(may_miss)) {
+      List.fold_left(~f=seen', ~init, m);
+    } else {
+      let (seen, surely_seen) =
+        List.fold_left(
+          ~f=
+            ((seen, surely_seen), row: Matrix.row) => {
+              let with_row = seen'(surely_seen, row);
+              (
+                seen'(seen, row),
+                Set.mem(may_miss, row.idx)
+                  ? {
+                    ...surely_seen,
+                    first_col_redundant_rows:
+                      with_row.first_col_redundant_rows,
+                  }
+                  : with_row,
+              );
+            },
+          ~init=(init, init),
+          m,
+        );
+      {
+        ...seen,
+        first_col_redundant_rows: surely_seen.first_col_redundant_rows,
+      };
     };
   };
 
@@ -905,8 +903,14 @@ module Submatrices = {
   };
 
   let of_matrix =
-      (~may_miss, m: Matrix.t, col_type: Typ.t, all_ctrs: Ctr.all_ctrs): t => {
-    let open_sum = Ctr.open_sum(col_type);
+      (
+        ~may_miss,
+        ~open_sum,
+        m: Matrix.t,
+        col_type: Typ.t,
+        all_ctrs: Ctr.all_ctrs,
+      )
+      : t => {
     let seen_data = seen(~may_miss, ~open_sum, m, all_ctrs);
     let {
       seen_ints,
@@ -914,11 +918,12 @@ module Submatrices = {
       seen_floats,
       seen_strings,
       seen_ctrs,
-      seen_all_ctrs,
+      unseen_ctrs: _,
       seen_truth,
       seen_hole,
-      first_col_redundant_rows,
+      first_col_redundant_rows: _,
     }: Seen.t = seen_data;
+    let seen_all_ctrs = Seen.all_ctrs(seen_data);
 
     let ctr_set_of_list = (to_ctr, elts) => {
       Ctr.Set.of_list(List.map(~f=to_ctr, elts));
@@ -1022,7 +1027,6 @@ module Submatrices = {
       foreign_ctrs,
       copied: copied^,
       first_col_exhaustive,
-      first_col_redundant_rows,
       seen_data,
     };
   };
@@ -1143,6 +1147,25 @@ module CheckMatrix: CheckMatrix = {
       unseen_pattern;
     };
 
+  /* A row is redundant when it is so for every constructor it applies to.
+     Gathering the rows that are not, a submatrix at a time, goes through each
+     submatrix once; asking of each row whether each submatrix has it would go
+     through all the rows for each constructor. */
+  let add_useful_rows =
+      (
+        ~skip: Int.Set.t=Int.Set.empty,
+        submatrix: Matrix.t,
+        submatrix_redundant_rows: redundant_rows,
+        useful_rows: Int.Set.t,
+      )
+      : Int.Set.t => {
+    let redundant = Int.Set.of_list(submatrix_redundant_rows);
+    List.fold(submatrix, ~init=useful_rows, ~f=(useful_rows, row: Matrix.row) =>
+      Set.mem(skip, row.idx) || Set.mem(redundant, row.idx)
+        ? useful_rows : Set.add(useful_rows, row.idx)
+    );
+  };
+
   let rec check_matrix =
           (
             ~concrete,
@@ -1150,17 +1173,18 @@ module CheckMatrix: CheckMatrix = {
             ~may_miss: Int.Set.t,
             ~on_call,
             m: Matrix.t,
-            col_tys: list(Typ.t),
+            col_tys: list(Ctr.col_ty),
           )
           : result => {
     on_call();
     let check_matrix = check_matrix(~ctx, ~concrete, ~may_miss, ~on_call);
     switch (col_tys) {
     | [] => failwith("Empty column types.")
-    | [first, ...rem_col_tys] =>
-      let first_col_ty = Typ.head(ctx, first);
-      switch (Ctr.all_ctrs_of_typ(first_col_ty)) {
-      | Finite(map) when Ctr.Map.is_empty(map) && !Ctr.open_sum(first_col_ty) =>
+    | [first_col_ty, ...rem_col_tys] =>
+      let (first, first_col_ty, open_sum, all_ctrs) =
+        Lazy.force(first_col_ty);
+      switch (all_ctrs) {
+      | Finite(map) when Ctr.Map.is_empty(map) && !open_sum =>
         /* No constructors (e.g. Void): no value of this type can exist, so
            every row is unreachable and the match is vacuously exhaustive. */
         {
@@ -1174,20 +1198,20 @@ module CheckMatrix: CheckMatrix = {
           foreign_ctrs,
           copied,
           first_col_exhaustive,
-          first_col_redundant_rows,
           seen_data,
         } =
-          Submatrices.of_matrix(~may_miss, m, first_col_ty, all_ctrs);
-
-        let col_tys_of = ctr => Ctr.arity_of(ctr, all_ctrs) @ rem_col_tys;
-
-        // a row stays redundant if it is so in each submatrix it is in
-        let still_redundant =
-            (submatrix, submatrix_redundant_rows, redundant_rows) =>
-          List.filter(redundant_rows, ~f=idx =>
-            !Matrix.contains_row(idx, submatrix)
-            || List.mem(submatrix_redundant_rows, idx, ~equal=Int.equal)
+          Submatrices.of_matrix(
+            ~may_miss,
+            ~open_sum,
+            m,
+            first_col_ty,
+            all_ctrs,
           );
+
+        let col_tys_of = ctr =>
+          Ctr.arg_cols(ctx, ctr, all_ctrs) @ rem_col_tys;
+        let first_col_redundant_rows = seen_data.first_col_redundant_rows;
+        let track_redundant = !List.is_empty(first_col_redundant_rows);
 
         /* With [concrete], a value that no row names, where some row names one,
            if only one of another type. */
@@ -1195,7 +1219,7 @@ module CheckMatrix: CheckMatrix = {
           concrete
           /* A wildcard can reach an unwritten variant of an open sum,
              but only a known, unseen constructor can supply a witness. */
-          && !seen_data.seen_all_ctrs
+          && !Seen.all_ctrs(seen_data)
           && (Ctr.Map.length(ctrs) > 1 || !Ctr.Map.is_empty(foreign_ctrs))
             ? Some(
                 UnseenPatternList.cons_unseen(
@@ -1207,7 +1231,7 @@ module CheckMatrix: CheckMatrix = {
               )
             : None;
 
-        let (is_exhaustive, unseen_pattern, redundant_rows) =
+        let (is_exhaustive, unseen_pattern, useful_rows) =
           Ctr.Map.fold(
             ctrs,
             ~init=(
@@ -1226,12 +1250,12 @@ module CheckMatrix: CheckMatrix = {
                 unnamed_value(UnseenPatternList.wilds(rem_col_tys))
                 |> Option.value(~default=UnseenPatternList.wilds(col_tys));
               },
-              first_col_redundant_rows,
+              Int.Set.empty,
             ),
             ~f=(
                  ~key as ctr,
                  ~data as submatrix,
-                 (is_exhaustive, unseen_pattern, redundant_rows),
+                 (is_exhaustive, unseen_pattern, useful_rows),
                ) => {
             // for each submatrix, recursively check_matrix, computing the col_tys based
             // on the first_col_ty and the constructor name.
@@ -1245,7 +1269,7 @@ module CheckMatrix: CheckMatrix = {
                   all_ctrs,
                   seen_data,
                 );
-              (is_exhaustive, unseen_pattern', redundant_rows);
+              (is_exhaustive, unseen_pattern', useful_rows);
             | [_, ..._] as col_tys =>
               let {
                 is_exhaustive: is_submatrix_exhaustive,
@@ -1277,43 +1301,52 @@ module CheckMatrix: CheckMatrix = {
                   )
                 };
 
-              let redundant_rows =
-                still_redundant(
-                  submatrix,
-                  submatrix_redundant_rows,
-                  redundant_rows,
-                );
+              let useful_rows =
+                track_redundant
+                  ? add_useful_rows(
+                      submatrix,
+                      submatrix_redundant_rows,
+                      useful_rows,
+                    )
+                  : useful_rows;
 
-              (is_still_exhaustive, unseen_pattern', redundant_rows);
+              (is_still_exhaustive, unseen_pattern', useful_rows);
             }
           });
 
         /* Wildcards and holes are copied into every branch. Keep them in
            the recursive check so a wildcard can hide a later foreign arm.
            Only rows headed by that constructor need to be redundant there.
-           For the default of an open sum, the copied rows themselves
-           may be reached. */
-        let redundant_rows =
-          Ctr.Map.fold(
-            foreign_ctrs,
-            ~init=redundant_rows,
-            ~f=(~key as ctr, ~data as submatrix, redundant_rows) =>
-            switch (col_tys_of(ctr)) {
-            | [] => redundant_rows
-            | [_, ..._] as col_tys =>
-              still_redundant(
-                submatrix,
-                (Ctr.is_default(ctr) ? [] : copied)
-                @ check_matrix(submatrix, col_tys).redundant_rows,
-                redundant_rows,
-              )
-            }
-          );
+           The default of an open sum can reach the copied rows themselves. */
+        let useful_rows =
+          if (!track_redundant || Ctr.Map.is_empty(foreign_ctrs)) {
+            useful_rows;
+          } else {
+            let copied = Int.Set.of_list(copied);
+            Ctr.Map.fold(
+              foreign_ctrs,
+              ~init=useful_rows,
+              ~f=(~key as ctr, ~data as submatrix, useful_rows) =>
+              switch (col_tys_of(ctr)) {
+              | [] => useful_rows
+              | [_, ..._] as col_tys =>
+                add_useful_rows(
+                  ~skip=Ctr.is_default(ctr) ? Int.Set.empty : copied,
+                  submatrix,
+                  check_matrix(submatrix, col_tys).redundant_rows,
+                  useful_rows,
+                )
+              }
+            );
+          };
 
         {
           is_exhaustive: is_exhaustive && first_col_exhaustive,
           unseen_pattern,
-          redundant_rows,
+          redundant_rows:
+            List.filter(first_col_redundant_rows, ~f=idx =>
+              !Set.mem(useful_rows, idx)
+            ),
         };
       };
     };
@@ -1341,7 +1374,7 @@ module CheckMatrix: CheckMatrix = {
         ~may_miss,
         ~on_call,
         Matrix.of_constraints(xis),
-        [ty],
+        [Ctr.col_ty(ctx, ty)],
       );
     {
       exhaustiveness:

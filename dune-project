@@ -74,7 +74,9 @@
     :with-test))
   ; 1.26.1 is the version opam-overlay/ patches for the v0.18 packages
   (ocaml-lsp-server
-   (>= 1.26.1))
+   (and
+    (>= 1.26.1)
+    :with-dev-setup))
   ocaml-index
   qcheck
   qcheck-alcotest
@@ -82,7 +84,5 @@
   bignum
   csv
   core))
-
-; After upgrading to opam 2.2 use with-dev https://opam.ocaml.org/blog/opam-2-2-0/
 
 ; See the complete stanza docs at https://dune.readthedocs.io/en/stable/reference/dune-project/index.html

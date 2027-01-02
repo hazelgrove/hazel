@@ -37,12 +37,19 @@ let score_of_percent_zero = () => {
   );
 };
 
+/* The submission of an exercise left as it is */
+let untouched = (spec: Web.DerivationExercise.spec) =>
+  Web.DerivationExercise.(
+    mapi(~assign_starters=true, spec, pos =>
+      Editor.Model.mk(~root=root_of_pos(pos))
+    )
+    |> persist(~spec)
+  );
+
 let drv_blank_grading = () => {
   let spec =
     Web.DerivationExercise.blank_spec(~title="test", ~module_name="test");
-  let persistent: Web.DerivationExercise.persistent_state =
-    Web.DerivationExercise.map(spec, z => PersistentZipper.persist(z));
-  let report = Web.GradeExercise.grade_derivation(spec, persistent);
+  let report = Web.GradeExercise.grade_derivation(spec, untouched(spec));
   let (earned, max) = report.overall;
   check(
     float(0.01),
@@ -76,11 +83,73 @@ let drv_all_or_nothing = () => {
    slide's content drifts from being a valid proof, these tests will fail. */
 let check_drv_slide_full_credit =
     (~name: string, spec: Web.DerivationExercise.spec, ()) => {
-  let persistent: Web.DerivationExercise.persistent_state =
-    Web.DerivationExercise.map(spec, z => PersistentZipper.persist(z));
-  let report = Web.GradeExercise.grade_derivation(spec, persistent);
+  let report = Web.GradeExercise.grade_derivation(spec, untouched(spec));
   let max = float_of_int(spec.max_points);
   check(score, name ++ " gets full credit", (max, max), report.overall);
+};
+
+let instructor_rules = () => {
+  open Web.DerivationExercise;
+  let spec = blank_spec(~title="D", ~module_name="D");
+  let saved =
+    mapi(
+      {
+        ...spec,
+        rule_set: AL,
+      },
+      pos =>
+      Editor.Model.mk(~root=root_of_pos(pos))
+    )
+    |> persist(~spec);
+  let rules = testable(Language.RuleImage.pp_rule_set, Poly.equal);
+  check(rules, "local rule set", AL, unpersist(saved, ~spec).rule_set);
+  check(
+    rules,
+    "submission rule set",
+    spec.rule_set,
+    unpersist(students_part(saved), ~spec).rule_set,
+  );
+};
+
+/* A correct proof for a different goal cannot earn full credit. */
+let submitted_goal = () => {
+  open Web.DerivationExercise;
+  let proof = Web.Ex_Conjunction_Commutativity.exercise;
+  let spec = {
+    ...proof,
+    trees: blank_spec(~title="D", ~module_name="D").trees,
+  };
+  let saved =
+    mapi(proof, pos => Editor.Model.mk(~root=root_of_pos(pos)))
+    |> persist(~spec);
+  let (earned, _) = Web.GradeExercise.grade_derivation(spec, saved).overall;
+  check(float(0.01), "the exercise sets the goal", 0., earned);
+};
+
+/* An earlier assumption cannot stand in for the assigned conclusion. */
+let referenced_goal = () => {
+  open Web.DerivationExercise;
+  let spec = Web.Ex_Conjunction_Commutativity.exercise;
+  let saved = untouched(spec);
+  let submitted =
+    Saved.{
+      ...saved,
+      trees:
+        List.drop_last_exn(saved.trees)
+        @ [Util.Tree.empty(Abbr.Abbr(Some(0)))],
+    };
+  let decoded =
+    submitted
+    |> Saved.sexp_of_t
+    |> Sexplib.Sexp.to_string
+    |> Sexplib.Sexp.of_string
+    |> Saved.t_of_sexp;
+  check(
+    score,
+    "no deduction at the goal",
+    (0., float_of_int(spec.max_points)),
+    Web.GradeExercise.grade_derivation(spec, decoded).overall,
+  );
 };
 
 let documentation_drv_slide_full_credit_cases =
@@ -136,6 +205,7 @@ let number_box =
             Js_of_ocaml.Js.wrap_callback(() => Js_of_ocaml.Js.bool(accepted)),
           ),
         ),
+        ("tagName", inject(Js_of_ocaml.Js.string("INPUT"))),
         ("value", inject(Js_of_ocaml.Js.string(typed))),
         ("valueAsNumber", inject(Js_of_ocaml.Js.number_of_float(number))),
       |]),
@@ -178,9 +248,7 @@ let grading_box_has_largest_number = () => {
   check(option(string), "max", Some("2147483647"), max);
 };
 
-/* All three point editors can be open at once, and Confirm looks its box up
-   by id, so no two may share one. */
-let grading_boxes_have_distinct_ids = () => {
+let grading_setup = () => {
   let globals =
     Web.Globals.Model.init(
       ~settings={
@@ -189,11 +257,18 @@ let grading_boxes_have_distinct_ids = () => {
       },
       (),
     );
-  let ignore = Virtual_dom.Vdom.Effect.Ignore;
   let syntax_report: Web.CodeGrading.SyntaxReport.t = {
     hinted_results: [],
     percentage: 0.0,
   };
+  (globals, syntax_report);
+};
+
+/* All three point editors can be open at once, and Confirm looks its box up
+   by id, so no two may share one. */
+let grading_boxes_have_distinct_ids = () => {
+  let (globals, syntax_report) = grading_setup();
+  let ignore = Virtual_dom.Vdom.Effect.Ignore;
   let panels = [
     Web.CodeGrading.TestValidationReport.view(
       ~globals,
@@ -258,6 +333,104 @@ let grading_boxes_have_distinct_ids = () => {
   );
 };
 
+/* Confirming points in Implementation Grading keeps stored hints when no
+   hint inputs are rendered (e.g. evaluation pending or failed), and reads
+   any hint input that is present. */
+let impl_grading_confirm_without_hint_inputs = () => {
+  module Js = Js_of_ocaml.Js;
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let (globals, syntax_report) = grading_setup();
+  let report =
+    Web.CodeGrading.ImplGradingReport.mk(
+      ~hints=["first hint", "second hint"],
+      ~test_results=None,
+    );
+  let updated = ref(None);
+  let closed = ref(false);
+  let view =
+    Web.CodeGrading.ImplGradingReport.view(
+      ~globals,
+      ~editing_impl_grd_rep=true,
+      ~signal_jump=_ => Virtual_dom.Vdom.Effect.Ignore,
+      ~inject_set_editing_impl_grd_rep={
+        Virtual_dom.Vdom.Effect.of_sync_fun(() => closed := true, ());
+      },
+      ~inject_update_impl_grd_rep=
+        (points, hints) =>
+          Virtual_dom.Vdom.Effect.of_sync_fun(
+            () => updated := Some((points, hints)),
+            (),
+          ),
+      ~select_textbox=Virtual_dom.Vdom.Effect.Ignore,
+      ~eval_pending=false,
+      ~report,
+      ~syntax_report,
+      ~max_points=10,
+    )
+    |> H.unsafe_convert_exn;
+  let confirm = H.select_first_exn(view, ~selector=".edit-icon > .icon");
+  let points_box = Js.Unsafe.inject(number_box(~accepted=true, "25", 25.));
+  let text_box = (v: string) =>
+    Js.Unsafe.obj([|
+      ("tagName", Js.Unsafe.inject(Js.string("INPUT"))),
+      ("value", Js.Unsafe.inject(Js.string(v))),
+    |]);
+  let with_elems = (elems: list((string, Js.Unsafe.any)), f) =>
+    FakePage.with_props(
+      FakePage.document(),
+      [
+        (
+          "getElementById",
+          Js.Unsafe.inject(
+            Js.wrap_callback(id =>
+              switch (
+                List.Assoc.find(elems, ~equal=String.equal, Js.to_string(id))
+              ) {
+              | Some(el) => el
+              | None => Js.Unsafe.inject(Js.null)
+              }
+            ),
+          ),
+        ),
+      ],
+      f,
+    );
+  /* No hint inputs on the page: keeps stored hints without raising. */
+  with_elems([("impl-grd-point-max-input", points_box)], () =>
+    H.trigger(confirm, ~event_name="onmousedown")
+  );
+  check(bool, "exits edit mode", true, closed^);
+  check(
+    option(pair(int, list(string))),
+    "updates points and keeps stored hints",
+    Some((25, ["first hint", "second hint"])),
+    updated^,
+  );
+  /* Present hint input overrides stored hint; missing one keeps stored. */
+  List.iter(
+    ["edited hint", ""],
+    ~f=entered => {
+      updated := None;
+      closed := false;
+      with_elems(
+        [
+          ("impl-grd-point-max-input", points_box),
+          ("impl-hint-input-0", text_box(entered)),
+        ],
+        () =>
+        H.trigger(confirm, ~event_name="onmousedown")
+      );
+      check(bool, "exits edit mode with hint input", true, closed^);
+      check(
+        option(pair(int, list(string))),
+        "reads present hint input and keeps missing stored hint",
+        Some((25, [entered, "second hint"])),
+        updated^,
+      );
+    },
+  );
+};
+
 let tests = (
   "GradingReport",
   [
@@ -275,6 +448,14 @@ let tests = (
       "grading boxes have distinct ids",
       `Quick,
       grading_boxes_have_distinct_ids,
+    ),
+    test_case("keep local instructor rules", `Quick, instructor_rules),
+    test_case("a reference cannot replace the goal", `Quick, referenced_goal),
+    test_case("ignore a submitted goal", `Quick, submitted_goal),
+    test_case(
+      "confirming impl grading points works with no hint inputs",
+      `Quick,
+      impl_grading_confirm_without_hint_inputs,
     ),
     test_case("score_of_percent full", `Quick, score_of_percent_full),
     test_case("score_of_percent half", `Quick, score_of_percent_half),

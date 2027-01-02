@@ -30,6 +30,13 @@ module Model: {
   let put_current: (t, TutorialMode.Model.t) => t;
   let paths: t => list(SlidePath.t);
   let titles: t => list(string);
+  let map_editors:
+    (
+      ~editor: Haz3lcore.Editor.t => Haz3lcore.Editor.t,
+      ~cell: CellEditor.Model.t => CellEditor.Model.t,
+      t
+    ) =>
+    t;
 };
 module StoreTutorialKey: {
   type t = Haz3lcore.Id.t;
@@ -68,7 +75,7 @@ module Store: {
   let import:
     (
       ~settings: 'a,
-      string,
+      exercise_export,
       ~tutorial_lessons: list(TutorialText.lesson),
       ~instructor_mode: bool
     ) =>

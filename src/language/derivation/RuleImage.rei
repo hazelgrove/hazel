@@ -143,7 +143,8 @@ type rule_set =
   | GradualALFA;
 let rule_set_of_string: string => rule_set;
 let to_rule: (rule_set, t) => option(Rule.t);
-let all_rules_of_rule_set: rule_set => list(t);
+/* Each available image paired with the rule it denotes in this set. */
+let all_rules_of_rule_set: rule_set => list((t, Rule.t));
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type kind =
   | TypeConsistency

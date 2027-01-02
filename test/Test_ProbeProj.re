@@ -28,6 +28,17 @@ let arg_names = (code: string): list(option(string)) => {
   };
 };
 
+let sample = (id, i) =>
+  Sample.mk(
+    ~step_start=0,
+    ~step_end=1,
+    id,
+    IdTagged.FreshGrammar.Exp.int(i),
+    Environment.empty,
+    [],
+    Sample.empty_capture_spec,
+  );
+
 let tests = (
   "ProbeProj",
   [
@@ -79,6 +90,81 @@ let tests = (
           );
         check(option(string), "name", Some("x"), name);
         check(Alcotest.bool, "the value itself", true, phys_equal(value, v));
+      },
+    ),
+    test_case(
+      "WindowState drops default zero offsets and bounds non-zero entries",
+      `Quick,
+      () => {
+        Haz3lcore.ProbeProj.Settings.reset_mode();
+        for (_ in 1 to 100) {
+          let id = Id.mk();
+          ignore(
+            Haz3lcore.ProbeProj.WindowState.reform(~window=Single, id, 1, 0),
+          );
+        };
+        check(
+          int,
+          "zero offsets take no entries",
+          0,
+          Haz3lcore.ProbeProj.WindowState.size(),
+        );
+        let id = Id.mk();
+        open Haz3lcore.ProbeProj.WindowState;
+        set_offset(id, 3);
+        check(int, "custom offset", 3, get_offset(id));
+        set_offset(id, 0);
+        check(int, "reset releases the entry", 0, size());
+        let visit = (id, index) => fst(reform(~window=Many, id, 31, index));
+        check(int, "last sample shifts the window", 1, visit(id, 30));
+        for (_ in 1 to 512) {
+          ignore(visit(Id.mk(), 30));
+        };
+        check(int, "non-zero offsets", 512, size());
+        check(int, "evicted window starts at zero", 0, visit(id, 29));
+        Haz3lcore.ProbeProj.Settings.reset_mode();
+      },
+    ),
+    test_case(
+      "SampleLength stays bounded across many distinct sample ids",
+      `Quick,
+      () => {
+        open Haz3lcore.ProbeProj.SampleLength;
+        reset();
+        let first = sample(Id.mk(), 1);
+        set(first.id, 42);
+        check(int, "custom width", 42, get(Many, first));
+        for (i in 1 to 1024) {
+          set(first.id + i, 40);
+        };
+        check(int, "lengths bounded to 1024", 1024, size());
+        check(
+          option(int),
+          "most recent entry retained",
+          Some(40),
+          find_opt(first.id + 1024),
+        );
+        check(bool, "oldest entry evicted", false, is_explicit(first));
+        check(int, "Many default after eviction", 12, get(Many, first));
+        check(int, "Single default after eviction", 150, get(Single, first));
+        reset();
+      },
+    ),
+    test_case(
+      "SteadyValues stays bounded across many distinct probe ids",
+      `Quick,
+      () => {
+        for (i in 1 to 700) {
+          let id = Id.mk();
+          let sample = sample(id, i);
+          ignore(Haz3lcore.ProbeProj.SteadyValues.of_samples(id, [sample]));
+        };
+        check(
+          int,
+          "steady values bounded to 512",
+          512,
+          Haz3lcore.ProbeProj.SteadyValues.size(),
+        );
       },
     ),
   ],

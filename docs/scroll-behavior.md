@@ -131,7 +131,7 @@ leaves the vertical scroll still. Each request runs once.
 
 **Key files:**
 - `CodeEditable.re` — `scroll_active` in `Updated.return`
-- `Main.re` — `scroll_to_caret` ref, `after_display` hook
+- `Main.re` — `reveal` ref, `after_display` hook
 - `EditorLayout.re` — keeps the requests for the selected cell until layout
 - `AfterLayout.re` — places displays, scrolls, then measures and writes the final positions
 - `JsUtil.re` — `find_scroll_container`, `adjust_scroll`, `reveal_delta`

@@ -1,7 +1,7 @@
 HTML_DIR="$(shell pwd)/_build/default/src/web/www"
 SERVER="http://localhost:8000/"
 
-.PHONY: all deps change-deps setup-instructor setup-student dev dev-helper dev-student fmt rei watch watch-release release release-student echo-html-dir serve serve2 hot repl test test-quick test-perf watch-test coverage generate-coverage-html coverage-web coverage-web-report coverage-web-diff ci ci-quick ci-test-quick ci-test-perf ci-coverage ci-check ci-extended lint-css update-css-defaults dead-code dead-code-json dead-code-summary clean install-hooks
+.PHONY: all deps change-deps setup-instructor setup-student dev dev-helper dev-student fmt rei watch watch-release release release-student echo-html-dir serve serve2 hot repl test test-quick test-perf watch-test coverage generate-coverage-html coverage-web coverage-web-report coverage-web-diff ci ci-quick ci-test-quick ci-test-perf ci-coverage ci-check ci-extended lint-css update-css-defaults check-dead-code dead-code dead-code-json dead-code-summary clean install-hooks
 
 all: dev
 
@@ -29,7 +29,7 @@ change-deps:
 	opam update
 	opam install dune  # a new switch has only the compiler; no-op otherwise
 	dune build hazel.opam
-	LC_ALL=C opam install ./hazel.opam --deps-only --with-test --with-doc
+	LC_ALL=C opam install ./hazel.opam --deps-only --with-test --with-doc --with-dev-setup
 	opam lock .
 	sed -i'.old' '/host-/d' hazel.opam.locked  # remove host- lines which are arch-specific. Not using -i '' because of portability issues https://stackoverflow.com/questions/4247068/sed-command-with-i-option-failing-on-mac-but-works-on-linux
 	@if [ -z "$$SKIP_OPAM_REPO_BUMP" ] && ! git diff --quiet HEAD -- hazel.opam.locked; then \
@@ -70,10 +70,10 @@ watch-release: setup-instructor
 	dune build @src/fmt --auto-promote src --profile release --watch
 
 release: setup-instructor
-	dune build @src/fmt --auto-promote src --profile release
-
 release-student: setup-student
-	dune build @src/fmt --auto-promote src --profile dev # Uses dev profile for performance reasons. It may be worth it to retest since the ocaml upgrade
+
+release release-student:
+	dune build @src/fmt --auto-promote src --profile release
 
 echo-html-dir:
 	@echo $(HTML_DIR)
@@ -122,19 +122,22 @@ update-css-defaults:
 
 # Report unused values (including exports) and values used only by tests.
 # See scripts/find_dead_code.py for the predicate and its limits.
-# Analyses whichever ExerciseSettings/TutorialSettings variant is currently in
-# place; deliberately does not run setup-instructor, which would flip a student
-# checkout. Do not point this at a bisect_ppx-instrumented build.
+# Do not point these at a bisect_ppx-instrumented build.
+# check-dead-code reuses the release build from ci-check.
+check-dead-code:
+	dune build @ocaml-index scripts/dead_code_marks.exe --profile release
+	python3 scripts/find_dead_code.py --no-build --check
+
 dead-code:
-	dune build @ocaml-index --profile dev
+	dune build @ocaml-index scripts/dead_code_marks.exe --profile dev
 	python3 scripts/find_dead_code.py --no-build
 
 dead-code-json:
-	dune build @ocaml-index --profile dev
+	dune build @ocaml-index scripts/dead_code_marks.exe --profile dev
 	python3 scripts/find_dead_code.py --no-build --format=json
 
 dead-code-summary:
-	dune build @ocaml-index --profile dev
+	dune build @ocaml-index scripts/dead_code_marks.exe --profile dev
 	python3 scripts/find_dead_code.py --no-build --format=markdown
 
 # Put before a dune command, makes the tests run although dune has their result
@@ -176,11 +179,14 @@ ci-coverage:
 # and @check reaches test/ -- which no release build covers -- by type-checking
 # without linking, so it costs no second js_of_ocaml build of the test bundle.
 # First, that every stanza uses ppx_fuse_fun: a missing one builds and passes
-# the tests but breaks deep self tail calls under js_of_ocaml.
+# the tests but breaks deep self tail calls under js_of_ocaml. Also verifies
+# developer docs links and docs/overview.md against src/.
 ci-check:
 	python3 scripts/check_test_clocks.py
 	scripts/check_ppx_fuse_fun.sh
-	dune build @check --profile release
+	dune build @check @scripts/test_check_docs scripts/check_docs.exe scripts/check_typ.exe --profile release
+	bash scripts/check-typ.sh
+	_build/default/scripts/check_docs.exe
 
 # The nightly extended run (.github/workflows/extended-tests.yml). QCHECK_LONG
 # puts qcheck-core in long mode, where it multiplies every ~count, max_gen and

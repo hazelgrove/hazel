@@ -24,6 +24,7 @@ let code_svg_sized:
     ~measurement: Haz3lcore.Measured.measurement,
     ~base_cls: list(string)=?,
     ~path_cls: list(string)=?,
+    ~path_attrs: list(Virtual_dom.Vdom.Attr.t)=?,
     ~attr: list(Virtual_dom.Vdom.Attr.t)=?,
     ~fudge: fdims=?,
     list(Util.SvgUtil.Path.cmd)

@@ -369,12 +369,15 @@ let print_tests = {
       },
     );
   [
-    /* A type member starts at its declaration. A mention of the
-       outer T before that point still reads as the outer T. */
     test(
-      "An earlier use of the outer variable keeps its name",
+      "A definition sees the later member of the same name",
       "typfun T -> (? : { type U = T; type T = Int; let y : U; let z : T })",
       "typfun T -> (?:{ type U = T; type T = Int; let y:U; let z:T })",
+    ),
+    test(
+      "A nonrec definition can use the outer variable",
+      "typfun T -> (? : { type nonrec U = T; type T = Int; let y : U; let z : T })",
+      "typfun T -> (?:{ type nonrec U = T; type T = Int; let y:U; let z:T })",
     ),
     test(
       "A binder inside can have that name too",

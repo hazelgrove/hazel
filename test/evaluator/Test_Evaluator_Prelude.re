@@ -78,7 +78,10 @@ let targets_of_zipper =
           | None => []
           }
         };
-      let spec: Sample.capture_spec = { refs: refs };
+      let spec: Sample.capture_spec = {
+        refs,
+        full: false,
+      };
       Id.Map.set(acc, ~key=id, ~data=spec);
     },
   );
@@ -119,10 +122,7 @@ let eval_info_with_probes =
     (probes: probes, term: Exp.t, info_map: Statics.Map.t): EvalInfo.t => {
   let targets =
     Haz3lcore.CachedStatics.compute_targets(
-      ~settings={
-        ...CoreSettings.on,
-        probe_all: probes.all,
-      },
+      ~probe_all=probes.all,
       ~term,
       ~info_map,
       ~probe_ids=probe_ids(probes),
@@ -310,9 +310,10 @@ let value_comparison =
 };
 
 /* Checks that two runs of the program have the same samples: at each probe, the
-   same values from the same calls with the same bindings, in the same order.
+   same values from the same calls and definitions with the same bindings,
+   in the same order.
    Not the times and the numbers of steps, which tell runs apart. Nor the id
-   of a call or of a binding outside the program's `written_ids`. */
+   of a call, definition or binding outside the program's `written_ids`. */
 let check_same_samples =
     (
       msg: string,
@@ -321,10 +322,12 @@ let check_same_samples =
       received: Sample.Map.t,
     )
     : unit => {
+  let same_site = (a, b) =>
+    Id.equal(a, b) || !Id.Set.mem(ids, a) && !Id.Set.mem(ids, b);
+  /* A probe links to the definition even when the call itself stayed put. */
   let equal_call = (c1: CallStack.frame, c2: CallStack.frame) =>
-    CallStack.equal_frame(c1, c2)
-    || !Id.Set.mem(ids, c1.id)
-    && !Id.Set.mem(ids, c2.id);
+    same_site(c1.id, c2.id)
+    && Option.equal(same_site, c1.fn_def_id, c2.fn_def_id);
   let { equal: equal_exp, held } = value_comparison();
   let equal_value = (v1: CallStack.elided_value, v2: CallStack.elided_value) =>
     switch (v1, v2) {
@@ -344,7 +347,8 @@ let check_same_samples =
   let differences = (s1: Sample.t, s2: Sample.t): list(string) =>
     List.filter_map(
       [
-        ("calls", List.equal(equal_call, s1.call_stack, s2.call_stack)),
+        ("call and definition", Option.equal(equal_call, s1.frame, s2.frame)),
+        ("call stack", List.equal(equal_call, s1.call_stack, s2.call_stack)),
         ("value", equal_exp(s1.value, s2.value)),
         ("argument", Option.equal(equal_value, s1.args, s2.args)),
         ("bindings", List.equal(equal_entry, s1.env, s2.env)),
@@ -749,3 +753,46 @@ let evaluates_to_type = (src: string, expected: Typ.term) => {
     Statics.Map.ty_of(Exp.rep_id(result), statics),
   );
 };
+
+/* Load a registered slide with its probes and run its assertions. */
+let slide_tests_pass = (~check_slide=(_, _) => (), name: string) =>
+  test_case(
+    name ++ " slide passes all its tests",
+    `Quick,
+    () => {
+      let slide =
+        List.Assoc.find_exn(
+          Docslides.Slides.all_slides,
+          name,
+          ~equal=String.equal,
+        );
+      let z =
+        Haz3lcore.PersistentZipper.from_backup_text(
+          slide.backup_text,
+          ~root=Exp,
+        );
+      let statics =
+        Haz3lcore.CachedStatics.init(
+          ~settings=CoreSettings.on,
+          ~is_dynamic_term=false,
+          ~root=Exp,
+          ~stitch=Fn.id,
+          z,
+        );
+      let (_, state) =
+        Evaluator.evaluate(
+          ~eval_info=EvalInfo.of_targets(statics.targets),
+          ~env=Builtins.env_init,
+          statics.elaborated,
+        );
+      check_slide(slide.backup_text, EvaluatorState.get_probes(state));
+      let results = TestResults.mk_results(EvaluatorState.get_tests(state));
+      check(bool, "has tests", true, results.total > 0);
+      check(
+        int,
+        TestResults.test_summary_str(results),
+        results.total,
+        results.passing,
+      );
+    },
+  );

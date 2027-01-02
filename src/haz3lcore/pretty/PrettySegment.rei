@@ -14,6 +14,7 @@ type doc =
   | HardBreak
   | Cat(doc, doc)
   | Nest(int, doc)
+  | Deferred(Lazy.t(doc))
   | Group(doc);
 type delimited_breaks = {
   edge: doc,

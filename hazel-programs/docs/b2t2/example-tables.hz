@@ -1,5 +1,5 @@
-# Example Tables from B2T2 #
-# Tables copied from https://github.com/brownplt/B2T2/blob/main/ExampleTables.md #
+# Example Tables from B2T2 
+# Tables copied from https://github.com/brownplt/B2T2/blob/main/ExampleTables.md 
 type OptInt = + None + Some(Int) in
 type OptString = + None + Some(String) in
 type Student = (

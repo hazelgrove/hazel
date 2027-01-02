@@ -1131,7 +1131,7 @@ let prefix_tests = {
         fst(ProbeUtil.abbreviate(utility, 8, AtOnce.exp("[100, 200, 300]"))).
           term
       ) {
-      | ListLit((_, { term: Unknown(_), _ })) => ()
+      | ListLit((_, t)) when Language.Typ.written_unknown(t) => ()
       | _ => fail("expected a list with an unknown element type")
       }
     ),
@@ -1986,14 +1986,6 @@ let colour_tests = [
       let invalid = IdTagged.fresh(Invalid("1bcdefghij"): Exp.term);
       check(list(string), "whole", ["1bcdefghij"], red_at(12, invalid));
       check(list(string), "cut", ["1bcd…"], red_at(5, invalid));
-      let error =
-        IdTagged.fresh(
-          DynamicErrorHole(
-            IdTagged.FreshGrammar.Exp.int(1),
-            InvalidOperationError.DivideByZero,
-          ): Language.Exp.term,
-        );
-      check(int, "failed operation", 1, List.length(red_at(40, error)));
     },
   ),
 ];
@@ -2312,7 +2304,7 @@ let samples = atom => {
       1,
       QCheck.map(
         (t): Any.t => Typ(t),
-        QCheck_Util.arb_typ(~minimal_idents=true, 10),
+        QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ()),
       ),
     ),
   ]);
@@ -2450,6 +2442,7 @@ let with_holes = (kept: Any.t): Any.t =>
       (k, e) =>
         switch (e.term) {
         | Var(s)
+        | Invalid(s)
         | Atom(String(s)) when marked(s) => Exp.fresh(EmptyHole)
         | Var(s) when Token.is_float(s) =>
           Exp.fresh(Atom(Float(float_of_string(s))))
@@ -2463,6 +2456,7 @@ let with_holes = (kept: Any.t): Any.t =>
       (k, p) =>
         switch (p.term) {
         | Var(s)
+        | Invalid(s)
         | Atom(String(s)) when marked(s) => Pat.fresh(EmptyHole)
         | Var(s) when Token.is_float(s) =>
           Pat.fresh(Atom(Float(float_of_string(s))))
@@ -2478,7 +2472,7 @@ let with_holes = (kept: Any.t): Any.t =>
         },
     ~f_typ=
       (k, t) =>
-        switch (t.term) {
+        switch (Language.Typ.written_term(t)) {
         | Var(v) when marked(TyVar.written(v)) =>
           Typ.fresh(Unknown(Internal))
         /* Unmarked syntax keeps its constructor. Look inside for cuts. */

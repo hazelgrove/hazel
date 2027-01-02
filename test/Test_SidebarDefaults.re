@@ -141,6 +141,9 @@ let init_per_mode_defaults = () =>
     Settings.Model.init,
   );
 
+/* Slow because a separate Page.Store.load for each starting mode
+   exercises the persisted choice of slide. The quick check above
+   covers the defaults in the settings alone. */
 let fresh_visit_by_mode = () =>
   with_clean_tutorial_state(() => {
     let fresh = Page.Store.load();
@@ -542,13 +545,151 @@ let toggle_show_on_referenceless_tutorial_slide = () =>
     );
   });
 
+/* Exercise the key handlers on the actual separators. Moving the left
+   and right edges in opposite directions must save the same width. */
+let resize_keys = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let resize = (side, width, key) => {
+    let saved = ref(None);
+    let save = w => {
+      saved := Some(w);
+      Ui_effect.Ignore;
+    };
+    let handle =
+      PanelResize.view(~side, ~minimum=300, ~maximum=500, ~save, width)
+      |> H.unsafe_convert_exn;
+    FakePage.keydown(handle, key);
+    saved^;
+  };
+  List.iter(
+    [(301, 300, 317), (400, 384, 416), (499, 483, 500)],
+    ~f=((start, smaller, larger)) => {
+      check(
+        option(int),
+        "shrink outline",
+        Some(smaller),
+        resize(Left, start, "ArrowLeft"),
+      );
+      check(
+        option(int),
+        "shrink sidebar",
+        Some(smaller),
+        resize(Right, start, "ArrowRight"),
+      );
+      check(
+        option(int),
+        "grow outline",
+        Some(larger),
+        resize(Left, start, "ArrowRight"),
+      );
+      check(
+        option(int),
+        "grow sidebar",
+        Some(larger),
+        resize(Right, start, "ArrowLeft"),
+      );
+    },
+  );
+};
+
+/* The browser owns pointer capture and supplies the panel's actual
+   width, which a narrow grid can constrain below its saved width. */
+let with_handle = (side: PanelResize.side, save, run) =>
+  Test_HazelDOM.with_page(() => {
+    open Js_of_ocaml;
+    let handle =
+      PanelResize.view(~side, ~minimum=300, ~maximum=500, ~save, 400)
+      |> Virtual_dom.Vdom.Node.to_dom_js_of_ocaml;
+    let capture =
+      Js.Unsafe.pure_js_expr(
+        {|(function (el) {
+      let captured;
+      el.getAttribute = k => el[k] ?? null;
+      el.setPointerCapture = id => { captured = id; };
+      el.hasPointerCapture = id => captured === id;
+      el.releasePointerCapture = id => { if (id === captured) captured = undefined; };
+    })|},
+      );
+    let _: unit = Js.Unsafe.fun_call(capture, [|Js.Unsafe.inject(handle)|]);
+    let style = Js.Unsafe.obj([||]);
+    let panel =
+      Js.Unsafe.obj([|
+        ("style", style),
+        ("offsetWidth", Js.Unsafe.inject(380)),
+      |]);
+    let id =
+      switch (side) {
+      | Left => "outline-sidebar"
+      | Right => "side-bar"
+      };
+    let get = name =>
+      String.equal(Js.to_string(name), id)
+        ? panel : Js.Unsafe.inject(Js.null);
+    FakePage.with_props(
+      FakePage.document(),
+      [("getElementById", Js.Unsafe.inject(Js.wrap_callback(get)))],
+      () =>
+      run(handle, () => Js.to_string(Js.Unsafe.get(style, "width")))
+    );
+  });
+
+let pointer = (handle, ~id=7, phase, x) => {
+  open Js_of_ocaml;
+  let js = Js.Unsafe.inject;
+  FakePage.dispatch(
+    handle,
+    "pointer" ++ phase,
+    [
+      ("pointerId", js(id)),
+      ("button", js(0)),
+      ("buttons", js(1)),
+      ("clientX", js(x)),
+      ("clientY", js(10)),
+    ],
+  );
+};
+
+/* Cancel restores the saved width. Release saves the final position
+   once, measured from the width on screen at pointer down. */
+let resize_drag = (side, sign, ()) => {
+  let saved = ref([]);
+  let save = w => Ui_effect.of_thunk(() => saved := [w, ...saved^]);
+  with_handle(
+    side,
+    save,
+    (handle, width) => {
+      let send = pointer(handle);
+      send("down", 700);
+      send("move", 700 + sign * 45);
+      check(string, "live width", "425px", width());
+      send(~id=8, "up", 700);
+      check(list(int), "no save during drag", [], saved^);
+      send("cancel", 700 + sign * 45);
+      check(string, "restored width", "400px", width());
+      send("up", 700);
+      check(list(int), "cancel releases without saving", [], saved^);
+      send("down", 700);
+      send("move", 700 - sign * 30);
+      send("up", 700 + sign * 66);
+      send("move", 700);
+      check(string, "final width", "446px", width());
+      check(list(int), "only release saves", [446], List.rev(saved^));
+    },
+  );
+};
+
 /* Persistence */
 
 let settings_key = Store.key_to_string(Store.Settings);
 
 /* Every mode set to something other than its default */
 let customized =
-  Settings.Model.init
+  {
+    ...Settings.Model.init,
+    outline_visible: Some(false),
+    outline_width: 357,
+    sidebar_width: 482,
+  }
   |> with_state(Tutorial, state(Settings, true))
   |> with_state(Scratch, state(Probes, true))
   |> with_state(Documentation, state(LogControl, false))
@@ -566,6 +707,15 @@ let store_round_trip = () => {
           Settings.Store.load(),
         );
         Settings.Store.save(customized);
+        let restored = Settings.Store.load();
+        check(
+          option(bool),
+          "hidden outline",
+          Some(false),
+          restored.outline_visible,
+        );
+        check(int, "outline width", 357, restored.outline_width);
+        check(int, "sidebar width", 482, restored.sidebar_width);
         check_all_modes(
           "saved per-mode sidebars round-trip",
           mode => state_in(mode, customized),
@@ -834,7 +984,7 @@ let import_log_from =
     |> source_sidebar
     |> Page.Model.with_live(live);
   let data =
-    Export.yojson_of_all({
+    Export.to_json({
       settings: "",
       explainThisModel: "",
       scratch: "",
@@ -1141,9 +1291,104 @@ let tutorial_highlighting_follows_the_lessons_reference = () =>
     })
   );
 
+/* Only a caret in an editor can be on whitespace, in both views. */
+let whitespace_at_caret = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let cell =
+    CellEditor.Model.from_persistent_zipper(
+      ~root=Exp,
+      Haz3lcore.PersistentZipper.of_slide_text("#( comment )#  1"),
+    )
+    |> CellEditor.Model.unpersist;
+  let settings =
+    with_state(
+      Config,
+      state(LanguageDocumentation, true),
+      Settings.Model.init,
+    );
+  let page: Page.Model.t = {
+    globals: Globals.Model.init(~settings, ()),
+    editors:
+      Config({
+        current: 0,
+        configs: [(ColorScheme, cell)],
+      }),
+    explain_this: ExplainThisModel.init,
+    selection: Configuration(TextBox),
+  };
+  /* Exercise the no-info fallback before the first calculation. Calculating
+     now supplies an expression hole even for an unedited, comment-only cell. */
+  let inject = _ => Ui_effect.Ignore;
+  let labels = (~read_only=false, ~statics=true, selection) => {
+    let settings = {
+      ...settings,
+      core: {
+        ...settings.core,
+        statics,
+      },
+    };
+    let page = {
+      ...page,
+      globals: {
+        ...page.globals,
+        settings,
+      },
+      selection,
+    };
+    let cursor = Page.Selection.get_cursor_info(~inject, ~selection, page);
+    let cursor =
+      read_only
+        ? {
+          ...cursor,
+          editor_read_only: true,
+        }
+        : cursor;
+    let texts =
+      Page.View.main_view(
+        ~log_model=Test_EditSequence.empty_log_model,
+        ~get_log_and=_ => (),
+        ~inject,
+        ~cursor,
+        /* The result view still needs a calculated cell. */
+        calculate(page),
+      )
+      /* Count the two panels independently inside the fixed layout. */
+      |> List.concat_map(~f=node =>
+           H.select(H.unsafe_convert_exn(node), ~selector="#page-layout > *")
+         )
+      |> List.map(~f=H.inner_text);
+    let count = substring =>
+      List.count(texts, ~f=String.is_substring(~substring));
+    check(int, "highlighting control", 1, count("🔆"));
+    count("Whitespace or Comment");
+  };
+  let comment = Editors.Selection.Configuration(Cell(MainEditor));
+  check(int, "Configuration prompt", 0, labels(page.selection));
+  check(int, "caret at a comment", 2, labels(comment));
+  check(int, "read-only caret", 2, labels(~read_only=true, comment));
+  check(int, "statics off", 1, labels(~statics=false, comment));
+  check(int, "back to the prompt", 0, labels(page.selection));
+};
+
 let tests = (
   "SidebarDefaults",
   [
+    test_case("Whitespace at the caret", `Quick, whitespace_at_caret),
+    test_case(
+      "panel edges mirror one another and respect both limits",
+      `Quick,
+      resize_keys,
+    ),
+    test_case(
+      "cancel or release the outline edge",
+      `Quick,
+      resize_drag(Left, 1),
+    ),
+    test_case(
+      "cancel or release the sidebar edge",
+      `Quick,
+      resize_drag(Right, -1),
+    ),
     test_case(
       "Settings.Model.init has per-mode defaults",
       `Quick,
@@ -1151,7 +1396,7 @@ let tests = (
     ),
     test_case(
       "a fresh visit shows each mode's default",
-      `Quick,
+      `Slow,
       fresh_visit_by_mode,
     ),
     test_case("a reset leaves each mode's default", `Slow, reset_by_mode),

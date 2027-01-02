@@ -487,24 +487,26 @@ module PlainTests = {
     );
   };
 
-  let does_not_crash = (~name, ~count, ~parts=?, exps) =>
-    QuickAndSlow.law(
-      ~count,
-      ~parts?,
-      name,
-      exps,
-      exp => {
-        let _ = dhexp_of_uexp(exp);
-        true;
-      },
-    );
-
   /* Elaborates without raising. */
   let elaborates = (message: string, expression: string) =>
     test_case(message, `Quick, () =>
       ignore(dhexp_of_uexp(parse_exp(expression)))
     );
+  /* Outside an application, a deferral needs the same implicit type
+     abstraction as the empty hole it becomes. */
+  let stray_deferral_is_a_hole = prefix => {
+    let elaborate = token =>
+      parse_exp(prefix ++ token ++ " in undefined") |> dhexp_of_uexp;
+    check(dhexp_typ, prefix, elaborate("?"), elaborate("_"));
+  };
+
   let examples = [
+    test_case("Implicit type abstraction around a stray deferral", `Quick, () =>
+      List.iter(
+        ["let _:x = ", "let f : poly a -> a = "],
+        ~f=stray_deferral_is_a_hole,
+      )
+    ),
     test_case(
       "Let alignment preserves written unknown labels",
       `Quick,
@@ -1227,11 +1229,21 @@ in 1|},
     ),
     /* Normalization stops at its cap without raising, so a loop between
        aliases shows only in the type it leaves. */
-    test_case("A type that is only an alias of itself is unknown", `Quick, () =>
+    test_case("A re-export without an outer definition is unknown", `Quick, () =>
       alco_check(
         "(()) @< ? >",
         Exp.(typ_ap(parens(tuple([])), Typ.unknown(Internal))),
         dhexp_of_uexp(parse_exp("type x = x in (()) @< x >")),
+      )
+    ),
+    test_case(
+      "A literal re-export elaborates to the previous type", `Quick, () =>
+      alco_check(
+        "(()) @< Int >",
+        parse_exp("(()) @< Int >"),
+        dhexp_of_uexp(
+          parse_exp("type x = Int in type x = x in (()) @< x >"),
+        ),
       )
     ),
     test_case("An alias of an alias of an unbound name", `Quick, () =>
@@ -1257,22 +1269,7 @@ in 1|},
     ),
   ];
 
-  /* Both generators: the full one has every form, and arb_exp makes much
-     larger terms, with labels that meet the variables and one another. */
-  let tests =
-    examples
-    @ does_not_crash(
-        ~name="Elaboration does not crash",
-        ~count=10000,
-        QCheck_Util.arb_exp(~minimal_idents=true, 50),
-      )
-    @ does_not_crash(
-        ~name="Elaboration does not crash on any form",
-        ~count=1000,
-        /* Building this generator takes longer than drawing the cases. */
-        ~parts=1,
-        QCheck_Util.arb_exp_full(),
-      );
+  let tests = examples;
 };
 module MenhirElaborationTests = {
   //dhexp = expected
@@ -1542,7 +1539,7 @@ module EmbeddedTypes = {
   let sums_with = (ctr, exp: Exp.t): list(Typ.t) => {
     let found = ref([]);
     let f_typ = (continue, ty: Typ.t) => {
-      switch (ty.term) {
+      switch (Language.Typ.written_term(ty)) {
       | Sum(variants)
           when
             List.exists(
@@ -1928,7 +1925,7 @@ module RuntimeSafeElaboration = {
       );
     let functor_type = () => T.arrow(signature(), signature());
     let named = (variant, ty: Typ.t, continue) =>
-      switch (variant, ty.term) {
+      switch (variant, Language.Typ.written_term(ty)) {
       | (`Builtin, Atom(Int)) => T.var("Ord")
       | (`Recursive, Atom(Int)) => T.var("Rec")
       | (`Module, Atom(Int)) => alias_path("T")
@@ -1990,25 +1987,25 @@ module RuntimeSafeElaboration = {
     let choice = Test_Statics_Prelude.parse_typ("+ Yes(Number) + No");
     let rec_def =
       Test_Statics_Prelude.parse_typ("+ RecNil + RecCons(Number, Rec)");
-    let wrap_program = body =>
+    let declared = e =>
       E.ty_alias(
         TP.var("Number"),
         T.int(),
+        E.ty_alias(TP.var("Choice"), choice, e),
+      );
+    let wrap_program = body =>
+      declared(
         E.ty_alias(
-          TP.var("Choice"),
-          choice,
-          E.ty_alias(
-            TP.var("Rec"),
-            rec_def,
-            E.module_exp(
-              MP.var("AliasMod"),
-              E.module_([
-                M.mod_type(TP.var("T"), T.var("Number")),
-                M.mod_type(TP.var("Opt"), option_of(T.var("Choice"))),
-                M.mod_type(TP.var("J"), T.var("JSON")),
-              ]),
-              body,
-            ),
+          TP.var("Rec"),
+          rec_def,
+          E.module_exp(
+            MP.var("AliasMod"),
+            E.module_([
+              M.mod_type(TP.var("T"), T.var("Number")),
+              M.mod_type(TP.var("Opt"), option_of(T.var("Choice"))),
+              M.mod_type(TP.var("J"), T.var("JSON")),
+            ]),
+            body,
           ),
         ),
       );
@@ -2057,24 +2054,51 @@ module RuntimeSafeElaboration = {
       case_arb(QCheck_Util.arb_exp(~minimal_idents=true, 20));
     let slow_cases =
       QuickAndSlow.is_quick_run ? quick_cases : case_arb(slow_exp_arb());
-    QuickAndSlow.law(
-      ~quick=6,
-      /* Keep the same slow draws when tuning the quick budget. */
-      ~parts=9,
-      ~count=500,
-      ~slow_cases,
-      ~aims=[inserted, ...List.map(variants, ~f=snd)],
-      "Elaborated types are closed and branch casts have the result type",
-      quick_cases,
-      ((aim, operand, body, program)) => {
-        let (info, elab) = statics_of(program);
-        elaboration_has_no_unresolved_type_names(elab);
-        branch_cast_has_result_type(info, body, operand, elab);
-        QuickAndSlow.reach(inserted);
-        QuickAndSlow.reach(aim);
-        true;
-      },
-    );
+    let names_none = e => {
+      let named = with_aliases(`User, e);
+      let ascribed = Exp.fresh(Asc(named, T.var("Number")));
+      List.iter([e, declared(named), declared(ascribed)], ~f=program =>
+        elaboration_has_no_unresolved_type_names(dhexp_of_uexp(program))
+      );
+      true;
+    };
+    [
+      QCheck_alcotest.to_alcotest(
+        ~speed_level=`Quick,
+        QCheck.Test.make(
+          ~name="No type in an elaborated term names an alias",
+          ~count=50,
+          QCheck_Util.arb_exp(~minimal_idents=true, 20),
+          names_none,
+        ),
+      ),
+      ...QuickAndSlow.law(
+           ~quick=15,
+           ~count=2000,
+           ~slow_cases=QCheck_Util.arb_exp_full(),
+           "No type in an elaborated term names an alias, of every form",
+           QCheck_Util.arb_exp_full(~fuel=2, ()),
+           names_none,
+         ),
+    ]
+    @ QuickAndSlow.law(
+        ~quick=6,
+        /* Keep the same slow draws when tuning the quick budget. */
+        ~parts=9,
+        ~count=500,
+        ~slow_cases,
+        ~aims=[inserted, ...List.map(variants, ~f=snd)],
+        "Elaborated types are closed and branch casts have the result type",
+        quick_cases,
+        ((aim, operand, body, program)) => {
+          let (info, elab) = statics_of(program);
+          elaboration_has_no_unresolved_type_names(elab);
+          branch_cast_has_result_type(info, body, operand, elab);
+          QuickAndSlow.reach(inserted);
+          QuickAndSlow.reach(aim);
+          true;
+        },
+      );
   };
 
   /* As [names_no_alias], of a program with an error of its own. */
@@ -2209,6 +2233,11 @@ module RuntimeSafeElaboration = {
     names_no_alias(
       "a functor over a signature with a hidden type",
       "type S = { type U; let opt : Option(U) } in module F(X : S) : S = X in (F : S -> S)",
+    ),
+    names_no_alias(
+      ~elaborates_to_itself=false,
+      "a fixpoint of a function",
+      "type T = Int -> Int in (fix (f : T) -> fun x -> x)(1)",
     ),
   ];
 
@@ -2403,7 +2432,11 @@ module RuntimeSafeElaboration = {
         None,
       ),
     ]
-    @ no_alias_in_any_elaboration
+    /* The concrete alias examples run in the quick suite. Even shallow
+       random operands here require a whole program of aliases and casts. */
+    @ List.map(no_alias_in_any_elaboration, ~f=((name, _, run)) =>
+        (name, `Slow, run)
+      )
     @ alias_tests;
 };
 

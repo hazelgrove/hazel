@@ -27,18 +27,20 @@ module Utils = {
       ),
   };
 
-  let freshen_paths = (model: Model.t, node_map: HighLevelNodeMap.t): Model.t => {
-    {
-      // Removes stale references to outdated paths
+  /* Removing the last binding leaves no node map and no expansions. */
+  let nodes = (z, info_map) =>
+    HighLevelNodeMap.build(z, info_map)
+    |> Option.value(~default=Id.Map.empty);
 
-      expanded_paths:
-        List.filter(
-          ~f=
-            (path: string) =>
-              Option.is_some(path_to_id_opt(node_map, path)),
-          model.expanded_paths,
-        ),
-    };
+  /* Resolve each path once. The chat saves the surviving names and the
+     printer uses their current ids, including after a binding edit. */
+  let freshen_paths = (model: Model.t, node_map: HighLevelNodeMap.t) => {
+    let (expanded_paths, ids) =
+      List.filter_map(model.expanded_paths, ~f=path =>
+        Option.map(path_to_id_opt(node_map, path), ~f=id => (path, id))
+      )
+      |> List.unzip;
+    ({ expanded_paths: expanded_paths }: Model.t, ids);
   };
 };
 

@@ -397,7 +397,7 @@ let readings_match = (~globals, ~map, read, info) => {
       /* An unrestricted hole, a label, or a diagnostic about other
          terms has no type in the bar. Ask its type view about the
          available statics at that place. */
-      switch (Info.cls_of(info), syn_ty.term) {
+      switch (Info.cls_of(info), Typ.written_term(syn_ty)) {
       | (Exp(EmptyHole | MultiHole) | Pat(EmptyHole | MultiHole), _)
       | (_, Label(_)) => ()
       | _
@@ -554,7 +554,7 @@ let projector_shows_what_the_inspector_shows = ((reveal, program)) => {
   let (globals, read) = observe(settings(reveal));
   let (map, elab) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), program);
-  let infos = Test_CursorInspector.infos_in(map);
+  let infos = Test_Statics_Prelude.infos_in(map);
   let count = (aim, f) =>
     if (List.exists(infos, ~f)) {
       QuickAndSlow.reach(aim);
@@ -816,9 +816,99 @@ let sampled_readings =
       true;
     },
   );
+/* Exercise the copy button without touching the browser clipboard. */
+let copied_text = field => {
+  open Js_of_ocaml;
+  let click = () =>
+    H.trigger(
+      H.select_first_exn(field, ~selector=".debug-copy-button"),
+      ~event_name="onclick",
+      ~extra_fields=[],
+    );
+  Js.Unsafe.fun_call(
+    Js.Unsafe.pure_js_expr(
+      {|(function(click) {
+      const old = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+      let text;
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true, value: {writeText(s) {
+          text = s;
+          // Observe the request before a completed write would show a toast.
+          return new Promise(() => {});
+        }}
+      });
+      try { click(); } finally {
+        if (old) Object.defineProperty(navigator, "clipboard", old);
+        else delete navigator.clipboard;
+      }
+      if (text === undefined) throw new Error("copy button did not write");
+      return text;
+    })|},
+    ),
+    [|Js.Unsafe.inject(Js.wrap_callback(click))|],
+  )
+  |> Js.to_string;
+};
+
+/* A hole and a variable named $hole have distinct rows, on screen and in a copy. */
+let check_co_ctx = ((source, hole, variable)) => {
+  let exp = AtOnce.exp(source);
+  let info =
+    Statics.Map.lookup_exp(
+      Exp.rep_id(exp),
+      Test_Statics_Prelude.statics(exp),
+    )
+    |> Option.value_exn;
+  let fields =
+    debug_fields(
+      ~expanded=["InfoExp", "co_ctx"],
+      ~inject_global=globals.inject_global,
+      Info.InfoExp(info),
+    );
+  let field = debug_field(fields, "co_ctx");
+  let shown =
+    H.select_first_exn(field, ~selector=".debug-field-value")
+    |> Test_CursorInspector.text_content;
+  let check_rows = (label, text) => {
+    let has = sub => String.is_substring(text, ~substring=sub);
+    check(
+      triple(bool, bool, bool),
+      source ++ " " ++ label,
+      (hole, variable, !hole && !variable),
+      (has("(contains a hole)"), has("$hole"), has("(empty)")),
+    );
+  };
+  check_rows("rendered", shown);
+  check_rows("copied", copied_text(field));
+};
+
 let tests = (
   "TypeProj",
   [
+    test_case(
+      "The sidebar renders and copies holes separately from names", `Quick, () =>
+      List.iter(
+        [
+          ("1", false, false),
+          ("?", true, false),
+          ("$hole + 1", false, true),
+          ("$hole + ?", true, true),
+        ],
+        ~f=check_co_ctx,
+      )
+    ),
+    test_case(
+      "a hole's alias definition explains its single reading", `Quick, () =>
+      check(
+        bool,
+        "linked type in both modes",
+        true,
+        projector_shows_what_the_inspector_shows((
+          false,
+          AtOnce.exp("type t = Int in let x : t = ? in x"),
+        )),
+      )
+    ),
     /* A type leaving the scope of its alias is an applied type function,
        which is shown applied, as the cursor inspector shows it. */
     shows(
@@ -1347,6 +1437,16 @@ let tests = (
         ignore(frame(4, ~hits=1, ~misses=1, [a, b]));
         Web.ProjectorView.ViewCache.clear();
         ignore(frame(5, ~hits=0, ~misses=2, [a, b]));
+        let note = Piece.mk_secondary(Id.mk(), "# change");
+        let changed = {
+          ...a,
+          info: {
+            ...a.info,
+            syntax: a.info.syntax @ [note],
+          },
+        };
+        ignore(frame(6, ~hits=0, ~misses=1, [changed]));
+        ignore(frame(7, ~hits=1, ~misses=0, [changed]));
         Web.ProjectorView.ViewCache.clear();
       },
     ),

@@ -33,7 +33,7 @@ let with_variables = (tys: list(Typ.t)): Ctx.t =>
    two checks combine, even if the other check says the same thing. */
 let private_name = (ty: Typ.t) =>
   List.find(IdTagged.called(ty), ~f=({ name, _ }) =>
-    switch (name.term) {
+    switch (Typ.written_term(name)) {
     | TypeMember(_) => true
     | Path(Select(_, TypeStep, _)) => Option.is_some(Typ.dependency(name))
     | _ => false
@@ -58,19 +58,21 @@ let published = (declared, checked) =>
             let (head, args) = Typ.head_and_args(ty);
             switch (private_name(head)) {
             | None => continue(ty)
-            | Some(
-                { name: { term: TypeMember({ up: 0, _ }), _ }, _ } as called,
-              ) =>
-              IdTagged.with_called(
-                [
-                  {
-                    ...called,
-                    args: called.args @ List.map(args, ~f=continue),
-                  },
-                ],
-                Typ.temp(Unknown(Internal)),
-              )
-            | Some(_) => Typ.temp(Unknown(Internal))
+            | Some(called) =>
+              switch (Typ.written_term(called.name)) {
+              | TypeMember({ up: 0, _ }) =>
+                IdTagged.with_called(
+                  [
+                    {
+                      ...called,
+                      args: called.args @ List.map(args, ~f=continue),
+                    },
+                  ],
+                  Typ.temp(Unknown(Internal)),
+                )
+              /* Only a member of this seal can keep its spelling after erasure. */
+              | _ => Typ.temp(Unknown(Internal))
+              }
             };
           }),
         declared,
@@ -112,20 +114,21 @@ let meet_with_payload = (ty_con: Typ.t, ty: Typ.t): option(Typ.t) =>
    back the very same parts. Then the value already had the type -- plain
    data, well typed, no function to wrap -- and the push gives the value
    itself rather than a copy of it: no new nodes, and the same objects for
-   anything downstream that keeps values by identity. Only a recursive
-   push (transition_multiple) can give a part back unchanged; a stepwise
-   one wraps each part in a new ascription. */
+   anything downstream that keeps values by identity. A part that already
+   carries the cast can come back unchanged even in a single step. */
 let unchanged = (ds: list('a), ds': list('a)): bool =>
   List.for_all2_exn(ds, ds', ~f=(d, d') => phys_equal(d, d'));
 
 /* What [ty] is, as statics finds it (Typ.head), so a match that statics accepts
    at a type is not stuck at it. */
+let view_of = ty => Typ.view(with_variables([ty]), ty);
 let head_of = (ty: Typ.t): Typ.t => Typ.head(with_variables([ty]), ty);
 
 /* Direct counterpart to the constructor check in [refinement]. A
    signature in a payload can defer a check to that payload's cast. */
-let unrolled_consistent = (ty_rec: Typ.t, ty: Typ.t): bool =>
-  Option.is_some(meet_with_payload(head_of(ty_rec), ty));
+[@for_tests]
+let consistent_directly = (ty_con: Typ.t, ty: Typ.t): bool =>
+  Option.is_some(meet_with_payload(ty_con, ty));
 
 /* The answer to a question about two types in the empty context, remembered by
    their hashes (TypHash). Past 4096 pairs all of a question's answers are
@@ -158,32 +161,119 @@ type refinement =
   | Same
   | To(Typ.t);
 
-/* Whether [d] is a constructor that takes no argument. */
-let is_nullary = (d: DHExp.t): bool =>
+/* A polymorphic constructor must take its types before a value.
+   An unbound constructor can still take a value. */
+let constructor_arity = (d: DHExp.t) =>
   switch (DHExp.term_of(d)) {
   | Constructor(_, Some(Some(ty))) =>
-    switch (Typ.term_of(head_of(ty))) {
-    | Arrow(_)
-    | Poly(_) => false
-    /* Its own type is that of the value. */
-    | _ => true
+    switch (view_of(ty)) {
+    | Arrow(_) => `Value
+    | Poly(_) => `Types
+    /* The constructor already has its result type. */
+    | _ => `Nullary
     }
-  /* A free one is not known to take none. */
-  | _ => false
+  | Constructor(_, None | Some(None)) => `Value
+  /* Only constructors have this calling convention. */
+  | _ => `Not_constructor
   };
 
+let is_nullary = d => Poly.equal(constructor_arity(d), `Nullary);
+let takes_value_arg = d => Poly.equal(constructor_arity(d), `Value);
+
+/* A hole or an unfinished computation could still give a function.
+   A known data value or an incompatible inner cast cannot. */
+let rec may_take_argument = (d: DHExp.t): bool => {
+  let d = DHExp.strip_value_layers(~casts=false, d);
+  switch (d.term) {
+  | Constructor(_) => takes_value_arg(d)
+  | Asc(inner, ty) =>
+    switch (Typ.written_term(head_of(ty))) {
+    | Arrow(_)
+    | Unknown(_)
+    /* Stuck on a variable or an abstract type, which can stand for an arrow. */
+    | Var(_)
+    | TypParamAp(_)
+    | ProdProjection(_)
+    | Path(_)
+    | TypeMember(_) => may_take_argument(inner)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Label(_)
+    | List(_)
+    | Sum(_)
+    | Prod(_)
+    | ProdExtension(_)
+    | Poly(_)
+    | Sig(_)
+    /* No value has one of these. */
+    | TypAbs(_)
+    | TypTuple(_)
+    | Deferral => false
+    /* No head is one of these; what is inside decides. */
+    | Rec(_)
+    | Parens(_)
+    | Projector(_) => may_take_argument(inner)
+    }
+  | Ap(_, { term: Constructor(_), _ }, _)
+  | Atom(_)
+  | DrvQuote(_)
+  | LabelLit(_)
+  | ListLit(_)
+  | Cons(_)
+  | ListConcat(_)
+  | Tuple(_)
+  | TypFun(_)
+  | Module(_) => false
+  | Fun(_)
+  | BuiltinFun(_)
+  | DeferredAp(_)
+  /* Nothing says yet what these give. */
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Closure(_)
+  | Ap(_)
+  | TypAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Parens(_)
+  | Projector(_)
+  | UnOp(_)
+  | BinOp(_)
+  | Match(_)
+  | TupleExtension(_)
+  | ModuleExp(_) => true
+  };
+};
+
 /* A function under a cast that stays on it, with the argument and result type it
-   is cast to: a builtin, a partial application or a constructor, which have no
-   body to put the cast in. The type can be a recursive one that unrolls to a
-   function type, as `F` is in `type F = Int -> F`. */
+   is cast to: a builtin, a partial application or a value-taking constructor,
+   which have no body to put the cast in, or something not yet a value. The type
+   can be a recursive one that unrolls to a function type, as `F` is in
+   `type F = Int -> F`. None for a value that is no function (including a
+   nullary or polymorphic constructor, or a cast to a non-function type): its
+   cast has failed, and stays on the callee. */
 let cast_function = (d: DHExp.t): option((DHExp.t, Typ.t, Typ.t)) =>
   switch (DHExp.term_of(d)) {
-  /* No function: its cast has failed, and stays. */
-  | Asc(d, _) when is_nullary(d) => None
   | Asc(d, ty) =>
-    switch (Typ.term_of(head_of(ty))) {
-    | Arrow(t1, t2) => Some((d, t1, t2))
-    /* A cast to a type of any other form is no function's. */
+    switch (view_of(ty)) {
+    | Arrow(t1, t2) when may_take_argument(d) => Some((d, t1, t2))
+    /* A failed cast stays on its operand. */
     | _ => None
     }
   /* Nothing else is a cast. */
@@ -242,12 +332,12 @@ let rec cast_constructor = (d: DHExp.t): option((DHExp.t, TPat.t, Typ.t)) =>
   switch (DHExp.term_of(d)) {
   | Asc(d, ty) =>
     let* tp =
-      switch (DHExp.constructor_type(d)) {
-      | Some({ term: Poly(tp, _), _ }) => Some(tp)
+      switch (Option.map(DHExp.constructor_type(d), ~f=Typ.written_term)) {
+      | Some(Poly(tp, _)) => Some(tp)
       /* It may be under another cast. */
       | _ => Option.map(cast_constructor(d), ~f=((_, tp, _)) => tp)
       };
-    switch (Typ.term_of(head_of(ty))) {
+    switch (view_of(ty)) {
     | Poly(tp', body) =>
       let+ (tp, body) = binders_for_cast(tp, tp', body);
       (d, tp, body);
@@ -295,7 +385,7 @@ let rec parts_of_value = (d: DHExp.t): option(list(DHExp.t)) =>
     String.is_prefix(name, ~prefix="$") ? None : Some([])
   /* As in Transition, one that takes no argument cannot be applied. */
   | Ap(_, { term: Constructor(name, _), _ } as ctor, d) =>
-    String.is_prefix(name, ~prefix="$") || is_nullary(ctor)
+    String.is_prefix(name, ~prefix="$") || !takes_value_arg(ctor)
       ? None : Some([d])
   | Closure(_, d) => parts_of_value(d)
   /* A function may have its own type with it, as a constructor and a partial
@@ -389,9 +479,14 @@ and is_function = (d: DHExp.t): bool =>
    the one to its own type. */
 let says_nothing_new = (d: DHExp.t, ty: Typ.t): bool =>
   switch (DHExp.constructor_type(d)) {
-  | Some({ term: Arrow(_) | Poly(_), _ } as own) =>
-    Option.is_some(meet_with_payload(own, ty)) && says_all(own, ty)
-  | Some(_)
+  | Some(own) =>
+    switch (Typ.written_term(own)) {
+    | Arrow(_)
+    | Poly(_) =>
+      Option.is_some(meet_with_payload(own, ty)) && says_all(own, ty)
+    /* Only constructors taking an argument or type have this implicit cast. */
+    | _ => false
+    }
   | None => false
   };
 
@@ -413,11 +508,11 @@ let rec is_finished = (d: DHExp.t): bool =>
    left by [seal] still states their full types, even for members after
    the last hole, and does not cast them a second time. */
 let guard = (ty: Typ.t) =>
-  switch (ty.term) {
+  switch (Typ.written_term(ty)) {
   | Sig(Closed(s)) =>
     switch (ClosedSig.guard(s)) {
     | Some(_) as guard => guard
-    | None => Typ.is_any_module(ty) ? Some([]) : None
+    | None => Typ.written_any_module(ty) ? Some([]) : None
     }
   | _ => None
   };
@@ -429,10 +524,15 @@ let guarded = (d: DHExp.t) =>
   switch (DHExp.term_of(d)) {
   | Asc(
       { term: Module(items) | Closure(_, { term: Module(items), _ }), _ } as e,
-      { term: Sig(s), _ } as ty,
+      ty,
     ) =>
-    let+ assumed = guard(ty);
-    (e, items, Sig.members(Sig.items(s)), assumed);
+    switch (Typ.written_term(ty)) {
+    | Sig(s) =>
+      let+ assumed = guard(ty);
+      (e, items, Sig.members(Sig.items(s)), assumed);
+    /* Only a signature supplies members for the guard. */
+    | _ => None
+    }
   | _ => None
   };
 
@@ -471,12 +571,17 @@ let is_value_of_field = (field: TupleEntry.t(Typ.t), d: DHExp.t): bool =>
    how many parameters the member takes. Read that declaration when
    checking another view, including a cast through unknown. */
 let hidden_kind = (name, ty: Typ.t) =>
-  switch (ty.term) {
-  | Unknown(Erased({ term: Sig(s), _ })) =>
-    switch (Sig.lookup(Sig.members(Sig.items(s)), TypeRoot(name))) {
-    | Abstract(_, _, params) => Some(Sig.hidden_kind(params))
-    | Manifest(_)
-    | Missing => None
+  switch (Typ.written_term(ty)) {
+  | Unknown(Erased(public)) =>
+    switch (Typ.written_term(public)) {
+    | Sig(s) =>
+      switch (Sig.lookup(Sig.members(Sig.items(s)), TypeRoot(name))) {
+      | Abstract(_, _, params) => Some(Sig.hidden_kind(params))
+      | Manifest(_)
+      | Missing => None
+      }
+    /* Only a public signature can declare the hidden member. */
+    | _ => None
     }
   | _ => None
   };
@@ -532,8 +637,8 @@ let member_cast_type = (items, own_types) => {
 };
 
 /* A cast that only leaves out other members (ModuleHelpers.leave_out). */
-let cast_member = (~recur, s, x, ty, v) =>
-  ClosedSig.keeps(Sig.closed(s), x) ? v : recur(Asc(v, ty) |> DHExp.fresh);
+let cast_member = (~cast, s, x, ty, v) =>
+  ClosedSig.keeps(Sig.closed(s), x) ? v : cast(v, ty);
 
 /* The module of [items], which is [e], at the signature [s], or
    just its [select] member while a later item is still pending.
@@ -561,7 +666,7 @@ let cast_member = (~recur, s, x, ty, v) =>
    the holes is known. */
 let seal =
     (
-      ~recur: DHExp.t => DHExp.t,
+      ~cast: (DHExp.t, Typ.t) => DHExp.t,
       ~known: option(list(Sig.member)),
       ~assumed=[],
       ~select: option(string)=?,
@@ -750,7 +855,7 @@ let seal =
       ? Mod.with_exports([(x, ty)], raw) : raw;
   };
   let cast_member = (x, ty, v) =>
-    cast_member(~recur, s, x, private_cast(ty), v);
+    cast_member(~cast, s, x, private_cast(ty), v);
   /* Substitution keeps each item's kind. Only visit the contents of
      a pending module if a selection asks for an earlier binding. */
   let bindings = Mod.value_bindings(items);
@@ -770,11 +875,7 @@ let seal =
                   let d =
                     switch (lookup(x)) {
                     | Some(v) => cast_member(x, ty, v)
-                    | None =>
-                      recur(
-                        Asc(DHExp.fresh(EmptyHole), private_cast(ty))
-                        |> DHExp.fresh,
-                      )
+                    | None => cast(DHExp.fresh(EmptyHole), private_cast(ty))
                     };
                   checked(x, ty, ModVal(x, d));
                 });
@@ -916,6 +1017,40 @@ let is_lifted_at = (ty: Typ.t): bool =>
    middle cast to or across such a type changes the result. */
 let may_lift: Typ.t => bool = Typ.somewhere(is_lifted_at);
 
+/* Equality checks constructor and list types and retained module definitions.
+   A label in either may still change which values can be compared. */
+let rec contains_open_label = (d: DHExp.t): bool => {
+  let own =
+    switch (DHExp.term_of(d)) {
+    | Constructor(_, Some(Some(ty))) =>
+      switch (Typ.written_term(ty)) {
+      | Arrow(_) => false
+      | _ => Typ.has_label_hole(ty)
+      }
+    | Ap(_, { term: Constructor(_, Some(Some(ty))), _ }, _) =>
+      Typ.has_label_hole(ty)
+    | ListLit((_, ty)) => Typ.has_label_hole(ty)
+    | Module(items) =>
+      Map.exists(Mod.type_bindings(items), ~f=((_, ty)) =>
+        Typ.has_label_hole(ty)
+      )
+    /* No other data has a type that counts for [==]. */
+    | _ => false
+    };
+  own
+  || Option.exists(
+       parts_of_value(d),
+       ~f=List.exists(~f=contains_open_label),
+     );
+};
+
+/* Filling a type label can settle the meet, but cannot change the data
+   compared or repair an independent mismatch elsewhere in the operands. */
+let awaits_label = (a: DHExp.t, b: DHExp.t) =>
+  (contains_open_label(a) || contains_open_label(b))
+  && DHExp.ty_comparable(~labels_known=false, a, b)
+  && Option.is_some(DHExp.poly_equal(a, b));
+
 /* A refinement as it is remembered: by hash, so for all types equal to the two,
    which can have been written by other names. The one it was ascribed is the one
    at hand, and one made of both has no names. */
@@ -992,7 +1127,10 @@ let rec list_element_type = (ds, from, ty) => {
         ? ty : Typ.temp(Prod([TupleEntry.map(_ => stored, field)]));
     | Some(_)
     | None =>
-      switch (Typ.term_of(head_of(from)), Typ.term_of(head_of(ty))) {
+      switch (
+        Typ.written_term(head_of(from)),
+        Typ.written_term(head_of(ty)),
+      ) {
       | (List(a), List(b)) =>
         let* rows =
           Util.OptUtil.traverse(
@@ -1091,7 +1229,10 @@ let leaves_as_is = (~joining=false, ~from, ty) =>
     joining || !Typ.knows_a_module(from);
   } else {
     !Typ.knows_a_module(from)
-    && (Typ.is_unknown(ty) || Poly.equal(refinement(from, ty), Some(Same)));
+    && (
+      Typ.written_unknown(ty)
+      || Poly.equal(refinement(from, ty), Some(Same))
+    );
   };
 
 /* `d` under one more cast, where `d` is not evaluated yet and may be never:
@@ -1141,7 +1282,7 @@ let add_cast =
   let apart = () => cast(without_middle(t, d), t);
   switch (split(d)) {
   /* What is cast to `?` stays as it is. */
-  | _ when Typ.is_unknown(t) => d
+  | _ when Typ.written_unknown(t) => d
   | Some((d', t')) =>
     let (first, last) = inner_first ? (t', t) : (t, t');
     switch (
@@ -1258,23 +1399,50 @@ let cast_on = (t: Typ.t, d: DHExp.t): option(DHExp.t) => {
    applied constructor that carries the type, whose elements or argument have
    been cast to it. */
 let has_type = (d: DHExp.t, t: Typ.t): bool =>
-  switch (DHExp.term_of(d), Typ.term_of(t)) {
+  switch (DHExp.term_of(d), Typ.written_term(t)) {
   | (Atom(value), Atom(cls)) => Atom.equal_cls(Atom.cls_of_t(value), cls)
   | (ListLit((_, ty0)), List(ty)) => leaves_as_is(~from=ty0, ty)
-  | (
-      Ap(
-        _,
-        {
-          term: Constructor(_, Some(Some({ term: Arrow(_, sumt), _ }))),
-          _,
-        },
-        _,
-      ),
-      _,
-    ) =>
-    same_cast(sumt, t) && !Typ.knows_a_module(sumt)
+  | (Ap(_, { term: Constructor(_, Some(Some(schema))), _ }, _), _) =>
+    switch (Typ.written_term(schema)) {
+    | Arrow(_, sumt) => same_cast(sumt, t) && !Typ.knows_a_module(sumt)
+    /* Only an arrow schema supplies a sum result to compare. */
+    | _ => false
+    }
   /* Not plain. */
   | _ => false
+  };
+
+/* A cast to [t] on [e], where [e] is a cast already and the two are one. One that
+   may be stuck on a label hole stays stuck: meet_for_good sees to that. The inner
+   cast keeps its id, which a probe may be on, and no cast below it is touched,
+   for the same reason. A guard on a module says what a hole may still change, so
+   a cast on it takes a step of its own, once the guard is a value. */
+let join = (e: DHExp.t, t: Typ.t): option(DHExp.t) =>
+  switch (DHExp.term_of(e), Typ.written_term(head_of(t))) {
+  | (Asc(_), _) when Option.is_some(guarded(e)) => None
+  | (Asc(_), Unknown(_)) when Typ.has_label_hole(t) => None
+  | (Asc(_), Unknown(_)) => Some(e)
+  /* What goes through a signature with a hole item forgets members there, and
+     the two together would not say so: the inner one runs first. Repeating
+     precisely the same view waits on the same filling. */
+  | (Asc(_, t'), _) when Typ.has_hole_item(t') =>
+    Option.some_if(same_cast(t', t), e)
+  // This is only necessary because sometimes we add two ascriptions and aren't marking it as a non-value
+  | (Asc(e', _), _) when says_nothing_new(e', t) => Some(e)
+  | (Asc(e', t'), _) =>
+    let+ one = meet_for_good(t, t');
+    IdTagged.fast_copy(DHExp.rep_id(e), Asc(e', one) |> DHExp.fresh);
+  /* Only a cast joins one. */
+  | _ => None
+  };
+
+/* A cast to [t] pushed into the part [d] of a value or an expression, which may
+   never be evaluated. As add_cast_exp for the body of a function, but that also
+   drops casts further in, and with them what a probe on one would show. */
+let push_cast = (d: DHExp.t, t: Typ.t): DHExp.t =>
+  switch (join(d, t)) {
+  | Some(d) => d
+  | None => Asc(d, t) |> DHExp.fresh
   };
 
 let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
@@ -1286,21 +1454,26 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     };
   /* A part of a value under its part of the cast, as [cast] does it. */
   let cast_part = (d: DHExp.t, t: Typ.t): DHExp.t =>
-    recursive && has_type(d, t) ? d : recur(Asc(d, t) |> DHExp.fresh);
+    if (!recursive) {
+      push_cast(d, t);
+    } else if (has_type(d, t)) {
+      d;
+    } else {
+      recur(Asc(d, t) |> DHExp.fresh);
+    };
   switch (DHExp.term_of(d)) {
   /* A fixpoint can carry the marker for synthesis on its body.
      It requests no cast, even if substitution has already exposed a
      module. Only a real unknown can make the module forget members. */
-  | Asc(e, { term: Unknown(SynSwitch), _ }) => Some(e)
+  | Asc(e, ty) when Typ.is_syn_switch(ty) => Some(e)
   | Asc(e, t) =>
     let t_head = head_of(t);
-    switch (DHExp.term_of(e), Typ.term_of(t_head)) {
+    switch (DHExp.term_of(e), Typ.written_term(t_head)) {
     /* The tuple is new, and the value keeps its id as the entry's. */
     | (_, Prod([Labeled(_, { term: Label(name), _ }, ty) as field]))
         when is_lifted_at(t) && is_value_of_field(field, e) =>
       Some(
-        Tuple([TupleEntry.labeled(name, recur(Asc(e, ty) |> DHExp.fresh))])
-        |> DHExp.fresh,
+        Tuple([TupleEntry.labeled(name, cast_part(e, ty))]) |> DHExp.fresh,
       )
     | (Asc(_), _) when Option.is_some(guarded(e)) =>
       let* (raw, items, known, assumed) = guarded(e);
@@ -1314,30 +1487,22 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
               );
         Some(Asc(raw, ty) |> DHExp.fresh);
       };
-      switch (Typ.term_of(t_head)) {
+      switch (Typ.written_term(t_head)) {
       | Unknown(_) => forget()
-      | Sig(_) when Typ.is_any_module(t_head) => forget()
-      | Sig(s) => seal(~recur, ~known=Some(known), ~assumed, e, items, s)
+      | Sig(_) when Typ.written_any_module(t_head) => forget()
+      | Sig(s) =>
+        seal(~cast=cast_part, ~known=Some(known), ~assumed, e, items, s)
       | Parens(t) => transition(~recursive, Asc(e, t) |> DHExp.fresh)
       /* A module has no other type. */
       | _ => None
       };
-    /* What goes through a signature with a hole item forgets members there, and
-       the two together would not say so: the inner one runs first. */
-    | (Asc(_, t'), _) when Typ.has_hole_item(t') =>
-      switch (Typ.term_of(t_head)) {
-      | Unknown(_) => Some(e)
-      /* Repeating precisely the same view waits on the same filling. */
-      | _ when same_cast(t', t) => Some(e)
-      /* Any other type says something of what the inner one gives. */
-      | _ => None
-      }
-    // This is only necessary because sometimes we add two ascriptions and aren't marking it as a non-value
-    | (Asc(e', _), _) when says_nothing_new(e', t) => Some(e)
     /* It stays in the cast to `{ ? }`, by which it is known that it went through
        `?`. */
     | (Module(items), Unknown(_)) when Mod.has_hole_item(items) =>
       Some(Asc(e, Typ.any_module) |> DHExp.fresh)
+    /* A pending extension is unknown to statics, but can ask for a
+       particular set of fields once its labels are filled. */
+    | (_, Unknown(_)) when Typ.has_label_hole(t) => None
     /* What else is cast to `?` stays as it is. */
     | (_, Unknown(_)) => Some(e)
     /* Two casts are one where they can be. The inner one may be
@@ -1347,18 +1512,9 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
        gives it back as it was then. So a value whose cast
        failed holds no two casts to one type, and none in a row that agree. A
        hole keeps the demands it may still fail, but no three to one type. */
-    | (Asc(e', t'), _) =>
-      let merged = one =>
-        Some(
-          recur(
-            IdTagged.fast_copy(
-              DHExp.rep_id(e),
-              Asc(e', one) |> DHExp.fresh,
-            ),
-          ),
-        );
-      switch (meet_for_good(t, t')) {
-      | Some(one) => merged(one)
+    | (Asc(e', _), _) =>
+      switch (join(e, t)) {
+      | Some(joined) => Some(phys_equal(joined, e) ? e : recur(joined))
       | None when !recursive => None
       | None =>
         switch (transition(~recursive, e)) {
@@ -1366,7 +1522,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         | None when !has_failed(e) => cast_on(t, e) |> Option.map(~f=recur)
         | None => back_to(t, e')
         }
-      };
+      }
     | (_, Parens(t)) =>
       /* Of a normalized type only an entry's `(?)` has parentheses. e as it
          is, not a fresh copy: its id is kept, as everywhere here, and an e
@@ -1391,13 +1547,13 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
             ),
           );
     | (BuiltinFun(_) | DeferredAp(_), Arrow(t1, t2))
-        when Typ.is_unknown(t1) && Typ.is_unknown(t2) =>
+        when Typ.written_unknown(t1) && Typ.written_unknown(t2) =>
       Some(e)
     | (Module(items), Sig(s)) =>
       switch (guard(t_head)) {
       | Some([]) when !Mod.has_hole_item(items) => Some(e)
       | Some(_) => None
-      | None => seal(~recur, ~known=None, e, items, s)
+      | None => seal(~cast=cast_part, ~known=None, e, items, s)
       }
     | (Tuple(es), Prod(tys)) when List.length(es) == List.length(tys) =>
       /* Labels that do not fit leave the ascription stuck, as a size mismatch
@@ -1468,28 +1624,16 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         DHExp.rep_id(e),
         TypFun(tp, add_cast_exp(body, body_ty), name) |> DHExp.fresh,
       );
-    | (If(cond, e1, e2), _) =>
-      Some(
-        IdTagged.fast_copy(
-          DHExp.rep_id(e),
-          If(
-            recur(cond),
-            recur(Asc(e1, t) |> DHExp.fresh),
-            recur(Asc(e2, t) |> DHExp.fresh),
-          )
-          |> DHExp.fresh,
-        ),
-      )
+    /* Wait for the condition to choose a branch. While it is stuck the
+       evaluator still sees names where the stepper already sees values. */
+    | (If(_), _) => None
     | (Match(scrut, rules), _) =>
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
           Match(
             scrut,
-            List.map(
-              ~f=((p, body)) => (p, Asc(body, t) |> DHExp.fresh),
-              rules,
-            ),
+            List.map(~f=((p, body)) => (p, push_cast(body, t)), rules),
           )
           |> DHExp.fresh,
         ),
@@ -1497,15 +1641,18 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (
         Ap(
           dir,
-          {
-            term:
-              Constructor(c, Some(Some({ term: Arrow(input, sumt), _ }))),
-            _,
-          } as con,
+          { term: Constructor(c, Some(Some(schema))), _ } as con,
           payload,
         ),
         Sum(_),
       ) =>
+      let* (input, sumt) =
+        switch (Typ.written_term(schema)) {
+        | Arrow(input, sumt) when consistent_by_hash(sumt, t) =>
+          Some((input, sumt))
+        /* Require both an argument schema and a compatible sum result. */
+        | _ => None
+        };
       let* refinement = refinement(sumt, t);
       switch (refinement) {
       /* The type of a module does not say whether it has a hole item, and so has
@@ -1559,7 +1706,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         };
       };
     | (Constructor(c, Some(Some(ty_con))), _) =>
-      switch (Typ.term_of(head_of(ty_con))) {
+      switch (view_of(ty_con)) {
       /* The cast stays, and looks at the argument (cast_function), which the
          constructor does not. It is the constructor's own, or says more. */
       | Arrow(_)
@@ -1611,40 +1758,35 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
-          ListConcat(
-            recur(Asc(d1, t) |> DHExp.fresh),
-            recur(Asc(d2, t) |> DHExp.fresh),
-            ty,
-          )
-          |> DHExp.fresh,
+          ListConcat(cast_part(d1, t), cast_part(d2, t), ty) |> DHExp.fresh,
         ),
       )
     | (Let(p, e1, e2), _) =>
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
-          Let(p, e1, Asc(e2, t) |> DHExp.fresh) |> DHExp.fresh,
+          Let(p, e1, push_cast(e2, t)) |> DHExp.fresh,
         ),
       )
     | (Seq(e1, e2), _) =>
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
-          Seq(e1, Asc(e2, t) |> DHExp.fresh) |> DHExp.fresh,
+          Seq(e1, push_cast(e2, t)) |> DHExp.fresh,
         ),
       )
     | (Parens(pe), _) =>
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
-          Parens(Asc(pe, t) |> DHExp.fresh) |> DHExp.fresh,
+          Parens(push_cast(pe, t)) |> DHExp.fresh,
         ),
       )
     | (Projector(data, pe), _) =>
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
-          Projector(data, Asc(pe, t) |> DHExp.fresh) |> DHExp.fresh,
+          Projector(data, push_cast(pe, t)) |> DHExp.fresh,
         ),
       )
     // We _could_ do this, but it would be a bit weird
@@ -1697,6 +1839,10 @@ let rec transition_multiple = (d: DHExp.t): DHExp.t => {
   };
 };
 
+/* The value `d`, cast to `t`. */
+let cast = (d: DHExp.t, t: Typ.t): DHExp.t =>
+  has_type(d, t) ? d : transition_multiple(Asc(d, t) |> DHExp.fresh);
+
 /* A guard already cast its declared values. A hole can still bind
    any of the others. An ordinary signature may be waiting on an item. */
 let module_member = (d: DHExp.t, name) => {
@@ -1705,7 +1851,7 @@ let module_member = (d: DHExp.t, name) => {
      that an earlier one hid or strengthen an unchecked type member. */
   let rec select = (e, ty) => {
     let t = head_of(ty);
-    switch (DHExp.term_of(e), Typ.term_of(t)) {
+    switch (DHExp.term_of(e), Typ.written_term(t)) {
     | (Module(items) | Closure(_, { term: Module(items), _ }), Sig(s)) =>
       let members = Typ.sig_members(s);
       let+ v =
@@ -1714,19 +1860,12 @@ let module_member = (d: DHExp.t, name) => {
             ? Mod.member(items, name)
             : Mod.member_through_unknown(items, name);
         } else {
-          seal(
-            ~select=name,
-            ~recur=transition_multiple,
-            ~known=None,
-            e,
-            items,
-            s,
-          );
+          seal(~select=name, ~cast, ~known=None, e, items, s);
         };
       (members, items, v);
     /* Going through the unknown module guard forgets even the
        earlier declarations. They cannot justify an early projection. */
-    | (Asc(inner, previous), Sig(s)) when !Typ.is_any_module(t) =>
+    | (Asc(inner, previous), Sig(s)) when !Typ.written_any_module(t) =>
       let* (visible, items, v) = select(inner, previous);
       let members = Typ.sig_members(s);
       let available = (item: Sig.member) =>
@@ -1755,7 +1894,7 @@ let module_member = (d: DHExp.t, name) => {
         | None => Option.some_if(keeps.values, v)
         | Some(ty) =>
           let wanted = member_cast_type(items, Mod.type_bindings(items), ty);
-          Some(cast_member(~recur=transition_multiple, s, name, wanted, v));
+          Some(cast_member(~cast, s, name, wanted, v));
         };
       let retained =
         if (keeps.types || keeps.values) {
@@ -1778,10 +1917,6 @@ let module_member = (d: DHExp.t, name) => {
   };
 };
 
-/* The value `d`, cast to `t`. */
-let cast = (d: DHExp.t, t: Typ.t): DHExp.t =>
-  has_type(d, t) ? d : transition_multiple(Asc(d, t) |> DHExp.fresh);
-
 /* The elements `ds` of a list that carries `from`, cast to `ty`. */
 let cast_elements =
     (ds: list(DHExp.t), ~from: Typ.t, ty: Typ.t): list(DHExp.t) =>
@@ -1798,10 +1933,8 @@ let rec input_type = (fn: DHExp.t): option(Typ.t) =>
 
 /* The argument `d` of a call that is stuck, cast to the type that `fn` takes, if
    that asks for labels: the cast puts values into tuples of one label, or it
-   fails and shows the labels asked for. d has to be finished: a cast goes into
-   the branches of an `if`, which would be cast again, and the call waits for a
-   label that is a hole. The call may also be stuck for another reason, and is
-   then left as it is, or its argument would be cast without end. */
+   fails and shows the labels asked for. Wait for a finished argument so
+   a stuck call cannot keep casting the same unfinished argument. */
 let cast_to_labels = (~fn: DHExp.t, d: DHExp.t): option(DHExp.t) => {
   let* ty = input_type(fn);
   if (LabeledTupleStaticsHelpers.asks_for_labels(Ctx.empty, ty)

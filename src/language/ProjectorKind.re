@@ -39,6 +39,9 @@ let livelit_projectors: list(t) = [
 let refractors: list(t) = [Probe, Statics];
 let is_refractor = (kind: t) => List.mem(refractors, kind, ~equal);
 
+/* What the cursor inspector and the explainer call it */
+let label = (kind: t): string => "Projector (" ++ show(kind) ++ ")";
+
 /* Whether it shows samples call by call, so that the sample focus (the
  * selected call) matters to it and it takes part in choosing that focus.
  * A type probe does not: its static types depend on no call, and its dynamic

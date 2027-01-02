@@ -244,7 +244,7 @@ module Hand = {
   let view = (info, mode, parent, local, sort: Sort.t, hand: hand): Node.t =>
     Node.div(
       ~attrs=[
-        Attr.classes(["hand", Sort.show(sort)]),
+        Attr.classes(["hand", Sort.class_of(sort)]),
         /* fan footprint: cards advance 8.5px, top card is full width */
         Attr.create(
           "style",

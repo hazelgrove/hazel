@@ -33,31 +33,31 @@ plant in a specific cell
 complex sequence
 
 @code
-# Crop Plotter #
-# Plant seeds on a grid, one action at a time. #
+# Crop Plotter 
+# Plant seeds on a grid, one action at a time. 
 
 type Plant = String in
 type Grove = [[Plant]] in
 type Row = Int in
 type Col = Int in
 
-# The grid of planted cells, plus the seed currently selected #
+# The grid of planted cells, plus the seed currently selected 
 type Model = (
   grove = Grove,
   currentSeed = Plant,
   seedInventory = [Plant]
 ) in
 
-# Actions the gardener can take #
+# Actions the gardener can take 
 type Action =
-  + SelectSeed(Int)      # Pick a seed from the inventory #
-  + PlantSeed(Row, Col)  # Plant currentSeed at a position #
-  + Uproot(Row, Col)     # Clear one cell #
-  + ClearGrove           # Clear every cell #
-  + PlantRow(Row)        # Fill a whole row with currentSeed #
+  + SelectSeed(Int)      # Pick a seed from the inventory 
+  + PlantSeed(Row, Col)  # Plant currentSeed at a position 
+  + Uproot(Row, Col)     # Clear one cell 
+  + ClearGrove           # Clear every cell 
+  + PlantRow(Row)        # Fill a whole row with currentSeed 
 in
 
-# Read the types above, then find the failing test (✗) below. #
+# Read the types above, then find the failing test (✗) below. 
 
 let init: Model = (
   grove = [
@@ -69,7 +69,7 @@ let init: Model = (
   seedInventory = ["🌱", "🌿", "🍄", "☘️", "🌸"]
 ) in
 
-# Replace the cell at (row, col) with the given plant #
+# Replace the cell at (row, col) with the given plant 
 let setCell(grove: Grove, row: Row, _col: Col, plant: Plant): Grove =
   mapi(grove, fun (i, r) ->
     if i == row
@@ -80,7 +80,7 @@ let setCell(grove: Grove, row: Row, _col: Col, plant: Plant): Grove =
     else r)
 in
 
-# Fill a whole row with the given plant #
+# Fill a whole row with the given plant 
 let setRow(grove: Grove, targetRow: Row, plant: Plant): Grove =
   mapi(grove, fun (i, row) ->
     if i == targetRow
@@ -123,7 +123,7 @@ let run(init: Model, actions: [Action]): Model =
   fold_left(actions, fun (m, a) -> update(m, a), init)
 in
 
-# ===== TESTS ===== #
+# ===== TESTS ===== 
 
 hint "plant a single seed"
 test
@@ -228,31 +228,31 @@ test
 end
 
 @solution
-# Crop Plotter #
-# Plant seeds on a grid, one action at a time. #
+# Crop Plotter 
+# Plant seeds on a grid, one action at a time. 
 
 type Plant = String in
 type Grove = [[Plant]] in
 type Row = Int in
 type Col = Int in
 
-# The grid of planted cells, plus the seed currently selected #
+# The grid of planted cells, plus the seed currently selected 
 type Model = (
   grove = Grove,
   currentSeed = Plant,
   seedInventory = [Plant]
 ) in
 
-# Actions the gardener can take #
+# Actions the gardener can take 
 type Action =
-  + SelectSeed(Int)      # Pick a seed from the inventory #
-  + PlantSeed(Row, Col)  # Plant currentSeed at a position #
-  + Uproot(Row, Col)     # Clear one cell #
-  + ClearGrove           # Clear every cell #
-  + PlantRow(Row)        # Fill a whole row with currentSeed #
+  + SelectSeed(Int)      # Pick a seed from the inventory 
+  + PlantSeed(Row, Col)  # Plant currentSeed at a position 
+  + Uproot(Row, Col)     # Clear one cell 
+  + ClearGrove           # Clear every cell 
+  + PlantRow(Row)        # Fill a whole row with currentSeed 
 in
 
-# Read the types above, then find the failing test (✗) below. #
+# Read the types above, then find the failing test (✗) below. 
 
 let init: Model = (
   grove = [
@@ -264,7 +264,7 @@ let init: Model = (
   seedInventory = ["🌱", "🌿", "🍄", "☘️", "🌸"]
 ) in
 
-# Replace the cell at (row, col) with the given plant #
+# Replace the cell at (row, col) with the given plant 
 let setCell(grove: Grove, row: Row, col: Col, plant: Plant): Grove =
   mapi(grove, fun (i, r) ->
     if i == row
@@ -275,7 +275,7 @@ let setCell(grove: Grove, row: Row, col: Col, plant: Plant): Grove =
     else r)
 in
 
-# Fill a whole row with the given plant #
+# Fill a whole row with the given plant 
 let setRow(grove: Grove, targetRow: Row, plant: Plant): Grove =
   mapi(grove, fun (i, row) ->
     if i == targetRow
@@ -318,7 +318,7 @@ let run(init: Model, actions: [Action]): Model =
   fold_left(actions, fun (m, a) -> update(m, a), init)
 in
 
-# ===== TESTS ===== #
+# ===== TESTS ===== 
 
 hint "plant a single seed"
 test

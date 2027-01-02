@@ -33,7 +33,6 @@ let neighbors: list('x) => list(('x, 'x));
     second. */
 let map_alt: ('a => 'c, 'b => 'c, list('a), list('b)) => list('c);
 let interleave: (list('a), list('a)) => list('a);
-let map2_opt: (('a, 'b) => 'c, list('a), list('b)) => option(list('c));
 /** Zips to the longer length, padding the shorter list with its default. */
 let zip_defaults: (list('a), list('b), 'a, 'b) => list(('a, 'b));
 /** Out of range is a no-op, unlike `map_nth`. */
@@ -42,8 +41,6 @@ let update_nth: (int, list('a), 'a => 'a) => list('a);
     element. */
 let find_with_rest:
   ('a => option('b), list('a)) => option(('b, list('a)));
-/** `List.assoc`, failing with the given message. */
-let assoc_err: ('a, list(('a, 'b)), string) => 'b;
 /** The runs of `Some`s between `None`s; n `None`s give n + 1 lists. */
 let split_at_nones: list(option('a)) => list(list('a));
 /** `Some(n)` if the first list is the second with its first `n` elements
