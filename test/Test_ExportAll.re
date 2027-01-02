@@ -490,7 +490,12 @@ let truncated_share = () =>
   );
 
 let save_text = (m: ScratchMode.Model.t, text) => {
-  let seg = Haz3lcore.FastParse.of_text(~root=Exp, text) |> Option.value_exn;
+  let seg =
+    Haz3lcore.(
+      PersistentZipper.parse_text(~source="test", ~root=Exp, text ++ "\n")
+      |> Option.value_exn
+      |> Zipper.unselect_and_zip(~erase_buffer=true)
+    );
   let pad = code_pad(List.nth_exn(m.scratchpads, m.current).name, seg);
   let scratchpads = Util.ListUtil.put_nth(m.current, pad, m.scratchpads);
   Editors.Store.save(
