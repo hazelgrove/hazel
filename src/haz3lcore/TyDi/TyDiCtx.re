@@ -101,11 +101,13 @@ let bound_livelits =
     ctx.entries,
   );
 
-/* Where a constructor is suggested: the strategy its suggestion carries, and
-   the type statics gives a constructor there, in [scope]. */
+/* Where a constructor is suggested: the strategy its suggestion carries,
+   whether a same-named variable shadows it, and the type statics gives a
+   constructor there, in [scope]. */
 type ctr_position = {
   scope: Ctx.t,
   wrap: strategy_common => strategy,
+  var_shadows: bool,
   ctr_typ:
     (~is_ap_head: bool, Constructor.t, Typ.t) => (Typ.t, list(Mark.t)),
 };
@@ -113,6 +115,7 @@ type ctr_position = {
 let exp_position = (scope: Ctx.t): ctr_position => {
   scope,
   wrap: x => Exp(Common(x)),
+  var_shadows: true,
   ctr_typ: (~is_ap_head as _, name, ana) =>
     ConstructorStaticsHelpers.exp_typ(scope, name, ana, None),
 };
@@ -120,6 +123,7 @@ let exp_position = (scope: Ctx.t): ctr_position => {
 let pat_position = (scope: Ctx.t): ctr_position => {
   scope,
   wrap: x => Pat(Common(x)),
+  var_shadows: false,
   ctr_typ: (~is_ap_head, name, ana) =>
     ConstructorStaticsHelpers.pat_typ(~is_ap_head, scope, name, ana, None),
 };
@@ -175,6 +179,16 @@ let constructor_candidates = (~prefix, position, ty, ctx: Ctx.t, ~f) => {
         | TheoremEntry(_)
         | LivelitEntry(_) => None,
     );
+  /* A newest constructor entry was already checked in [bound]. A newest
+     variable (such as a module) shadows constructors only in expressions;
+     in patterns it hid any earlier constructor entry in [ctx] without
+     shadowing constructor resolution. */
+  let handled_or_shadowed = name =>
+    switch (Ctx.lookup_value(position.scope, name)) {
+    | None => false
+    | Some(Constructor(_)) => true
+    | Some(Variable(_)) => position.var_shadows
+    };
   let (result, variants) = MatchedTyp.constructor_sum(position.scope, ty);
   let schema = lazy(Ctx.constructor_schema(result, []));
   bound
@@ -183,9 +197,7 @@ let constructor_candidates = (~prefix, position, ty, ctx: Ctx.t, ~f) => {
       ~f=
         fun
         | ConstructorMap.Variant(name, _, payload)
-            when
-              could_start(~prefix, name)
-              && Option.is_none(Ctx.lookup_value(position.scope, name)) =>
+            when could_start(~prefix, name) && !handled_or_shadowed(name) =>
           f(name, Lazy.force(schema, payload))
         | Variant(_)
         | BadEntry(_) => None,

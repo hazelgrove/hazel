@@ -379,6 +379,34 @@ let constructor_tests = (
       ~expect=Some("le"),
     ),
     tydi_test(
+      ~name=
+        "A same-named module does not hide an expected constructor in a pattern",
+      ~code=
+        "module Apple = {} in module M = { type T = +Apple } in type U = M.T in case (M.Apple : U) | App¦",
+      ~expect=Some("le"),
+    ),
+    tydi_test(
+      ~name=
+        "A same-named module does not hide an expected payload constructor in a pattern",
+      ~code=
+        "module Apple = {} in module M = { type T = +Apple(Int) } in type U = M.T in case (M.Apple(1) : U) | App¦",
+      ~expect=Some("le("),
+    ),
+    tydi_test(
+      ~name=
+        "A later same-named module does not hide a written sum constructor in a pattern",
+      ~code=
+        "type T = +Apple in let v = Apple in module Apple = {} in case v | App¦",
+      ~expect=Some("le"),
+    ),
+    tydi_test(
+      ~name=
+        "A same-named module still shadows an expected constructor in an expression",
+      ~code=
+        "module Apple = {} in module M = { type T = +Apple } in type U = M.T in let x : U = App¦",
+      ~expect=None,
+    ),
+    tydi_test(
       ~name="An alias alone supplies no bare completion",
       ~code=
         "module M = { type T = +Apple +Pear(Int) } in type T = M.T in App¦",
