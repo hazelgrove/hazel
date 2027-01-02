@@ -24,7 +24,10 @@
    The generator tells its variables apart by more than the name (`typ`), and
    writes one only where its name means it (`writable`).
 
-   Not generated: recursive types and calls that recur, which
+   The constructor law writes the type arguments of a sum independently,
+   including a recursive call at the parameters in reverse order.
+
+   The quantifier generator leaves out recursive types and calls that recur, which
    Statics.ImplicitQuantification covers by example.
 
    `Programs` puts such definitions among its own, with the quantifiers left
@@ -1324,10 +1327,10 @@ let gen_program = (~ill): Gen.t(src) =>
     ]);
   };
 
-let programs = (~ill) =>
-  QCheck.make(gen_program(~ill), ~print=p =>
-    "left out: " ++ p.implicit ++ "\nwritten:  " ++ p.explicit
-  );
+let show_pair = p =>
+  "left out: " ++ p.implicit ++ "\nwritten:  " ++ p.explicit;
+
+let programs = (~ill) => QCheck.make(gen_program(~ill), ~print=show_pair);
 
 /* The type of each use of a name, with its quantifiers. */
 let types_of_names = (map: Statics.Map.t): list(string) =>
@@ -2056,9 +2059,168 @@ let wrap = (~scope, ~ana, e: Exp.t): option(Exp.t) =>
   )
   |> Option.map(~f=fst);
 
+let wide = QuickAndSlow.aim(~minimum=30, "at least three slots");
+let rerouted =
+  QuickAndSlow.aim(~minimum=40, "arguments changed by the alias");
+let nested = QuickAndSlow.aim(~minimum=30, "recursive payloads");
+let renamed =
+  QuickAndSlow.aim(
+    ~minimum=20,
+    "arguments changed with a second family name",
+  );
+
+/* The arguments written in the call to P, even when its body does not
+   use them. The alias can drop, repeat or permute parameters. */
+let family_instance = rs => {
+  let names = List.take(type_names, Gen.int_range(1, 4, rs));
+  let args =
+    gen_typ_args(~aliases="", names, 2, rs)
+    |> List.map(~f=((x, t)) => (x, expand(t)));
+  let route =
+    List.map(names, ~f=x =>
+      (
+        x,
+        Gen.oneof_list([Int, Bool, ...List.map(names, ~f=x => Var(x))], rs),
+      )
+    );
+  let expected = List.map(route, ~f=((x, t)) => (x, instantiate(args, t)));
+  let params = String.concat(names, ~sep=", ");
+  let recursive = Gen.bool(rs);
+  let rename = Gen.bool(rs);
+  let changed = !Poly.equal(args, expected);
+  let features =
+    List.filter_map(
+      [
+        (List.length(names) >= 3, wide),
+        (changed, rerouted),
+        (rename && changed, renamed),
+        (recursive, nested),
+      ],
+      ~f=((yes, aim)) =>
+      Option.some_if(yes, aim)
+    );
+  let payload =
+    recursive
+      ? " + C(P(" ++ String.concat(List.rev(names), ~sep=", ") ++ "))" : "";
+  let prefix =
+    Printf.sprintf(
+      "type P(%s) = + N%s in %stype S(%s) = P(%s) in (",
+      params,
+      payload,
+      rename ? "type Q = P in " : "",
+      params,
+      print_typ_args(route),
+    );
+  let at = args => "@<" ++ print_typ_args(args) ++ ">";
+  let value =
+    recursive
+      ? "C" ++ at(expected) ++ "(N" ++ at(List.rev(expected)) ++ ")"
+      : "N" ++ at(expected);
+  let suffix = " : S(" ++ print_typ_args(args) ++ "))";
+  (
+    features,
+    recursive,
+    {
+      implicit: prefix ++ (recursive ? "C(N)" : "N") ++ suffix,
+      explicit: prefix ++ value ++ suffix,
+    },
+  );
+};
+
+let arguments = (~implicit, ~recursive, text) => {
+  let (map, e) = checked(text);
+  if (!List.is_empty(marks(map))) {
+    QCheck.Test.fail_report("constructor program has errors");
+  };
+  let args = ref([]);
+  iter_exp(
+    e =>
+      switch (e.term) {
+      | TypAp({ term: Constructor(c, _), _ }, arg) =>
+        let inserted = ImplicitQuantification.is_implicit_typap(e);
+        if (!Bool.equal(inserted, implicit)) {
+          QCheck.Test.fail_report("wrong source of the type application");
+        };
+        args := [(c, arg), ...args^];
+      /* Only a direct type application of a constructor supplies its
+         arguments. iter_exp visits the children of every other form. */
+      | _ => ()
+      },
+    e,
+  );
+  switch (
+    recursive,
+    List.sort(args^, ~compare=((c, _), (d, _)) => String.compare(c, d)),
+  ) {
+  | (false, [("N", _)] as found)
+  | (true, [("C", _), ("N", _)] as found) => found
+  /* The generator writes exactly N or C(N), so any other list has
+     a missing, extra or misnamed application. */
+  | _ =>
+    QCheck.Test.fail_report("expected a type application at each constructor")
+  };
+};
+
+/* A constructor gets the same arguments as in the declaring family's call. */
+let same_arguments = (~recursive, p) => {
+  let got = arguments(~recursive, ~implicit=true, p.implicit);
+  let expected = arguments(~recursive, ~implicit=false, p.explicit);
+  let same = ((c, t), (d, u)) =>
+    String.equal(c, d)
+    && !Typ.has_unknown(u)
+    && Typ.fast_equal(t, u)
+    || QCheck.Test.fail_reportf(
+         "%s got %s instead of %s",
+         c,
+         Typ.pretty_print(t),
+         Typ.pretty_print(u),
+       );
+  List.equal(same, got, expected);
+};
+
 let tests = (
   "ImplicitQuantification.Laws",
   List.concat([
+    [
+      test_case(
+        "naming a family again keeps its arguments",
+        `Quick,
+        () => {
+          let check_name = declarations => {
+            let at = value =>
+              declarations ++ " in (" ++ value ++ " : S(Bool))";
+            check(
+              bool,
+              declarations,
+              true,
+              same_arguments(
+                ~recursive=false,
+                {
+                  implicit: at("N"),
+                  explicit: at("N@<Int>"),
+                },
+              ),
+            );
+          };
+          check_name("type T(a) = + N in type U = T in type S(x) = T(Int)");
+          check_name(
+            "module M = { type T(a) = + N } in type T = M.T in type S(x) = M.T(Int)",
+          );
+        },
+      ),
+    ],
+    QuickAndSlow.law(
+      ~quick=3,
+      ~count=150,
+      ~parts=6,
+      ~aims=[wide, rerouted, nested, renamed],
+      "inserted constructor arguments are those written in the family call",
+      QCheck.make(family_instance, ~print=((_, _, p)) => show_pair(p)),
+      ((features, recursive, p)) => {
+        List.iter(features, ~f=QuickAndSlow.reach);
+        same_arguments(~recursive, p);
+      },
+    ),
     QuickAndSlow.law(
       ~quick=1,
       ~count=100,

@@ -41,6 +41,28 @@ The specialized generators keep inputs or relationships that these laws need.
 - `Test_Statics_Binders` draws one binder with several types, and compares the
   plain `let`, the recursive one and the `fix` that it makes.
 
+## Type binders and constructor arguments
+
+* Substituting a type keeps its free variables free. In
+  [AlphaRenaming](statics/Test_Statics_AlphaRenaming.re) the two spellings
+  give the before and after of replacing a by b under a binder named b.
+  The generator writes that binder as c on the right. It draws syntax,
+  including ill-kinded types. It leaves out open signatures, which must be
+  closed before substitution.
+* A constructor gets the arguments written in the call to its declaring
+  family. [ImplicitQuantification](Test_ImplicitQuantificationLaws.re)
+  compares each elaborated application with an explicit one, including
+  unused parameters and a recursive payload with reversed arguments.
+  Both programs must check. This tests known arguments supplied by the
+  expected type, leaving inference without an expected family to examples.
+* A hole cannot make two agreeing types disagree.
+  [TypeEquality](statics/Test_Statics_TypeEquality.re) counts the pairs
+  that met and how many of those changed when parts became holes.
+  A definite disagreement after agreement always fails.
+  If the original comparison stops, the test counts the pair separately.
+  If comparison stops after adding holes to a pair that agreed, independent
+  unfolding must also run out of room.
+
 ## Progress and preservation
 
 Every step preserves the program's type. When evaluation stops, the result
