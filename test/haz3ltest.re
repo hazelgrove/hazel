@@ -191,6 +191,7 @@ let suites =
     @ Test_ErrorPrint.tests
     @ [
       Test_CursorInspector.tests,
+      Test_FoldedErrors.tests,
       Test_ContextInspector.tests,
       Test_IncrEvalOverlay.tests,
     ]

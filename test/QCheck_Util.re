@@ -673,13 +673,33 @@ let fuzz_whitespace = (choices: array(int), s: string): string => {
   Core.Buffer.contents(buf);
 };
 
+/* A binding with an error, usable in a module too. Repeat a name at
+   distinct sites as well as putting parentheses around a single site. */
+let mistaken_binding = (~projectors, x, part, rs) => {
+  let pick = choices => Gen.oneof_list(choices, rs);
+  let sp = Printf.sprintf;
+  let wrong = pick(["true", {|"s"|}, "false"]);
+  let bad_sum = () => sp("(%s) + %s", part(), wrong);
+  switch (Gen.int_bound(projectors ? 4 : 2, rs)) {
+  | 0 => sp("let (%s, %s) : (Int, Int) = ((%s), 1)", x, wrong, part())
+  | 1 =>
+    let name = pick(["Nope", "Missing"]);
+    let other = pick([name, "Int", "UnknownName"]);
+    sp("let %s : ((%s), %s) = ((%s), 1)", x, name, other, part());
+  | 2 => sp("let %s = (%s)(%s)", x, bad_sum(), part())
+  | _ =>
+    let wrap = pick(["fold", "probe"]);
+    sp("let %s = ^^%s(%s) + (%s)", x, wrap, bad_sum(), part());
+  };
+};
+
 /* The text of a program for the evaluator, over several lines: names are bound,
    and it ends, as no function calls itself. Definitions, also inside
    definitions, functions and modules, casts to and from `?`, and what leaves
    out a part (`if`, `case`, `&&`). With `stuck` also what never gets a value:
-   holes, unbound names, divisions by zero and a cast that fails. Every
-   expression is an Int. */
-let gen_program = (~stuck: bool): Gen.t(string) => {
+   holes, unbound names, divisions by zero, a cast that fails and mistakes
+   in bindings. */
+let int_program = (~stuck, ~projectors, fuel): Gen.t(string) => {
   let sp = Printf.sprintf;
   rs => {
     let names = ref(0);
@@ -736,6 +756,10 @@ let gen_program = (~stuck: bool): Gen.t(string) => {
         let x = fresh("v");
         (sp("let %s : Int = false && (1 < (%s))", x, def()), [x]);
       };
+      let mistaken = () => {
+        let x = fresh("v");
+        (mistaken_binding(~projectors, x, def, rs), [x]);
+      };
       let function_ = () => {
         let (f, x) = (fresh("f"), fresh("x"));
         let body = exp([x, ...scope], fuel / 2);
@@ -755,10 +779,24 @@ let gen_program = (~stuck: bool): Gen.t(string) => {
         : pick([
             (4, value),
             (stuck ? 1 : 0, miscast),
+            (stuck ? 2 : 0, mistaken),
             (1, function_),
             (2, module_),
           ]);
     };
-    exp([], Gen.int_range(4, 12, rs));
+    exp([], fuel);
   };
+};
+
+/* EditorWork reads plain text without materializing projector triggers. */
+let gen_program = (~stuck: bool): Gen.t(string) =>
+  Gen.bind(Gen.int_range(4, 12), int_program(~stuck, ~projectors=false));
+
+/* For editor laws, require at least one error and include folds and probes. */
+let gen_program_with_errors = (fuel, rs) => {
+  let part = () => int_program(~stuck=true, ~projectors=true, fuel, rs);
+  let item = mistaken_binding(~projectors=true, "x", part, rs);
+  Gen.bool(rs)
+    ? Printf.sprintf("module M = { %s } in M.x", item)
+    : Printf.sprintf("(%s in x)", item);
 };
