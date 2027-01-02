@@ -366,8 +366,8 @@ let basic_tests = [
   ),
   test(
     ~name="A comment between sum signs leaves the variant missing",
-    ~acts=mk({|type T = + #gap# +A in 0¦|}),
-    ~goal={|type T = + #gap# ?+A in 0¦|},
+    ~acts=mk({|type T = + #(gap)# +A in 0¦|}),
+    ~goal={|type T = + #(gap)# ?+A in 0¦|},
   ),
   test(
     ~name="Initialize caret position from string",
@@ -5596,23 +5596,24 @@ let sel_l_token = (n: int): list(Action.t) =>
   List.init(n, ~f=_ => Action.Select(Resize(Local(Left, ByToken))));
 
 let char_selection_tests = [
-  /* The selection takes a comment delimiter and the operand beside it.
-     Retyping # steps over the surviving comment. The operand needs a
-     hole even though no new token was inserted. The hole follows
-     the = before its trailing comment. */
+  /* A hash starts a line note. Typing another hash over a selection
+     wraps it in a block. In either direction the missing operand
+     still belongs immediately after =, before the trailing note. */
   test(
-    ~name="Close a comment after selecting through the following hole",
+    ~name=
+      "Wrap the selection in a note after selecting through the following hole",
     ~acts=
       mk({|x=¦|})
       @ [Insert("#")]
       @ sel_r(1)
       @ [Select(Resize(Line(Right))), Insert("#")],
-    ~goal={|x=?##¦|},
+    ~goal={|x=?##( )#¦|},
   ),
   test(
-    ~name="Close a comment after selecting back through the operand",
+    ~name=
+      "Wrap the selection in a note after selecting back through the operand",
     ~acts=mk({|x=1¦|}) @ [Insert("#")] @ sel_l(2) @ [Insert("#")],
-    ~goal={|x=?##¦|},
+    ~goal={|x=?#(1#)#¦|},
   ),
   test_case(
     "Word, line and document selection start inside a token",
@@ -10234,9 +10235,9 @@ let selection_form_tests = {
   /* One of the lines is a comment already, though it is inside the form */
   let toggles_comments = (how, select) =>
     test(
-      ~name="Lines of a form, one a comment, are left alone, selected " ++ how,
+      ~name="Comment every mixed line of a form selected " ++ how,
       ~acts=mk("¦let x =\n# c #\n1 in x") @ select @ [ToggleLineComment],
-      ~goal="let x =\n  # c #\n  1 in x¦",
+      ~goal="§# let x =\n#   # c #\n#   1 in x?¦",
     );
   [
     offers(
@@ -10265,12 +10266,17 @@ let selection_form_tests = {
       false,
     ),
     test_case(
-      "A comment inside nested forms keeps a mixed selection unchanged",
+      "Toggle marks every line of a mixed selection inside nested forms",
       `Quick,
       () => {
         let z = parse_zipper("§((1\n# c #\n))¦");
         let after = perform(z, [ToggleLineComment]);
-        check(string, "mixed lines", "((1\n# c #\n))¦", printer(after));
+        check(
+          string,
+          "mixed lines",
+          "§# ((1\n# # c #\n# ))?¦",
+          printer(after),
+        );
       },
     ),
     toggles_comments("by token", sel_r_token(12)),
@@ -10278,12 +10284,12 @@ let selection_form_tests = {
     test(
       ~name="Lines are toggled when the selection ends inside a token",
       ~acts=mk("let x = 1 in¦\nxyz") @ sel_r(3) @ [ToggleLineComment],
-      ~goal="§#let x = 1 in#\n#xyz#?¦",
+      ~goal="§# let x = 1 in\n# xyz?¦",
     ),
     test(
       ~name="Only its own line is toggled when it starts inside a first word",
       ~acts=mk("let x = 1 in\nxyz¦") @ sel_l(2) @ [ToggleLineComment],
-      ~goal="let x = 1 in\n§#xyz#?¦",
+      ~goal="let x = 1 in\n§# xyz?¦",
     ),
     test(
       ~name="Indenting keeps a form selected by char, then by token",

@@ -1237,7 +1237,7 @@ let change_member = (~root, source, ~lines, ()) => {
     };
     require(
       "the displayed parse is shared",
-      phys_equal(next.terms, MakeTerm.go(seg).terms),
+      phys_equal(next.terms, MakeTerm.for_syntax(seg).terms),
     );
     (value, next, changed);
   };
