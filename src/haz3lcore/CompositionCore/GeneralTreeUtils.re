@@ -252,32 +252,113 @@ let uncertain_read = (m: Statics.Map.t, old, by) => {
           | Unlabeled(_) => false
           }
         )
-      | _ => false
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Var(_)
+      | List(_)
+      | Arrow(_)
+      | TypAbs(_)
+      | TypParamAp(_)
+      | TypTuple(_)
+      | Deferral
+      | Sum(_)
+      | Label(_)
+      | Parens(_)
+      | Projector(_)
+      | Rec(_)
+      | Poly(_)
+      | ProofOf(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | Sig(_)
+      | TypeMember(_) => false
       }
     };
   let reads = info =>
     List.exists(Info.ancestors_of(info), ~f=id =>
       switch (Statics.Map.lookup(id, m)) {
-      | Some(InfoExp({ user_term: { term: Dot(e, label), _ }, _ })) =>
-        Id.equal(Info.id_of(info), Label.rep_id(label)) && unknown(e)
-      | Some(InfoPat({ user_term: { term: Tuple(_), _ }, ana, ctx, _ })) =>
-        Typ.is_unknown(Typ.weak_head_normalize(ctx, ana))
-      | Some(
-          InfoExp({
-            user_term:
-              { term: Ap(_, fn, { term: Tuple([first, ..._]), _ }), _ },
-            ctx,
-            _,
-          }),
-        ) =>
-        switch (Statics.custom_statics_of_head(ctx, fn)) {
-        | Some(SelectLabels | OmitLabels | ProjectLabels | GroupByLabel) =>
-          unknown(TupleEntry.value(first))
-        | Some(ToLvs | OmitAllLabels)
-        | None => false
+      | Some(InfoExp({ user_term, ctx, _ })) =>
+        switch (Exp.term_of(user_term)) {
+        | Dot(e, label) =>
+          Id.equal(Info.id_of(info), Label.rep_id(label)) && unknown(e)
+        | Ap(_, fn, { term: Tuple([first, ..._]), _ }) =>
+          switch (Statics.custom_statics_of_head(ctx, fn)) {
+          | Some(SelectLabels | OmitLabels | ProjectLabels | GroupByLabel) =>
+            unknown(TupleEntry.value(first))
+          | Some(ToLvs | OmitAllLabels)
+          | None => false
+          }
+        | Ap(_)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_)
+        | DynamicErrorHole(_)
+        | Deferral(_)
+        | Undefined
+        | Atom(_)
+        | DrvQuote(_)
+        | ListLit(_)
+        | Constructor(_)
+        | Fun(_)
+        | TypFun(_)
+        | Tuple(_)
+        | LabelLit(_)
+        | LivelitName(_)
+        | Var(_)
+        | ProofObject(_)
+        | Forall(_)
+        | FixF(_)
+        | Use(_)
+        | TypAp(_)
+        | DeferredAp(_)
+        | If(_)
+        | Seq(_)
+        | Test(_)
+        | HintedTest(_)
+        | Filter(_)
+        | Closure(_)
+        | Cons(_)
+        | ListConcat(_)
+        | UnOp(_)
+        | BinOp(_)
+        | BuiltinFun(_)
+        | Match(_)
+        | TupleExtension(_)
+        | Asc(_)
+        | Parens(_)
+        | Projector(_)
+        | Let(_)
+        | Theorem(_)
+        | TyAlias(_)
+        | ModuleExp(_)
+        | Module(_) => false
         }
-      /* Other ancestors do not read a field of a receiver. */
-      | _ => false
+      | Some(InfoPat({ user_term, ana, ctx, _ })) =>
+        switch (Pat.term_of(user_term)) {
+        | Tuple(_) => Typ.is_unknown(Typ.weak_head_normalize(ctx, ana))
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_)
+        | Wild
+        | Atom(_)
+        | ListLit(_)
+        | Constructor(_)
+        | Cons(_)
+        | Var(_)
+        | Parens(_)
+        | Projector(_)
+        | Ap(_)
+        | LabelLit(_)
+        | Asc(_) => false
+        }
+      | Some(
+          InfoTyp(_) | InfoTPat(_) | InfoMod(_) | InfoSig(_) | InfoMPat(_) |
+          InfoLabel(_) |
+          InfoDrv(_) |
+          Secondary(_),
+        )
+      | None => false
       }
     );
   Id.Map.existsi(m, ~f=(~key as _, ~data as info) =>
@@ -287,11 +368,26 @@ let uncertain_read = (m: Statics.Map.t, old, by) => {
       matches(x)
       && Option.is_none(Statics.Map.binding_site_of(m, info))
       && reads(info)
+    | InfoLabel({
+        user_term:
+          {
+            term: Invalid(_) | EmptyHole | MultiHole(_) | ExplicitNonlabel,
+            _,
+          },
+        _,
+      }) =>
+      false
     | InfoExp({ syn_ty, ana, typ_ctx, _ }) =>
       Typ.is_unknown(Typ.weak_head_normalize(typ_ctx, syn_ty))
       && expects_member(typ_ctx, ana)
-    /* A tuple's or pattern's written label has its own InfoLabel. */
-    | _ => false
+    | InfoPat(_)
+    | InfoTyp(_)
+    | InfoTPat(_)
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoMPat(_)
+    | InfoDrv(_)
+    | Secondary(_) => false
     }
   );
 };
