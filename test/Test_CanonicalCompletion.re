@@ -2297,8 +2297,87 @@ let definition_openers = {
             "let",
             probe_ins(delete_keyword("let", " = ^^slider(1) in")),
           );
+          let probed_def =
+            Test_Editing.perform(
+              Zipper.init(),
+              [Action.Paste("^^probe(let = in)"), Move(Start)],
+            )
+            |> delete_next_keyword("let");
+          check(
+            list(string),
+            "probed definition tile itself offers let",
+            ["let"],
+            insertion_texts(complete_zipper(probed_def)),
+          );
         },
       ),
+      test_case(
+        "delete empty definition before module gap after expression prefix matches fresh",
+        `Quick,
+        () => {
+          deleted_opener_in(~prefix="{ ", "let", " = in ?\n let y = 2 }");
+          deleted_opener_in(~prefix="{ 1 + ", "let", " = in ?\n let y = 2 }");
+          deleted_opener_in(
+            ~prefix="{ fun x -> ",
+            "let",
+            " = in ?\n let y = 2 }",
+          );
+          deleted_opener_in(
+            ~prefix="{ let x = ",
+            "type",
+            " = in ?\n let y = 2 }",
+          );
+          let fresh_brace =
+            complete_acts(
+              Test_Editing.string_to_ltr_actions(" = in ?\n let y = 1 }"),
+            );
+          let del_brace =
+            complete_acts(
+              [Action.Paste("{ let = in ?\n let y = 1 }"), Move(Start)]
+              @ List.init(5, ~f=_ =>
+                  Action.Select(Resize(Local(Right, ByChar)))
+                )
+              @ [Destruct(Local(Left, ByChar))],
+            );
+          check(
+            list(string),
+            "selecting '{ let' before module gap matches fresh",
+            insertion_texts(fresh_brace),
+            insertion_texts(del_brace),
+          );
+        },
+      ),
+      test_case(
+        "restore definition whose body starts with a hole before content",
+        `Quick,
+        () => {
+        List.iter(
+          [
+            ("let", "", " = in ? 1", ["let"]),
+            ("let", "", " = in ? x", ["let"]),
+            ("let", "", " = in ? fun x -> x", ["let"]),
+            ("let", "", " = in ^^fold(?) 1", ["let"]),
+            ("let", "", " = in ? ^^probe(?)", ["let"]),
+            ("let", "", " = in ? ^^slider(1)", ["let"]),
+            ("let", "", " = in ?? 1", ["let"]),
+            ("type", "", " = in ? Int", ["type"]),
+            ("module", "", " = in ? 1", ["module"]),
+            ("theorem", "", " = in ? 1", ["theorem"]),
+            ("let", "of_prop ", " = in ? 1 end", ["let"]),
+            ("let", "of_prop ", " = ? 1 end", ["let", "in"]),
+          ],
+          ~f=((kw, prefix, rest, expected)) => {
+            let deleted =
+              complete_zipper(delete_keyword_in(~prefix, kw, rest));
+            check(
+              list(string),
+              "offer " ++ kw ++ " for " ++ prefix ++ kw ++ rest,
+              expected,
+              insertion_texts(deleted),
+            );
+          },
+        )
+      }),
       test_case(
         "cutting content with opener or in two steps keeps dev offer",
         `Quick,
@@ -2471,6 +2550,8 @@ let definition_openers = {
       ("case x | 1 => ", " | 2 => 2 end"),
       ("{ ", "; 1 }"),
       ("{ ", "; let y = 1 }"),
+      ("{ ", " ?\n let y = 1 }"),
+      ("{ 1 + ", " ?\n let y = 1 }"),
       ("{ ", " }"),
     ]);
   let drv_ctx_gen =
@@ -2490,7 +2571,7 @@ let definition_openers = {
     ]);
   let drv_empty_slot =
     QCheck.Gen.oneof_list(["", " ", " ? ", " ?? ", " #c# "]);
-  let occupied_slot = (kw, slot_idx) =>
+  let occupied_slot = (~in_mod, kw, slot_idx) =>
     switch (kw, slot_idx) {
     | ("type", 0) =>
       QCheck.Gen.oneof_list([" T ", " T(a) ", " T, ? ", " xy "])
@@ -2543,16 +2624,21 @@ let definition_openers = {
         " let = in ",
       ])
     | (_, _) =>
-      QCheck.Gen.oneof_list([
-        " x ",
-        " 12 ",
-        " fun ? -> ? ",
-        " ? + ? ",
-        " ^^fold(1) ",
-        " ^^probe(?) ",
-        " let a = 1 in a ",
-        " let = in ",
-      ])
+      /* In Mod, a concave grout after `?` is a module gap separating items,
+         so `? 1` only occupies the definition's body outside `{ ... }`. */
+      QCheck.Gen.oneof_list(
+        [
+          " x ",
+          " 12 ",
+          " fun ? -> ? ",
+          " ? + ? ",
+          " ^^fold(1) ",
+          " ^^probe(?) ",
+          " let a = 1 in a ",
+          " let = in ",
+        ]
+        @ (in_mod ? [] : [" ? 1 ", " ^^fold(?) 1 "]),
+      )
     };
   let drv_occupied_slot = slot_idx =>
     switch (slot_idx) {
@@ -2565,7 +2651,7 @@ let definition_openers = {
         " ? + ? ",
         " ?() ",
       ])
-    | _ => QCheck.Gen.oneof_list([" x ", " fun ? -> ? ", " ? + ? "])
+    | _ => QCheck.Gen.oneof_list([" x ", " fun ? -> ? ", " ? + ? ", " ? 1 "])
     };
   /* Strip secondary notation recursively so implicit-grout placement beside
      comments or trailing whitespace does not mask completion equivalence. */
@@ -2895,11 +2981,13 @@ let definition_openers = {
           let* body = slot == 2 ? drv_occupied_slot(2) : drv_empty_slot;
           return((b, v, body));
         } else {
-          let* b = slot == 0 ? occupied_slot(kw, 0) : empty_slot;
+          let in_mod = String.is_prefix(prefix, ~prefix="{");
+          let* b = slot == 0 ? occupied_slot(~in_mod, kw, 0) : empty_slot;
           let* v =
             !has_eq
-              ? return("") : slot == 1 ? occupied_slot(kw, 1) : empty_slot;
-          let* body = slot == 2 ? occupied_slot(kw, 2) : empty_slot;
+              ? return("")
+              : slot == 1 ? occupied_slot(~in_mod, kw, 1) : empty_slot;
+          let* body = slot == 2 ? occupied_slot(~in_mod, kw, 2) : empty_slot;
           return((b, v, body));
         };
       let def_rest =
