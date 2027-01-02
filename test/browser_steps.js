@@ -258,32 +258,37 @@ async function display(page, kind) {
 }
 
 async function perform(page, step) {
-  if (step.display) await display(page, step.display);
-  if (step.history) await history(page, step.history);
-  if (step.cutPaste || step.empty) await clipboard(page, step.empty);
-  if (step.place !== undefined) await place(page, step.place);
-  if (step.hover) await hover(page, step);
-  if (step.key) await page.keyboard.press(step.key);
-  if (step.click !== undefined) await page.mouse.click(...await point(page, step.click));
+  let settled = false;
+  if (step.display) { await display(page, step.display); settled = step.display !== "menu"; }
+  if (step.history) { await history(page, step.history); settled = true; }
+  if (step.cutPaste || step.empty) { await clipboard(page, step.empty); settled = true; }
+  if (step.place !== undefined) { await place(page, step.place); settled = true; }
+  if (step.hover) { await hover(page, step); settled = true; }
+  if (step.key) { await page.keyboard.press(step.key); settled = false; }
+  if (step.click !== undefined) { await page.mouse.click(...await point(page, step.click)); settled = false; }
   if (step.drag) {
     await page.mouse.move(...await point(page, step.drag[0]));
     await page.mouse.down();
     await page.mouse.move(...await point(page, step.drag[1]), {steps: 3});
     await page.mouse.up();
+    settled = false;
   }
-  if (step.slide !== undefined) await slide(page, step.slide);
-  if (step.resize) await page.setViewportSize({width: step.resize[0], height: step.resize[1]});
+  if (step.slide !== undefined) { await slide(page, step.slide); settled = false; }
+  if (step.resize) { await page.setViewportSize({width: step.resize[0], height: step.resize[1]}); settled = false; }
   if (step.fromTop !== undefined) {
     const {y} = await page.evaluate(caret);
     await page.mouse.move(120, 180);
     await page.mouse.wheel(0, Math.round(y - step.fromTop));
     await settle(page);
+    settled = true;
   }
   if (step.wheel !== undefined) {
     await page.mouse.move(120, 180);
     await page.mouse.wheel(0, step.wheel);
+    settled = false;
   }
-  if (step.pause) await settle(page);
+  if (step.pause) { await settle(page); settled = true; }
+  return settled;
 }
 
 // Choose an editable student cell even if the preceding click was in a result
@@ -312,13 +317,15 @@ async function probe(page, example) {
 async function run(page, example) {
   try {
     await start(page, example);
+    let settled = true;
     for (const [i, step] of example.steps.entries()) {
       const check = step.key && (!step.key.includes("+") || step.key.startsWith("Shift+Arrow"))
         && (step.pause || !example.steps[i + 1]?.key);
-      const before = check && await page.evaluate(caret);
-      await perform(page, step);
+      const before = check && settled && await page.evaluate(caret);
+      settled = await perform(page, step);
       if (check) {
         await settle(page);
+        settled = true;
         const after = await page.evaluate(caret);
         afterKey(step.key, before, after);
       }
