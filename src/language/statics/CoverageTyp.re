@@ -58,7 +58,7 @@ let rec of_pattern = (ctx: Ctx.t, pat: Pat.t): Typ.t => {
        a disputed type member. Use the same sum as for a payload below. */
     let head = Typ.head(ctx, ty);
     switch (
-      Typ.is_unknown(head) ? Typ.get_sum_constructors(ctx, head) : None
+      Typ.written_unknown(head) ? Typ.get_sum_constructors(ctx, head) : None
     ) {
     | Some(ctrs) => Sum(ctrs) |> Typ.temp
     | None => ty
@@ -115,7 +115,9 @@ let at_each_arm = (ctx, known, pats) =>
          /* Nothing of it is lost. What is left can say more of labels. */
          let fits = own =>
            Typ.is_more_precise(ctx, without_conflicts(ctx, ty, own), own);
-         Typ.fast_equal(ty, known)
+         /* Unrolling a recursive payload alone tells us nothing more.
+            Only a different type calls for a concrete witness. */
+         Typ.equal_up_to_aliases(ctx, ty, known)
            ? None : Some((ty, List.map(tys, ~f=fits)));
        });
   } else {

@@ -21,9 +21,9 @@ let ensures = [
   (enforced=("no"), "if Some(n), then getRow(t, n) matches r on all fields in header(r)")
 ] in
 let find =
-  fun (t : [?], r : ?) ->
+  fun (t : [Any], r : Any) ->
     let is_match =
-      fun (row : ?) ->
+      fun (row : Any) ->
         let row_entries = to_lvs(row) in
         let r_entries = to_lvs(r) in
         all(

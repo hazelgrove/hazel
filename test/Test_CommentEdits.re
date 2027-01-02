@@ -52,7 +52,6 @@ let probes = z => {
 let check_probes = (label, expected, z) =>
   check(bool, label, true, Poly.equal(expected, probes(z)));
 let fold = Project(SetIndicated(Specific(Fold)));
-let probe = Probe(ToggleManual);
 
 let example = run;
 let row = (n, text, col, actions, expected) =>

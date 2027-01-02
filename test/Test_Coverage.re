@@ -668,18 +668,23 @@ case x
 end|},
   );
 
-/* The Menhir parser reads no negative float patterns, so these parse
-   with the editor's parser. */
-let has_redundant_arm = (name, src, expected) =>
-  test_case(name, `Quick, () =>
-    check(
-      bool,
-      src,
-      expected,
-      statics(parse_exp(src))
-      |> collect_errors
-      |> Id.Map.exists(~f=marks => List.mem(marks, Redundant, ~equal=(==))),
-    )
+/* Which branches of [src]'s only match are redundant, counted from 1. The
+   Menhir parser reads no negative float patterns, so these parse with the
+   editor's parser. */
+let redundant_branches = (name, src, expected: list(int)) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let exp = parse_exp(src);
+      check(
+        list(int),
+        src,
+        expected,
+        marked_arms(statics(exp), exp)
+        |> List.filter_mapi(~f=(i, marked) => marked ? Some(i + 1) : None),
+      );
+    },
   );
 
 /* The distinct witnesses that [src]'s inexhaustive matches report. A term's
@@ -1063,13 +1068,88 @@ let exhaustive_column_tests = {
   ];
 };
 
+/* An arm is redundant only "if that branch will never be matched no matter how
+   the pattern holes are filled" (Yuan et al., Theorem 4.10): its own holes
+   count as wildcards, and an arm with a hole covers nothing for later ones. */
+let holes_redundancy_tests =
+  [
+    ("a hole before", "case 5 | ? => 1 | 5 => 2 | _ => 3 end", []),
+    (
+      "a hole before, in a column that another arm covers",
+      "case (5, true) | (?, true) => 1 | (_, false) => 2 | (5, true) => 3 | _ => 4 end",
+      [],
+    ),
+    (
+      "the same without the arm that covers the column",
+      "case (5, true) | (?, true) => 1 | (5, true) => 3 | _ => 4 end",
+      [],
+    ),
+    (
+      "a hole before, in a constructor's argument",
+      "type T = A + B((Int, Bool)) in case A | B((?, true)) => 1 | A => 2 | B((_, false)) => 3 | B((3, true)) => 4 | B(_) => 5 end",
+      [],
+    ),
+    (
+      "a hole before, and an arm that covers alone",
+      "case (true, 5) | (true, ?) => 1 | (_, 5) => 2 | (true, 5) => 3 | _ => 4 end",
+      [3],
+    ),
+    ("only the arm itself", "case 5 | _ => 1 | ? => 2 end", [2]),
+    (
+      "only the arm itself, after arms that cover together",
+      "case true | true => 1 | false => 2 | ? => 3 end",
+      [3],
+    ),
+    ("both", "case 5 | ? => 1 | ? => 2 end", []),
+    /* a label hole (3419/F2) */
+    (
+      "a label hole before",
+      "fun (t : ?) -> case t | (?=_, b=_) => 1 | (a=_, b=_) => 2 | _ => 3 end",
+      [],
+    ),
+    (
+      "a label hole before, and an arm that covers alone",
+      "fun (t : (a=Int, b=Int)) -> case t | (?=_, b=_) => 1 | (a=_, b=_) => 2 | (a=1, b=_) => 3 end",
+      [3],
+    ),
+    (
+      "a label hole in a constructor's argument",
+      "type T = A + B(?) in fun (t : T) -> case t | A => 1 | B((?=_, b=_)) => 2 | B((a=_, b=_)) => 3 | B(_) => 4 end",
+      [],
+    ),
+    (
+      "a label hole before, at a known type",
+      "case (a=1, b=2) | (?=_, b=_) => 1 | (a=_, b=_) => 2 end",
+      [],
+    ),
+    /* a label that may not be the value's, whose type is not known */
+    (
+      "another label before",
+      "fun (t : ?) -> case t | (a=1) => 1 | (b=1) => 2 | _ => 3 end",
+      [],
+    ),
+    (
+      "other labels before",
+      "fun (t : ?) -> case t | (a=_, b=_) => 1 | (c=_, d=_) => 2 | _ => 3 end",
+      [],
+    ),
+    (
+      "the same label before, in each place",
+      "fun (t : (?, ?)) -> case t | (b=_, _) => 1 | (_, b=_) => 2 | _ => 3 end",
+      [],
+    ),
+  ]
+  |> List.map(~f=((name, src, expected)) =>
+       redundant_branches("Redundancy with holes: " ++ name, src, expected)
+     );
+
 /* Under `use SInt`, `1 : ?` is an SInt, so its arm matches no Int and does not
    make the later 1 redundant. */
 let sint_in_int_column =
-  has_redundant_arm(
+  redundant_branches(
     "Constructor of another type: SInt in an Int column",
     "use SInt in fun x : (Int, Bool) -> case x | (1, false) => 1 | ((1 : ?), true) => 2 | (1, true) => 3 | _ => 4 end",
-    false,
+    [],
   );
 
 /* An arm that fits no value leaves the marks of the others as they are. */
@@ -1128,10 +1208,10 @@ end|},
 };
 
 let void_column_redundant =
-  has_redundant_arm(
+  redundant_branches(
     "Redundant arm before a column of a type with no values",
     "fun v : Void -> case (true, v) | (false, _) => 1 | (true, _) => 2 | (true, _) => 3 end",
-    true,
+    [3],
   );
 
 /* A recursive type can unroll to a type other than a sum. */
@@ -1160,50 +1240,50 @@ let recursive_non_sum_tests =
   ];
 
 let floats_signed_zeros =
-  has_redundant_arm(
+  redundant_branches(
     "Floats: -0.0 is a different arm from 0.0",
     "let x : Float = ? in case x | 0.0 => 1 | -0.0 => 2 | _ => 3 end",
-    false,
+    [],
   );
 
 let floats_signed_zero_redundant =
-  has_redundant_arm(
+  redundant_branches(
     "Floats: a repeated -0.0 is redundant",
     "let x : Float = ? in case x | -0.0 => 1 | -0.0 => 2 | _ => 3 end",
-    true,
+    [2],
   );
 
 /* In a later column, 0.0 and -0.0 key different submatrices. */
 let floats_signed_zeros_tuple =
-  has_redundant_arm(
+  redundant_branches(
     "Floats: (-0.0, true) is a different arm from (0.0, true)",
     "let x : (Float, Bool) = ? in case x | (0.0, true) => 1 | (-0.0, true) => 2 | _ => 3 end",
-    false,
+    [],
   );
 
 /* Coverage keys a later column by bits too, not by a 12-digit
    `string_of_float`. */
 let floats_twelve_digits_tuple =
-  has_redundant_arm(
+  redundant_branches(
     "Floats: floats that agree to 12 digits are different arms",
     "let x : (Float, Bool) = ? in case x | (_, true) => 1 | (1.0000000000001, false) => 2 | (1.0000000000002, false) => 3 | _ => 4 end",
-    false,
+    [],
   );
 
 let floats_ints_unknown =
-  has_redundant_arm(
+  redundant_branches(
     "Floats: 0.0 is a different arm from 0 under ? in one column",
     "let x : ? = ? in case x | 0 => 1 | 0.0 => 2 | _ => 3 end",
-    false,
+    [],
   );
 
 /* Under `?`, int and float arms key different submatrices, so 0 and 0.0
    don't merge: (0.0, true) reaches arm 3. */
 let floats_ints_unknown_tuple =
-  has_redundant_arm(
+  redundant_branches(
     "Floats: 0.0 is a different arm from 0 under ?",
     "let x : ? = ? in case x | (0, true) => 1 | (0.0, false) => 2 | (0.0, true) => 3 | _ => 4 end",
-    false,
+    [],
   );
 
 let floats_non_exhaustive =
@@ -2425,9 +2505,111 @@ let float_ctr_decoding_tests = [
   ),
 ];
 
+/* Although Void has no values, the checker keeps the first A arm and
+   marks the repeated A arm. Together A and B cover a later wildcard. */
+let empty_argument_redundant = {
+  open Coverage;
+  let variant = (ctr, arg) =>
+    ConstructorMap.Variant(ctr, ConstructorMap.empty_variant_ann, arg);
+  let void = Typ.temp(Sum([]));
+  let typ = Typ.temp(Sum([variant("A", Some(void)), variant("B", None)]));
+  let a = Constraint.Ap("A", Some(Truth));
+  let b = Constraint.Ap("B", None);
+  let redundant = (name, pats, expected) =>
+    Alcotest.check(
+      list(int),
+      name,
+      expected,
+      Coverage.check(pats, typ).redundant_rows,
+    );
+  test_case(
+    "Redundant rules for a constructor of an empty type",
+    `Quick,
+    () => {
+      redundant("A, A, B", [a, a, b], [1]);
+      redundant("B, A, A", [b, a, a], [2]);
+      redundant("A, B, _", [a, b, Truth], [2]);
+    },
+  );
+};
+
+/* With no arms, use the type alone to name a missing pattern. */
+let empty_case_tests = {
+  open IdTagged.FreshGrammar.Pat;
+  let zero = big_int(Bigint.of_int(0));
+  let no = bool(false);
+  let pair = (a, b) => tuple([a, b]);
+  let a = ap(constructor("A", None), wild());
+  let recursive = x => pair(x, wild());
+  [
+    (
+      "(a=Int, b=Bool)",
+      tuple_entries([labeled("a", zero), labeled("b", no)]),
+    ),
+    ("+A + ?", constructor("A", None)),
+    ("Int", zero),
+    ("String", string("")),
+    ("Bool", no),
+    ("[Int]", list_lit([])),
+    ("+A + B", constructor("A", None)),
+    ("+A(Int) + B", constructor("B", None)),
+    ("+A(Int)", a),
+    ("rec T -> +Cons(Int, T)", ap(constructor("Cons", None), wild())),
+    ("rec T -> +Nil + Cons(Int, T)", constructor("Nil", None)),
+    ("(+A(+B(Bool)), Bool)", pair(a, no)),
+    ("(+A(Int), +A(Int), +A(Int), +A(Int))", tuple([a, a, a, a])),
+    ("(Int, Bool)", pair(zero, no)),
+    (
+      "(Int, (Int, (Int, (Int, Bool))))",
+      pair(zero, pair(zero, pair(zero, pair(zero, no)))),
+    ),
+    ("rec T -> (Int, T)", recursive(zero)),
+    ("(rec T -> (Bool, T), Bool)", pair(recursive(no), no)),
+  ]
+  |> List.map(~f=((ty, pat)) =>
+       inexhaustive_witnesses(
+         "Empty case on " ++ ty,
+         "let x : " ++ ty ++ " = ? in case x end",
+         [pat],
+       )
+     );
+};
+
+/* Each sibling gets the same space, even for the same recursive alias. */
+let empty_case_limits = {
+  open IdTagged.FreshGrammar.Pat;
+  let r = tuple([int(0), wild()]);
+  let double = p => tuple([p, p]);
+  [
+    no_errors("No known tags in an open sum", "fun x : (+ ?) -> case x end"),
+    inexhaustive_witnesses(
+      "An open sum with no known tags leaves its sibling intact",
+      "fun x : ((+ ?), Bool) -> case x end",
+      [tuple([wild(), bool(false)])],
+    ),
+    inexhaustive_witnesses(
+      "Recursive siblings expand independently",
+      "type R = (Int, R) in fun x : (R, R) -> case x end",
+      [double(r)],
+    ),
+    inexhaustive_witnesses(
+      "Stop on the first recursive return",
+      "fun x : rec T -> (T,T,T) -> case x end",
+      [tuple([wild(), wild(), wild()])],
+    ),
+    inexhaustive_witnesses(
+      "Bound the expansion of repeated pairs",
+      "type P(a) = (a,a) in fun x : P(P(P(P(P(P(Int)))))) -> case x end",
+      [Fn.apply_n_times(~n=5, double, wild())],
+    ),
+  ];
+};
+
 let tests = (
   "Pattern Coverage Checker",
-  [
+  empty_case_limits
+  @ empty_case_tests
+  @ [
     bare_let,
     bare_fun,
     annotated_let,
@@ -2483,18 +2665,41 @@ let tests = (
     nested_constructors_exhaustive,
     seen_ctrs_then_truth_exhaustive,
     multiple_holes_irredundant,
-    has_redundant_arm(
+    redundant_branches(
       "A hole inside Graded leaves the third arm reachable",
       {|type Exam = + Graded(Bool) + Missed in
         case (Graded(true), true)
         | (Graded(?), true) => 1
         | (Graded(true), false) => 2
         | (Graded(true), true) => 3 end|},
-      false,
+      [],
     ),
     no_errors(
       "Distinct tuples ascribed `?` in a Bool match",
       "case true | ((1, 2) : ?) => 1 | ((1, 3) : ?) => 2 | _ => 3 end",
+    ),
+    has_errors(
+      "A repeated tag is redundant even if the sum is open",
+      "type T = + A + ? in fun x : T -> case x | A => 1 | {{{A}}} => 2 | _ => 3 end",
+      [Marks([Redundant])],
+    ),
+    inexhaustive_witnesses(
+      "Unfolding a recursive payload does not refine a missing case",
+      "type G = + Y + W(?, G) in fun x : ? -> case x | (_, Y) => 0 | (false, W((_, _))) => 1 end",
+      [
+        IdTagged.FreshGrammar.Pat.(
+          tuple([wild(), ap(constructor("W", None), wild())])
+        ),
+      ],
+    ),
+    inexhaustive_witnesses(
+      "A sum hole leaves a missing known tag visible",
+      "type T = + A + B + ? in fun x : T -> case x | A => 1 end",
+      [IdTagged.FreshGrammar.Pat.constructor("B", None)],
+    ),
+    no_errors(
+      "A sum with no known tag supplies no witness in a pair",
+      "type T = + ? in fun x : (T, Bool) -> case x | (_, true) => 1 end",
     ),
     no_errors(
       "A hole alone can stand for a variant that reaches the wildcard",
@@ -2569,6 +2774,7 @@ let tests = (
     parameterized_recursive_self_ref_exhaustive,
     missing_case_of_recursive_types,
     regression_2074_tuplabel_emptyhole_label,
+    empty_argument_redundant,
   ]
   @ unknown_scrutinee_tests
   @ float_ctr_decoding_tests
@@ -2580,6 +2786,7 @@ let tests = (
   @ foreign_ctr_redundancy_tests
   @ literal_named_ctr_with_arg_tests
   @ [sint_in_int_column, void_column_redundant]
+  @ holes_redundancy_tests
   @ exhaustive_column_tests
   @ recursive_non_sum_tests,
 );

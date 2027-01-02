@@ -31,7 +31,7 @@ let pivot_longer =
             ... (from_lvs([(label=c1, value=l), (label= c2, value= v)]))
         )
     )
-    : [?] in
+    : [Any] in
 type GradebookEntry = (
   name= String,
   age= Int,

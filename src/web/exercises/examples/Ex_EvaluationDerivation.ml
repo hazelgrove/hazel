@@ -41,6 +41,7 @@ let exercise : Exercise.t =
              Node
                ( Just
                    {
+                     starter = None;
                      jdmt =
                        {
                          zipper =

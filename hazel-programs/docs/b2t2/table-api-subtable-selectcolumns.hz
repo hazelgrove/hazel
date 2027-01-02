@@ -22,7 +22,7 @@ let ensures = [
   (enforced=("no"), "nrows(t2) is equal to nrows(t1)")
 ] in
 let select_cols1 =
-  fun (t1 : [?], bs : [Bool]) ->
+  fun (t1 : [Any], bs : [Bool]) ->
     map(
       t1,
       fun r ->
@@ -51,7 +51,7 @@ let ensures = [
   (enforced=("no"), "nrows(t2) is equal to nrows(t1)")
 ] in
 let select_cols2 =
-  fun (t1 : [?], ns : [Int]) ->
+  fun (t1 : [Any], ns : [Int]) ->
     map(
       t1,
       fun r ->
@@ -79,7 +79,7 @@ let ensures = [
   (enforced=("no"), "nrows(t2) is equal to nrows(t1)")
 ] in
 let select_cols3 =
-  fun (t1 : [?], cs : [String]) ->
+  fun (t1 : [Any], cs : [String]) ->
     map(
       t1,
       fun r ->
