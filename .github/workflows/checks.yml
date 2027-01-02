@@ -1,4 +1,4 @@
-# The checks, called by ci.yml (branch pushes, the merge queue), fork-ci.yml
+# The checks, called by ci.yml (pushes, working PRs, queue), fork-ci.yml
 # (fork PRs) and pre-land-full-tests.yml (on demand, before landing), which
 # choose which to run. The three checks start together. Static
 # and Fast are separate jobs because they build different dune profiles
@@ -9,6 +9,10 @@ name: Checks
 on:
   workflow_call:
     inputs:
+      ref:
+        description: Head commit for Static and Fast checks on working-branch PRs.
+        type: string
+        default: ''
       run-static:
         description: Run Static checks (interface files, formatting, release-profile warnings).
         type: boolean
@@ -31,10 +35,16 @@ on:
       runs-on:
         description: >
           JSON array of runner labels for Static checks and Fast checks on
-          the first attempt of a push. Defaults to ubuntu-24.04-arm. Coverage and
-          Full tests always run on ubuntu-24.04-arm: the former leaves the
-          self-hosted runners to the required checks, the latter keeps the
-          hosted fallback switch cache warm on dev.
+          the first attempt of a push. Defaults to ubuntu-24.04-arm. Coverage
+          always runs on ubuntu-24.04-arm, which leaves the self-hosted runners
+          to the required checks.
+        type: string
+        default: '["ubuntu-24.04-arm"]'
+      full-runs-on:
+        description: >
+          The same for the parts of Full tests on the first attempt of a run
+          started by hand or by Mergemageddon. On dev they always run on
+          ubuntu-24.04-arm, which keeps the hosted fallback switch cache warm.
         type: string
         default: '["ubuntu-24.04-arm"]'
     secrets:
@@ -61,6 +71,8 @@ jobs:
     steps:
       - name: Checkout the hazel repo
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
 
       # Offline and instant, so it runs before the toolchain setup. The second
       # script tests the first against fixture trees it should reject.
@@ -108,6 +120,8 @@ jobs:
     steps:
       - name: Checkout the hazel repo
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
 
       # Offline and about a second, so it runs before the toolchain setup.
       - name: Test opam repository pinning
@@ -170,7 +184,9 @@ jobs:
         id: times
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         continue-on-error: true
-        run: python3 bench/test_times.py measure --head "$GITHUB_SHA" --github-output
+        env:
+          HEAD_SHA: ${{ inputs.ref || github.sha }}
+        run: python3 bench/test_times.py measure --head "$HEAD_SHA" --github-output
 
       - name: Keep test times
         if: ${{ !cancelled() && steps.times.outcome == 'success' }}
@@ -178,7 +194,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           # Looked up by this name, on dev.
-          name: test-times-${{ steps.times.outputs.kind }}-${{ github.sha }}
+          name: test-times-${{ steps.times.outputs.kind }}-${{ inputs.ref || github.sha }}
           path: test-times.json
           retention-days: 30
           overwrite: true
@@ -203,7 +219,9 @@ jobs:
   FullPart:
     name: Full tests (part ${{ matrix.part }})
     if: ${{ !cancelled() && inputs.run-full }}
-    runs-on: ubuntu-24.04-arm
+    runs-on: >-
+      ${{ github.event_name == 'workflow_dispatch' && github.run_attempt == 1
+          && github.ref != 'refs/heads/dev' && fromJSON(inputs.full-runs-on) || 'ubuntu-24.04-arm' }}
     timeout-minutes: 60
     permissions:
       contents: read

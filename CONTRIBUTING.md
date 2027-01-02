@@ -185,11 +185,28 @@ after deletions. See the script for the limits of the check.
 The workflows below run against `hazelgrove/hazel`; see the [Actions tab on
 GitHub](https://github.com/hazelgrove/hazel/actions).
 
-`.github/workflows/ci.yml` runs on **every branch push**, draft PR or not, and
-in the merge queue. Pushes to working branches (`finish/**`, `**.partial-*`,
-`mm/suggested/**`, `tyvars*`, `small-merge-*`) start neither CI nor a
-preview, so do not open a PR from a branch of this repository with such a name:
-it would never get its required checks. `ci.yml` calls
+`.github/workflows/ci.yml` checks ordinary branch pushes and merge queue entries.
+**Working branches** (`finish/**`, `**.partial-*`, `mm/suggested/**`, `tyvars*`,
+`small-merge-*`) get automatic checks and previews only with an open PR in
+this repository. Opening, reopening or pushing to the PR runs CI on its head
+commit, including for drafts and PRs into branches other than `dev`.
+`working-branch.yml` separately starts Deploy under the branch name.
+Both jobs ignore events for a closed PR or an outdated head. Only after
+**Plan checks** accepts the head can its checks and coverage cancel older
+jobs for the same PR. Re-runs have their own groups.
+
+For an ordinary branch the PR event skips the call to `checks.yml`. GitHub
+then shows only `checks` as skipped. Skipping the jobs inside that workflow
+would give the PR two passing required checks even if the push never ran.
+
+GitHub [starts no `pull_request` runs during a merge conflict](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request)
+until you push the resolution. A bot pushing with
+[`GITHUB_TOKEN`](https://docs.github.com/en/actions/concepts/security/github_token#when-github_token-triggers-workflow-runs)
+starts no push workflows, and its PR update needs a writer to approve the
+workflows. Mergemageddon uses its own token, so its merges of `dev` trigger
+the usual runs.
+
+`ci.yml` calls
 `.github/workflows/checks.yml` and `coverage.yml`, which define four checks that
 run in parallel:
 
@@ -201,11 +218,11 @@ run in parallel:
   (`make test-perf`; see [docs/performance.md](docs/performance.md)).
 - **Coverage** — the quick tests again, instrumented, for the Codecov upload and
   the coverage artifact (see the
-  [test README](test/README.md#continuous-integration)). Not required. On pushes
-  to `dev` and to branches with an open PR into `dev`, and when a PR into `dev`
-  is opened or reopened (`coverage-pr.yml`), unless its head commit has a
-  Coverage run already; a PR whose base changes to `dev` gets one at its next
-  push. Not for fork PRs.
+  [test README](test/README.md#continuous-integration)). Optional. CI requests it
+  on `dev` and branches with an open PR into `dev`, including working branches.
+  On open or reopen, `coverage-pr.yml` fills gaps for ordinary same-repository
+  PRs into `dev` unless the head already has a Coverage run. A change of base
+  to `dev` waits for the next push.
 - **Full tests** — the [whole suite on four machines](test/README.md#3-running-in-parallel),
   with one report. It runs in the merge queue, on `dev` if the queue didn't
   already pass the commit, and on demand via `.github/workflows/pre-land-full-tests.yml`.
@@ -237,27 +254,32 @@ comes from a fork. All others, and every re-run, use GitHub's machines.
 
 On the first run of a push, the same job's **Choose runner** step gives GitHub's runner
 API five seconds to list our machines. It picks the first pool with enough
-online, idle runners for the planned Static and Fast checks, preferring
-`batcat` (ARM64) over `fplab` (X64). If neither pool qualifies or the lookup
-fails, both use GitHub's `ubuntu-24.04-arm`. Fork PRs, merge groups, re-runs,
-Coverage and Full tests always use GitHub. The planner's test command above
-also runs `.github/scripts/choose-runner.test.js`.
+online, idle runners for the planned Static and Fast checks: `iphito` (X64), then
+`batcat` (ARM64), then `fplab` (X64). The runners on `iphito` have Hazel's opam
+packages installed; a commit with other packages (another lock file, overlay or
+toolchain action) finds none there. If no pool qualifies or the lookup
+fails, both checks use GitHub's `ubuntu-24.04-arm`. Before a landing, the four parts
+of Full tests choose in the same way between four runners of their own on `iphito`
+and GitHub. Working-branch PRs, fork PRs, merge groups, re-runs, Coverage and the
+Full tests of `dev` always use GitHub. The choice is made by
+`.github/scripts/choose-runner.js`; the planner's test command above also runs its tests.
 
 If a runner disappears during a check, the job can fail early or time out
-45 minutes after it started. GitHub does not move the running job to another
-machine. The lookup reserves no runner, so a job can also get stuck
+45 minutes after it started (60 for Full tests). GitHub does not move the
+running job to another machine. The lookup reserves no runner, so a job can
+also get stuck
 [in the queue for up to 24 hours](https://docs.github.com/en/actions/reference/limits)
 before it starts. Cancel a stranded run and re-run it on GitHub.
 
 `.github/workflows/fork-ci.yml` runs the same checks for **pull requests from
 forks**, without coverage (forks get no secrets for the Codecov upload).
 
-`.github/workflows/deploy.yml` runs on **every branch push**, except to the
-working branches above, and builds in
-`release` mode, deploying to `https://build.hazel.org/<branch name>/` (see
-[docs/deployment.md](docs/deployment.md)).
-Deliberately not gated on the checks: a red suite should not stop you looking at
-your branch.
+`.github/workflows/deploy.yml` builds in `release` mode on ordinary branch
+pushes and on dispatch. It publishes to `https://build.hazel.org/<branch name>/`
+(see [docs/deployment.md](docs/deployment.md)) independently of the checks.
+Anyone with write access can start Deploy manually on a branch, including
+`dev`. Tags and merge queue refs are excluded. Merge `dev` into older branches
+to pick up the Deploy trigger.
 
 `.github/workflows/extended-tests.yml` runs **nightly against `dev`**, replaying
 the whole suite with new seeds and QCheck's counts multiplied (see the [test
