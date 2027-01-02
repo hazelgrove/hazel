@@ -110,11 +110,9 @@ module Stacks = {
   /* Whether PREC, the left precedence of an incoming operator, leaves alone
      the chain on top of the shunted stack, whose right shape is R. */
   let stops_at = (~prec: option(Precedence.t), r: Nib.Shape.t): bool =>
-    switch (prec, r) {
-    | (Some(prec), Concave(prec')) =>
-      Precedence.right_takes_operand(~left=prec', ~right=prec)
-    | (None, _)
-    | (_, Convex) => false
+    switch (prec) {
+    | Some(right) => Nib.Shape.right_takes_operand(~right, r)
+    | None => false
     };
 
   let rec push_output =
