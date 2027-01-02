@@ -297,6 +297,14 @@ and diagnostic lines across inline and reference forms.
   $ ./check_docs.exe .
   $ printf '%s\n' '[ref]' '' "$(printf '[ref]: README.md\t"title"')" > README.md
   $ ./check_docs.exe .
+  $ printf '%s\n' \
+  >   '[ok](README.md "see [other](missing.md)") [real](after-title.md)' \
+  >   '[ok](<README.md> '\''see [other](missing.md)'\'')' \
+  >   '' '[r]: README.md "see [other](missing.md)"' > README.md
+  $ ./check_docs.exe .
+  README.md:1: broken link `after-title.md` (`after-title.md` does not exist)
+  Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
+  [1]
   $ mv README.bak README.md
 
 An apparent binding in a quoted Reason string is not a declaration.

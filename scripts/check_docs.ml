@@ -691,6 +691,27 @@ let extract_links lines =
           | ')' -> if depth = 1 then Some i else read_dest (i + 1) (depth - 1)
           | _ (* url char *) -> read_dest (i + 1) depth
       in
+      let rec skip_sp j =
+        if j < n && (line.[j] = ' ' || line.[j] = '\t') then skip_sp (j + 1)
+        else j
+      in
+      let skip_title_and_close j =
+        let j = skip_sp j in
+        let after_title =
+          if j < n && (line.[j] = '"' || line.[j] = '\'' || line.[j] = '(') then
+            let close_ch = if line.[j] = '(' then ')' else line.[j] in
+            let rec scan k =
+              if k >= n then n
+              else if escaped line k then scan (k + 2)
+              else if line.[k] = close_ch then k + 1
+              else scan (k + 1)
+            in
+            scan (j + 1)
+          else j
+        in
+        let after_sp = skip_sp after_title in
+        if after_sp < n && line.[after_sp] = ')' then after_sp + 1 else after_sp
+      in
       let rec loop i =
         if i < n then
           match line.[i] with
@@ -700,11 +721,6 @@ let extract_links lines =
               loop (i + 1)
           | ']' when i + 1 < n && line.[i + 1] = '(' && !open_brackets > 0 -> (
               decr open_brackets;
-              let rec skip_sp j =
-                if j < n && (line.[j] = ' ' || line.[j] = '\t') then
-                  skip_sp (j + 1)
-                else j
-              in
               let start = skip_sp (i + 2) in
               if start < n && line.[start] = '<' then
                 match angle_end line (start + 1) with
@@ -714,7 +730,7 @@ let extract_links lines =
                         (String.sub line (start + 1) (stop - start - 1))
                     in
                     links := (lineno, dest) :: !links;
-                    loop (stop + 1)
+                    loop (skip_title_and_close (stop + 1))
                 | None -> loop (i + 2)
               else
                 match read_dest start 1 with
@@ -724,7 +740,11 @@ let extract_links lines =
                         (String.sub line start (stop - start))
                     in
                     if dest <> "" then links := (lineno, dest) :: !links;
-                    loop (stop + 1)
+                    let next =
+                      if line.[stop] = ')' then stop + 1
+                      else skip_title_and_close (stop + 1)
+                    in
+                    loop next
                 | None ->
                     continuation idx lineno (String.sub line start (n - start));
                     loop (i + 2))
@@ -748,25 +768,27 @@ let extract_links lines =
               in
               if rest = "" then following idx 1 else rest
             in
-            if rest <> "" then
-              let dest =
-                if rest.[0] = '<' then
-                  match angle_end rest 1 with
-                  | Some stop ->
-                      decode_destination ~angle:true
-                        (String.sub rest 1 (stop - 1))
-                  | None -> ""
-                else
-                  decode_destination ~angle:false
-                    (String.sub rest 0 (first_hspace rest))
-              in
-              if dest <> "" then links := (lineno, dest) :: !links
-        | Some _ | None -> ()
+            (if rest <> "" then
+               let dest =
+                 if rest.[0] = '<' then
+                   match angle_end rest 1 with
+                   | Some stop ->
+                       decode_destination ~angle:true
+                         (String.sub rest 1 (stop - 1))
+                   | None -> ""
+                 else
+                   decode_destination ~angle:false
+                     (String.sub rest 0 (first_hspace rest))
+               in
+               if dest <> "" then links := (lineno, dest) :: !links);
+            true
+        | Some _ | None -> false
+      else false
     in
     Array.iteri
       (fun idx (lineno, line) ->
-        extract_ref_def idx lineno line;
-        extract_inline idx lineno line)
+        if not (extract_ref_def idx lineno line) then
+          extract_inline idx lineno line)
       blk
   in
   iter_markdown lines ~prose_block:scan_links;
