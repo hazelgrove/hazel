@@ -642,7 +642,9 @@ let weave =
     );
     raise(Mismatch);
   };
-  (woven, refractors^);
+  /* Apply pins as their closing parentheses were read, just as in the
+     editor. When two target the same id the last one replaces the first. */
+  (woven, List.rev(refractors^));
 };
 
 /* A successful fast parse: the woven segment plus the refractor triggers

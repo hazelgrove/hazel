@@ -192,20 +192,104 @@ let realign_offset = (~before: string, ~after: string, k: int): int => {
   go(0, k, String.split(before, ~on='\n'), String.split(after, ~on='\n'));
 };
 
-/* Remember the byte position or indentation at the opening delimiter.
-   Hashes in strings and quoted labels do not open comments. A backslash
-   is an ordinary character, as in is_string. */
-let scan_delimiters = (at, quote, c) =>
-  switch (quote) {
-  | Some((delimiter, _)) => Char.equal(c, delimiter) ? None : quote
-  | None =>
-    Char.equal(c, '#') || Char.equal(c, '"') || Char.equal(c, '`')
-      ? Some((c, at)) : None
+let is_delim_char = c =>
+  Char.equal(c, '#') || Char.equal(c, '"') || Char.equal(c, '`');
+
+/* A leading ASCII delimiter starts or ends a literal only when the
+   typing parser splits it from any trailing marks, keeping wide emoji
+   clusters such as `#️⃣` out of delimiter matching. */
+let delimiter_of_cluster = (cluster: string): option(char) =>
+  if (!String.is_empty(cluster)
+      && is_delim_char(cluster.[0])
+      && !Unicode.Width.is_wide_cluster(cluster)) {
+    Some(cluster.[0]);
+  } else {
+    None;
   };
 
-let unclosed_at_end = (s: string): option((string, char)) =>
-  String.foldi(s, ~init=None, ~f=scan_delimiters)
-  |> Option.map(~f=((c, pos)) => (String.prefix(s, pos), c));
+/* Indentation and NFC normalization must agree on which text belongs
+   to a literal. Only its own delimiter closes it, even across lines. */
+let quote_after_delim = (quote, c) =>
+  switch (quote) {
+  | Some(q) => Char.equal(c, q) ? None : quote
+  | None => Some(c)
+  };
+
+let quote_after_cluster = (quote, cluster) =>
+  switch (delimiter_of_cluster(cluster)) {
+  | Some(c) => quote_after_delim(quote, c)
+  | None => quote
+  };
+
+/* Remember the byte position of the opening delimiter. Hashes in strings
+   and quoted labels do not open comments, and wide emoji clusters such as
+   `#️⃣` do not start one. A backslash is an ordinary character, as in
+   is_string. */
+let unclosed_at_end = (s: string): option((string, char)) => {
+  let step = (pos, quote, c) =>
+    switch (quote) {
+    | Some((q, _)) => Char.equal(c, q) ? None : quote
+    | None => Some((c, pos))
+    };
+  let open_delim =
+    if (Unicode.is_simple_ascii(s)) {
+      String.foldi(s, ~init=None, ~f=(pos, quote, c) =>
+        is_delim_char(c) ? step(pos, quote, c) : quote
+      );
+    } else {
+      let rec go = (pos, quote) =>
+        fun
+        | [] => quote
+        | [cluster, ...rest] => {
+            let quote =
+              switch (delimiter_of_cluster(cluster)) {
+              | Some(c) => step(pos, quote, c)
+              | None => quote
+              };
+            go(pos + String.length(cluster), quote, rest);
+          };
+      go(0, None, to_list(s));
+    };
+  Option.map(open_delim, ~f=((c, pos)) => (String.prefix(s, pos), c));
+};
+
+/* A clipboard can start inside a token. String contents keep their
+   exact code points, while names on either side use NFC. */
+let nfc_outside_strings = (~inside=?, s) =>
+  if (Unicode.is_simple_ascii(s)) {
+    s;
+  } else {
+    let buf = Buffer.create(String.length(s));
+    let start = ref(0);
+    let offset = ref(0);
+    let quote = ref(inside);
+    let flush = stop => {
+      let run = String.sub(s, ~pos=start^, ~len=stop - start^);
+      Buffer.add_string(
+        buf,
+        Option.equal(Char.equal, quote^, Some('"'))
+          ? run : Unicode.normalize_nfc(run),
+      );
+      start := stop;
+    };
+    List.iter(
+      to_list(s),
+      ~f=cluster => {
+        let next = quote_after_cluster(quote^, cluster);
+        if (!Option.equal(Char.equal, next, quote^)
+            && (
+              Option.equal(Char.equal, quote^, Some('"'))
+              || Option.equal(Char.equal, next, Some('"'))
+            )) {
+          flush(offset^);
+        };
+        quote := next;
+        offset := offset^ + String.length(cluster);
+      },
+    );
+    flush(String.length(s));
+    Buffer.contents(buf);
+  };
 
 /* Source indentation is recomputed for code, but leading whitespace inside
    a comment is content: a continuation row loses only as much as the row
@@ -218,32 +302,77 @@ let trim_leading_code_whitespace = (s: string): string => {
   let result = Buffer.create(String.length(s));
   let quote = ref(None);
   let line_start = ref(true);
-  /* Columns dropped from the current line. */
+  /* columns dropped from the current line, and from the line the open
+     comment started on */
   let line_cut = ref(0);
-  String.iter(
-    ~f=
-      c =>
-        if (Char.equal(c, '\n')) {
-          Buffer.add_char(result, c);
-          line_start := true;
-          line_cut := 0;
-        } else if (line_start^
-                   && (Char.equal(c, ' ') || Char.equal(c, '\t'))
-                   && (
-                     switch (quote^) {
-                     | None => true
-                     | Some(('#', comment_cut)) => line_cut^ < comment_cut
-                     | Some(_) => false
-                     }
-                   )) {
-          incr(line_cut);
-        } else {
-          Buffer.add_char(result, c);
-          line_start := false;
-          quote := scan_delimiters(line_cut^, quote^, c);
-        },
-    s,
-  );
+  let comment_cut = ref(0);
+  let drop_indent = () =>
+    line_start^
+    && (
+      switch (quote^) {
+      | None => true
+      | Some('#') => line_cut^ < comment_cut^
+      | Some(_) => false
+      }
+    );
+  let advance_quote = next => {
+    if (Option.is_none(quote^) && Option.is_some(next)) {
+      comment_cut := line_cut^;
+    };
+    quote := next;
+  };
+  if (Unicode.is_simple_ascii(s)) {
+    String.iter(
+      ~f=
+        c =>
+          if (Char.equal(c, '\n')) {
+            Buffer.add_char(result, c);
+            line_start := true;
+            line_cut := 0;
+          } else if ((Char.equal(c, ' ') || Char.equal(c, '\t'))
+                     && drop_indent()) {
+            incr(line_cut);
+          } else {
+            Buffer.add_char(result, c);
+            line_start := false;
+            if (is_delim_char(c)) {
+              advance_quote(quote_after_delim(quote^, c));
+            };
+          },
+      s,
+    );
+  } else {
+    List.iter(
+      ~f=
+        cluster =>
+          if (String.equal(cluster, "\n")) {
+            Buffer.add_string(result, cluster);
+            line_start := true;
+            line_cut := 0;
+          } else if ((
+                       String.equal(cluster, " ")
+                       || String.equal(cluster, "\t")
+                     )
+                     && drop_indent()) {
+            incr(line_cut);
+          } else if (String.length(cluster) > 1
+                     && (
+                       Char.equal(cluster.[0], ' ')
+                       || Char.equal(cluster.[0], '\t')
+                     )
+                     && !Unicode.Width.is_wide_cluster(cluster)
+                     && drop_indent()) {
+            incr(line_cut);
+            Buffer.add_string(result, String.drop_prefix(cluster, 1));
+            line_start := false;
+          } else {
+            Buffer.add_string(result, cluster);
+            line_start := false;
+            advance_quote(quote_after_cluster(quote^, cluster));
+          },
+      to_list(s),
+    );
+  };
   Buffer.contents(result);
 };
 
