@@ -2,13 +2,19 @@
    Keep the identity of the test function: names are local to a suite, and a
    speed level says nothing about whether a case is a property. */
 let selection = Sys.getenv_opt("HAZEL_TEST_LAWS");
+let collecting =
+  ref(
+    switch (selection) {
+    | None
+    | Some("") => false
+    | Some(_) => true
+    },
+  );
 let laws: ref(list((unit => unit, string))) = ref([]);
 
 let register = (~full=?, (name, _, run) as case) => {
-  switch (selection) {
-  | None
-  | Some("") => ()
-  | Some(_) => laws := [(run, Option.value(full, ~default=name)), ...laws^]
+  if (collecting^) {
+    laws := [(run, Option.value(full, ~default=name)), ...laws^];
   };
   case;
 };
@@ -88,5 +94,9 @@ let select = (suite, suites) =>
       prerr_endline("No such law: " ++ which);
       exit(3);
     };
+    /* Drop the registration table before tests run and stop QuickAndSlow's
+       per-part conversions from retaining closures for the rest of the run. */
+    collecting := false;
+    laws := [];
     selected;
   };
