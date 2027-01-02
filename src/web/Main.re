@@ -151,9 +151,34 @@ let apply =
     };
     switch (action) {
     /* Back and Forward reveal a specific caret, even when the slide was
-       scrolled away from it before the jump. */
+       scrolled away from it before the jump. Every other slide-changing
+       action opens the destination slide at its saved scroll position. */
     | Globals(Navigate(_)) => pending_scroll_restore := None
-    | _ =>
+    | Globals(
+        SetFontMetrics(_) | Set(_) | SetAgentGlobals(_) | JumpToTile(_) |
+        JumpToTileInActiveEditor(_) |
+        InitImportAll(_) |
+        FinishImportAll(_) |
+        ExportForInit |
+        ActiveEditor(_) |
+        Undo |
+        Redo |
+        Log(_) |
+        UpdateVisibleRows(_) |
+        Redraw |
+        SetMetaDown(_) |
+        SetSettingsFilter(_) |
+        ClearException |
+        RethrowException |
+        RestoreLastKnownGood,
+      )
+    | Editors(_)
+    | ExplainThis(_)
+    | MakeActive(_)
+    | Benchmark(_)
+    | Refresh
+    | Start
+    | Save =>
       let top =
         List.Assoc.find(slide_scrolls^, ~equal=Int.equal, next)
         |> Option.value(~default=0.);
