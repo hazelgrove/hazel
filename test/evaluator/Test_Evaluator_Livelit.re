@@ -664,9 +664,13 @@ let model_closed_law = {
       ),
       ...slow,
     ]
-  /* QuickAndSlow.law with quick > 0 puts the `Quick test first; any other
-     Alcotest speed level or an empty list is kept as returned. */
-  | _ => cases
+  /* QuickAndSlow.law with quick > 0 puts the `Quick case first; any other
+     list shape or external Alcotest speed level must fail rather than
+     silently skipping the quick-run aim checks. */
+  | _ =>
+    invalid_arg(
+      "model_closed_law: expected QuickAndSlow.law to start with `Quick",
+    )
   };
 };
 
