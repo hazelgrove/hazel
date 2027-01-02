@@ -236,7 +236,6 @@ let rec occurs = (~applied, name: string, uexp: Exp.t): bool => {
   | Projector(_, u)
   | UnOp(_, u)
   | TyAlias(_, _, u)
-  | Import(_, u)
   | Use(_, u)
   | Asc(u, _)
   | Filter(_, u) => visit(u)
@@ -247,6 +246,7 @@ let rec occurs = (~applied, name: string, uexp: Exp.t): bool => {
   | DeferredAp(f, args) =>
     callee(f) || List.exists(args, ~f=arg => visit(TupleEntry.value(arg)))
   | Theorem(_, u1, u2)
+  | Import(u1, u2)
   | Seq(u1, u2)
   | Cons(u1, u2, _)
   | TupleExtension(u1, u2)
@@ -317,7 +317,6 @@ let rec tail_check = (name: string, uexp: Exp.t): bool => {
   | Test(_) => false
   | HintedTest(_) => false
   | TyAlias(_, _, u)
-  | Import(_, u)
   | Use(_, u)
   | Asc(u, _)
   | Filter(_, u)
@@ -331,6 +330,7 @@ let rec tail_check = (name: string, uexp: Exp.t): bool => {
   | Ap(_, u1, u2) => var_mention(name, u2) ? false : tail_check(name, u1)
   | DeferredAp(fn, args) =>
     tail_check(name, Ap(Forward, fn, Tuple(args) |> Exp.fresh) |> Exp.fresh)
+  | Import(u1, u2)
   | Seq(u1, u2) => var_mention(name, u1) ? false : tail_check(name, u2)
   | Cons(u1, u2, _)
   | TupleExtension(u1, u2)

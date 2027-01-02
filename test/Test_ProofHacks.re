@@ -280,6 +280,66 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "replace_exp stops at shadowed or capturing imports",
+      `Quick,
+      () => {
+        let uses = name =>
+          Language.CoCtx.singleton(
+            name,
+            Util.Id.invalid,
+            Language.Typ.temp(Unknown(Internal)),
+          );
+        let run = src => {
+          let exp = parse_exp(src);
+          let (m, _) =
+            Language.Statics.mk(
+              Language.CoreSettings.on,
+              Language.Builtins.ctx_init(Some(Int)),
+              exp,
+            );
+          Language.ProofHacks.replace_exp(
+            m,
+            parse_exp("x"),
+            uses("x"),
+            parse_exp("k"),
+            uses("k"),
+            [],
+            exp,
+          );
+        };
+        check(
+          Alcotest.bool,
+          "shadowed import leaves body unchanged",
+          true,
+          Option.equal(
+            Language.Equality.semantic.exp,
+            run("import M.(x) in x"),
+            Some(parse_exp("import M.(x) in x")),
+          ),
+        );
+        check(
+          Alcotest.bool,
+          "capturing import leaves body unchanged",
+          true,
+          Option.equal(
+            Language.Equality.semantic.exp,
+            run("import M.(k) in x"),
+            Some(parse_exp("import M.(k) in x")),
+          ),
+        );
+        check(
+          Alcotest.bool,
+          "non-conflicting import rewrites receiver and body",
+          true,
+          Option.equal(
+            Language.Equality.semantic.exp,
+            run("import f(x).(y) in x"),
+            Some(parse_exp("import f(k).(y) in k")),
+          ),
+        );
+      },
+    ),
     test_case("Folded sub-pattern yields one inductive hypothesis", `Quick, () =>
       List.iter(
         ~f=
