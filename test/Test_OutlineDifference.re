@@ -570,6 +570,280 @@ let poly_wrapper_descends_to_differing_member = () => {
   check(int, "agreeing member inside Poly is folded", 1, pair.agree);
 };
 
+let scoped_binders_and_sig_aliases = () => {
+  open Alcotest;
+  let int_ty = Typ.fresh(Atom(Int));
+  let bool_ty = Typ.fresh(Atom(Bool));
+  let str_ty = Typ.fresh(Atom(String));
+  let a_var = Typ.fresh(Var(TyVar.of_written("a")));
+  let b_var = Typ.fresh(Var(TyVar.of_written("b")));
+  let draw_marks = (~ctx=Ctx.empty, key, expected, actual) => {
+    let view =
+      Web.TypeComparisonView.draw(
+        ~place=Panel(key, 72, 10),
+        ~globals=Test_ContextInspector.globals,
+        ~ctx,
+        ~expected,
+        ~actual,
+        () =>
+        []
+      )
+      |> List.hd_exn
+      |> H.unsafe_convert_exn;
+    texts(view, ".mismatch-part");
+  };
+
+  /* Alpha-renamed binders: `poly a -> {let x:a; let y:Int}` vs
+     `poly b -> {let x:b; let y:String}` aligns `a` with `b` and locates `y`. */
+  let poly_alpha_expected =
+    Typ.fresh(
+      Poly(
+        IdTagged.FreshGrammar.TPat.var("a"),
+        Typ.fresh(
+          Sig(Open([Sig.val_item("x", a_var), Sig.val_item("y", int_ty)])),
+        ),
+      ),
+    );
+  let poly_alpha_actual =
+    Typ.fresh(
+      Poly(
+        IdTagged.FreshGrammar.TPat.var("b"),
+        Typ.fresh(
+          Sig(Open([Sig.val_item("x", b_var), Sig.val_item("y", str_ty)])),
+        ),
+      ),
+    );
+  let poly_alpha_pair =
+    Haz3lcore.OutlineDifference.compare(
+      ~ctx=Ctx.empty,
+      ~expected=poly_alpha_expected,
+      ~actual=poly_alpha_actual,
+    );
+  check(
+    string,
+    "alpha-renamed poly locates differing member y",
+    "y",
+    Haz3lcore.OutlineDifference.location(poly_alpha_pair),
+  );
+  check(
+    int,
+    "alpha-renamed poly folds agreeing member x",
+    1,
+    poly_alpha_pair.agree,
+  );
+  check(
+    list(string),
+    "alpha-renamed poly marks only Int and String",
+    ["Int", "String"],
+    draw_marks("poly-alpha", poly_alpha_expected, poly_alpha_actual),
+  );
+
+  /* A bound variable compared against a concrete type must be marked, not
+     treated as Unknown via Ctx.lookup_alias. */
+  let poly_var_vs_bool =
+    Typ.fresh(
+      Poly(
+        IdTagged.FreshGrammar.TPat.var("a"),
+        Typ.fresh(
+          Sig(
+            Open([Sig.val_item("x", bool_ty), Sig.val_item("y", int_ty)]),
+          ),
+        ),
+      ),
+    );
+  let bound_vs_concrete_pair =
+    Haz3lcore.OutlineDifference.compare(
+      ~ctx=Ctx.empty,
+      ~expected=poly_alpha_expected,
+      ~actual=poly_var_vs_bool,
+    );
+  check(
+    string,
+    "bound type variable vs Bool locates x",
+    "x",
+    Haz3lcore.OutlineDifference.location(bound_vs_concrete_pair),
+  );
+  check(
+    int,
+    "bound type variable vs Bool folds agreeing y",
+    1,
+    bound_vs_concrete_pair.agree,
+  );
+  check(
+    list(string),
+    "bound type variable vs Bool marks a and Bool",
+    ["a", "Bool"],
+    draw_marks("poly-bound-vs-bool", poly_alpha_expected, poly_var_vs_bool),
+  );
+
+  /* Capture avoidance: `poly a -> (a, b)` vs `poly b -> (b, b)` agrees on
+     entry 1 (`a` ~ `b`) and disagrees on entry 2 (free `b` != bound `b`). */
+  let capture_expected =
+    Typ.fresh(
+      Poly(
+        IdTagged.FreshGrammar.TPat.var("a"),
+        Typ.fresh(Prod([Unlabeled(a_var), Unlabeled(b_var)])),
+      ),
+    );
+  let capture_actual =
+    Typ.fresh(
+      Poly(
+        IdTagged.FreshGrammar.TPat.var("b"),
+        Typ.fresh(Prod([Unlabeled(b_var), Unlabeled(b_var)])),
+      ),
+    );
+  let capture_pair =
+    Haz3lcore.OutlineDifference.compare(
+      ~ctx=Ctx.empty,
+      ~expected=capture_expected,
+      ~actual=capture_actual,
+    );
+  check(
+    string,
+    "alpha alignment avoids capturing free outer variable",
+    "entry 2",
+    Haz3lcore.OutlineDifference.location(capture_pair),
+  );
+  check(
+    int,
+    "capture-avoiding alignment folds agreeing entry 1",
+    1,
+    capture_pair.agree,
+  );
+
+  /* Signature-local manifest type: `{type T=Int; let f:T; let g:Int}` vs
+     `{type T=Int; let f:Int; let g:Bool}` resolves T=Int in scope so f agrees
+     and location is g. */
+  let t_member =
+    Typ.fresh(
+      TypeMember({
+        up: 0,
+        root: TypeRoot("T"),
+      }),
+    );
+  let mk_closed_sig = items =>
+    Typ.fresh(Sig(Closed(ClosedSig.of_items(items))));
+  let sig_local_expected =
+    mk_closed_sig([
+      Sig.type_item(~id=Id.mk(), "T", int_ty),
+      Sig.val_item("f", t_member),
+      Sig.val_item("g", int_ty),
+    ]);
+  let sig_local_actual_agree_f =
+    mk_closed_sig([
+      Sig.type_item(~id=Id.mk(), "T", int_ty),
+      Sig.val_item("f", int_ty),
+      Sig.val_item("g", bool_ty),
+    ]);
+  let sig_local_pair =
+    Haz3lcore.OutlineDifference.compare(
+      ~ctx=Ctx.empty,
+      ~expected=sig_local_expected,
+      ~actual=sig_local_actual_agree_f,
+    );
+  check(
+    string,
+    "local sig alias resolves so agreeing f is skipped for g",
+    "g",
+    Haz3lcore.OutlineDifference.location(sig_local_pair),
+  );
+  check(int, "local sig alias folds both T and f", 2, sig_local_pair.agree);
+  check(
+    list(string),
+    "local sig alias marks only g's Int and Bool",
+    ["Int", "Bool"],
+    draw_marks(
+      "sig-local-agree",
+      sig_local_expected,
+      sig_local_actual_agree_f,
+    ),
+  );
+
+  /* Local manifest type T=Int compared against Bool must mark f, not vanish. */
+  let sig_local_actual_diff_f =
+    mk_closed_sig([
+      Sig.type_item(~id=Id.mk(), "T", int_ty),
+      Sig.val_item("f", bool_ty),
+      Sig.val_item("g", int_ty),
+    ]);
+  let sig_local_diff_pair =
+    Haz3lcore.OutlineDifference.compare(
+      ~ctx=Ctx.empty,
+      ~expected=sig_local_expected,
+      ~actual=sig_local_actual_diff_f,
+    );
+  check(
+    string,
+    "local sig alias T=Int vs Bool locates f",
+    "f",
+    Haz3lcore.OutlineDifference.location(sig_local_diff_pair),
+  );
+  check(
+    int,
+    "local sig alias T=Int vs Bool folds T and g",
+    2,
+    sig_local_diff_pair.agree,
+  );
+  check(
+    list(string),
+    "local sig alias T=Int vs Bool marks T and Bool",
+    ["T", "Bool"],
+    draw_marks("sig-local-diff", sig_local_expected, sig_local_actual_diff_f),
+  );
+
+  /* Local abstract type: `{type T; let f:T; let g:Int}` vs
+     `{type T; let f:T; let g:Bool}` pairs local abstract T across sides so f
+     agrees, while `{type T; let f:T; let g:Int}` vs `{type T; let f:Bool; let g:Int}`
+     shadows any outer `type T = Bool` and marks f. */
+  let mk_abstract_sig = (f_ty, g_ty) =>
+    mk_closed_sig([
+      Sig.fresh(SigType(IdTagged.FreshGrammar.TPat.var("T"), None)),
+      Sig.val_item("f", f_ty),
+      Sig.val_item("g", g_ty),
+    ]);
+  let abs_expected = mk_abstract_sig(t_member, int_ty);
+  let abs_actual_g = mk_abstract_sig(t_member, bool_ty);
+  let abs_pair_g =
+    Haz3lcore.OutlineDifference.compare(
+      ~ctx=Ctx.empty,
+      ~expected=abs_expected,
+      ~actual=abs_actual_g,
+    );
+  check(
+    string,
+    "local abstract type pairs across signatures and locates g",
+    "g",
+    Haz3lcore.OutlineDifference.location(abs_pair_g),
+  );
+  check(int, "local abstract type folds T and f", 2, abs_pair_g.agree);
+  let outer_t_bool =
+    Ctx.extend_alias(Ctx.empty, TyVar.of_written("T"), Id.mk(), bool_ty);
+  let abs_actual_f = mk_abstract_sig(bool_ty, int_ty);
+  let abs_pair_f =
+    Haz3lcore.OutlineDifference.compare(
+      ~ctx=outer_t_bool,
+      ~expected=abs_expected,
+      ~actual=abs_actual_f,
+    );
+  check(
+    string,
+    "local abstract T shadows outer T=Bool and locates f",
+    "f",
+    Haz3lcore.OutlineDifference.location(abs_pair_f),
+  );
+  check(
+    list(string),
+    "local abstract T vs Bool marks T and Bool",
+    ["T", "Bool"],
+    draw_marks(
+      ~ctx=outer_t_bool,
+      "sig-abs-shadow",
+      abs_expected,
+      abs_actual_f,
+    ),
+  );
+};
+
 let core_type_forms_coverage = () => {
   open Alcotest;
   let int_ty = Typ.fresh(Atom(Int));
@@ -1692,6 +1966,11 @@ let tests = (
       "Poly wrapper descends to differing member",
       `Quick,
       poly_wrapper_descends_to_differing_member,
+    ),
+    test_case(
+      "scoped binders and signature local aliases",
+      `Quick,
+      scoped_binders_and_sig_aliases,
     ),
     test_case("core type forms coverage", `Quick, core_type_forms_coverage),
     test_case(
