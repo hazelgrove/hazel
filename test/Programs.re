@@ -41,6 +41,12 @@ type ty =
   /* a recursive type with a parameter that the program declares,
      `P(a) = + E + F(a, P(a))` */
   | Family(ty)
+  /* a non-recursive parameterized sum with compound payloads,
+     `D(a) = + D0 + D1(a, Int) + D2([a])` */
+  | Boxed(ty)
+  /* a non-recursive two-parameter sum,
+     `G(a, b) = + G0 + G1(a, b)` */
+  | PairSum(ty, ty)
   /* a quoted expression of the derivation language */
   | Quoted
   /* the type without values, only as what a function takes */
@@ -61,6 +67,8 @@ let rec show = (~name=_ => None, t: ty): string => {
   | (None, Sum(name, _)) => name
   | (None, Numeral) => "R"
   | (None, Family(t)) => "P(" ++ show(t) ++ ")"
+  | (None, Boxed(t)) => "D(" ++ show(t) ++ ")"
+  | (None, PairSum(t1, t2)) => "G(" ++ show(t1) ++ ", " ++ show(t2) ++ ")"
   | (None, List(t)) => "[" ++ show(t) ++ "]"
   | (None, Pair(t1, t2)) => "(" ++ show(t1) ++ ", " ++ show(t2) ++ ")"
   | (None, Arrow(t1, t2)) => "(" ++ show(t1) ++ " -> " ++ show(t2) ++ ")"
@@ -83,6 +91,8 @@ let rec instantiate = (arg: ty, t: ty): ty =>
   | Void => t
   | List(t) => List(instantiate(arg, t))
   | Family(t) => Family(instantiate(arg, t))
+  | Boxed(t) => Boxed(instantiate(arg, t))
+  | PairSum(t1, t2) => PairSum(instantiate(arg, t1), instantiate(arg, t2))
   | Pair(t1, t2) => Pair(instantiate(arg, t1), instantiate(arg, t2))
   | Arrow(t1, t2) => Arrow(instantiate(arg, t1), instantiate(arg, t2))
   | Labeled(fields) =>
@@ -115,9 +125,11 @@ let rec mentions = (what: ty => bool, t: ty): bool =>
     | Quoted
     | Void => false
     | List(t)
-    | Family(t) => mentions(what, t)
+    | Family(t)
+    | Boxed(t) => mentions(what, t)
     | Pair(t1, t2)
-    | Arrow(t1, t2) => mentions(what, t1) || mentions(what, t2)
+    | Arrow(t1, t2)
+    | PairSum(t1, t2) => mentions(what, t1) || mentions(what, t2)
     | Labeled(fields) =>
       List.exists(fields, ~f=((_, t)) => mentions(what, t))
     }
@@ -369,7 +381,7 @@ let rec gen_ty = (scope, fuel, st): ty =>
     pick([Int, Int, String, Bool, Float, ...quoted @ scope.sums], st);
   } else {
     let ty = () => gen_ty(scope, fuel - 1, st);
-    let family = scope.has_family ? [`Family] : [];
+    let family = scope.has_family ? [`Family, `Boxed, `PairSum] : [];
     let forms = [
       `Base,
       `Base,
@@ -383,6 +395,8 @@ let rec gen_ty = (scope, fuel, st): ty =>
     switch (pick(family @ forms, st)) {
     | `Base => gen_ty(scope, 0, st)
     | `Family => Family(ty())
+    | `Boxed => Boxed(ty())
+    | `PairSum => PairSum(ty(), ty())
     | `Option => option_of(ty())
     | `List => List(ty())
     | `Pair => Pair(ty(), ty())
@@ -492,6 +506,8 @@ let rec to_quantified = (t: ty): option(Quantified.typ) => {
   | Sum(_)
   | Numeral
   | Family(_)
+  | Boxed(_)
+  | PairSum(_)
   | Quoted
   | Void => None
   };
@@ -689,6 +705,27 @@ and gen_intro = (scope, t, fuel, st): string => {
           st,
         )
       : gen_untold(scope, "E", t, st)
+  | Boxed(t1) =>
+    switch (pick([`D0, `D1, `D2], st)) {
+    | `D0 => gen_untold(scope, "D0", t, st)
+    | `D1 =>
+      gen_untold(
+        scope,
+        Printf.sprintf("D1(%s, %s)", exp(t1), exp(Int)),
+        t,
+        st,
+      )
+    | `D2 => gen_untold(scope, Printf.sprintf("D2([%s])", exp(t1)), t, st)
+    }
+  | PairSum(t1, t2) =>
+    percent(60, st)
+      ? gen_untold(
+          scope,
+          Printf.sprintf("G1(%s, %s)", exp(t1), exp(t2)),
+          t,
+          st,
+        )
+      : gen_untold(scope, "G0", t, st)
   /* Only read in a function that takes one, which is never called */
   | Void => "(? : Void)"
   | Numeral when is_hidden(scope, "M") => "(? : R)"
@@ -974,6 +1011,22 @@ and gen_arms = (scope, t: ty, st): list((string, scope)) => {
     [
       ("E", scope),
       (Printf.sprintf("F(%s, %s)", x, y), bind(scope1, y, t)),
+    ];
+  | Boxed(t1) =>
+    let (x, scope1) = binder(scope, t1);
+    let y = name(~avoid=x, hide([x], scope1), Int, st);
+    let (xs, scope2) = binder(scope, List(t1));
+    [
+      ("D0", scope),
+      (Printf.sprintf("D1(%s, %s)", x, y), bind(scope1, y, Int)),
+      (Printf.sprintf("D2(%s)", xs), scope2),
+    ];
+  | PairSum(t1, t2) =>
+    let (x, scope1) = binder(scope, t1);
+    let y = name(~avoid=x, hide([x], scope1), t2, st);
+    [
+      ("G0", scope),
+      (Printf.sprintf("G1(%s, %s)", x, y), bind(scope1, y, t2)),
     ];
   | Sum(_, constructors) =>
     let arms =
@@ -1814,7 +1867,14 @@ let gen_types = (options: options, st): (scope, list(string)) => {
     |> List.fold_map(~init=scope, ~f=(scope, _) =>
          gen_alias(scope, gen_ty(scope, 1, st), st)
        );
-  let family = scope.has_family ? ["type P(a) = + E + F(a, P(a))"] : [];
+  let family =
+    scope.has_family
+      ? [
+        "type P(a) = + E + F(a, P(a))",
+        "type D(a) = + D0 + D1(a, Int) + D2([a])",
+        "type G(a, b) = + G0 + G1(a, b)",
+      ]
+      : [];
   (scope, family @ List.map(sums, ~f=declare_sum) @ aliases);
 };
 
