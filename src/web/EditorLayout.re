@@ -1,5 +1,92 @@
 open Util;
 
+/* Per-slide scroll memory for tutorial mode. Each slide remembers where the
+   user last left it. While a slide change is waiting for layout—whether to
+   restore a saved offset or to reveal a Navigate destination's caret—#main
+   still holds the outgoing slide's scroll position, so another switch before
+   layout must not save that offset under the skipped slide. */
+module SlideScroll = {
+  type pending =
+    | Restore(float)
+    | Reveal;
+
+  type t = {
+    mutable saved: list((int, float)),
+    mutable pending: option(pending),
+  };
+
+  let create = (): t => {
+    saved: [],
+    pending: None,
+  };
+
+  let on_slide_change =
+      (
+        t: t,
+        ~read_scroll: unit => float,
+        ~navigate: bool,
+        prev: option(int),
+        next: option(int),
+      )
+      : bool =>
+    switch (prev, next) {
+    | (Some(prev), Some(next)) when prev != next =>
+      /* Until the queued restore or Navigate reveal runs, the pane belongs
+         to the first slide we left. An intermediate slide never owned that
+         scroll position. */
+      if (Option.is_none(t.pending)) {
+        t.saved = [
+          (prev, read_scroll()),
+          ...List.Assoc.remove(t.saved, ~equal=Int.equal, prev),
+        ];
+      };
+      if (navigate) {
+        t.pending = Some(Reveal);
+        false;
+      } else {
+        let top =
+          List.Assoc.find(t.saved, ~equal=Int.equal, next)
+          |> Option.value(~default=0.);
+        t.pending = Some(Restore(top));
+        true;
+      };
+    | (Some(_), None) =>
+      t.pending = None;
+      false;
+    | (Some(_), Some(_))
+    | (None, Some(_))
+    | (None, None) => false
+    };
+
+  let scroll_action =
+      (
+        t: t,
+        ~set_scroll: float => unit,
+        ~reveal_caret: JsUtil.reveal => unit,
+        reveal: option(JsUtil.reveal),
+      )
+      : option(unit => unit) =>
+    switch (t.pending, reveal) {
+    | (Some(Restore(top)), _) =>
+      Some(
+        () => {
+          t.pending = None;
+          set_scroll(top);
+        },
+      )
+    | (Some(Reveal), Some(mode)) =>
+      Some(
+        () => {
+          t.pending = None;
+          reveal_caret(mode);
+        },
+      )
+    | (Some(Reveal), None) => None
+    | (None, Some(mode)) => Some(() => reveal_caret(mode))
+    | (None, None) => None
+    };
+};
+
 /* The last request wins. A render without a new request preserves the
    pending one only while it still belongs to the same editor. */
 let in_editor = (once, idle) => {

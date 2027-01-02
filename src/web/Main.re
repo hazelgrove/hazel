@@ -9,8 +9,7 @@ let scroll_to_caret = ref(Some(JsUtil.Minimal));
 /* Per-slide scroll memory for tutorial mode. Each slide remembers where the
    user last left it; revisiting a slide restores that scroll position, while
    a slide that's never been scrolled opens at the top. */
-let slide_scrolls: ref(list((int, float))) = ref([]);
-let pending_scroll_restore: ref(option(unit => unit)) = ref(None);
+let slide_scroll = EditorLayout.SlideScroll.create();
 
 /* The page as of the last update, saved when the page is hidden or
    unloaded: autosave waits for a second of quiet, so a quick reload or
@@ -135,25 +134,12 @@ let apply =
   | Never => ()
   };
   /* When the tutorial slide changes, stash the outgoing slide's scroll
-     position and queue a restore of the incoming slide's saved position
-     (the top, for slides that have never been scrolled). The restore takes
-     precedence over scroll-to-caret so a fresh slide opens at its prompt. */
-  switch (tutorial_slide(model), tutorial_slide(updated.model)) {
-  | (Some(prev), Some(next)) when prev != next =>
-    /* Until a restore lands the pane belongs to the first slide we
-       left. An intermediate slide never owned that scroll position. */
-    if (Option.is_none(pending_scroll_restore^)) {
-      slide_scrolls :=
-        [
-          (prev, JsUtil.main_scroll_top()),
-          ...List.Assoc.remove(slide_scrolls^, ~equal=Int.equal, prev),
-        ];
-    };
+     position and queue either a saved-offset restore or a protected Navigate
+     caret reveal. Ordinary switches suppress scroll-to-caret so a fresh slide
+     opens at its prompt. */
+  let is_navigate =
     switch (action) {
-    /* Back and Forward reveal a specific caret, even when the slide was
-       scrolled away from it before the jump. Every other slide-changing
-       action opens the destination slide at its saved scroll position. */
-    | Globals(Navigate(_)) => pending_scroll_restore := None
+    | Globals(Navigate(_)) => true
     | Globals(
         SetFontMetrics(_) | Set(_) | SetAgentGlobals(_) | JumpToTile(_) |
         JumpToTileInActiveEditor(_) |
@@ -179,23 +165,16 @@ let apply =
     | Benchmark(_)
     | Refresh
     | Start
-    | Save =>
-      let top =
-        List.Assoc.find(slide_scrolls^, ~equal=Int.equal, next)
-        |> Option.value(~default=0.);
-      pending_scroll_restore :=
-        Some(
-          () => {
-            pending_scroll_restore := None;
-            JsUtil.set_main_scroll_top(top);
-          },
-        );
-      scroll_to_caret := None;
+    | Save => false
     };
-  | (Some(_), None) => pending_scroll_restore := None
-  | (Some(_), Some(_))
-  | (None, Some(_))
-  | (None, None) => ()
+  if (EditorLayout.SlideScroll.on_slide_change(
+        slide_scroll,
+        ~read_scroll=JsUtil.main_scroll_top,
+        ~navigate=is_navigate,
+        tutorial_slide(model),
+        tutorial_slide(updated.model),
+      )) {
+    scroll_to_caret := None;
   };
   model';
 };
@@ -338,13 +317,26 @@ let start = default_model => {
     Bonsai.Effect.of_sync_fun(
       () => {
         let globals = model.model.current.current.globals;
+        let scroll_request =
+          EditorLayout.SlideScroll.scroll_action(
+            slide_scroll,
+            ~set_scroll=JsUtil.set_main_scroll_top,
+            ~reveal_caret=
+              mode =>
+                JsUtil.scroll_cursor_into_view_if_needed(
+                  ~row_height=globals.live.font_metrics.row_height,
+                  mode,
+                  (),
+                ),
+            scroll_to_caret^,
+          );
         EditorLayout.after_display(
           ~font_metrics=globals.live.font_metrics,
           ~editor_key=shift_key,
           ~cells,
           ~editor=shift_editor,
-          ~reveal=scroll_to_caret^,
-          ~restore=pending_scroll_restore^,
+          ~reveal=None,
+          ~restore=scroll_request,
           ~animate=globals.settings.core.statics,
           ~follow_rows=() => {
             let action = CrashHandling.View.follow_rows(model);

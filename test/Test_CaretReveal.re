@@ -825,6 +825,196 @@ let action_scroll = () => {
   );
 };
 
+let navigate_protects_skipped_slide_scroll = () => {
+  module S = Web.EditorLayout.SlideScroll;
+  let state = S.create();
+  let pane = ref(0.);
+  let revealed = ref(0);
+  let queued: ref(option(unit => unit)) = ref(None);
+  let flush_layout = () =>
+    switch (queued^) {
+    | Some(f) =>
+      queued := None;
+      f();
+    | None => ()
+    };
+  let switch_slide = (~navigate, prev, next) => {
+    let suppress =
+      S.on_slide_change(
+        state,
+        ~read_scroll=() => pane^,
+        ~navigate,
+        Some(prev),
+        Some(next),
+      );
+    let reveal = suppress ? None : Some(JsUtil.WithMargin);
+    switch (
+      S.scroll_action(
+        state,
+        ~set_scroll=top => pane := top,
+        ~reveal_caret=
+          _ => {
+            incr(revealed);
+            pane := 250.;
+          },
+        reveal,
+      )
+    ) {
+    | Some(_) as f => queued := f
+    | None => ()
+    };
+  };
+  /* Visit B, scroll it to 200, then switch to A and scroll A to 100. */
+  pane := 200.;
+  switch_slide(~navigate=false, 1, 0);
+  flush_layout();
+  pane := 100.;
+  /* Navigate Back from A (0) to B (1), then immediately switch to C (2)
+     before the layout pass runs: B must keep 200, not inherit A's 100. */
+  switch_slide(~navigate=true, 0, 1);
+  switch_slide(~navigate=false, 1, 2);
+  flush_layout();
+  close("fresh slide C opens at 0", 0., pane^);
+  /* Revisit B: it restores its saved 200. */
+  switch_slide(~navigate=false, 2, 1);
+  flush_layout();
+  close("skipped slide B kept its saved scroll 200", 200., pane^);
+  /* After a Navigate reveal actually lands, a later switch saves B's new offset. */
+  switch_slide(~navigate=true, 1, 0);
+  flush_layout();
+  check(int, "Navigate reveal ran", 1, revealed^);
+  close("pane moved to revealed offset", 250., pane^);
+  switch_slide(~navigate=false, 0, 1);
+  flush_layout();
+  switch_slide(~navigate=false, 1, 0);
+  flush_layout();
+  close("slide A saved its post-reveal offset 250", 250., pane^);
+};
+
+type slide_step =
+  | Switch(int)
+  | Navigate(int)
+  | Scroll(float)
+  | Layout;
+
+let show_slide_step =
+  fun
+  | Switch(i) => Printf.sprintf("Switch(%d)", i)
+  | Navigate(i) => Printf.sprintf("Navigate(%d)", i)
+  | Scroll(y) => Printf.sprintf("Scroll(%.0f)", y)
+  | Layout => "Layout";
+
+/* A tutorial slide skipped before layout never overwrites its saved scroll
+   position with the pane offset of the slide that was previously on screen. */
+let slide_scroll_protects_skipped_slides = (steps: list(slide_step)): bool => {
+  module S = Web.EditorLayout.SlideScroll;
+  let state = S.create();
+  let pane = ref(0.);
+  let current = ref(0);
+  /* Model reference: [owner] is the slide whose content is currently on screen
+     in #main, and [saved] tracks each slide's last displayed scroll offset. */
+  let owner = ref(0);
+  let saved = ref([]);
+  let queued: ref(option(unit => unit)) = ref(None);
+  let ok = ref(true);
+  List.iter(steps, ~f=step =>
+    switch (step) {
+    | Scroll(y) =>
+      /* A user scroll occurs only after layout has displayed the current slide. */
+      if (owner^ == current^) {
+        pane := y;
+      }
+    | Layout =>
+      switch (queued^) {
+      | Some(f) =>
+        queued := None;
+        f();
+        owner := current^;
+      | None => ()
+      }
+    | Switch(next)
+    | Navigate(next) =>
+      let navigate =
+        switch (step) {
+        | Navigate(_) => true
+        | Switch(_)
+        | Scroll(_)
+        | Layout => false
+        };
+      let prev = current^;
+      if (prev != next) {
+        if (owner^ == prev) {
+          saved :=
+            [
+              (prev, pane^),
+              ...List.Assoc.remove(saved^, ~equal=Int.equal, prev),
+            ];
+        };
+        current := next;
+        let suppress =
+          S.on_slide_change(
+            state,
+            ~read_scroll=() => pane^,
+            ~navigate,
+            Some(prev),
+            Some(next),
+          );
+        let reveal = suppress ? None : Some(JsUtil.WithMargin);
+        switch (
+          S.scroll_action(
+            state,
+            ~set_scroll=top => {
+              let expected =
+                List.Assoc.find(saved^, ~equal=Int.equal, current^)
+                |> Option.value(~default=0.);
+              if (!Float.equal(top, expected)) {
+                ok := false;
+              };
+              pane := top;
+            },
+            ~reveal_caret=_ => pane := pane^ +. 17.,
+            reveal,
+          )
+        ) {
+        | Some(_) as f => queued := f
+        | None => ()
+        };
+      };
+    }
+  );
+  /* Flush any final queued restore to verify its offset matches the model. */
+  switch (queued^) {
+  | Some(f) =>
+    queued := None;
+    f();
+  | None => ()
+  };
+  ok^;
+};
+
+let slide_scroll_law = {
+  open QCheck.Gen;
+  let step_gen =
+    oneof([
+      map(i => Switch(i), int_range(0, 3)),
+      map(i => Navigate(i), int_range(0, 3)),
+      map(y => Scroll(float_of_int(y * 50)), int_range(0, 6)),
+      return(Layout),
+    ]);
+  let gen =
+    QCheck.make(
+      ~print=QCheck.Print.list(show_slide_step),
+      list_size(int_range(1, 20), step_gen),
+    );
+  QuickAndSlow.law(
+    ~quick=40,
+    ~count=200,
+    "slide_scroll_protects_skipped_slides",
+    gen,
+    slide_scroll_protects_skipped_slides,
+  );
+};
+
 let tests = (
   "CaretReveal",
   [
@@ -886,6 +1076,11 @@ let tests = (
     test_case("a glide belongs to one cell", `Quick, switch_glide),
     test_case("glide to the revealed position", `Quick, glide),
     test_case(
+      "Navigate protects skipped slide scroll until layout",
+      `Quick,
+      navigate_protects_skipped_slide_scroll,
+    ),
+    test_case(
       "a previous editor's missing textarea cannot focus a probe", `Quick, () =>
       on_page((_, box, _) => {
         Haz3lcore.FocusEffect.schedule_textarea(Haz3lcore.Id.mk(), 0);
@@ -900,5 +1095,6 @@ let tests = (
       })
     ),
   ]
+  @ slide_scroll_law
   @ law,
 );

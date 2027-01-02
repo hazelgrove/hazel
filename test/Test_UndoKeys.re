@@ -62,13 +62,13 @@ let one_place = () =>
 
 /* An element that [closest] finds by this part of a selector: a text field's
    class, or a tag */
-let target = (part: string): Js.Unsafe.any => {
+let target = (~tag="TEXTAREA", part: string): Js.Unsafe.any => {
   let closest = selector =>
     String.split(Js.to_string(selector), ~on=',')
     |> List.exists(~f=s => String.equal(String.strip(s), part))
       ? Js.some(Js.Unsafe.obj([||])) : Js.null;
   Js.Unsafe.obj([|
-    ("tagName", Js.Unsafe.inject(Js.string("TEXTAREA"))),
+    ("tagName", Js.Unsafe.inject(Js.string(tag))),
     ("closest", Js.Unsafe.inject(Js.wrap_callback(closest))),
   |]);
 };
@@ -87,20 +87,62 @@ let in_text = () => {
   check(bool, "elsewhere", true, accepts(".code-editor", SelectAll));
 };
 
-/* hotkeys-js sees a key only if prebundle.js lets it */
+/* hotkeys-js sees a key only if prebundle.js lets it; Ctrl+K must stay
+   eligible in fields for configured Undo/Redo while suppressing only the
+   palette-opening handler. */
 let hotkeys_hear = () => {
-  let filter =
+  let js =
     Test_BrowserCheck.run_prebundle(
       {|
-  var hotkeys = function () {};
+  var records = [];
+  var hotkeys = function (key, method) {
+    if (!key) return;
+    key.split(",").forEach(function (k) {
+      records.push({ key: k.trim(), method: method });
+    });
+  };
+  hotkeys.unbind = function () {};
   var Algebrite = {};
   var window = {};
   var document = { addEventListener: function () {} };
-  function NinjaKeys() {}
+  function Lit() {}
+  Lit.prototype.update = function () {};
+  function NinjaKeys() { this.openHotkey = "cmd+k,ctrl+k"; this.visible = false; }
+  NinjaKeys.prototype = Object.create(Lit.prototype);
+  NinjaKeys.prototype.open = function () { this.visible = true; this.opens = (this.opens || 0) + 1; };
+  NinjaKeys.prototype.close = function () { this.visible = false; };
+  NinjaKeys.prototype._flattern = function (data) { return data; };
+  NinjaKeys.prototype._registerInternalHotkeys = function () {
+    var self = this;
+    if (this.openHotkey) {
+      hotkeys(this.openHotkey, function (event) {
+        event.preventDefault();
+        self.visible ? self.close() : self.open();
+      });
+    }
+  };
   |}
       ++ Test_BrowserCheck.marker
-      ++ {| return hotkeys.filter; |},
+      ++ {|
+  var palette = new NinjaKeys();
+  palette._registerInternalHotkeys();
+  return {
+    filter: hotkeys.filter,
+    refresh: function (data) {
+      palette.data = data;
+      palette.update(new Map([["data", undefined]]));
+    },
+    press: function (hotkey, event) {
+      var prevented = false;
+      event.preventDefault = function () { prevented = true; };
+      if (!hotkeys.filter(event)) return { filtered: false, prevented: false, opens: palette.opens || 0 };
+      records.forEach(function (r) { if (r.key === hotkey) r.method(event); });
+      return { filtered: true, prevented: prevented, opens: palette.opens || 0 };
+    },
+  };
+  |},
     );
+  let filter = Js.Unsafe.get(js, "filter");
   let hears = (part, key) =>
     Js.Unsafe.fun_call(
       filter,
@@ -117,10 +159,74 @@ let hotkeys_hear = () => {
     [".text-projector-input", ".cp-text", "select"],
     ~f=part => {
       check(bool, part ++ ", Ctrl+U", true, hears(part, "u"));
-      check(bool, part ++ ", Ctrl+K", false, hears(part, "k"));
+      check(bool, part ++ ", Ctrl+K", true, hears(part, "k"));
     },
   );
   check(bool, "another text field", false, hears(".chat-input", "u"));
+  let press_k = (~tag="TEXTAREA", part) =>
+    Js.Unsafe.meth_call(
+      js,
+      "press",
+      [|
+        Js.Unsafe.inject(Js.string("ctrl+k")),
+        Js.Unsafe.obj([|
+          ("target", target(~tag, part)),
+          ("key", Js.Unsafe.inject(Js.string("k"))),
+          ("ctrlKey", Js.Unsafe.inject(Js._true)),
+        |]),
+      |],
+    );
+  let unbound = press_k(".text-projector-input");
+  check(
+    bool,
+    "unbound Ctrl+K in field does not prevent native edit",
+    false,
+    Js.to_bool(Js.Unsafe.get(unbound, "prevented")),
+  );
+  check(
+    int,
+    "Ctrl+K in field does not open palette",
+    0,
+    Js.Unsafe.get(unbound, "opens"),
+  );
+  let undos = ref(0);
+  let undo_item =
+    Web.ContextualAction.of_shortcut(
+      ~action=Ui_effect.of_sync_fun(() => incr(undos), ()),
+      Undo,
+    );
+  let _ =
+    Js.Unsafe.meth_call(
+      js,
+      "refresh",
+      [|
+        Web.NinjaKeys.data(
+          ~overrides=[("Undo", Some("ctrl+k"))],
+          [undo_item],
+        ),
+      |],
+    );
+  let bound = press_k(".text-projector-input");
+  check(int, "Ctrl+K Undo runs in text field", 1, undos^);
+  check(
+    bool,
+    "Ctrl+K Undo prevents default in text field",
+    true,
+    Js.to_bool(Js.Unsafe.get(bound, "prevented")),
+  );
+  check(
+    int,
+    "Ctrl+K Undo in field does not open palette",
+    0,
+    Js.Unsafe.get(bound, "opens"),
+  );
+  let outside = press_k(~tag="DIV", ".code-editor");
+  check(
+    int,
+    "Ctrl+K outside field still opens palette",
+    1,
+    Js.Unsafe.get(outside, "opens"),
+  );
 };
 
 let text_area = () => {
