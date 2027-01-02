@@ -51,7 +51,7 @@ module Update = {
         LogSidebar.log_error("Log import failed");
         model |> Updated.return_quiet;
       | FinishImport(Some(data)) =>
-        let actions = Log.read(data);
+        let actions = Export.read_log(data);
         let previous = model.current.current;
         let current = History.Model.reset();
         WorkerClient.cancel();
