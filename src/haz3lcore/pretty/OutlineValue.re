@@ -1,56 +1,7 @@
 open Language;
 open ValueOutline;
 
-/* Peel transparent wrappers without discarding a closure's environment:
-   ExpToSegment substitutes captured bindings from non-empty closures. */
-let rec unwrap = (e: Exp.t): Exp.t =>
-  switch (e.term) {
-  | Parens(inner)
-  | Projector(_, inner)
-  | Filter(_, inner)
-  | Asc(inner, _)
-  | Closure(Environment.Empty, inner) => unwrap(inner)
-  | Closure(_)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | DynamicErrorHole(_)
-  | Deferral(_)
-  | Undefined
-  | Atom(_)
-  | DrvQuote(_)
-  | ListLit(_)
-  | Constructor(_)
-  | Fun(_)
-  | TypFun(_)
-  | Tuple(_)
-  | LabelLit(_)
-  | Dot(_)
-  | LivelitName(_)
-  | Var(_)
-  | Let(_)
-  | Theorem(_)
-  | Forall(_)
-  | FixF(_)
-  | TyAlias(_)
-  | Use(_)
-  | Ap(_)
-  | TypAp(_)
-  | DeferredAp(_)
-  | If(_)
-  | Seq(_)
-  | Test(_)
-  | HintedTest(_)
-  | Cons(_)
-  | ListConcat(_)
-  | UnOp(_)
-  | BinOp(_)
-  | BuiltinFun(_)
-  | Match(_)
-  | TupleExtension(_)
-  | Module(_)
-  | ModuleExp(_) => e
-  };
+let unwrap = Exp.strip_value_layers(~captures=false, ~casts=true);
 
 let named_callee = (e: Exp.t): option(string) =>
   switch (unwrap(e).term) {

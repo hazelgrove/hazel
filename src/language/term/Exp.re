@@ -112,10 +112,11 @@ let strip_projectors =
 /* Parens and Projector are transparent: elaboration keeps both, so code
    that inspects the head or shape of an expression must look through them.
    The caller chooses whether to look through closures and filters
-   (~value) and through ascriptions (~casts). */
-let rec split_layers = (~value, ~casts, e: t): (t, t => t) => {
+   (~value), including closures that hold bindings (~captures), and
+   through ascriptions (~casts). */
+let rec split_layers = (~value, ~captures=true, ~casts, e: t): (t, t => t) => {
   let under = (inner: t, layer: t => term) => {
-    let (core, rewrap) = split_layers(~value, ~casts, inner);
+    let (core, rewrap) = split_layers(~value, ~captures, ~casts, inner);
     (
       core,
       replacement => {
@@ -127,7 +128,10 @@ let rec split_layers = (~value, ~casts, e: t): (t, t => t) => {
   switch (e.term) {
   | Parens(inner) => under(inner, x => Parens(x))
   | Projector(data, inner) => under(inner, x => Projector(data, x))
-  | Closure(env, inner) when value => under(inner, x => Closure(env, x))
+  | Closure(Empty as env, inner) when value =>
+    under(inner, x => Closure(env, x))
+  | Closure(env, inner) when value && captures =>
+    under(inner, x => Closure(env, x))
   | Filter(filter, inner) when value => under(inner, x => Filter(filter, x))
   | Asc(inner, ty) when casts => under(inner, x => Asc(x, ty))
   | Invalid(_)
@@ -176,8 +180,8 @@ let rec split_layers = (~value, ~casts, e: t): (t, t => t) => {
 };
 
 let split_wrappers = e => split_layers(~value=false, ~casts=false, e);
-let strip_value_layers = (~casts, e) =>
-  fst(split_layers(~value=true, ~casts, e));
+let strip_value_layers = (~captures=?, ~casts, e) =>
+  fst(split_layers(~value=true, ~captures?, ~casts, e));
 let strip_value_wrappers = e => strip_value_layers(~casts=true, e);
 let strip_wrappers = (e: t): t => fst(split_wrappers(e));
 
