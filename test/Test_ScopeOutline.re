@@ -64,6 +64,106 @@ let search_respects_scope = name => {
   || QCheck.Test.fail_reportf("search_respects_scope: %s", name);
 };
 
+let type_examples =
+  ScopeOutline.visible(builtin)
+  |> List.filter_map(~f=(entry: Ctx.entry) =>
+       switch (entry) {
+       | TVarEntry(_) => Some(ScopeOutline.name(entry))
+       | VarEntry(_)
+       | ConstructorEntry(_)
+       | TheoremEntry(_)
+       | LivelitEntry(_) => None
+       }
+     )
+  |> QCheck.Gen.oneof_list
+  |> QCheck.make(~print=Fn.id);
+
+let constructor_examples =
+  ScopeOutline.visible(builtin)
+  |> List.filter_map(~f=(entry: Ctx.entry) =>
+       switch (entry) {
+       | ConstructorEntry(_) => Some(ScopeOutline.name(entry))
+       | VarEntry(_)
+       | TVarEntry(_)
+       | TheoremEntry(_)
+       | LivelitEntry(_) => None
+       }
+     )
+  |> QCheck.Gen.oneof_list
+  |> QCheck.make(~print=Fn.id);
+
+/* Shadowing a built-in type alias hides the prelude definition in search. */
+let type_search_respects_scope = name => {
+  let bind_type = (ctx, ty) => {
+    let id = Id.mk();
+    Ctx.extend_tvar(
+      ctx,
+      {
+        name: TyVar.at(name, Binder(id)),
+        in_term: TyVar.of_written(name),
+        id,
+        written_at: IdTagged.place_of_id(id),
+        kind: Singleton(ty),
+        typ_kind: Type,
+      },
+    );
+  };
+  let ctx = bind_type(bind_type(builtin, Typ.fresh(Atom(Bool))), int);
+  let (here, tail) = ScopeOutline.split(ctx);
+  let select = ScopeOutline.search(~ctx, ~query=String.uppercase(name));
+  let found =
+    select(here)
+    @ select(Lazy.force(Option.value_exn(tail)))
+    |> List.filter_map(~f=(e: Ctx.entry) =>
+         switch (e) {
+         | TVarEntry({ name: found, id, _ })
+             when String.equal(name, TyVar.written(found)) =>
+           Some(id)
+         | TVarEntry(_)
+         | VarEntry(_)
+         | ConstructorEntry(_)
+         | TheoremEntry(_)
+         | LivelitEntry(_) => None
+         }
+       );
+  let expected =
+    Ctx.lookup_tvar_as_written(ctx, name)
+    |> Option.bind(~f=Ctx.lookup_tvar_id(ctx))
+    |> Option.value_exn;
+  List.equal(Id.equal, found, [expected])
+  || QCheck.Test.fail_reportf("type_search_respects_scope: %s", name);
+};
+
+/* Shadowing a built-in constructor with a local value hides the constructor in search. */
+let constructor_search_respects_scope = name => {
+  let ctx = bind(builtin, name, int);
+  let (here, tail) = ScopeOutline.split(ctx);
+  let select = ScopeOutline.search(~ctx, ~query=String.uppercase(name));
+  let found =
+    select(here)
+    @ select(Lazy.force(Option.value_exn(tail)))
+    |> List.filter_map(~f=(e: Ctx.entry) =>
+         switch (e) {
+         | VarEntry({ name: found, id, _ })
+         | ConstructorEntry({ name: found, id, _ })
+             when String.equal(name, TyVar.written(found)) =>
+           Some(id)
+         | VarEntry(_)
+         | ConstructorEntry(_)
+         | TVarEntry(_)
+         | TheoremEntry(_)
+         | LivelitEntry(_) => None
+         }
+       );
+  let expected =
+    switch (Ctx.lookup_value(ctx, name)) {
+    | Some(Variable({ id, _ }) | Constructor({ id, _ })) => id
+    | None => failwith("expected bound value")
+    };
+  List.equal(Id.equal, found, [expected])
+  || QCheck.Test.fail_reportf("constructor_search_respects_scope: %s", name);
+};
+
 let built = (~count, thunk) => {
   let before = IdTagged.built^;
   let view = thunk();
@@ -378,5 +478,19 @@ let tests = (
       "search_respects_scope",
       examples,
       search_respects_scope,
+    )
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=50,
+      "type_search_respects_scope",
+      type_examples,
+      type_search_respects_scope,
+    )
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=50,
+      "constructor_search_respects_scope",
+      constructor_examples,
+      constructor_search_respects_scope,
     ),
 );
