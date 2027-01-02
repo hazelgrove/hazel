@@ -4,7 +4,8 @@ let caption: (~rest: string=?, string) => Virtual_dom.Vdom.Node.t;
 let simple_cell_view:
   list(Virtual_dom.Vdom.Node.t) => Virtual_dom.Vdom.Node.t;
 let report_footer_view:
-  list(Virtual_dom.Vdom.Node.t) => Virtual_dom.Vdom.Node.t;
+  (~evaluation_failed: bool=?, list(Virtual_dom.Vdom.Node.t)) =>
+  Virtual_dom.Vdom.Node.t;
 let panel:
   (
     ~classes: list(string)=?,

@@ -34,6 +34,8 @@ module Model: {
   let unpersist: persistent => t;
   let probe_results: t => option(Language.Sample.Map.t);
   let test_results: t => option(Language.TestResults.t);
+  let settled_test_results: t => option(Language.TestResults.t);
+  let eval_error: t => option(Language.ProgramResult.error);
   let dynamics: t => Language.Dynamics.Map.t;
   type shown =
     | Nothing
@@ -91,6 +93,9 @@ module View: {
     | MakeActive(Selection.t)
     | JumpTo(Language.Id.t);
   let error_msg: Language.ProgramResult.error => string;
+  let test_failure_message:
+    (~subject: string, ~show_details: bool=?, Language.ProgramResult.error) =>
+    string;
   let result_bar:
     (
       ~code_view: unit => option(Virtual_dom.Vdom.Node.t),

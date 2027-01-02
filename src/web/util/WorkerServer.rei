@@ -75,6 +75,7 @@ module MarshalEncoding: ENCODING;
 module SexpEncoding: ENCODING;
 let module_of_encoding: encoding => (module ENCODING);
 module Active = MarshalEncoding;
+let error_response: exn => Response.value;
 let evaluate_sync: Request.value => Response.value;
 type evaluation_start =
   | Yielding(Language.Evaluator.yielding_evaluation)
