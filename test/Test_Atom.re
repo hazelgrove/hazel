@@ -49,6 +49,9 @@ let any_float =
             1.7976931348623157e308,
             (-0.5),
             0.5,
+            2147483647.,
+            2147483647.5,
+            (-2147483648.5),
             2147483648.,
             (-2147483648.),
             (-2147483649.),
@@ -151,13 +154,10 @@ let tests = (
     ),
     QCheck_alcotest.to_alcotest(
       QCheck.Test.make(
-        ~name="No finite float prints more digits than it needs",
+        ~name="No float prints more digits than it needs",
         ~count=1000,
-        decimal_float,
-        f => {
-          QCheck.assume(Float.is_finite(f));
-          needs_every_digit(f);
-        },
+        any_float,
+        needs_every_digit,
       ),
     ),
     test_case("The least float prints one significant digit", `Quick, () =>

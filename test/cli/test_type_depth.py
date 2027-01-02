@@ -70,10 +70,25 @@ def refuses_another_type(definitions, ty):
     ), said
 
 
+def accepts_program(definitions, body):
+    """Embedding a type during elaboration must fit on the CLI's ordinary stack."""
+    said = hazel('analyze', definitions + body)
+    return 'No static errors found.' in said, said
+
+
 class TypeDepth(unittest.TestCase):
     def test_deep_types_have_an_answer(self):
         cases = [(name, prop, make(n)) for name, (make, n) in FAMILIES.items()
                  for prop in (runs_to_its_result, refuses_another_type)]
+        # An empty list needs its element type from the annotation. Each
+        # projection through Box adds an application and a member selection.
+        definitions, name = row(100, lambda t: f'[{t}]')
+        boxes = 'Box(' * 200 + 'Int' + ')..T' * 200
+        cases.extend([
+            ('list through names', accepts_program, (definitions, f'let x : {name} = [] in x')),
+            ('projected boxes', accepts_program,
+             ('type Box(a) = { type T = [a] } in ', f'fun (x : {boxes}) -> x')),
+        ])
         with concurrent.futures.ThreadPoolExecutor(8) as pool:
             answers = pool.map(lambda case: case[1](*case[2]), cases)
             for (name, prop, _), (holds, said) in zip(cases, answers):

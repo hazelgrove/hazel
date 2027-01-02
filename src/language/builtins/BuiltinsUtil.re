@@ -7,12 +7,17 @@ type const = {
   imp: DHExp.t,
 };
 
+/* None if the argument doesn't (yet) determine the result, so the call is
+   indeterminate; Some(Error(_)) for a dynamic error, which the evaluator
+   reports by wrapping the call in an error hole. */
+type outcome = option(result(DHExp.t, InvalidOperationError.t));
+
 [@deriving (show({ with_path: false }), sexp)]
 type fn = {
   name: Var.t,
   arg: Typ.term,
   ret: Typ.term,
-  imp: DHExp.t => option(DHExp.t),
+  imp: DHExp.t => outcome,
   custom_statics: option(Ctx.custom_statics),
 };
 
@@ -38,7 +43,7 @@ type builtin =
   | HazelFn(hazel_fn);
 
 [@deriving (show({ with_path: false }), sexp)]
-type forms = VarMap.t_(DHExp.t => option(DHExp.t));
+type forms = VarMap.t_(DHExp.t => outcome);
 
 module Fresh = IdTagged.FreshGrammar;
 
@@ -78,8 +83,7 @@ let ctx_entry_of_builtin: builtin => Ctx.entry =
       known: Known.nothing,
     });
 
-let form_of_builtin:
-  builtin => option((string, TermBase.exp_t => option(TermBase.exp_t))) =
+let form_of_builtin: builtin => option((string, DHExp.t => outcome)) =
   fun
   | Const(_) => None
   | Fn({ name, imp, _ }) => Some((name, imp))
@@ -93,49 +97,34 @@ let form_of_builtin:
    the same ids in every process, and v5 so disjoint from Id.mk's v4 ones. */
 let with_stable_ids = (name: string, imp: Exp.t): Exp.t => {
   let count = ref(0);
-  let stable = (ann: IdTagged.IdTag.t): IdTagged.IdTag.t => {
-    ...ann,
-    ids:
-      List.map(
-        ~f=
-          _ => {
-            incr(count);
-            Id.mk_str("builtin " ++ name ++ " " ++ string_of_int(count^));
-          },
-        ann.ids,
-      ),
+  let next = _ => {
+    incr(count);
+    Id.mk_str("builtin " ++ name ++ " " ++ string_of_int(count^));
   };
-  let f
-      :
-          'a.
-          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
-          IdTagged.t('a)
-         =
-      (continue, term) =>
-    {
-      ...term,
-      annotation: stable(term.annotation),
-    }
-    |> continue;
-  Exp.map_term(
-    ~f_exp=f,
-    ~f_pat=f,
-    ~f_typ=f,
-    ~f_tpat=f,
-    ~f_rul=f,
-    ~f_label=f,
-    ~f_eq=stable,
-    imp,
-  );
+  let stable = (tag: IdTagged.IdTag.t) =>
+    IdTagged.IdTag.with_ids(tag, List.map(tag.ids, ~f=next));
+  TermTags.exp(~types=Fn.id, stable, imp);
 };
 
 let hazel_fn_term =
     (~closure: option(Environment.t(Exp.t)), { name, imp, _ }: hazel_fn)
     : Exp.t =>
-  with_stable_ids(
-    name,
-    Fresh.(Exp.fix_f(Pat.var(imp.self), imp.body, closure)),
-  );
+  /* Captured builtins already have ids of their own. Close over them
+     after numbering this definition. */
+  switch (
+    with_stable_ids(
+      name,
+      Fresh.(Exp.fix_f(Pat.var(imp.self), imp.body, None)),
+    )
+  ) {
+  | { term: FixF(p, body, _), _ } as e => {
+      ...e,
+      term: FixF(p, body, closure),
+    }
+  /* with_stable_ids changes nothing but ids, so what fix_f built is still a
+     FixF, whatever other forms there are. */
+  | _ => assert(false)
+  };
 
 let imp_of_builtin: builtin => (string, TermBase.exp_t) =
   fun
@@ -180,34 +169,22 @@ let (let-unbox) = ((request, v), f) =>
 
 [@warning "-8"]
 // let-unbox guarantees that the tuple will have length 2
-let binary = (f: (DHExp.t, DHExp.t) => option(DHExp.t), d: DHExp.t) => {
+let binary = (f: (DHExp.t, DHExp.t) => option('a), d: DHExp.t) => {
   let-unbox [d1, d2] = (Tuple(2), d);
   f(d1, d2);
 };
 
 [@warning "-8"]
-// let-unbox guarantees that the tuple will have length 3int
-let ternary = (f: (DHExp.t, DHExp.t, DHExp.t) => option(DHExp.t), d: DHExp.t) => {
+// let-unbox guarantees that the tuple will have length 3
+let ternary = (f: (DHExp.t, DHExp.t, DHExp.t) => option('a), d: DHExp.t) => {
   let-unbox [d1, d2, d3] = (Tuple(3), d);
   f(d1, d2, d3);
 };
 
 let float_op = (fn, d) => {
   let-unbox f = (Atom(Float), d);
-  Some(Fresh.Exp.float(fn(f)));
+  Some(Ok(Fresh.Exp.float(fn(f))));
 };
-
-/* What a call to a builtin gives that has no result for this argument, as
-   int_of_string("abc"): an error hole that names the call. None would leave a
-   stuck term that does not say why, as for an argument with a hole. */
-let undefined_call =
-    (name: string, d: DHExp.t, err: InvalidOperationError.t): option(DHExp.t) =>
-  Some(
-    Fresh.Exp.dynamic_error_hole(
-      Fresh.Exp.ap(Operators.Forward, Fresh.Exp.builtin_fun(name), d),
-      err,
-    ),
-  );
 
 let of_atom_builtin = ((name: string, b: Atom.builtin)): builtin => {
   switch (b) {
@@ -219,8 +196,8 @@ let of_atom_builtin = ((name: string, b: Atom.builtin)): builtin => {
       imp: (d: DHExp.t) => {
         let-unbox x = (Atom(k1), d);
         switch (f(x)) {
-        | Ok(x) => Some(Atom(Atom.repack(k2, x)) |> Exp.fresh)
-        | Error(err) => undefined_call(name, d, err)
+        | Ok(x) => Some(Ok(Atom(Atom.repack(k2, x)) |> Exp.fresh))
+        | Error(err) => Some(Error(err))
         };
       },
       custom_statics: None,
@@ -242,8 +219,8 @@ let of_atom_builtin = ((name: string, b: Atom.builtin)): builtin => {
             let-unbox x = (Atom(k1), x);
             let-unbox y = (Atom(k2), y);
             switch (f(x, y)) {
-            | Ok(x) => Some(Atom(Atom.repack(k3, x)) |> Exp.fresh)
-            | Error(err) => undefined_call(name, d, err)
+            | Ok(x) => Some(Ok(Atom(Atom.repack(k3, x)) |> Exp.fresh))
+            | Error(err) => Some(Error(err))
             };
           }
         ),

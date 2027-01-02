@@ -87,6 +87,10 @@ module LetPatternLabels = {
       )
     );
   let no_marks = (name, src) => marks(name, src, []);
+  let missing_labels =
+    "All entries in the argument must have labels, but some were not provided: [(label=String, value="
+    ++ BaseAtom.dynamic_token
+    ++ ")]";
 
   let tests = [
     no_marks(
@@ -315,9 +319,7 @@ module LetPatternLabels = {
     marks(
       "Also for to_lvs, wherever the tuple is written",
       "let v : ? = 2 in to_lvs(let x = 1 in (a=x, v))",
-      [
-        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
-      ],
+      [missing_labels],
     ),
     /* With a tuple for a binder, the body's label had no error. */
     marks(
@@ -339,20 +341,12 @@ module LetPatternLabels = {
       ],
     ),
     /* 2782/F149 */
-    marks(
-      "Also with a `_` alone",
-      "to_lvs(_=_)",
-      [
-        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
-      ],
-    ),
+    marks("Also with a `_` alone", "to_lvs(_=_)", [missing_labels]),
     no_marks("But without one the argument is the tuple", "to_lvs(_)"),
     marks(
       "And in its partial application",
       "to_lvs(_=?, a=_)",
-      [
-        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
-      ],
+      [missing_labels],
     ),
     /* 2782/F136: it was also said to be of the wrong size */
     marks(
@@ -413,38 +407,24 @@ module LetPatternLabels = {
     marks(
       "An argument left to to_lvs has to have a label",
       "to_lvs(_, _)(1, 2)",
-      [
-        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
-      ],
+      [missing_labels],
     ),
-    marks(
-      "So has one that is there",
-      "to_lvs(a=_, 0)(1)",
-      [
-        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
-      ],
-    ),
+    marks("So has one that is there", "to_lvs(a=_, 0)(1)", [missing_labels]),
     /* 2782/F126: nor did these, as x may be anything */
     marks(
       "An entry written without a label has none, whatever its value is",
       "let x : ? = 1 in to_lvs(x, b=2)",
-      [
-        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
-      ],
+      [missing_labels],
     ),
     marks(
       "Also in a tuple in parentheses, and if its value is a tuple that has one",
       "let x : ? = (a=1) in to_lvs(((x, b=2)))",
-      [
-        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
-      ],
+      [missing_labels],
     ),
     marks(
       "Also beside an argument left",
       "let x : ? = 1 in to_lvs(x, b=_)(2)",
-      [
-        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
-      ],
+      [missing_labels],
     ),
     no_marks(
       "But an entry of a tuple that is not written there may have one",
@@ -456,7 +436,11 @@ module LetPatternLabels = {
     marks(
       "The table left to group_by_label has to be a list",
       "group_by_label(_, `k`)(1)",
-      ["Expecting type [?] but got inconsistent type Int"],
+      [
+        "Expecting type ["
+        ++ BaseAtom.dynamic_token
+        ++ "] but got inconsistent type Int",
+      ],
     ),
     no_marks(
       "And may be any list",

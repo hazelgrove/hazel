@@ -19,7 +19,7 @@ open Fresh.Typ;
    -- has components, so every other form responds. */
 module C = BuiltinsADT.Color;
 
-let ty = C.typ.term;
+let ty = Typ.written_term(C.typ);
 
 /* Lightness and alpha are percentages; chroma is unbounded in principle but
    negative values are meaningless. Hue wraps rather than clamps. */
@@ -94,10 +94,10 @@ let mix = (c1: C.t, c2: C.t, t: float): C.t => {
 
 /* --- builtin wrappers --- */
 
-let with_color = (name, arg, color, f) =>
+let with_color = (color, f) =>
   switch (C.read(color)) {
   | None => None
-  | Some(Error(err)) => undefined_call(name, arg, err)
+  | Some(Error(err)) => Some(Error(err))
   | Some(Ok(c)) => f(c)
   };
 
@@ -109,7 +109,7 @@ let color_unary = (name, f): BuiltinsUtil.fn => {
     binary(
       (d1, d2) => {
         let-unbox amount = (Atom(Float), d2);
-        with_color(name, arg, d1, c => Some(C.exp_of(f(c, amount))));
+        with_color(d1, c => Some(Ok(C.exp_of(f(c, amount)))));
       },
       arg,
     ),
@@ -146,10 +146,7 @@ let builtins: list(BuiltinsUtil.fn) = [
     name: "color_lightness",
     arg: ty,
     ret: Atom(Float),
-    imp: d =>
-      with_color("color_lightness", d, d, c =>
-        Some(Fresh.Exp.float(lightness(c)))
-      ),
+    imp: d => with_color(d, c => Some(Ok(Fresh.Exp.float(lightness(c))))),
     custom_statics: None,
   },
   {
@@ -160,10 +157,8 @@ let builtins: list(BuiltinsUtil.fn) = [
       ternary(
         (d1, d2, d3) => {
           let-unbox t = (Atom(Float), d3);
-          with_color("color_mix", arg, d1, c1 =>
-            with_color("color_mix", arg, d2, c2 =>
-              Some(C.exp_of(mix(c1, c2, t)))
-            )
+          with_color(d1, c1 =>
+            with_color(d2, c2 => Some(Ok(C.exp_of(mix(c1, c2, t)))))
           );
         },
         arg,

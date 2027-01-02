@@ -14,10 +14,49 @@ typed programs that end, with options for what a law must leave out or wants
 besides, and smaller ones when it fails. `ProgramEdits.re` edits any program as
 a person does, ids kept, and puts probes on it. If a law misses a fault as no
 program or edit has the shape, add the shape there: every law gains it.
-`QCheck_Util.arb_exp` draws expressions of all forms, most of them ill typed.
+`QCheck_Util.arb_exp_full` draws from the whole expression grammar and `arb_exp`
+larger expressions, most of them ill typed. On both `Test_Statics_Properties`
+checks that statics finishes, that an elaboration has its program's type and
+that each part alone has the type recorded for it.
+
+### Random editing
+
+Typing a spelling one key at a time must keep its text, allowing indentation
+after a newline. Each key and subsequent edit must leave the caret and both
+selection ends in bounds and the pieces with valid ids.
+
+`EditorKeys.re` gets the actions of Mac and PC shortcuts from
+`Web.Keyboard.handle_key_event`. It supplies the other commands, paste
+examples and walks too. Add a new named key there if one gets a binding.
+Character keys cover printable ASCII and examples of other graphemes.
+`Test_EditSequence` handles the clipboard, history and Tab on a scratch page.
+Use its player for commands that need the state left by earlier keys.
+
+Run the two groups and read the counts after the tests with
+
+```sh
+HAZEL_FRESH=1 QCHECK_SEED=42 bash test/run_node.sh test '^Editor keys$|^Round-Trip: Fuzz$'
+```
+
+The full `Editor keys` run shuffles the commands among spellings from
+`Test_TypingOrder`. Each row must occur at least once. A spelling counts
+after the last key and the text check. This covers each form family and
+atomic form, including spellings whose delimiters stay separate. Recognition
+of the form is a different question for the typing tests. Keys and actions
+count attempts, including declined edits. Shortcuts with the same effect
+share a row. The separate cases on an unfinished tile, a text area and a
+probe require the commands to be accepted. The quick case types a module
+with a comment, then tries a random gesture.
+
+### Specialized generators
 
 The specialized generators keep inputs or relationships that these laws need.
 
+- `Test_DynamicType` puts a terminating expression from `QCheck_Util.gen_program`
+  behind a parameter with a type hole. Filling ordinary annotation holes keeps
+  marks, result syntax up to that edit (including constructor types) and the
+  operand positions of visible cast failures. The edit skips module receivers.
+  Both readers must recover mixed types from editor and diagnostic text.
 - `Test_RoundtripFuzz` draws editing actions on segments. `ProgramEdits` works
   on terms.
 - `Test_ImplicitQuantificationLaws` shares `Quantified` with `Programs`.
@@ -35,18 +74,99 @@ The specialized generators keep inputs or relationships that these laws need.
   which facts and variables survive shadowing inside functions and modules.
 - `Test_Statics_Let` draws recursive groups and partly annotated labeled
   programs, including ill-typed ones, to compare passes of the checker.
+  It checks that an eager call in a sibling sees only the outer bindings,
+  even in a field that a projection discards. Looking up a recursive name
+  there would start evaluating the same unfinished tuple again.
   `Test_Statics_FunctionSugar` pairs each definition with its desugaring.
 - `Test_Statics_ElabTypes` reads the type from the elaborated term for an
-  exact comparison. The general elaboration law checks consistency.
-- `Test_Statics_Binders` draws one binder with several types, and compares the
-  plain `let`, the recursive one and the `fix` that it makes.
+  exact comparison. The general elaboration law compares types up to aliases,
+  recursive unfolding and closure of open tuple slots.
+- `Test_Statics_Binders` checks that each independent recursive function
+  beside a closed value or hole gives what it gives alone. The call alone must
+  produce an integer and both programs must have no errors. This comparison
+  leaves out conflicting labels and casts. Two laws draw mutually recursive
+  functions beside an integer. Changing that entry preserves the functions’
+  results and marks. Binding the functions separately preserves all results.
+  The other laws also draw binders
+  with several types and compare the plain `let`, the recursive one and the
+  `fix` that it makes.
+
+## Checking by definition
+
+After each edit, undo or redo the editor must agree with a whole check of
+the completed term. Run the `Types by definition` group. `WholeCheck`
+fixes the source ids and compares the two answers with one correspondence
+for generated ids. It forces type messages and label offers. It checks
+every Info, including its contexts and ancestors, the ordered errors and
+warnings, probe targets and the elaborated program. The comparison visits
+shared data once per pair of nodes in the JS test bundle.
+
+The histories come from `Test_EditSequence`, neighboring expressions and
+members from `EditorPrograms`, and completion edits from `Test_TypingOrder`.
+`ProgramEdits` also edits `Programs` and the hidden clients of
+`Test_ModuleNameLaws` directly, keeping sites when definitions move.
+These two laws check probe-only draws too and count only traces where
+undo changes the program. The idle-frame case checks that the next edit
+reuses an unchanged definition. The nested type cases count reads of
+shared entries. The Auto Probe work bound runs with the scaling checks.
+Evaluation and probe samples are checked on selected running examples.
+The statics law itself applies to incomplete and ill-typed inputs too.
+
+Start at `CachedStatics.from_term`. Only the last completed walk of the
+live editor is a candidate. `Statics.exp_step` continues a chain and
+`DefinitionWalk.prepare` checks a binding before the rest, then finishes
+it once its uses are known. Module signatures, shadowing and disputes
+remain in the module rule. The next binding can reuse work when the
+input scope is shared. After a changed extension the rest uses the
+ordinary rules. There is no replay of reads across different scopes
+and no worker protocol in this check.
+
+## Type binders and constructor arguments
+
+* Substituting a type keeps its free variables free. In
+  [AlphaRenaming](statics/Test_Statics_AlphaRenaming.re) the two spellings
+  give the before and after of replacing a by b under a binder named b.
+  The generator writes that binder as c on the right. It draws syntax,
+  including ill-kinded types. It leaves out open signatures, which must be
+  closed before substitution.
+* A constructor gets the arguments written in the call to its declaring
+  family. [ImplicitQuantification](Test_ImplicitQuantificationLaws.re)
+  compares each elaborated application with an explicit one, including
+  unused parameters and a recursive payload with reversed arguments.
+  Both programs must check. This tests known arguments supplied by the
+  expected type, leaving inference without an expected family to examples.
+* A hole cannot make two agreeing types disagree.
+  [TypeEquality](statics/Test_Statics_TypeEquality.re) counts the pairs
+  that met and how many of those changed when parts became holes.
+  A definite disagreement after agreement always fails.
+  If the original comparison stops, the test counts the pair separately.
+  If comparison stops after adding holes to a pair that agreed, independent
+  unfolding must also run out of room.
+
+## Inspector and ExplainThis
+
+At every caret after an edit, the bar and ExplainThis should answer about the
+indicated piece. [InspectorEdits](Test_InspectorEdits.re) renders both, including
+on a selection or unfinished syntax. It uses the read-only cursor. Quiver has
+its own [implied hole tests](Test_ImpliedHole.re).
+
+[ExplainThis](Test_ExplainThis.re) checks answers at every static map key,
+including the labels and values at equals signs, and clicks the numbered links
+of partial calls. [ContextInspector](Test_ContextInspector.re) follows every
+visible variable row to its binding and checks order and type. The random
+context law draws Int and Bool variables. Aliases have separate examples.
+[ProblemCollection](Test_ProblemCollection.re) checks row targets in both
+layouts and the error from a table after elaboration. These tests read the
+virtual DOM. They do not measure browser layout or scrolling.
 
 ## Progress and preservation
 
 Every step preserves the program's type. When evaluation stops, the result
-must be a value or have a reason to stop. In a complete program the only
-such reason is an undefined operation, as in `1 / 0`, or a proposition,
-which is not computed.
+must be a value or have a reason to stop. In a fully static program the only
+such reasons are an undefined operation, as in `1 / 0`, or a proposition, which is not computed. This stronger guarantee
+requires no errors or holes and no gradual types in the source, elaboration
+or builtins used. A complete program with an explicit dynamic type can still
+fail a cast.
 
 Start with **The properties** in [Test_TypeSafety.re](evaluator/Test_TypeSafety.re).
 The laws check the elaboration, the stepper, the evaluator's result and its
@@ -59,7 +179,7 @@ The elaboration checks every argument. After a step a call checked at
 `let x : ? = int_of_string in x(true)`. The call still has to keep its
 result type, and the unsatisfied demand for a string explains the stop.
 A constructor stores its argument as data, so the payload must still
-have the declared type. In a complete call the types must agree too.
+have the declared type. In a fully static call the types must agree too.
 
 [Final.re](evaluator/Final.re) looks for a hole, a failed cast or unboxing,
 a static error at the operation, an unbound name or an undefined operation.
@@ -314,8 +434,16 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
 
 ## Architecture
 
-- **`test/dune`** defines the library of all test modules (`hazelTests`), the test executable `haz3ltest.re`, which lists its suites, two dune aliases (`@runtest` for all tests, `@test-quick` for quick tests), and two small executables: `perf_budgets.re`, for the budgets, which the `@test-perf` alias runs together with the scaling check, and `runner_standin.re`, for the test of the runner (below). The `Makefile` targets invoke these aliases.
-- **`test/run_node.sh`** is a shared wrapper that runs the compiled JS with the correct Node.js flags (`--stack-size=8192` for deeply recursive tests, `--require idb_stub.js` for IndexedDB globals). Both dune rules and `run_tests` use this script so the flags are defined in one place. It also splits the suite between processes: `SuiteShard.re` picks each one's cases and `merge_junit.js` combines their JUnit reports. `dune build @test/test-run-node` tests the two scripts, and `SuiteRunner.re`, which holds what `haz3ltest.re` does with arguments, shards and exit statuses. It runs that on `runner_standin.re`, three cases that start in under a second, and starts `haz3ltest` once.
+- **`test/small_stack.re`** runs long programs and segments with a small
+  fixed limit for nested calls. Use `dune build @test/test-small-stack` for
+  all of them. Full CI runs these once via `@test/test-support`. The quick
+  cases also run under `@test-quick`. To select cases
+  after building, use
+  `QCHECK_SEED=42 node --stack-size=768 -r ./test/idb_stub.js _build/default/test/small_stack.bc.js test 'Long scope'`.
+  This limit makes a call per binding visible. It says nothing about the
+  maximum nesting a particular system supports.
+- **`test/dune`** defines the library of all test modules (`hazelTests`), the test executable `haz3ltest.re`, which lists its suites, two dune aliases (`@runtest` for all tests, `@test-quick` for quick tests), and auxiliary executables: `perf_budgets.re`, for the budgets, which the `@test-perf` alias runs together with the scaling check, `runner_standin.re`, for the test of the runner (below), and `cli_page.re`, which prepares editor output for the full-only CLI transcript `test_cli.t` (run via `@test/test-support`). The `Makefile` targets invoke these aliases.
+- **`test/run_node.sh`** sets the stack size and loads the IndexedDB stub for `haz3ltest` and `perf_budgets`. Both the Dune rules for these executables and `run_tests` use this script. It also splits the suite between processes: `SuiteShard.re` picks each one's cases and `merge_junit.js` combines their JUnit reports. `dune build @test/test-run-node` tests the two scripts, and `SuiteRunner.re`, which holds what `haz3ltest.re` does with arguments, shards and exit statuses. It runs that on `runner_standin.re`, three cases that start in under a second, and starts `haz3ltest` once.
 - **`SuiteRunner.re`** runs Alcotest on `Language.Trampoline`. Alcotest advances to the next case inside `bind`, even when it skips a case. Calling that continuation directly in JavaScript would keep a stack frame for every earlier case. The runner always queues the continuation with `Bind`, even for a completed step. `Junit_alcotest.wrap_test` records each result for the report.
 - **`run_tests`** builds with dune, then calls `run_node.sh` directly, which allows it to forward arbitrary CLI arguments to the test runner.
 
@@ -332,7 +460,7 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
   `test/dune`; otherwise a change to that file alone does not rerun the suite.
 - Link a new file's tests into `haz3ltest.re`, or into a suite it already runs
   (e.g. `statics/Test_Statics.re`). Dune compiles every file here but links
-  only what `haz3ltest.re` or `perf_budgets.re` reaches. Both `@runtest` and
+  only what the root executables listed in `test/dune`'s `test-linkage` rule reach. Both `@runtest` and
   `@test-quick` use `ocamldep -modules` to check for unreachable tests. Run the check and its
   regression tests alone with `dune build @test/test-linkage`.
 - Use the [Alcotest](https://github.com/mirage/alcotest) API for defining test cases.
@@ -351,6 +479,10 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
   The full run ends with a line for each law showing how many cases it tried
   and how many reached what the law is about (its `aims`). Look at it when
   you change a generator.
+- A law about random edits takes its programs from `Test_SelectionEdits.programs` and
+  `Test_RoundtripFuzz.label_programs`, and its edits from `Test_RoundtripFuzz.edit_seeds`.
+  `Test_UndoLaw.re` runs them on the whole page, with the typing timer, the worker's
+  answers, undos and redos.
 - A check that a shared helper makes on the programs of many tests adds up over
   the whole suite. `QuickAndSlow.is_quick_run` lets it wait for the full run, as
   `ProgramEntries.check_in_full_run` does.
@@ -378,8 +510,10 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
   reads. It also checks ids, values, and that accepting what completion offers
   leaves the program that ran. `wrong_offers` and the examples beside it name the
   faults it still lets by: strike one when its example fails.
-- A walk that loses text in `Test_RoundtripFuzz.re` must be one of its
-  `known_losses`, which have examples too.
+- `Test_RoundtripFuzz.re` compares a walk with the print of its term. It counts
+  walks left out because more than one form lacks a delimiter. It discounts
+  spaces held by holes and allows inserted semicolons between lines of a module.
+  A failure prints the actions and shrinks both the walk and its pastes.
 - Full tests use one fixed seed. `extended-tests.yml` runs the suite every night
   on four new seeds, which it prints. Turn a failure it finds into an example.
 

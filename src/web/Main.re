@@ -4,7 +4,8 @@ open Web;
 module Bonsai = Bonsai_web_proc.Bonsai;
 open Bonsai.Let_syntax;
 
-let scroll_to_caret = ref(true);
+let caret = Some(JsUtil.scroll_cursor_into_view_if_needed);
+let reveal = ref(caret);
 
 /* Per-slide scroll memory for tutorial mode. Each slide remembers where the
    user last left it; revisiting a slide restores that scroll position, while
@@ -50,25 +51,33 @@ let restart_caret_animation = {
    rebaselines. */
 let shift_editor = (page: Page.Model.t) => {
   let key = Editors.Model.editor_key(page.editors);
-  let (key, editor) =
-    switch (
-      Editors.Selection.get_cursor_info(
-        ~inject=_ => Ui_effect.Ignore,
-        ~selection=page.selection,
-        page.editors,
-      ).
-        editor
-    ) {
-    | Some(e) => (key ++ "/" ++ Editors.Selection.show(page.selection), e)
-    | None => (key, Page.Update.get_editor(page).editor)
-    };
-  let cells =
-    Page.Update.get_problem_editors(page)
-    |> List.concat_map(~f=snd)
-    |> List.map(~f=(cell: CellEditor.Model.t) =>
-         cell.editor.editor.syntax.refractor_rows
-       );
-  (key, editor, cells);
+  let rows = (cell: CodeEditable.Model.t) =>
+    cell.editor.syntax.refractor_rows;
+  switch (Editors.Model.open_editors(page.editors)) {
+  | Some((_, current, panes)) => (
+      key,
+      current.editor,
+      List.map(panes, ~f=rows),
+    )
+  | None =>
+    let (key, editor) =
+      switch (
+        Editors.Selection.get_cursor_info(
+          ~inject=_ => Ui_effect.Ignore,
+          ~selection=page.selection,
+          page.editors,
+        ).
+          editor
+      ) {
+      | Some(e) => (key ++ "/" ++ Editors.Selection.show(page.selection), e)
+      | None => (key, Page.Update.get_editor(page).editor)
+      };
+    let cells =
+      Page.Update.get_problem_editors(page)
+      |> List.concat_map(~f=snd)
+      |> List.map(~f=(cell: CellEditor.Model.t) => rows(cell.editor));
+    (key, editor, cells);
+  };
 };
 
 let apply =
@@ -126,8 +135,9 @@ let apply =
   /* Runs before the re-render, so caret_in_view sees the layout the user is
      looking at, not the one this action is about to make. */
   switch (updated.scroll) {
-  | Updated.Always => scroll_to_caret := true
-  | IfCaretVisible when JsUtil.caret_in_view() => scroll_to_caret := true
+  | Updated.NewStep(owner) => reveal := Some(Drawer.follow_last_step(owner))
+  | Updated.Always => reveal := caret
+  | IfCaretVisible when JsUtil.caret_in_view() => reveal := caret
   | IfCaretVisible
   | Never => ()
   };
@@ -156,7 +166,7 @@ let apply =
           JsUtil.set_main_scroll_top(top);
         },
       );
-    scroll_to_caret := false;
+    reveal := None;
   | (Some(_), None) => pending_scroll_restore := None
   | (Some(_), Some(_))
   | (None, Some(_))
@@ -166,6 +176,14 @@ let apply =
 };
 
 let start = default_model => {
+  let track =
+    if (IntersectionObserver.is_supported()) {
+      EditorLayout.follow_caret_on_resize(~restoring=() =>
+        Option.is_some(pending_scroll_restore^)
+      );
+    } else {
+      _ => ();
+    };
   let%sub save_scheduler = BonsaiUtil.Alarm.alarm;
   let%sub (app_model, app_inject) =
     Bonsai.state_machine_with_input(
@@ -222,6 +240,7 @@ let start = default_model => {
       )
       >= 0;
     JsUtil.focus_page();
+    Haz3lcore.FocusEffect.schedule_cell();
     JsUtil.install_text_selection_guards();
     Haz3lcore.ProbeProj.ResizeCursor.install();
     Haz3lcore.FocusEffect.install_press_tracking();
@@ -313,7 +332,7 @@ let start = default_model => {
           ~editor_key=shift_key,
           ~cells,
           ~editor=shift_editor,
-          ~reveal=scroll_to_caret^,
+          ~reveal=reveal^,
           ~restore=pending_scroll_restore^,
           ~animate=globals.settings.core.statics,
           ~follow_rows=() => {
@@ -324,7 +343,8 @@ let start = default_model => {
               );
           },
         );
-        scroll_to_caret := false;
+        track(shift_key);
+        reveal := None;
       },
       (),
     );
@@ -332,8 +352,19 @@ let start = default_model => {
   let%sub () = Bonsai.Edge.after_display(after_display);
 
   // View function
+  let%sub latest = Bonsai.yoink(app_model);
   let%arr app_model = app_model
+  and latest = latest
   and app_inject = app_inject;
+  let current =
+    Bonsai.Effect.map(
+      latest,
+      ~f=
+        fun
+        | Bonsai.Computation_status.Active(m) => Some(m.model.current.current)
+        | Inactive => None,
+    );
+  let app_inject = Page.View.dispatch(~current, ~inject=app_inject);
   try(
     CrashHandling.View.view(
       ~get_log_and=Log.get_and,

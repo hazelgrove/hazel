@@ -1,4 +1,4 @@
-# (benchmark) pivotWider #
+# (benchmark) pivotWider 
 let requires = [
   (enforced=("no"), "c1 is in header(t1)"),
   (enforced=("no"), "c2 is in header(t1)"),
@@ -85,7 +85,7 @@ let pivot_wider =
           |> from_lvs
         )
     )
-    : [?] in
+    : [Any] in
 type Student = (
   name= String,
   age= Int,
@@ -98,7 +98,7 @@ let students : [Student] = (
     ("Eve", 13, "red")
   ]
 ) in
-# We are not flattening the rows in this to coallesce the sparseness #
+# We are not flattening the rows in this to coallesce the sparseness 
 test
   pivot_wider(students, "name", "age")
   == [

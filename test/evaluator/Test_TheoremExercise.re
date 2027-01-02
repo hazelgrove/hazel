@@ -7,7 +7,7 @@ let term = z => Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
 
 let theorem_exercises =
   List.filter_map(
-    Web.ExerciseSettings_base.exercises,
+    Web.ExerciseSettings_base.exercises(),
     ~f=
       fun
       | Web.Exercise.Theorem(spec) => Some(spec)
@@ -499,16 +499,11 @@ module Session = {
         model,
       );
     let id = Exp.rep_id(term(spec.theorem));
-    let step = (model: Mode.Model.t, action) => {
-      let theorems = model.cells.theorem.result.theorems;
-      let (n, _) =
-        Calc.get_saved([], theorems.thms)
-        |> List.findi_exn(~f=(_, x) => Id.equal(x, id));
+    let step = (model, action) =>
       act(
         model,
-        Theorem(ResultAction(TheoremsAction(TheoremUpdate(n, action)))),
+        Theorem(ResultAction(TheoremsAction(TheoremUpdate(id, action)))),
       );
-    };
     let model = step(model, StepForward(0));
     let thm =
       Id.Map.find(model.cells.theorem.result.theorems.thm_map, id)
@@ -626,7 +621,7 @@ module Session = {
     Mode.Model.persist(model)
     |> Mode.Model.sexp_of_persistent
     |> Mode.Model.persistent_of_sexp
-    |> Mode.Model.unpersist(~settings=settings.core, spec);
+    |> Mode.Model.unpersist(spec);
 
   /* `name` gets the letters of `typed`, one after the other. `refuses` is the
      one that makes it a name of the exercise. */

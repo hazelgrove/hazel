@@ -316,13 +316,13 @@ let rec data = (~labels_known, v: Exp.t): option(Typ.t) => {
     let+ t =
       Typ.meet(~labels_known, Ctx.empty_post_elaboration, stored, elements);
     Typ.temp(List(t));
-  | Constructor(_, Some(Some(t)))
-  | Ap(
-      _,
-      { term: Constructor(_, Some(Some({ term: Arrow(_, t), _ }))), _ },
-      _,
-    ) =>
-    Option.some_if(!Typ.has_fun(t), t)
+  | Constructor(_, Some(Some(t))) => Option.some_if(!Typ.has_fun(t), t)
+  | Ap(_, { term: Constructor(_, Some(Some(schema))), _ }, _) =>
+    switch (Typ.written_term(schema)) {
+    | Arrow(_, t) => Option.some_if(!Typ.has_fun(t), t)
+    /* Only a constructor arrow can type this application. */
+    | _ => None
+    }
   /* Nothing else is data for equality. */
   | _ => None
   };
@@ -366,6 +366,7 @@ let rec evidence_agrees = (~labels_known, ~payload=false, values) => {
       /* Wait until we know whether this tag has a peer. */
       Hashtbl.add_multi(payloads, ~key, ~data=arg);
       true;
+    | Asc(_)
     | Constructor(_) => true
     | Invalid(_)
     | EmptyHole
@@ -405,7 +406,6 @@ let rec evidence_agrees = (~labels_known, ~payload=false, values) => {
     | BuiltinFun(_)
     | Match(_)
     | TupleExtension(_)
-    | Asc(_)
     | ModuleExp(_) => false
     };
   let evidence = List.map(values, ~f=collect([]));
@@ -488,20 +488,17 @@ let comparable = (~labels_known=true, a, b) =>
 /* Labels in the types of lists, constructors and module members count for
    equality, including when the module has no value members. */
 let rec open_label = (v: Exp.t) => {
-  let hole =
-    Typ.somewhere(
-      fun
-      | { term: Prod(es), _ } => List.exists(es, ~f=TupleEntry.label_unknown)
-      /* Labels are in tuple types only. */
-      | _ => false,
-    );
+  let hole = Typ.has_label_hole;
   switch (v.term) {
-  | Constructor(_, Some(Some({ term: Arrow(_), _ }))) => false
-  | Constructor(_, Some(Some(t))) => hole(t)
+  | Constructor(_, Some(Some(t))) =>
+    switch (Typ.written_term(t)) {
+    | Arrow(_) => false
+    | _ => hole(t)
+    }
   | Ap(_, { term: Constructor(_, Some(Some(t))), _ }, payload) =>
     hole(t) || open_label(payload)
   | Tuple(es) => List.exists(es, ~f=e => open_label(TupleEntry.value(e)))
-  | ListLit((vs, stored)) => hole(stored) || List.exists(vs, ~f=open_label)
+  | ListLit((vs, t)) => hole(t) || List.exists(vs, ~f=open_label)
   | Module(items) =>
     Map.exists(Mod.type_bindings(items), ~f=((_, t)) => hole(t))
     || Option.exists(
@@ -558,13 +555,23 @@ let binary = (op: Operators.op_bin, a, b) => {
   };
 };
 
+let rec string_field = (~allow_hole=false, v: Exp.t) =>
+  switch (v.term) {
+  | Asc(v, _) => string_field(~allow_hole, v)
+  | Atom(String(_)) => true
+  | EmptyHole => allow_hole
+  /* Only string literals name fields. Only from_lvs also accepts a hole. */
+  | _ => false
+  };
+
 /* For an ordinary builtin its declaration tells us what data the
    argument must supply. A bare ? accepts a label too, as in fst. */
-let rec supplies = (v: Exp.t, t) =>
+let rec supplies = (~from_lvs=false, v: Exp.t, t) =>
   switch (v.term, Types.head(t)) {
   | (_, Unknown(_)) => true
   | (_, Atom(cls)) => atom(cls, v)
-  | (ListLit((vs, _)), List(t)) => List.for_all(vs, ~f=supplies(_, t))
+  | (ListLit((vs, _)), List(t)) =>
+    List.for_all(vs, ~f=supplies(~from_lvs, _, t))
   | (Tuple(es), Prod(ts)) =>
     List.length(es) == List.length(ts)
     && List.for_all2_exn(es, ts, ~f=(e, t) =>
@@ -575,30 +582,30 @@ let rec supplies = (v: Exp.t, t) =>
                 TupleEntry.label_status(t),
               )
          )
-         && supplies(TupleEntry.value(e), TupleEntry.value(t))
+         /* from_lvs builds an unknown label from a hole, even under
+            a cast to String. Keep checking the row against its declaration. */
+         && (
+           switch (TupleEntry.label_status(t)) {
+           | Named("label") when from_lvs =>
+             string_field(~allow_hole=true, TupleEntry.value(e))
+           | Named(_)
+           | NoLabel
+           | UnknownLabel =>
+             supplies(TupleEntry.value(e), TupleEntry.value(t))
+           }
+         )
        )
-  | (Constructor(_, Some(Some(s))), Sum(_))
-  | (
-      Ap(
-        _,
-        { term: Constructor(_, Some(Some({ term: Arrow(_, s), _ }))), _ },
-        _,
-      ),
-      Sum(_),
-    ) =>
+  | (Constructor(_, Some(Some(s))), Sum(_)) =>
     Typ.is_consistent(Ctx.empty, s, t)
+  | (Ap(_, { term: Constructor(_, Some(Some(schema))), _ }, _), Sum(_)) =>
+    switch (Typ.written_term(schema)) {
+    | Arrow(_, s) => Typ.is_consistent(Ctx.empty, s, t)
+    | _ => false
+    }
   /* These demands are on the outer constructor. */
   | (_, List(_) | Prod(_) | Sum(_)) => false
   /* No other type witnesses a failed primitive demand. */
   | _ => true
-  };
-
-let rec string_field = (v: Exp.t) =>
-  switch (v.term) {
-  | Asc(v, _) => string_field(v)
-  | Atom(String(_)) => true
-  /* Only a string literal can name a field. */
-  | _ => false
   };
 
 /* A label hole might name this field, unless another entry already does.
@@ -667,7 +674,8 @@ let accepts_input = (name, arg) =>
   | Some({ custom_statics: Some(kind), _ }) => tuple_input(kind, arg)
   | Some({ typ, _ }) =>
     switch (Types.head(Typ.normalize(Builtins.ctx_init(None), typ))) {
-    | Arrow(input, _) => supplies(arg, input)
+    | Arrow(input, _) =>
+      supplies(~from_lvs=String.equal(name, "from_lvs"), arg, input)
     /* No declaration of a demand cannot justify a stop. */
     | _ => true
     }

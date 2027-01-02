@@ -9,7 +9,7 @@ let get_name = function_string_field("name");
 
 let get_description = function_string_field("description");
 
-/** How a tool is gated by session mode (see [[AgentUpdate.tool_allowed_in_mode]]):
+/** How a tool is gated by session mode (see [[AgentSend.tool_allowed_in_mode]]):
     EditGated tools are blocked in Plan and Converse; WorkbenchGated and
     OverlayGated tools are blocked in Converse; Ungated tools run anywhere. */
 type gating =
@@ -97,11 +97,10 @@ let registry: list((string, entry)) = {
         "reorder_subtasks_in_active_task",
       ],
     )
-  /* Newer workbench tools: ungated and grouped under "Other", matching the
-     pre-registry lists. */
+  /* Keep the settings group, but every board mutation obeys the session mode. */
   @ entries(
       "Other",
-      Ungated,
+      WorkbenchGated,
       [
         "update_active_task",
         "update_active_subtask",

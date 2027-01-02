@@ -8,11 +8,11 @@ open BuiltinsADT;
 
 /* A pair, as `zip` puts it into a list. A function, so each use mints its own
    ids. */
-let pair_typ = () => prod([unknown(Internal), unknown(Internal)]);
+let pair_typ = () => prod([unknown(Dynamic), unknown(Dynamic)]);
 
 /* A group of `group_on_key`: the key and its elements. A function, so each use
    mints its own ids. */
-let group_typ = () => prod([unknown(Internal), list(unknown(Internal))]);
+let group_typ = () => prod([unknown(Dynamic), list(unknown(Dynamic))]);
 
 /* Other names for some of the builtins below, and those builtins. */
 let aliases = [
@@ -41,7 +41,7 @@ let failures: forms =
       ("assoc", MissingKey),
     ],
     ~f=((name, reason)) =>
-    (name, arg => undefined_call(name, arg, reason))
+    (name, _ => Some(Error(reason)))
   );
 
 let builtins =
@@ -198,7 +198,7 @@ let builtins =
           ),
           Unlabeled(unknown(Internal)),
         ]),
-      ret: Typ.term_of(unknown(Internal)),
+      ret: Typ.written_term(unknown(Internal)),
       imp: {
         Fresh.(
           Exp.(
@@ -287,10 +287,10 @@ let builtins =
       name: "zip",
       arg:
         Prod([
-          Unlabeled(list(unknown(Internal))),
-          Unlabeled(list(unknown(Internal))),
+          Unlabeled(list(unknown(Dynamic))),
+          Unlabeled(list(unknown(Dynamic))),
         ]),
-      ret: List(prod([unknown(Internal), unknown(Internal)])),
+      ret: List(prod([unknown(Dynamic), unknown(Dynamic)])),
       imp: {
         Fresh.(
           Exp.(
@@ -340,11 +340,11 @@ let builtins =
              | ((a,b) :: xs) => let (as, bs) = unzip(xs) in ((a :: as), (b ::bs))
            end|},
       name: "unzip",
-      arg: List(prod([unknown(Internal), unknown(Internal)])),
+      arg: List(prod([unknown(Dynamic), unknown(Dynamic)])),
       ret:
         Prod([
-          Unlabeled(list(unknown(Internal))),
-          Unlabeled(list(unknown(Internal))),
+          Unlabeled(list(unknown(Dynamic))),
+          Unlabeled(list(unknown(Dynamic))),
         ]),
       imp: {
         Fresh.(
@@ -359,8 +359,8 @@ let builtins =
                     (
                       Pat.list_lit([]),
                       tuple([
-                        list_lit(~ty=unknown(Internal), []),
-                        list_lit(~ty=unknown(Internal), []),
+                        list_lit(~ty=unknown(Dynamic), []),
+                        list_lit(~ty=unknown(Dynamic), []),
                       ]),
                     ),
                     (
@@ -372,8 +372,8 @@ let builtins =
                         Pat.tuple([Pat.var("as"), Pat.var("bs")]),
                         ap(Forward, var("unzip"), var("xs")),
                         tuple([
-                          cons(~ty=unknown(Internal), var("a"), var("as")),
-                          cons(~ty=unknown(Internal), var("b"), var("bs")),
+                          cons(~ty=unknown(Dynamic), var("a"), var("as")),
+                          cons(~ty=unknown(Dynamic), var("b"), var("bs")),
                         ]),
                       ),
                     ),
@@ -570,8 +570,8 @@ let builtins =
            end)((xs, 0))
            |},
       name: "enumerate",
-      arg: List(unknown(Internal)),
-      ret: List(prod([int(), unknown(Internal)])),
+      arg: List(unknown(Dynamic)),
+      ret: List(prod([int(), unknown(Dynamic)])),
       imp: {
         Fresh.(
           Exp.(
@@ -592,7 +592,7 @@ let builtins =
                             Pat.list_lit([]),
                             list_lit(
                               ~ty=
-                                Typ.prod([Typ.int(), Typ.unknown(Internal)]),
+                                Typ.prod([Typ.int(), Typ.unknown(Dynamic)]),
                               [],
                             ),
                           ),
@@ -600,7 +600,7 @@ let builtins =
                             Pat.cons(Pat.var("x"), Pat.var("xs")),
                             cons(
                               ~ty=
-                                Typ.prod([Typ.int(), Typ.unknown(Internal)]),
+                                Typ.prod([Typ.int(), Typ.unknown(Dynamic)]),
                               tuple([var("index"), var("x")]),
                               ap(
                                 Forward,
@@ -1269,13 +1269,13 @@ let builtins =
       name: "partition",
       arg:
         Prod([
-          Unlabeled(list(unknown(Internal))),
-          Unlabeled(arrow(unknown(Internal), bool())),
+          Unlabeled(list(unknown(Dynamic))),
+          Unlabeled(arrow(unknown(Dynamic), bool())),
         ]),
       ret:
         Prod([
-          Unlabeled(list(unknown(Internal))),
-          Unlabeled(list(unknown(Internal))),
+          Unlabeled(list(unknown(Dynamic))),
+          Unlabeled(list(unknown(Dynamic))),
         ]),
       imp: {
         Fresh.(
@@ -1290,8 +1290,8 @@ let builtins =
                     (
                       Pat.list_lit([]),
                       tuple([
-                        list_lit(~ty=unknown(Internal), []),
-                        list_lit(~ty=unknown(Internal), []),
+                        list_lit(~ty=unknown(Dynamic), []),
+                        list_lit(~ty=unknown(Dynamic), []),
                       ]),
                     ),
                     (
@@ -1307,7 +1307,7 @@ let builtins =
                           ap(Forward, var("pred"), var("x")),
                           tuple([
                             cons(
-                              ~ty=unknown(Internal),
+                              ~ty=unknown(Dynamic),
                               var("x"),
                               var("trues"),
                             ),
@@ -1316,7 +1316,7 @@ let builtins =
                           tuple([
                             var("trues"),
                             cons(
-                              ~ty=unknown(Internal),
+                              ~ty=unknown(Dynamic),
                               var("x"),
                               var("falses"),
                             ),
@@ -1936,7 +1936,7 @@ let builtins =
            end|},
       name: "nth_opt",
       arg: Prod([Unlabeled(list(unknown(Internal))), Unlabeled(int())]),
-      ret: Option.applied.term,
+      ret: Typ.written_term(Option.applied),
       imp: {
         Fresh.(
           Exp.(
@@ -1984,7 +1984,7 @@ let builtins =
           Unlabeled(list(unknown(Internal))),
           Unlabeled(arrow(unknown(Internal), bool())),
         ]),
-      ret: Option.applied.term,
+      ret: Typ.written_term(Option.applied),
       imp: {
         Fresh.(
           Exp.(
@@ -2030,7 +2030,7 @@ let builtins =
           Unlabeled(list(unknown(Internal))),
           Unlabeled(arrow(unknown(Internal), bool())),
         ]),
-      ret: Option.applied.term,
+      ret: Typ.written_term(Option.applied),
       imp: {
         Fresh.(
           Exp.(
@@ -2099,7 +2099,7 @@ let builtins =
           Unlabeled(list(unknown(Internal))),
           Unlabeled(arrow(unknown(Internal), Option.applied)),
         ]),
-      ret: Option.applied.term,
+      ret: Typ.written_term(Option.applied),
       imp: {
         Fresh.(
           Exp.(
@@ -2158,7 +2158,7 @@ let builtins =
             arrow(prod([int(), unknown(Internal)]), Option.applied),
           ),
         ]),
-      ret: Option.applied.term,
+      ret: Typ.written_term(Option.applied),
       imp: {
         Fresh.(
           Exp.(
@@ -2297,10 +2297,10 @@ let builtins =
       name: "assoc",
       arg:
         Prod([
-          Unlabeled(list(prod([unknown(Internal), unknown(Internal)]))),
-          Unlabeled(unknown(Internal)),
+          Unlabeled(list(prod([unknown(Dynamic), unknown(Dynamic)]))),
+          Unlabeled(unknown(Dynamic)),
         ]),
-      ret: Unknown(Internal),
+      ret: Unknown(Dynamic),
       imp: {
         Fresh.(
           Exp.(
@@ -2352,10 +2352,10 @@ let builtins =
       name: "assoc_opt",
       arg:
         Prod([
-          Unlabeled(list(prod([unknown(Internal), unknown(Internal)]))),
-          Unlabeled(unknown(Internal)),
+          Unlabeled(list(prod([unknown(Dynamic), unknown(Dynamic)]))),
+          Unlabeled(unknown(Dynamic)),
         ]),
-      ret: Option.applied.term,
+      ret: Typ.written_term(Option.applied),
       imp: {
         Fresh.(
           Exp.(
@@ -2400,8 +2400,8 @@ let builtins =
       name: "mem_assoc",
       arg:
         Prod([
-          Unlabeled(list(prod([unknown(Internal), unknown(Internal)]))),
-          Unlabeled(unknown(Internal)),
+          Unlabeled(list(prod([unknown(Dynamic), unknown(Dynamic)]))),
+          Unlabeled(unknown(Dynamic)),
         ]),
       ret: Atom(Bool),
       imp: {
@@ -2448,10 +2448,10 @@ let builtins =
       name: "remove_assoc",
       arg:
         Prod([
-          Unlabeled(list(prod([unknown(Internal), unknown(Internal)]))),
-          Unlabeled(unknown(Internal)),
+          Unlabeled(list(prod([unknown(Dynamic), unknown(Dynamic)]))),
+          Unlabeled(unknown(Dynamic)),
         ]),
-      ret: List(prod([unknown(Internal), unknown(Internal)])),
+      ret: List(prod([unknown(Dynamic), unknown(Dynamic)])),
       imp: {
         Fresh.(
           Exp.(
@@ -2508,13 +2508,13 @@ let builtins =
       name: "partition_map",
       arg:
         Prod([
-          Unlabeled(list(unknown(Internal))),
-          Unlabeled(arrow(unknown(Internal), Either.applied)),
+          Unlabeled(list(unknown(Dynamic))),
+          Unlabeled(arrow(unknown(Dynamic), Either.applied)),
         ]),
       ret:
         Prod([
-          Unlabeled(list(unknown(Internal))),
-          Unlabeled(list(unknown(Internal))),
+          Unlabeled(list(unknown(Dynamic))),
+          Unlabeled(list(unknown(Dynamic))),
         ]),
       imp: {
         Fresh.(
@@ -2529,8 +2529,8 @@ let builtins =
                     (
                       Pat.list_lit([]),
                       tuple([
-                        list_lit(~ty=unknown(Internal), []),
-                        list_lit(~ty=unknown(Internal), []),
+                        list_lit(~ty=unknown(Dynamic), []),
+                        list_lit(~ty=unknown(Dynamic), []),
                       ]),
                     ),
                     (
@@ -2549,7 +2549,7 @@ let builtins =
                               Pat.ap(Either.pat_left, Pat.var("y")),
                               tuple([
                                 cons(
-                                  ~ty=unknown(Internal),
+                                  ~ty=unknown(Dynamic),
                                   var("y"),
                                   var("lefts"),
                                 ),
@@ -2561,7 +2561,7 @@ let builtins =
                               tuple([
                                 var("lefts"),
                                 cons(
-                                  ~ty=unknown(Internal),
+                                  ~ty=unknown(Dynamic),
                                   var("y"),
                                   var("rights"),
                                 ),
@@ -2939,7 +2939,7 @@ let go: ([?], [?], [?]) -> [?] =
            end|},
       name: "hd_opt",
       arg: List(unknown(Internal)),
-      ret: Option.applied.term,
+      ret: Typ.written_term(Option.applied),
       imp: {
         Fresh.(
           Exp.(
@@ -2972,7 +2972,7 @@ let go: ([?], [?], [?]) -> [?] =
            end|},
       name: "tl_opt",
       arg: List(unknown(Internal)),
-      ret: Option.applied.term,
+      ret: Typ.written_term(Option.applied),
       imp: {
         Fresh.(
           Exp.(
@@ -3063,12 +3063,12 @@ let go: ([?], [?], [?]) -> [?] =
       name: "pivot_table",
       arg:
         Prod([
-          Unlabeled(list(unknown(Internal))),
-          Unlabeled(arrow(unknown(Internal), string())),
-          Unlabeled(arrow(unknown(Internal), unknown(Internal))),
-          Unlabeled(arrow(list(unknown(Internal)), unknown(Internal))),
+          Unlabeled(list(unknown(Dynamic))),
+          Unlabeled(arrow(unknown(Dynamic), string())),
+          Unlabeled(arrow(unknown(Dynamic), unknown(Dynamic))),
+          Unlabeled(arrow(list(unknown(Dynamic)), unknown(Dynamic))),
         ]),
-      ret: List(unknown(Internal)),
+      ret: List(unknown(Dynamic)),
       imp: {
         open Fresh;
         open Exp;
@@ -3186,8 +3186,8 @@ let go: ([?], [?], [?]) -> [?] =
       name: "group_on_key",
       arg:
         Prod([
-          Unlabeled(list(unknown(Internal))),
-          Unlabeled(arrow(unknown(Internal), unknown(Internal))),
+          Unlabeled(list(unknown(Dynamic))),
+          Unlabeled(arrow(unknown(Dynamic), unknown(Dynamic))),
         ]),
       ret: List(group_typ()),
       imp: {
@@ -3223,7 +3223,7 @@ let go: ([?], [?], [?]) -> [?] =
                                     tuple([
                                       var("key"),
                                       list_lit(
-                                        ~ty=unknown(Internal),
+                                        ~ty=unknown(Dynamic),
                                         [var("x")],
                                       ),
                                     ]),
@@ -3246,10 +3246,10 @@ let go: ([?], [?], [?]) -> [?] =
                                     tuple([
                                       var("k"),
                                       list_concat(
-                                        ~ty=unknown(Internal),
+                                        ~ty=unknown(Dynamic),
                                         var("g"),
                                         list_lit(
-                                          ~ty=unknown(Internal),
+                                          ~ty=unknown(Dynamic),
                                           [var("x")],
                                         ),
                                       ),

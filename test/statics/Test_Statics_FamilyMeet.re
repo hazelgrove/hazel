@@ -211,7 +211,7 @@ let joins_by_layers = families => {
   let (ctx, both, expected) =
     Test_Statics_TypeEquality.pair_of(program_of(families));
   let (a, b) =
-    switch (Typ.term_of(Typ.strip_wrappers(both))) {
+    switch (Typ.written_term(Typ.strip_wrappers(both))) {
     | Prod([a, b]) => TupleEntry.(value(a), value(b))
     | _ => QCheck.Test.fail_report("not a pair")
     };

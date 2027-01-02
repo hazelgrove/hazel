@@ -269,10 +269,14 @@ let check_view = page => {
          installing the result. An unchecked edit is still a real state. */
       Option.iter(c.editor.statics.catch_up, ~f=check => ignore(check(z)));
       Edit.check_caret(z);
-      Edit.check_ids(z);
+      let deferred_probes =
+        Option.map(c.editor.statics.catch_up, ~f=_ =>
+          c.editor.statics.probe_ids
+        );
+      Edit.check_ids(~deferred_probes?, z);
       switch (c.result.display) {
       | Evaluation(Calculated(Some((_, display)))) =>
-        Edit.check_ids(display.editor.state.zipper)
+        Edit.check_ids(~result=true, display.editor.state.zipper)
       | Evaluation(Pending | Calculated(None))
       | Stepper(_) => ()
       };
@@ -340,7 +344,7 @@ let belongs_to_cell =
   );
   require(Option.is_none(statics.catch_up), "unchecked edit");
   require(
-    settings.dynamics
+    Language.CoreSettings.evaluating(settings)
     && Language.CoreSettings.eq_ignoring_stepper_modals(
          settings,
          msg.job.settings,
@@ -837,7 +841,10 @@ let play = (~after=_ => (), { source, steps, _ }: LateHistory.t) =>
         },
       );
       finish();
-      if (!history(page).current.globals.settings.core.dynamics) {
+      if (!
+            Language.CoreSettings.evaluating(
+              history(page).current.globals.settings.core,
+            )) {
         run(Dynamics);
         finish();
       };

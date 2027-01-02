@@ -62,9 +62,11 @@ let make_problem_context =
   let measured = syntax.measured;
   /* Build row→display-line mapping: skip empty rows added by projectors */
   let row_to_line = {
-    let mapping = Array.of_list(Measured.line_numbers(measured));
-    let num_rows = Array.length(mapping);
-    row => row >= 0 && row < num_rows ? mapping[row] : None;
+    let mapping = lazy(Array.of_list(Measured.line_numbers(measured)));
+    row => {
+      let lines = Lazy.force(mapping);
+      row >= 0 && row < Array.length(lines) ? lines[row] : None;
+    };
   };
   let info_map = statics.info_map;
   let resolve_nearest = id => nearest_measured_id(~info_map, ~measured, id);
@@ -82,8 +84,7 @@ let make_problem_context =
     };
   /* Statics may span multiple editors; restrict ids to this editor's
      own term so problems don't leak across groups. */
-  let id_in_this_editor = id =>
-    Option.is_some(TermData.root_piece(id, syntax.term_data));
+  let id_in_this_editor = id => Id.Map.mem(syntax.term_data, id);
   /* Partition error_ids into syntax and static in a single pass */
   let (syntax_error_ids, static_error_ids) =
     List.fold_right(
@@ -164,6 +165,9 @@ let make_problem_context =
 
 /* ---------- Per-category collection (lazy) ---------- */
 
+let incomplete_description = (t: Tile.t) =>
+  "Incomplete: missing " ++ String.concat(~sep=", ", Tile.missing_tokens(t));
+
 let collect_category =
     (ctx: problem_context, cat: problem_category): Sequence.t(problem) =>
   switch (cat) {
@@ -182,21 +186,11 @@ let collect_category =
       Segment.incomplete_tiles_deep(ctx.segment)
       |> Sequence.of_list
       |> Sequence.map(~f=(t: Tile.t) => {
-           let all_indices = List.init(Tile.arity(t), ~f=Fn.id);
-           let missing_labels =
-             List.filter(
-               ~f=i => !List.mem(t.shards, i, ~equal=Int.equal),
-               all_indices,
-             )
-             |> List.map(~f=i => Tile.token(t, i));
-           let description =
-             "Incomplete: missing "
-             ++ String.concat(~sep=", ", missing_labels);
            {
              id: t.id,
              category: Syntax,
-             source: Structural(description),
-           };
+             source: Structural(incomplete_description(t)),
+           }
          });
     let syntax_info_seq =
       ctx.syntax_error_ids
@@ -266,11 +260,9 @@ let collect_category =
 
 /* ---------- Convenience: all problems ---------- */
 
-let categories = [Syntax, Hole, Static, Runtime, Warning];
-
+[@for_tests]
 let collect_all_problems = (ctx: problem_context): list(problem) => {
-  categories
-  @ [Projector]
+  all_of_problem_category
   |> List.concat_map(~f=cat => collect_category(ctx, cat) |> Sequence.to_list);
 };
 
@@ -330,10 +322,7 @@ type problem_collection = {
    coincide): shared structural problems land in exactly one group while
    any context-specific static error still surfaces in the group where it
    actually occurs. */
-let make =
-    (~display_warnings: bool, inputs: list(editor_group_input))
-    : problem_collection => {
-  let seen: Hash_set.t((Id.t, problem_category)) = Hash_set.Poly.create();
+let prepare = (~display_warnings, inputs) => {
   /* One cell can run the code of another, as an exercise's Setup that of its
      Prelude. An error is listed where the code is, whichever cell ran it. */
   let runtime_errors =
@@ -346,7 +335,11 @@ let make =
            first
          )
        );
-  let collect_source = (source: editor_source) => {
+
+  let seen = Hash_set.Poly.create();
+  /* Only the open panel needs coordinates. Claim the ids eagerly
+     so the badge and the rows always use precisely the same set. */
+  let claim = (source: editor_source) => {
     let ctx =
       make_problem_context(
         ~display_warnings,
@@ -354,99 +347,73 @@ let make =
         ~runtime_errors,
         ~syntax=source.syntax,
       );
-    let problems_by_category =
-      List.map(
-        ~f=
-          cat => {
-            let deduped =
-              collect_category(ctx, cat)
-              |> Sequence.filter(~f=(p: problem) => {
-                   let key = (p.id, cat);
-                   if (Hash_set.mem(seen, key)) {
-                     false;
-                   } else {
-                     Hash_set.add(seen, key);
-                     true;
-                   };
-                 })
-              |> Sequence.to_list;
-            let located =
-              deduped
-              |> List.map(~f=p =>
-                   {
-                     problem: p,
-                     measured: ctx.measured,
-                     row_to_line: ctx.row_to_line,
-                     nearest_measured_id: ctx.nearest_measured_id,
-                     pos: ctx.pos(p.id),
-                   }
-                 )
-              |> List.sort(~compare=(a, b) => compare(a.pos, b.pos));
-            (cat, located);
-          },
-        categories,
+    cat => {
+      let problems =
+        collect_category(ctx, cat)
+        |> Sequence.filter(~f=(p: problem) =>
+             switch (Hash_set.strict_add(seen, (p.id, cat))) {
+             | Duplicate => false
+             | Ok => true
+             }
+           )
+        |> Sequence.to_list;
+      (ctx, problems);
+    };
+  };
+  let locate = ((ctx: problem_context, problems)) =>
+    problems
+    |> List.map(~f=problem =>
+         {
+           problem,
+           measured: ctx.measured,
+           row_to_line: ctx.row_to_line,
+           nearest_measured_id: ctx.nearest_measured_id,
+           pos: ctx.pos(problem.id),
+         }
+       )
+    |> List.sort(~compare=(a, b) => compare(a.pos, b.pos));
+  let group = (input: editor_group_input) => {
+    let sources = List.map(input.sources, ~f=claim);
+    let by_category =
+      List.map(all_of_problem_category, ~f=cat =>
+        (cat, List.map(sources, ~f=take => take(cat)))
       );
-    problems_by_category;
+    let counts =
+      List.map(by_category, ~f=((cat, sets)) =>
+        (
+          cat,
+          List.sum((module Int), sets, ~f=((_, ps)) => List.length(ps)),
+        )
+      );
+    /* Sort only within each source. Input order wins across editors. */
+    let details = () => {
+      label: input.label,
+      single_source: List.length(sources) <= 1,
+      problems_by_category:
+        List.map(by_category, ~f=((cat, sets)) =>
+          (cat, List.concat_map(sets, ~f=locate))
+        ),
+      counts,
+    };
+    (counts, details);
   };
-  let groups =
-    List.map(
-      ~f=
-        (input: editor_group_input) => {
-          let per_source = List.map(~f=collect_source, input.sources);
-          /* Concat per-source problems per category, preserving input
-             order across sources. */
-          let problems_by_category =
-            List.map(
-              ~f=
-                cat =>
-                  (
-                    cat,
-                    List.concat_map(
-                      ~f=
-                        pbc =>
-                          Option.value(
-                            List.Assoc.find(pbc, cat, ~equal=Poly.equal),
-                            ~default=[],
-                          ),
-                      per_source,
-                    ),
-                  ),
-              categories,
-            );
-          let counts =
-            List.map(
-              ~f=((cat, ps)) => (cat, List.length(ps)),
-              problems_by_category,
-            );
-          {
-            label: input.label,
-            single_source:
-              switch (input.sources) {
-              | []
-              | [_] => true
-              | _ => false
-              },
-            problems_by_category,
-            counts,
-          };
-        },
-      inputs,
-    );
+  let groups = List.map(inputs, ~f=group);
   let counts =
-    categories
-    |> List.map(~f=cat =>
-         (
-           cat,
-           List.sum((module Int), groups, ~f=(g: problem_group) =>
-             Option.value(
-               List.Assoc.find(g.counts, cat, ~equal=Poly.equal),
-               ~default=0,
-             )
-           ),
-         )
-       );
-  {
-    groups,
-    counts,
-  };
+    List.map(all_of_problem_category, ~f=cat =>
+      (
+        cat,
+        List.sum((module Int), groups, ~f=((counts, _)) =>
+          List.Assoc.find_exn(counts, cat, ~equal=Poly.equal)
+        ),
+      )
+    );
+  let collection =
+    lazy({
+      groups: List.map(groups, ~f=((_, details)) => details()),
+      counts,
+    });
+  (counts, collection);
 };
+
+let make = (~display_warnings, inputs) =>
+  Lazy.force(snd(prepare(~display_warnings, inputs)));

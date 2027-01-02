@@ -4,7 +4,6 @@ let apart:
   (
     ~ctx: Ctx.t=?,
     ~same_type: (TermBase.Typ.t, TermBase.Typ.t) => bool=?,
-    ~functions: TermBase.Exp.t => option(int),
     ~keep: (~exposed: bool, TPat.t) => unit=?,
     TermBase.Any.t
   ) =>
@@ -13,3 +12,5 @@ let typ: TermBase.Typ.t => TermBase.Typ.t;
 /* Tagged type views supply their own names. Their selections still
    follow the same rule for a type in place of a module. */
 let projection: TermBase.Typ.t => TermBase.Typ.t;
+/* Mark outer references before opening a signature for display. */
+let for_display: ClosedSig.t(Sig.t) => ClosedSig.t(Sig.t);

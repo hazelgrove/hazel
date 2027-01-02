@@ -19,21 +19,24 @@ module Model: {
     module_name: string,
     prompt: string,
     max_points: int,
+    original_lemmas: Haz3lcore.Zipper.t,
     cells,
     editing_flags,
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
-    lemmas: CellEditor.Model.persistent,
+    [@sexp.option]
+    lemmas: option(Haz3lcore.PersistentZipper.t),
+    lemmas_result: EvalResult.Model.persistent,
     theorem: EvalResult.Model.persistent,
   };
   let persist: t => persistent;
-  let unpersist: (~settings: 'a, TheoremExercise.spec, persistent) => t;
+  let unpersist: (TheoremExercise.spec, persistent) => t;
   let of_spec: TheoremExercise.spec => t;
   let spec_of_t: t => TheoremExercise.spec;
-  let export_module: t => string;
   let get_problem_editors:
     t => list((option(string), list(CellEditor.Model.t)));
+  let map_editors: (~cell: CellEditor.Model.t => CellEditor.Model.t, t) => t;
   /* That the lemmas change what the goal means (Redefinitions.message) */
   let redefinitions: t => option(list(Redefinitions.part));
 };

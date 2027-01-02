@@ -8,14 +8,9 @@ open Haz3lcore;
 open Language;
 open ReadBack;
 
-/* The printer chooses whether to quote a label. */
-let words = text => List.map(ungrouped_tokens(text), ~f=unquote_label);
-
-/* Printing can insert separators between items, but must keep those typed. */
 let rec same_words = (typed, printed) =>
   switch (typed, printed) {
   | ([a, ...xs], [b, ...ys]) when String.equal(a, b) => same_words(xs, ys)
-  | (_, [";", ...ys]) => same_words(typed, ys)
   /* A form that waits for the start of a symbol takes it: the first `=` of `===`
      ends the name in `{ type t === 1 }`. */
   | ([a, ...xs], [b, ...ys])
@@ -29,8 +24,7 @@ let rec same_words = (typed, printed) =>
   };
 
 /* The first print keeps every word in order, even in an unfinished program. */
-let keeps_words = (typed, printed) =>
-  same_words(words(typed), words(printed));
+let keeps_words = keeps(~same=same_words);
 
 let check_words = typed => {
   let printed =
@@ -295,7 +289,7 @@ let check_reprint = ((text, printed)) => {
 
 /* Two or three strings, labels and comments, typed without a space. */
 let quoted_pieces: list(list(string)) = {
-  let pieces = ["\"s\"", "\"\"", "`a`", "#c#"];
+  let pieces = ["\"s\"", "\"\"", "`a`", "#(c)#"];
   let followed = rests =>
     List.concat_map(pieces, ~f=piece =>
       List.map(rests, ~f=List.cons(piece))
@@ -330,6 +324,40 @@ let keeps_its_grouping = (typed: string): unit => {
     check_prints(~typed, prints(term)) && same_term_over_lines(term),
   );
 };
+
+let separators =
+  List.map(
+    [
+      ("{a;``b}", "{``;ab}", false),
+      ("{a;``}", "{a``;}", false),
+      ("{a``;}", "{a;``}", false),
+      ("1;2", "12", false),
+      ("{let x=1+\n2}", "{let x=1;+2}", false),
+      ("1\n2", "1;2", false),
+      ("{let x=1 2}", "{let x=1;2}", false),
+      ("{a b}", "{a;b}", false),
+      ("{a\nb}", "{a;;b}", false),
+      ("{a;b\nc}", "{a b;c}", false),
+      ("1;2", "1`;`2", false),
+      /* A break between items, including one moved by bracket completion. */
+      ("{a;{b\nc}}", "{a;{b;c}}", true),
+      ("1:{let x:Int\nlet y:Int}", "1:{let x:Int;let y:Int}", true),
+      ("^^fold({a\nb})", "^^fold({a;b})", true),
+      ("{[c\na}", "{[c;a}", true),
+      /* Recovery splits a multihole into two items on the same line. */
+      ("{let x=9:w SInt}", "{let x=9:w;SInt}", true),
+      ("1:{let w x}", "1:{let w;x}", true),
+    ],
+    ~f=((typed, printed, kept)) =>
+    test_case(
+      Printf.sprintf("separators in %S and %S", typed, printed),
+      `Quick,
+      () => {
+        check(bool, "characters", kept, keeps_the_text(typed, printed));
+        check(bool, "words", kept, keeps_words(typed, printed));
+      },
+    )
+  );
 
 let invalid_input_tests = (
   "ReadBack: invalid input",
@@ -456,8 +484,12 @@ let invalid_input_tests = (
                 }
               );
             switch (Parser.to_term(text, ~root=Exp)) {
-            | Some({ term: TyAlias(_, { term: Sum(ts), _ }, _), _ })
-                when has_variant_a(ts) =>
+            | Some({ term: TyAlias(_, ty, _), _ })
+                when
+                  switch (Language.Typ.written_term(ty)) {
+                  | Sum(ts) => has_variant_a(ts)
+                  | _ => false
+                  } =>
               ()
             | Some(e) => Alcotest.fail("A isn't a variant: " ++ Exp.show(e))
             | None => Alcotest.fail("didn't parse: " ++ text)
@@ -1084,7 +1116,7 @@ let invalid_input_tests = (
           "case\n^b:Float\n  let\n  |",
           /* A signature item in the unfinished expression's body. */
           "1 : { p let\nmodule\nN }",
-          "1 : { p type\n#c# let _ }",
+          "1 : { p type\n#(c)# let _ }",
           /* parentheses were added */
           "typfun (x.(y)) -> 1",
         ],
@@ -1304,6 +1336,8 @@ let invalid_input_tests = (
           "module x:() {let x=1} in x",
           "module x:() {module x=?} in x",
           "module x:() {let `x` === = ()} in x",
+          "module:a{let x == b = 1}",
+          "module:a{let x == b = 1 in b}",
         ],
         ~f=text =>
         check(
@@ -1400,58 +1434,81 @@ let invalid_input_tests = (
         [
           /* The next line stays apart from an unfinished item. */
           "x : w {type\n(?) Void",
-          "x : w {let\n(?) Void",
-          "x : w {module\n(?) Void",
-          "() w : {module\nx : ()",
-          "(type A = { let _ ===; type o = Void; let _ } in 1",
-          "x \"a\nb\"",
-          "1 * let x = 2 ) in 3",
-          "1 * let ) = 2",
           "1 * if x ) then 1 else 2",
-          "1 * fun ) -> 1",
-          "1 * let x = 2 )\nz",
-          "1 * module M = 2 )\nz",
-          "1 * type T = Int )\nz",
-          "!let x = true )\nz",
-          "{ let q = let f = | x => 1 ) }",
-          "(module ? = x y, x",
-          "module x y,",
-          "(type t = x y, x",
-          "(use Int x, y",
-          "(debug x y, x",
-          "if f\n1, 2\nelse 3",
-          "hint f\n1, 2\nend",
-          "type T\nInt, Bool\nin 1",
-          "let f\n1, 2\nin 3",
-          "(theorem x = x y, x",
-          "{module ? \"a\" \"b\"",
-          "{module x \"a\" \"b\"",
-          "(x zz@<Int>\n==. x",
-          "(() zz@<()>\n==. ()",
-          "type y = (rec a () () in 1",
-          /* The items of a signature keep their pieces. */
-          {|x:{module x:"s"(x)}|},
+          "1 : { let x == b = 1 }",
           "x:{type t; let x : Int}",
-          "x:{module M y x : Int}",
-          "x:{module === x : ?}",
-          "x:{poly a -> a; let y : Int}",
-          "x:{rec a -> {let a = 1}}",
-          "x:{let x poly; let y : Int}",
-          "x:{type ^_^; let y : Bool}",
-          "x:{type 1; type T = Int}",
-          "{type ^_^; let x = 0}",
-          "x:{module _ : Int ()}",
-          "x:{module $_$ : Int () ()}",
-          "x:{module M : Int () ()}",
-          "x:{module x $_$ : (x=Int)}",
-          "x:{module M rec a -> b}",
-          "x:{module x !}",
-          "x:{let x !}",
-          "x:{type t=x !}",
-          {|let x : { let a : Int  1 * "a" } = {} in x|},
-        ],
+        ]
+        @ QuickAndSlow.in_full_run([
+            "x : w {let\n(?) Void",
+            "x : w {module\n(?) Void",
+            "() w : {module\nx : ()",
+            "(type A = { let _ ===; type o = Void; let _ } in 1",
+            "x \"a\nb\"",
+            "1 * let x = 2 ) in 3",
+            "1 * let ) = 2",
+            "1 * fun ) -> 1",
+            "1 * let x = 2 )\nz",
+            "1 * module M = 2 )\nz",
+            "1 * type T = Int )\nz",
+            "!let x = true )\nz",
+            "{ let q = let f = | x => 1 ) }",
+            "(module ? = x y, x",
+            "module x y,",
+            "(type t = x y, x",
+            "(use Int x, y",
+            "(debug x y, x",
+            "if f\n1, 2\nelse 3",
+            "hint f\n1, 2\nend",
+            "type T\nInt, Bool\nin 1",
+            "let f\n1, 2\nin 3",
+            "(theorem x = x y, x",
+            "{module ? \"a\" \"b\"",
+            "{module x \"a\" \"b\"",
+            "(x zz@<Int>\n==. x",
+            "(() zz@<()>\n==. ()",
+            "type y = (rec a () () in 1",
+            /* The items of a signature keep their pieces. */
+            {|x:{module x:"s"(x)}|},
+            "x:{module M y x : Int}",
+            "x:{module === x : ?}",
+            "x:{poly a -> a; let y : Int}",
+            "x:{rec a -> {let a = 1}}",
+            "x:{let x poly; let y : Int}",
+            "x:{type ^_^; let y : Bool}",
+            "x:{type 1; type T = Int}",
+            "{type ^_^; let x = 0}",
+            "x:{module _ : Int ()}",
+            "x:{module $_$ : Int () ()}",
+            "x:{module M : Int () ()}",
+            "x:{module x $_$ : (x=Int)}",
+            "x:{module M rec a -> b}",
+            "x:{module x !}",
+            "x:{let x !}",
+            "1 : { let x == b = 1; let y : Int }",
+            "x:{type t=x !}",
+            {|let x : { let a : Int  1 * "a" } = {} in x|},
+          ]),
         ~f=keeps_its_grouping,
       )
+    ),
+    test_case(
+      "A projection closes type arguments, a comparison does not",
+      `Quick,
+      () => {
+        check(
+          bool,
+          "projection",
+          true,
+          check_words("x\n: w Make@<Bool> .T"),
+        );
+        check(
+          bool,
+          "nested",
+          true,
+          keeps_words("f@<M@<T> .X> .y", "f@<M@<T>.X>.y"),
+        );
+        check(bool, "comparison", false, keeps_words("x > . y", "x >. y"));
+      },
     ),
     ...List.concat([cut_symbols, first_print, typed_invalid_forms]),
   ],
@@ -1519,6 +1576,7 @@ let module_definition = (i, (kind, value)) => {
 let semicolon_cases = {
   open QCheck.Gen;
   let expressions = [
+    "``",
     "test true end",
     "f(1)",
     "2",
@@ -1529,7 +1587,8 @@ let semicolon_cases = {
   ];
   let* n = int_range(2, 5);
   let* cut = int_range(1, n - 1);
-  let* gap = oneof_list(["\n", "\n  ", " #before#\n ", "\n#after# ", "\n\n"]);
+  let* gap =
+    oneof_list(["\n", "\n  ", " #(before)#\n ", "\n#(after)# ", "\n\n"]);
   let* definitions =
     list_size(return(n), pair(int_bound(7), int_bound(99)));
   let definitions = List.mapi(definitions, ~f=module_definition);
@@ -1558,6 +1617,26 @@ let semicolon_cases = {
     gap ++ String.concat(~sep="; ", right) ++ " }",
   );
 };
+
+/* The same separator may be restored when missing but never dropped when written. */
+let keeps_separator = ((left, right)) => {
+  let written = left ++ ";" ++ right;
+  let missing = left ++ right;
+  let check = keeps => keeps(missing, written) && !keeps(written, missing);
+  check(keeps_the_text) && check(keeps_words);
+};
+
+let item_pairs =
+  QCheck.make(~print=((l, r)) => l ++ ";¦" ++ r, semicolon_cases);
+
+let separator_law =
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=150,
+    "a print can restore an item separator but cannot lose it",
+    item_pairs,
+    keeps_separator,
+  );
 
 let missing_semicolon =
   [
@@ -1636,7 +1715,7 @@ let missing_semicolon =
       ~quick=4,
       ~count=150,
       "deleting a semicolon preserves module and signature items",
-      QCheck.make(~print=((l, r)) => l ++ ";¦" ++ r, semicolon_cases),
+      item_pairs,
       pair =>
       same_items(pair)
     );
@@ -1682,6 +1761,7 @@ let item_gaps = {
 };
 
 let tests = [
+  ("ReadBack: separators", separators @ separator_law),
   (
     "ReadBack: item gaps",
     QuickAndSlow.law(

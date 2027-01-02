@@ -13,7 +13,7 @@ module Ord: {
 module Either: {
   /* `abs a, b -> …`, the type function itself */
   let t: Typ.t;
-  /* `Either(?, ?)`, the type at unknown arguments */
+  /* The type at dynamic arguments */
   let applied: Typ.t;
   let pat_left: Grammar.pat_t(IdTagged.IdTag.t);
   let pat_right: Grammar.pat_t(IdTagged.IdTag.t);
@@ -21,7 +21,7 @@ module Either: {
 module Option: {
   /* `abs a -> …`, the type function itself */
   let t: Typ.t;
-  /* `Option(?)`, the type at an unknown argument */
+  /* The type at a dynamic argument */
   let applied: Typ.t;
   let none: Grammar.exp_t(IdTagged.IdTag.t);
   let some: Grammar.exp_t(IdTagged.IdTag.t);

@@ -117,6 +117,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (TupleExtensionRequiresTuples, TupleExtensionRequiresTuples) => true
   | (LabelNotFound(l1, ls1), LabelNotFound(l2, ls2)) =>
     String.equal(l1, l2) && List.equal(String.equal, ls1, ls2)
+  | (ModuleSelfReference(x), ModuleSelfReference(y)) => String.equal(x, y)
   | (ModuleMissingMembers(ns1), ModuleMissingMembers(ns2)) =>
     List.equal(String.equal, ns1, ns2)
   | (ModuleMemberNotFound(nf1), ModuleMemberNotFound(nf2)) =>
@@ -210,6 +211,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
       LabelNotFound(_) |
+      ModuleSelfReference(_) |
       ModuleMissingMembers(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
@@ -279,7 +281,7 @@ let testable_issue: testable(issue) =
 /* Whether a type has a name in it, free or bound. */
 let has_names: Typ.t => bool =
   TypWalk.somewhere((ty: Typ.t) =>
-    switch (ty.term) {
+    switch (Typ.written_term(ty)) {
     | Var(_)
     | TypeMember(_)
     | Poly(_)
@@ -332,7 +334,7 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
       Typ.map_term(
         ~f_typ=
           TypWalk.once((go, t) =>
-            switch (t.term) {
+            switch (Typ.written_term(t)) {
             | Path(Select(owner, TypeStep, _)) when declared_hidden(map, t) =>
               /* Visit the root of each type argument too. It can
                  be a selection with its own departing binder. */
@@ -387,12 +389,15 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
         @ acc
       | InfoTyp({
           ctx,
-          user_term: { term: Var(x), _ } as ty,
+          user_term: ty,
           expects: TypeExpected | AnyKindExpected,
           marks: [],
           _,
         })
-          when Option.is_none(Ctx.lookup_tvar(ctx, x)) => [
+          when
+            Option.exists(Typ.var_of(ty), ~f=x =>
+              Option.is_none(Ctx.lookup_tvar(ctx, x))
+            ) => [
           "a name with no error: " ++ Typ.show(ty),
           ...acc,
         ]
@@ -444,6 +449,12 @@ let statics = term => {
 /* Test-only helpers for inspecting the statics map. Kept here rather than in
    StaticsBase since nothing in production code consumes them. */
 type errors_map = Id.Map.t(list(Mark.t));
+
+/* Each info in the statics map, once. */
+let infos_in = map =>
+  Id.Map.fold(map, ~init=[], ~f=(~key as id, ~data as info, infos) =>
+    Id.equal(id, Info.id_of(info)) ? [info, ...infos] : infos
+  );
 
 let errors = (map: Statics.Map.t): list((Id.t, list(Mark.t))) =>
   Id.Map.fold(map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
@@ -748,12 +759,23 @@ let open_signatures_of = (term: Exp.t): list(string) => {
       term,
     );
   let found = ref([]);
+  /* The same immutable type occurs in many contexts. Reuse a clean
+     result, but report every place where an open signature occurs. */
+  let closed = ObjectTable.create();
   let rec check = (where: string, ty: Language.Typ.t) =>
+    if (Option.is_none(ObjectTable.find(closed, ty))) {
+      let before = found^;
+      visit(where, ty);
+      if (phys_equal(before, found^)) {
+        ObjectTable.set(closed, ty, ());
+      };
+    }
+  and visit = (where, ty) =>
     ignore(
       Language.Typ.map_term(
         ~f_typ=
           (continue, t: Language.Typ.t) =>
-            switch (t.term) {
+            switch (Typ.written_term(t)) {
             | Sig(Open(_)) =>
               found := [where, ...found^];
               continue(t);

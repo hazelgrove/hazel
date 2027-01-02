@@ -191,10 +191,10 @@ let tests = (
           false,
           "type S = +A(?)+B(Int) in [A(1), B(0)] == [A(true), B(1)]",
         );
-        /* With no unequal member, the conflicting payloads prevent a verdict. */
+        /* An equal field leaves the incompatible payloads to decide the error. */
         check(
           Alcotest.bool,
-          "an equal member leaves the payload conflict marked",
+          "an equal field leaves the comparison incomparable",
           true,
           switch (
             DHExp.term_of(

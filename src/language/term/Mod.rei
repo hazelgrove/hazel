@@ -16,7 +16,6 @@ let rep_id: t => Id.t;
 let fresh: term => t;
 let hole: list(TermBase.Any.t) => TermBase.Mod.term;
 let cls_of_term: Grammar.mod_term('a) => cls;
-let temp: term => t;
 /* The rest of a running module, and the id of the first item at
    which it can be cached. An expression item has no id of its own. */
 let suffix_id: t => option(Id.t);

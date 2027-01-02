@@ -417,15 +417,21 @@ let named = (scope, t: ty, st): string => {
   show(~name, t);
 };
 
-/* `t` as an annotation: left open sometimes */
-let written = (scope, t: ty, st): string =>
-  scope.options.unknowns && percent(10, st) ? "?" : named(scope, t, st);
+let gradual = st => percent(50, st) ? "?" : BaseAtom.dynamic_token;
 
-/* An alias of `t` and the scope after it. It does not see an outer alias of
-   its own name: `type T = T` is a recursive type. */
+/* An annotation may intentionally give no information about a value. */
+let written = (scope, t: ty, st): string =>
+  scope.options.unknowns && percent(10, st)
+    ? gradual(st) : named(scope, t, st);
+
+/* An alias of `t` and the scope after it. Only an exact re-export
+   may use a previous alias of this name. */
 let gen_alias = (scope, t: ty, st): (scope, string) => {
   let alias = alias_name(scope, st);
-  let definition = named(hide([alias], scope), t, st);
+  let definition =
+    List.mem(aliases(scope), (alias, t), ~equal=Poly.equal)
+    && percent(40, st)
+      ? alias : named(hide([alias], scope), t, st);
   (
     add_alias(scope, alias, t),
     Printf.sprintf("type %s = %s", alias, definition),
@@ -520,6 +526,26 @@ let gen_test = (condition: string, st): string =>
 
 let digit = st => Int.to_string(QCheck.Gen.int_range(0, 9, st));
 
+/* Compare equal payloads by their export names, directly, through
+   casts, or inside a library call. Mismatched names can leave it stuck. */
+let gen_member_comparison = st => {
+  let n = digit(st);
+  let other = Printf.sprintf("{let %s=%s}", pick(["x", "y"], st), n);
+  let op = pick(["==", "!="], st);
+  "let m={let x="
+  ++ n
+  ++ "} in "
+  ++ pick(
+       [
+         "(m:?) " ++ op ++ " " ++ other,
+         "((m:?):Int) " ++ op ++ " ((" ++ other ++ ":?):Int)",
+         "mem([m], " ++ other ++ ")",
+         "assoc([(m,true)], " ++ other ++ ")",
+       ],
+       st,
+     );
+};
+
 /* Closed calls whose result type fits an Int position, with the reason
    each one must stop. Also used to check several reports in one program. */
 let failed_calls: list((string, InvalidOperationError.t)) = [
@@ -534,6 +560,35 @@ let failed_calls: list((string, InvalidOperationError.t)) = [
   ("int_power(2, -1)", NegativeExponent),
   ("int_divide(1, 0)", DivideByZero),
 ];
+
+let linked_types = (representation, value) => {
+  /* Read the same value through mutually recursive type members.
+     The signature deliberately reverses their order. */
+  let element = "type T = " ++ representation ++ "; ";
+  let link = "type Link = (item=T, more=Links); ";
+  let links = "type Links = [Link]; ";
+  (
+    "{ " ++ links ++ link ++ element ++ "let a : T }",
+    "{ "
+    ++ element
+    ++ link
+    ++ links
+    ++ "let a = ((item=("
+    ++ value
+    ++ "), more=[]) : Link).item }",
+  );
+};
+
+/* A prefix at the end of an operand can take the operator after it.
+   Keep these quotations closed so result tests can also evaluate them alone. */
+let grouped_sum = st => {
+  let prefix =
+    pick(["fun x -> x", "if a then b else c", "let x = 1 in x"], st);
+  let left =
+    percent(50, st)
+      ? digit(st) ++ "+(" ++ prefix ++ ")" : "-(" ++ prefix ++ ")";
+  Printf.sprintf("of_alfa_exp (%s)+%s end", left, digit(st));
+};
 
 let rec gen_exp = (scope: scope, t: ty, fuel: int, st): string => {
   let exp = (~scope=scope, t) => gen_exp(scope, t, fuel - 1, st);
@@ -629,7 +684,7 @@ let rec gen_exp = (scope: scope, t: ty, fuel: int, st): string => {
       } else {
         let annotation = written(t1);
         let argument = gen_for(scope, t1, ~annotation, fuel - 1, st);
-        let result = scope.options.unknowns ? "?" : show(t);
+        let result = scope.options.unknowns ? gradual(st) : show(t);
         Printf.sprintf(
           "(%s : (%s -> %s))(%s)",
           f,
@@ -676,6 +731,7 @@ and gen_intro = (scope, t, fuel, st): string => {
       fst(pick(known, st))
     | _ => "?"
     }
+  | Quoted when percent(20, st) => grouped_sum(st)
   | Quoted =>
     let quotable = List.map(variables(scope, ~quotable=true), ~f=fst);
     let operand = () =>
@@ -734,7 +790,7 @@ and gen_intro = (scope, t, fuel, st): string => {
     let x = name(scope, t1, st);
     let annotated = x ++ " : " ++ written(scope, t1, st);
     let binder =
-      if (percent(scope.options.unknowns ? 50 : 5, st)) {
+      if (percent(scope.options.unknowns ? 50 : 0, st)) {
         x;
       } else if (String.mem(annotated, '=')) {
         /* FastParse does not know labels there without the parentheses. */
@@ -759,7 +815,7 @@ and gen_intro = (scope, t, fuel, st): string => {
 /* What does not say itself which type it is of, all of `t`: ascribed, mostly,
    where no type is to be left unknown */
 and gen_untold = (scope, written, t, st): string =>
-  scope.options.unknowns || percent(8, st)
+  scope.options.unknowns
     ? written : Printf.sprintf("(%s : %s)", written, named(scope, t, st))
 /* A function of two arguments that is given one of them, by its place or by its
    label. With labels what is left to give has one too. */
@@ -895,7 +951,7 @@ and gen_operation = (scope, t, fuel, st): string => {
       number(st),
     );
   switch (t) {
-  | _ when percent(10, st) =>
+  | _ when scope.options.unknowns && percent(10, st) =>
     let t1 = gen_ty(scope, 0, st);
     let bound = gen_operation(scope, option_of(t1), fuel, st);
     let x = name(scope, t1, st);
@@ -945,6 +1001,13 @@ and gen_operation = (scope, t, fuel, st): string => {
     switch (pick([`Int, `Float, `Any, `Any, `Any], st)) {
     | `Int => operation(["<", "<=", ">", ">="], Int)
     | `Float => operation(["<.", "<=.", ">.", ">=.", "==.", "!=."], Float)
+    | `Any
+        when
+          scope.options.stuck
+          && scope.options.unknowns
+          && scope.options.shadows
+          && percent(20, st) =>
+      "(" ++ gen_member_comparison(st) ++ ")"
     | `Any =>
       let compared =
         pick([Int, Int, String, Bool, List(Int), Pair(Int, String)], st);
@@ -964,7 +1027,7 @@ and gen_operation = (scope, t, fuel, st): string => {
       gen_exp(scope, t, fuel - 1, st),
     )
   | List(_) => operation(["@"], t)
-  | Sum(_) when Option.is_some(of_option(t)) =>
+  | Sum(_) when scope.options.unknowns && Option.is_some(of_option(t)) =>
     let t1 = gen_ty(scope, 0, st);
     Printf.sprintf(
       "option_bind(%s, %s)",
@@ -984,6 +1047,7 @@ and gen_arms = (scope, t: ty, st): list((string, scope)) => {
   };
   let rest = percent(50, st) ? ("_", scope) : binder(scope, t);
   switch (t) {
+  | _ when scope.options.stuck && percent(25, st) => [("?", scope), rest]
   | _ when percent(25, st) => [binder(scope, t)]
   | Int => [("0", scope), ("1", scope), rest]
   | String => [("\"s\"", scope), rest]
@@ -1030,7 +1094,11 @@ and gen_arms = (scope, t: ty, st): list((string, scope)) => {
    its labels if it has none or not all of them */
 and gen_for = (scope, t, ~annotation, fuel, st): string =>
   switch (t) {
-  | _ when String.equal(annotation, "?") => gen_exp(scope, t, fuel, st)
+  | _
+      when
+        String.equal(annotation, "?")
+        || String.equal(annotation, BaseAtom.dynamic_token) =>
+    gen_exp(scope, t, fuel, st)
   /* A tuple with labels of its own does not get the one around it. */
   | Labeled([(_, Labeled(_))]) => gen_exp(scope, t, fuel, st)
   /* Nothing says that a hole is the label. */
@@ -1362,9 +1430,10 @@ and gen_tuple_definition = (scope, fuel, st) => {
     [Printf.sprintf("let %s = %s", pattern, definition)],
   );
 }
-/* One recursive function, or two that may call each other. A call is on a
-   smaller argument, or on the same one from the second to the first. Past 2
-   the recursion ends at once, so that a program takes few steps. */
+/* One recursive function, alone or beside an integer, or two that may call each
+   other. A call is on a smaller argument, or on the same one from the second to
+   the first. Past 2 the recursion ends at once, so that a program takes few
+   steps. */
 and gen_recursive_definition = (scope, st) => {
   let f1 = name(scope, Arrow(Int, Int), st);
   let f2 = f1 ++ "g";
@@ -1424,7 +1493,21 @@ and gen_recursive_definition = (scope, st) => {
       step,
     );
   };
-  if (is_single) {
+  if (is_single && percent(40, st)) {
+    let (pattern, _, _) =
+      gen_tuple_pattern(
+        ~recursive=true,
+        scope,
+        (f1, Arrow(Int, t1)),
+        (f2, Int),
+        st,
+      );
+    let definition = gen_function([call(f1, smaller, t1)], t1);
+    (
+      bind(after, f2, Int),
+      [Printf.sprintf("let %s = (%s, %s)", pattern, definition, digit(st))],
+    );
+  } else if (is_single) {
     let (binder, _) =
       gen_binder(~is_told=false, scope, (f1, Arrow(Int, t1)), st);
     let definition = gen_function([call(f1, smaller, t1)], t1);
@@ -1519,7 +1602,7 @@ and gen_tested = (scope, st): string =>
       gen_test(condition, st),
       digit(st),
     );
-  } else if (percent(50, st)) {
+  } else if (!scope.options.unknowns || percent(50, st)) {
     "let _ = " ++ gen_test(gen_exp(scope, Bool, 1, st), st);
   } else {
     let x = name(scope, Int, st);
@@ -1562,8 +1645,15 @@ and gen_module_definition = (scope, fuel, st) => {
     /* The type member is in scope in the following definition and
        shadows an outer T there, including inside a local annotation. */
     let value = gen_exp(add_alias(scope, "T", t), t, 1, st);
-    let signature = "{ type T = " ++ show(t) ++ "; let a : T }";
-    let body = "{ type T = " ++ show(t) ++ "; let a = " ++ value ++ " }";
+    let (signature, body) =
+      if (scope.options.module_types && percent(35, st)) {
+        linked_types(show(t), value);
+      } else {
+        (
+          "{ type T = " ++ show(t) ++ "; let a : T }",
+          "{ type T = " ++ show(t) ++ "; let a = " ++ value ++ " }",
+        );
+      };
     let x = name(scope, t, st);
     let def =
       if (!scope.options.module_types || percent(40, st)) {
@@ -1855,6 +1945,33 @@ let gen_types = (options: options, st): (scope, list(string)) => {
 let written_out = definitions =>
   String.concat(List.map(definitions, ~f=d => d ++ " in\n"));
 
+let with_quantified_aliases = (options, program) => {
+  let (prefix, aliases) = quantified_aliases(options);
+  String.is_substring(program, ~substring=prefix)
+    ? written_out(aliases) ++ program : program;
+};
+
+/* An integer expression with its local type declarations. */
+let gen_int = st => {
+  let (scope, types) = gen_types(running, st);
+  "("
+  ++ with_quantified_aliases(
+       running,
+       written_out(types) ++ gen_exp(scope, Int, 2, st),
+     )
+  ++ ")";
+};
+
+let mutual_recursion = (~binder="(e, o)", calls: int) =>
+  Printf.sprintf(
+    {|let %s = (
+  fun n -> if n == 0 then true else o(n - 1),
+  fun n -> if n == 0 then false else e(n - 1)) in
+e(%d)|},
+    binder,
+    calls,
+  );
+
 /* Exercise a member read as the result of the program. A suspended
    match can otherwise be hidden behind an unused binding. */
 let gen_member_read = st => {
@@ -1899,9 +2016,7 @@ let gen = (~one_result=false, options: options, st): string => {
   let result =
     one_result ? pick(shown, st) : String.concat(~sep=", ", shown);
   let program = written_out(types @ definitions) ++ "(" ++ result ++ ")";
-  let (prefix, aliases) = quantified_aliases(options);
-  String.is_substring(program, ~substring=prefix)
-    ? written_out(aliases) ++ program : program;
+  with_quantified_aliases(options, program);
 };
 
 type typed = {
@@ -2728,7 +2843,7 @@ module SignaturePrograms = {
       let first = "let x = " ++ literal;
       let src =
         fmt(
-          "{\n  let x =%s%s\n%s# c #\n%slet y = x + 1\n}",
+          "{\n  let x =%s%s\n%s# c \n%slet y = x + 1\n}",
           indent ? "\n    " : " ",
           literal,
           indent ? "    " : "  ",
@@ -2773,6 +2888,20 @@ module SignaturePrograms = {
       ),
       ("recursive signature, second seal", reseal(three)),
       ("recursive signature, sharing", share(three)),
+      (
+        "a value read through mutually recursive type members",
+        {
+          let (signature, impl) = linked_types(rep, x);
+          accept(
+            fmt(
+              "module A : %s = %s in let z : A.T = A.a in %s",
+              signature,
+              impl,
+              read,
+            ),
+          );
+        },
+      ),
       (
         "sum through a recursive submodule",
         accept(
@@ -3196,17 +3325,16 @@ let smaller = (info_map: Statics.Map.t, e: Exp.t): list(Exp.t) => {
   let ty =
     Statics.Map.lookup_exp(Exp.rep_id(e), info_map)
     |> Option.map(~f=(info: Statics.Info.exp) =>
-         Typ.head(info.ctx, info.elab_syn_ty)
+         Typ.view(info.ctx, info.elab_syn_ty)
        );
   let literals =
     switch (e.term, ty) {
     | (Atom(_) | ListLit(([] | [_], _)), _) => []
-    | (_, Some({ term: Atom(Int), _ })) =>
-      literal(Atom(Int(Bigint.of_int(1))))
-    | (_, Some({ term: Atom(Bool), _ })) => literal(Atom(Bool(true)))
-    | (_, Some({ term: Atom(String), _ })) => literal(Atom(String("s")))
-    | (_, Some({ term: Atom(Float), _ })) => literal(Atom(Float(1.5)))
-    | (_, Some({ term: List(_), _ })) =>
+    | (_, Some(Atom(Int))) => literal(Atom(Int(Bigint.of_int(1))))
+    | (_, Some(Atom(Bool))) => literal(Atom(Bool(true)))
+    | (_, Some(Atom(String))) => literal(Atom(String("s")))
+    | (_, Some(Atom(Float))) => literal(Atom(Float(1.5)))
+    | (_, Some(List(_))) =>
       literal(ListLit(([], Typ.fresh(Unknown(SynSwitch)))))
     /* A smaller part has to do for the other types. */
     | _ => []

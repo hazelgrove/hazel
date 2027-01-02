@@ -64,20 +64,20 @@ let steps_to_value = (~speed_level=`Quick, name, src) =>
   );
 
 /* Every form of parameterized type, and a recursive polymorphic map. */
-let demo = {|# Parameterized types: one of each new form #
+let demo = "# Parameterized types: one of each new form\x20
 
-# A type with one parameter, and one that is recursive #
+# A type with one parameter, and one that is recursive\x20
 type Box(a) = (a, a) in
 type Tree(a) = + Leaf + Node(Tree(a), a, Tree(a)) in
 
-# Two parameters; _ leaves one to be supplied later #
+# Two parameters; _ leaves one to be supplied later\x20
 type Result(err, ok) = + Error(err) + Ok(ok) in
 type Checked = Result(String, _) in
 
-# abs is a type function; type T(a) = ... is short for it #
+# abs is a type function; type T(a) = ... is short for it\x20
 type Pred = abs a -> a -> Bool in
 
-# poly is the type of a typfun: insert works for every type a #
+# poly is the type of a typfun: insert works for every type a\x20
 let insert : poly a -> ((a, a) -> Bool, a, Tree(a)) -> Tree(a) =
   typfun a -> fun (less, x, t) ->
     case t
@@ -87,7 +87,7 @@ let insert : poly a -> ((a, a) -> Bool, a, Tree(a)) -> Tree(a) =
       else Node(l, y, insert@<a>(less, x, r))
     end in
 
-# Two type variables, supplied together: map_tree@<a, b> #
+# Two type variables, supplied together: map_tree@<a, b>\x20
 let map_tree : poly a, b -> (a -> b, Tree(a)) -> Tree(b) =
   typfun a, b -> fun (f, t) ->
     case t
@@ -95,7 +95,7 @@ let map_tree : poly a, b -> (a -> b, Tree(a)) -> Tree(b) =
     | Node(l, x, r) => Node(map_tree@<a, b>(f, l), f(x), map_tree@<a, b>(f, r))
     end in
 
-# A module can export a parameterized type #
+# A module can export a parameterized type\x20
 module Stack = {
   type T(a) = + Empty + Push(a, T(a));
   let top : poly a -> T(a) -> Option(a) = typfun a -> fun s ->
@@ -105,12 +105,12 @@ module Stack = {
 let less = fun (x : Int, y : Int) -> x < y in
 let t = insert@<Int>(less, 1, insert@<Int>(less, 3, insert@<Int>(less, 2, Leaf))) in
 let positive : Pred(Int) = fun n -> n > 0 in
-let checked : Checked(Box(Int)) = if positive(4) then Ok((4, 5)) else Error("no") in
-let s : Stack.T(String) = Push("top", Push("bottom", Empty)) in
+let checked : Checked(Box(Int)) = if positive(4) then Ok((4, 5)) else Error(\"no\") in
+let s : Stack.T(String) = Push(\"top\", Push(\"bottom\", Empty)) in
 
-test Stack.top@<String>(s) == Some@<String>("top") end;
+test Stack.top@<String>(s) == Some@<String>(\"top\") end;
 test checked == Ok((4, 5)) end;
-map_tree@<Int, String>(string_of_int, t)|};
+map_tree@<Int, String>(string_of_int, t)";
 
 /* The marks the stepper panel puts on a step: it checks the step's own term,
    where the builtins are in scope. Those in a type show with ascriptions. */
@@ -256,6 +256,67 @@ let pause_fac_program = (body: string): Exp.t =>
     ),
   );
 
+let filtered_if = rs => {
+  open Test_Evaluator_ListTypes;
+  let ty = random_ty(rs);
+  let left = exp(~size=0, less(ty, rs), rs);
+  let right = exp(~size=0, less(ty, rs), rs);
+  let body = (a, b) =>
+    Printf.sprintf(
+      "(debug () in if ? then %s else %s) : %s",
+      a,
+      b,
+      print_ty(ty),
+    );
+  switch (below(3, rs)) {
+  | 0 => body(left, right)
+  | 1 => "let x = " ++ left ++ " in " ++ body("x", right)
+  | _ => "let x = " ++ right ++ " in " ++ body(left, "x")
+  };
+};
+
+/* Saving and taking the first offered step must give the evaluator's result, casts included. */
+let same_conditional_result = src => {
+  check(
+    testable_core_exp,
+    src,
+    parse_and_evaluate(src),
+    step_to_value(src),
+  );
+};
+
+let waiting_if = rs => {
+  open Test_Evaluator_ListTypes;
+  let ty = random_ty(rs);
+  let branch = () => exp(~size=1, less(ty, rs), rs);
+  let body = Printf.sprintf("if ? then %s else %s", branch(), branch());
+  let cast = e => Printf.sprintf("(%s) : %s", e, print_ty(ty));
+  (cast(body), cast("debug () in " ++ body));
+};
+
+/* Until the guard decides, the cast and both branches stay where elaboration put them. */
+let cast_waits_for_guard = ((plain, filtered)) => {
+  let close = Substitution.in_exp(Builtins.env_init);
+  /* A bare ? directs elaboration but imposes no run-time check. */
+  let expected =
+    switch (close(elaborate(parse_exp(plain)))) {
+    | { term: Asc(inner, ty), _ } when Typ.written_unknown(ty) => inner
+    | e => e
+    };
+  check(
+    testable_core_exp,
+    "cast_waits_for_guard: evaluation",
+    expected,
+    parse_and_evaluate(filtered),
+  );
+  check(
+    testable_core_exp,
+    "cast_waits_for_guard: stepping",
+    expected,
+    close(step_to_value(filtered)),
+  );
+  true;
+};
 /* Whether the filter in `src` takes the first step by itself. */
 let is_hidden = src =>
   switch (
@@ -903,6 +964,18 @@ m.two@<Int>(4)|},
       "Stepper: a written recursive type function",
       "type T = rec R -> rec S -> abs a -> + Leaf + One(a, R(a)) + Two(a, S(a)) in let x : T(Int) = One(1, Two(2, Leaf)) in case x | One(m, Two(n, Leaf)) => m + n | _ => 0 end",
     ),
+    test_case(
+      "A filtered if in a list keeps the same cast (#2514)", `Quick, () =>
+      same_conditional_result("[(), (debug () in if ? then () else B)]")
+    ),
+    test_case("A cast waits on a conditional with a bound name", `Quick, () =>
+      same_conditional_result("let x=1 in (if ? then x else x):Int")
+    ),
+    test_case("A filter does not change a cast over a bound name", `Quick, () =>
+      same_conditional_result(
+        "let x=1 in (debug () in if ? then x else x):Int",
+      )
+    ),
     /* #2331: a `pause` filter directly around a redex made
        EvaluatorStep.persist raise "exp_idx: e1 not found in e2", crashing
        the stepper. Every step offered along the way must persist and
@@ -1461,6 +1534,19 @@ m.two@<Int>(4)|},
         },
       )
     ),
+    test_case("Two casts pushed into a stuck case", `Quick, () =>
+      stepper_agrees("(fix _ -> case () | `a` => _ end):`a`")
+    ),
+    /* The stepper has the module in the branch, the evaluator its name. */
+    test_case("A cast pushed onto a guarded module in a branch", `Quick, () =>
+      List.iter(
+        ~f=stepper_agrees(~testable=testable_core_exp),
+        [
+          "let m : { let x : Int; ? } = { let x = 1; ? } in (if ? then m else m) : { ? }",
+          "let m : { let x : Int; ? } = { let x = 1; ? } in (case ? | 1 => m | _ => m end) : { ? }",
+        ],
+      )
+    ),
     test_case(
       "a theorem doesn't hide a variable of its name",
       `Quick,
@@ -1477,5 +1563,22 @@ m.two@<Int>(4)|},
         );
       },
     ),
-  ],
+  ]
+  @ QuickAndSlow.law(
+      ~quick=2,
+      ~count=100,
+      "cast_waits_for_guard",
+      QCheck.make(~print=snd, waiting_if),
+      cast_waits_for_guard,
+    )
+  @ QuickAndSlow.law(
+      ~quick=3,
+      ~count=100,
+      "Stepping a filtered if agrees with evaluation including casts",
+      QCheck.make(~print=Fn.id, filtered_if),
+      src => {
+        same_conditional_result(src);
+        true;
+      },
+    ),
 );

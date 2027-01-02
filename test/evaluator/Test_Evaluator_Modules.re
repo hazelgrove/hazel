@@ -1360,12 +1360,58 @@ let keeps_its_guard = (~x, ~casts="", program) => {
     ),
   );
 };
+let forget = "let forget = typfun a -> fun (xs : [a]) -> (xs : [?]) in ";
+
+/* A module crosses the same unknown whether the container type is
+   supplied before or after elaboration. */
+let nested_argument = wrap => {
+  let ty = wrap("{ let x : Int; ? }");
+  let body =
+    Printf.sprintf(
+      "([%s]) | [%s] => (m : { let x : Int }).x | _ => 0 end",
+      wrap("{ let x = 1; ? }"),
+      wrap("m"),
+    );
+  keeps_its_guard(
+    ~x="1",
+    "case (fun (xs : [" ++ ty ++ "]) -> (xs : [?]))" ++ body,
+  );
+  keeps_its_guard(~x="1", forget ++ "case forget@<" ++ ty ++ ">" ++ body);
+};
+
+let test_nested_arguments = {
+  let list = x => "[" ++ x ++ "]";
+  let tuple = x => "(v=" ++ x ++ ")";
+  List.map(
+    [list, tuple, x => tuple(list(x)), x => list(tuple(x))], ~f=wrap =>
+    test_case("Guard a module passed at " ++ wrap("T"), `Quick, () =>
+      nested_argument(wrap)
+    )
+  );
+};
+
 let test_nested_modules_through_unknown =
   test_case(
     "A module in the unknown part of a type keeps its guard",
     `Quick,
     () => {
       let waits = keeps_its_guard;
+      waits(
+        ~x="1",
+        {|let forget = typfun a -> fun (xs : [a]) -> (xs : [?]) in case forget@<{ let x : Int; ? }>([{ let x = 1; ? }]) | [m] => (m : { let x : Int }).x | _ => 0 end|},
+      );
+      waits(
+        ~x="1",
+        {|type T = {let x : Int; ?} in let forget = typfun a -> fun (xs : [a]) -> (xs : [?]) in case forget@<T>([{ let x = 1; ? }]) | [m] => (m : { let x : Int }).x | _ => 0 end|},
+      );
+      waits(
+        ~x="1",
+        {|let forget = typfun a -> fun (xs : [(v=a)]) -> (xs : [(v=?)]) in case forget@<{ let x : Int; ? }>([(v={ let x = 1; ? })]) | [(v=m)] => (m : { let x : Int }).x | _ => 0 end|},
+      );
+      waits(
+        ~x="1",
+        {|let forget = typfun a -> fun (xs : [[a]]) -> (xs : [[?]]) in case forget@<{ let x : Int; ? }>([[{ let x = 1; ? }]]) | [[m]] => (m : { let x : Int }).x | _ => 0 end|},
+      );
       waits(
         ~x="2",
         ~casts=":{ let x:Int; ? }",
@@ -1403,6 +1449,25 @@ let test_nested_modules_in_entries =
       waits(
         ~x="1",
         {|type R = { module A : { module Inner : { let x : Int; ? } }; let self : () -> R } in let mk : () -> R = fun () -> { module A = { module Inner = { let x = 1; ? } }; let self = mk } in let f = fun (n : { module A : ?; let self : ? }) -> (n.A.Inner : { let x : Int }).x in f(mk())|},
+      );
+      let recursive = {|module Types = {
+            type R = S;
+            type S = { module A : { module Inner : { let x : Int; ? } }; let self : () -> R }
+          } in
+          let mk : () -> Types.R = fun () -> {
+            module A = { module Inner = { let x = 1; ? } }; let self = mk
+          } in |};
+      waits(
+        ~x="1",
+        recursive
+        ++ {|let f = fun (n : { module A : ?; let self : ? }) ->
+            (n.A.Inner : { let x : Int }).x
+          in f(mk())|},
+      );
+      waits(
+        ~x="1",
+        recursive
+        ++ {|((mk() : ?) : {module A : {module Inner : {let x : Int}}}).A.Inner.x|},
       );
       /* A guard on p leaves the surrounding hole in place. */
       check_results(
@@ -1766,8 +1831,8 @@ let test_hole_item_annotation_closed =
     },
   );
 
-/* Polymorphic equality on module values compares members by name. */
-let check_incomparable = (~blocked, program) => {
+/* Both evaluation modes must stop at the disputed operation. */
+let check_waits = (program, waiting) => {
   open Language;
   let operand = elaborate(parse_exp(program));
   let check_result = (how, d) =>
@@ -1775,15 +1840,7 @@ let check_incomparable = (~blocked, program) => {
       Alcotest.bool,
       how ++ " " ++ program,
       true,
-      switch (DHExp.term_of(d)) {
-      | BinOp(Poly(Equals | NotEquals), _, _) => blocked
-      | DynamicErrorHole(
-          { term: BinOp(Poly(Equals | NotEquals), _, _), _ },
-          Incomparable,
-        ) =>
-        !blocked
-      | _ => false
-      },
+      waiting(DHExp.term_of(d)),
     );
   check_result("evaluated", evaluate(operand));
   switch (full_small_step_reduction(operand)) {
@@ -1791,6 +1848,54 @@ let check_incomparable = (~blocked, program) => {
   | StepLimitExceeded => fail("step limit exceeded")
   };
 };
+
+/* #3814 distinguishes an open label from incompatible operands. */
+let check_incomparable = (~blocked, program) =>
+  check_waits(
+    program,
+    fun
+    | BinOp(Poly(Equals | NotEquals), _, _) => blocked
+    | DynamicErrorHole(
+        { term: BinOp(Poly(Equals | NotEquals), _, _), _ },
+        Incomparable,
+      ) =>
+      !blocked
+    | _ => false,
+  );
+
+let forgotten_list = (ty, value) =>
+  forget
+  ++ Printf.sprintf("(forget@<{ let x : %s; ? }>([%s]) : ?)", ty, value);
+
+let list_evidence =
+  List.concat_map(
+    [
+      ("an empty", "", ""),
+      ("a nonempty", "{ let x = 1 }", "{ let x = fun (n : Int) -> n }"),
+    ],
+    ~f=((size, value, fn)) =>
+    [
+      test_case("Incompatible member cast on " ++ size ++ " list", `Quick, () =>
+        check_waits(
+          forgotten_list("Int", value) ++ " : [{ let x : Bool }]",
+          fun
+          | Asc({ term: ListLit(_), _ }, ty) =>
+            switch (Language.Typ.written_term(ty)) {
+            | List(_) => true
+            | _ => false
+            }
+          /* The conflict must stop the cast on the list itself. */
+          | _ => false,
+        )
+      ),
+      test_case("Function equality on " ++ size ++ " list", `Quick, () =>
+        check_incomparable(
+          ~blocked=false,
+          forgotten_list("Int -> Int", fn) ++ " == ([] : ?)",
+        )
+      ),
+    ]
+  );
 
 let test_open_member_label =
   test_case(
@@ -2022,6 +2127,7 @@ let retained_module_interfaces =
       "{module N = {type T = Int; let x : T = 1 + 1}}",
       "({type T = Int; let x = 1 + 1} : {type T = Int; let x : T})",
       "{type T = Int; let x = 1 + 1; type U = T}",
+      "{type T = [U]; type U = [T]; let x:T = if true then [] else []}",
     ],
     ~f=code =>
     test_case("Each step keeps the interface of " ++ code, `Quick, () =>
@@ -2881,6 +2987,8 @@ let tests = (
     test_sealing_with_hole_item_keeps_only_last_type_of_a_name,
     test_sealed_value_reads_back_without_capture,
   ]
+  @ list_evidence
+  @ test_nested_arguments
   @ [
     ModuleBindingWrittenTypes.fixed_annotations,
     ModuleBindingWrittenTypes.lost_result_type,

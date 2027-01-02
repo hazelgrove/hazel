@@ -5,7 +5,6 @@ open Virtual_dom.Vdom;
 open Node;
 open Util.WebUtil;
 open Js_of_ocaml;
-open Util.JsUtil;
 open Poly;
 
 let tab = (~tooltip="", icon, action, isActive) => {
@@ -66,8 +65,8 @@ let assistant_tab =
   tab_of(
     ~panel=HelpfulAssistant,
     ~cls=["assistant-button"],
-    ~icon=Icons.hazelnut_agent,
-    ~tooltip="Open Hazel Coding Agent",
+    ~icon=Icons.filbert,
+    ~tooltip="Open Filbert, Hazel’s coding agent",
     ~globals,
     ~state,
   );
@@ -254,97 +253,6 @@ let persistent_view =
   );
 };
 
-let updateElementStyles = (new_width: int) => {
-  let elements = [
-    ("side-bar", "width"),
-    ("prompt-display-container", "right"),
-    ("history-menu", "right"),
-  ];
-  List.iter(
-    ~f=
-      ((id, style)) => {
-        switch (get_elem_by_id_opt(id)) {
-        | Some(elem) =>
-          let value =
-            String.equal(style, "width")
-              ? string_of_int(new_width) ++ "px"
-              : string_of_int(new_width + 20) ++ "px";
-          let elem_style = Js.Unsafe.coerce(elem)##.style;
-          switch (style) {
-          | "width" => elem_style##.width := Js.string(value)
-          | "right" => elem_style##.right := Js.string(value)
-          | _ => ()
-          };
-        | None => ()
-        }
-      },
-    elements,
-  );
-};
-
-let resetElementStyles = () => {
-  let elements = [
-    ("side-bar", "width"),
-    ("prompt-display-container", "right"),
-    ("history-menu", "right"),
-  ];
-  List.iter(
-    ~f=
-      ((id, style)) => {
-        switch (get_elem_by_id_opt(id)) {
-        | Some(elem) =>
-          let elem_style = Js.Unsafe.coerce(elem)##.style;
-          switch (style) {
-          | "width" => elem_style##.width := Js.string("")
-          | "right" => elem_style##.right := Js.string("")
-          | _ => ()
-          };
-        | None => ()
-        }
-      },
-    elements,
-  );
-};
-
-let resize_handle = (): Node.t => {
-  let isResizing = ref(false);
-
-  let rec handle_mousemove = event => {
-    if (isResizing^) {
-      let current_x = Js.Unsafe.coerce(event)##.clientX;
-      let window_width = Dom_html.window##.innerWidth;
-      let persistent_width = 38.9;
-      let new_width =
-        max(400, window_width - current_x - int_of_float(persistent_width));
-      updateElementStyles(new_width);
-    };
-    ();
-  }
-  and handle_mouseup = _ => {
-    isResizing := false;
-    let doc = Js.Unsafe.coerce(Dom_html.document);
-    let _ = doc##removeEventListener("mousemove", handle_mousemove);
-    let _ = doc##removeEventListener("mouseup", handle_mouseup);
-    ();
-  };
-
-  let handle_mousedown = _ => {
-    isResizing := true;
-    let doc = Js.Unsafe.coerce(Dom_html.document);
-    let _ = doc##addEventListener("mousemove", handle_mousemove);
-    let _ = doc##addEventListener("mouseup", handle_mouseup);
-    Effect.Ignore;
-  };
-
-  div(
-    ~attrs=[
-      clss(["resize-handle"]),
-      Attr.on_mousedown_js_of_ocaml(handle_mousedown),
-    ],
-    [],
-  );
-};
-
 /* Resolved panel to render, carrying the tutorial reference context when
    TaskReference is active so the view cannot hit an unavailable branch. */
 type resolved_panel =
@@ -388,6 +296,7 @@ let resolve_panel =
 /* The panel to render, or None when the sidebar is closed or the selected
    panel is unavailable (disabled, or a lesson without a reference panel).
    Never falls back to LanguageDocumentation. */
+[@for_tests]
 let active_panel =
     (
       ~mode: EditorMode.t,
@@ -425,34 +334,10 @@ let view =
       ~editors: Editors.Model.t,
       ~selection: Editors.Selection.t,
       ~editor: CodeWithStatics.Model.t,
-      ~problem_editors: list((option(string), list(CellEditor.Model.t))),
+      ~problem_collection: Haz3lcore.ProblemCollection.problem_collection,
       ~signal,
       ~tutorial_reference: option(TutorialReferencePanel.context),
     ) => {
-  let problem_collection =
-    Haz3lcore.ProblemCollection.make(
-      ~display_warnings=globals.settings.core.display_warnings,
-      List.map(
-        ~f=
-          ((label, cells: list(CellEditor.Model.t))) =>
-            Haz3lcore.ProblemCollection.{
-              label,
-              sources:
-                List.map(
-                  ~f=
-                    (cell: CellEditor.Model.t) =>
-                      Haz3lcore.ProblemCollection.{
-                        statics: cell.editor.statics,
-                        runtime_errors:
-                          EvalResult.Model.runtime_errors(cell.result),
-                        syntax: cell.editor.editor.syntax,
-                      },
-                  cells,
-                ),
-            },
-        problem_editors,
-      ),
-    );
   let counts = problem_collection.counts;
   /* See Page.calculate: use the live selection so Prelude/Setup focus
      doesn't show up as "in a derivation" via the stale model.pos. */
@@ -469,10 +354,22 @@ let view =
     ) {
     | Some(panel) =>
       div(
-        ~attrs=[Attr.id("side-bar"), Attr.tabindex(1)],
+        ~attrs=[
+          Attr.id("side-bar"),
+          Attr.tabindex(1),
+          PanelResize.width_attr(globals.settings.sidebar_width),
+        ],
         [
-          resize_handle(),
+          PanelResize.view(
+            ~side=Right,
+            ~minimum=300,
+            ~maximum=max(300, Dom_html.window##.innerWidth / 2),
+            ~save=w => globals.inject_global(Set(SidebarWidth(w))),
+            globals.settings.sidebar_width,
+          ),
           switch (panel) {
+          | LanguageDocumentation when !Cursor.has_caret(cursor) =>
+            ExplainThis.view_empty(~globals)
           | LanguageDocumentation =>
             ExplainThis.view(
               ~globals,
@@ -480,7 +377,8 @@ let view =
               ~explainThisModel,
               {
                 cursor: cursor.info,
-                indicated: Cursor.indicated_id(cursor),
+                indicated: cursor.indicated_piece,
+                projector: Cursor.indicated_projector(cursor),
                 deduction: derivation_info,
               },
             )
@@ -517,9 +415,7 @@ let view =
           },
         ],
       )
-    | None =>
-      resetElementStyles();
-      div([]);
+    | None => div([])
     };
   div(
     ~attrs=[Attr.id("sidebars")],

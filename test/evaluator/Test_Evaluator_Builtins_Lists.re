@@ -7,6 +7,24 @@ module DeclaredTypes = {
   open Alcotest;
 
   let tests = [
+    test_case(
+      "Both empty unzip lists store their declared element types", `Quick, () =>
+      switch (parse_and_evaluate("unzip([])").term) {
+      | Tuple([
+          Unlabeled({ term: ListLit(([], a)), _ }),
+          Unlabeled({ term: ListLit(([], b)), _ }),
+        ]) =>
+        List.iter([a, b], ~f=t =>
+          check(
+            bool,
+            Typ.pretty_print(t),
+            true,
+            Typ.equal(t, Typ.fresh(Unknown(Dynamic))),
+          )
+        )
+      | _ => fail("expected two empty lists")
+      }
+    ),
     test_case("An empty range keeps its declared type", `Quick, () =>
       evaluates_to_type("range(1, 0)", List(Atom(Int) |> Typ.fresh))
     ),

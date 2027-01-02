@@ -42,6 +42,8 @@ let make_problem_context:
     ~syntax: CachedSyntax.t
   ) =>
   problem_context;
+/* What to say of a tile with delimiters missing. */
+let incomplete_description: Tile.t => string;
 let collect_all_problems: problem_context => list(problem);
 type editor_source = {
   statics: CachedStatics.t,
@@ -69,5 +71,9 @@ type problem_collection = {
   groups: list(problem_group),
   counts: list((problem_category, int)),
 };
+/* Count the problems now. Locate and sort the same problems on demand. */
+let prepare:
+  (~display_warnings: bool, list(editor_group_input)) =>
+  (list((problem_category, int)), Lazy.t(problem_collection));
 let make:
   (~display_warnings: bool, list(editor_group_input)) => problem_collection;

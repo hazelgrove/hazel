@@ -256,7 +256,6 @@ let view =
     let formatted_text =
       String.concat(List.map(user_facing_messages, ~f=format_message));
     JsUtil.copy_text(formatted_text);
-    JsUtil.show_copy_toast();
     Effect.Stop_propagation;
   };
 
@@ -746,6 +745,7 @@ let view =
           },
           textarea(
             ~attrs=[
+              WebUtil.writing_assistant_opt_out,
               clss(["chat-message-input"]),
               Attr.id("chat-message-input"),
               Attr.placeholder(

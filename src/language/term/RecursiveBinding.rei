@@ -1,0 +1,27 @@
+/* In a tuple let, functions see themselves and each other. Plain entries
+   see the surrounding scope, and their names are outside the recursion. */
+let definition_head: TermBase.Exp.t => TermBase.Exp.t;
+let is_fun: TermBase.Exp.t => bool;
+let has_function: TermBase.Exp.t => bool;
+let possible: (option(int), TermBase.Exp.t) => bool;
+
+type group = {
+  functions: list((string, TermBase.Exp.t)),
+  plain: list(TermBase.Exp.t),
+  delayed: list(TermBase.Exp.t),
+};
+
+let group:
+  (~lookup: TyVar.t => option(TermBase.Typ.t)=?, Pat.t, TermBase.Exp.t) =>
+  group;
+let outside: (group, TermBase.Exp.t) => bool;
+let binds: (~except: TermBase.Exp.t=?, group, string) => bool;
+let pattern: (group, Pat.t) => Pat.t;
+let map_eager:
+  (
+    ~delayed: TermBase.Exp.t => unit=?,
+    ~leaf: TermBase.Exp.t => TermBase.Exp.t,
+    ~changed: TermBase.Exp.t => TermBase.Exp.t,
+    TermBase.Exp.t
+  ) =>
+  TermBase.Exp.t;

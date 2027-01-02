@@ -193,6 +193,7 @@ let prompt_view =
                     [
                       textarea(
                         ~attrs=[
+                          WebUtil.writing_assistant_opt_out,
                           Attr.class_("prompt-text"),
                           Attr.id(prompt_input_id),
                           Attr.on_focus_js_of_ocaml(on_focus_textbox),

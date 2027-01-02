@@ -67,16 +67,18 @@ let ctx_entries = {
           },
       ctx_entries,
     );
-  let resolve = Typ.resolve_vars(Ctx.of_entries(named));
+  let ctx = Ctx.of_entries(named);
+  let resolve = Typ.resolve_vars(ctx);
   List.map(
     ~f=
       (entry: Ctx.entry) =>
         switch (entry) {
         | TVarEntry({ kind: Singleton(ty), _ } as e) =>
+          let ty = Typ.resolve_builtin_alias(ctx, e, ty);
           Ctx.TVarEntry({
             ...e,
-            kind: Singleton(resolve(ty)),
-          })
+            kind: Singleton(ty),
+          });
         | VarEntry(e) =>
           VarEntry({
             ...e,
@@ -133,3 +135,21 @@ let env_init: Environment.t(Exp.t) =
       );
     },
   );
+
+/* A call through an alias or a parameter still records the stable id of
+   the function it called. Its name at the call site can be anything. */
+let contains_id = {
+  let ids =
+    lazy({
+      let ids = ref(Id.Set.empty);
+      let note = (tag: IdTagged.IdTag.t) =>
+        List.iter(tag.ids, ~f=id => ids := Id.Set.add(ids^, id));
+      Environment.fold(
+        ((_, e), ()) => Exp.each_tag(note, e),
+        (),
+        env_init,
+      );
+      ids^;
+    });
+  id => Id.Set.mem(Lazy.force(ids), id);
+};

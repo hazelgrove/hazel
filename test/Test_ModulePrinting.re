@@ -28,15 +28,15 @@ let printed = (program: Exp.t): string =>
 
 /* A module or signature prints as text that reads back as the same program. */
 let prints_and_reads_back = (text: string): bool => {
-  let program = without_parens(AtOnce.exp(text));
-  Printed.equal.exp(program, AtOnce.exp(printed(program)));
+  let program = without_parens(AtOnce.written_exp(text));
+  Printed.equal.exp(program, AtOnce.written_exp(printed(program)));
 };
 
 /* A module or signature typed one character at a time is the program that
    reading it at once gives. */
 let typed_as_it_is_read = (text: string): bool =>
   switch (Parser.to_term(~root=Exp, text)) {
-  | Some(typed) => Printed.equal.exp(typed, AtOnce.exp(text))
+  | Some(typed) => Printed.equal.exp(typed, AtOnce.written_exp(text))
   | None => false
   };
 
@@ -146,7 +146,7 @@ let check_all =
         "Not true: %s\nof\n%s\nwhich prints as\n%s",
         name,
         text,
-        printed(without_parens(AtOnce.exp(text))),
+        printed(without_parens(AtOnce.written_exp(text))),
       );
     }
   );
@@ -179,7 +179,7 @@ let format_twice = text => {
       Token.trim_leading_code_whitespace(text),
     )
     |> Option.value_exn;
-  let read = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  let read = z => AtOnce.written(Zipper.unselect_and_zip(z));
   let format = z =>
     Zipper.unselect_and_zip(~erase_buffer=true, z)
     |> PrettySegment.prettify(~width=60)
@@ -231,21 +231,28 @@ let comments_at_gaps =
           "let x = 1",
           "type T = Int",
           "module M = {let x = 1}",
-          "let x = 1 # first #",
+          "let x = 1 # first ",
         ],
         ~f=first => {
-          let left = "{\n  " ++ first ++ "\n  # c #";
-          let right = "\n  let y = x + 1\n}";
-          check(left ++ right, left ++ gap ++ right);
-          check(
-            left ++ "\n  # d #" ++ right,
-            left ++ "\n  # d #" ++ gap ++ right,
+          let marked =
+            switch (String.lsplit2(first, ~on='#')) {
+            | None => first ++ gap
+            | Some((code, note)) =>
+              String.rstrip(code) ++ gap ++ " #" ++ note
+            };
+          List.iter(
+            ["\n  # c ", "\n  # c \n  # d "],
+            ~f=notes => {
+              let body = member =>
+                "{\n  " ++ member ++ notes ++ "\n  let y = x + 1\n}";
+              check(body(first), body(marked));
+            },
           );
         },
       );
       check(
-        "type S = { type T\n# c #\nlet x : T } in 1",
-        "type S = {\n  type T\n  # c #" ++ gap ++ "\n  let x : T\n} in\n1",
+        "type S = { type T\n# c \nlet x : T } in 1",
+        "type S = {\n  type T" ++ gap ++ "\n  # c \n  let x : T\n} in\n1",
       );
     },
   );
@@ -300,7 +307,7 @@ let missing_braces =
         Alcotest.option(Alcotest.string),
         text,
         None,
-        Test_PrintReadsBack.refuted(AtOnce.exp(text)),
+        Test_PrintReadsBack.refuted(AtOnce.written_exp(text)),
       )
     )
   );

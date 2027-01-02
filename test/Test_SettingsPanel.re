@@ -1,5 +1,6 @@
 open Alcotest;
 open Web;
+module H = Virtual_dom_test_helpers.Node_helpers;
 
 /* settings saved before the settings panel existed lack its fold state:
    they still load, with Stepper and Developer folded */
@@ -195,11 +196,120 @@ let settings_format =
     );
   });
 
+let waiting_row_aria_description = () => {
+  let evaluation = statics => {
+    let settings = {
+      ...Settings.Model.init,
+      core: {
+        ...Settings.Model.init.core,
+        statics,
+      },
+    };
+    let globals: Globals.t = {
+      ...Globals.Model.init(~settings, ()),
+      inject_global: _ => Ui_effect.Ignore,
+    };
+    SettingsPanel.view(~globals, ~editors_inject=_ => Ui_effect.Ignore)
+    |> H.unsafe_convert_exn
+    |> H.select(~selector=".settings-toggle")
+    |> List.find_exn(~f=button =>
+         H.select_first_exn(button, ~selector=".settings-name")
+         |> H.inner_text
+         |> String.equal("Evaluation")
+       );
+  };
+  let attr = (node: H.t, key: string): option(string) =>
+    switch (node) {
+    | H.Element({ attributes, _ }) =>
+      List.Assoc.find(attributes, ~equal=String.equal, key)
+    | H.Text(_)
+    | H.Widget => fail("expected a toggle button element")
+    };
+  let waiting_el = evaluation(false);
+  let expected_note = NutMenu.waiting_note(["Types"]);
+  check(bool, "there is a note", true, Option.is_some(expected_note));
+  check(
+    bool,
+    "has waiting class",
+    true,
+    H.has_class(waiting_el, ~cls="waiting"),
+  );
+  check(
+    option(string),
+    "aria-checked stays true",
+    Some("true"),
+    attr(waiting_el, "aria-checked"),
+  );
+  check(
+    option(string),
+    "title has waiting note",
+    expected_note,
+    attr(waiting_el, "title"),
+  );
+  check(
+    option(string),
+    "aria-description has waiting note",
+    expected_note,
+    attr(waiting_el, "aria-description"),
+  );
+  let active_el = evaluation(true);
+  check(
+    bool,
+    "active row has no waiting class",
+    false,
+    H.has_class(active_el, ~cls="waiting"),
+  );
+  check(
+    option(string),
+    "active row has no title",
+    None,
+    attr(active_el, "title"),
+  );
+  check(
+    option(string),
+    "active row has no aria-description",
+    None,
+    attr(active_el, "aria-description"),
+  );
+};
+
+let buttons_keep_focus = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let globals = Globals.Model.init();
+  let panel =
+    SettingsPanel.view(
+      ~globals={
+        ...globals,
+        inject_global: _ => Virtual_dom.Vdom.Effect.Ignore,
+      },
+      ~editors_inject=_ =>
+      Virtual_dom.Vdom.Effect.Ignore
+    )
+    |> H.unsafe_convert_exn;
+  List.iter(
+    [
+      ".settings-section-header",
+      ".settings-toggle",
+      ".segment",
+      ".settings-button",
+    ],
+    ~f=selector =>
+    H.select_first_exn(panel, ~selector)
+    |> FakePage.check_mousedown_keeps_focus
+  );
+};
+
 let tests = (
   "SettingsPanel",
   [
     test_case("Settings format", `Quick, settings_format),
     test_case("Incremental evaluation switch", `Quick, incremental_switch),
+    test_case("buttons preserve focus", `Quick, buttons_keep_focus),
     test_case("settings saved before the panel load", `Quick, old_blob),
+    test_case(
+      "view: waiting toggle sets aria-description and title",
+      `Quick,
+      waiting_row_aria_description,
+    ),
   ],
 );

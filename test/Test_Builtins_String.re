@@ -6,7 +6,7 @@ open IdTagged.FreshGrammar;
    down, and in particular that string_search's result is in the same unit
    string_sub consumes. */
 
-let imp_of = (name: string): (DHExp.t => option(DHExp.t)) => {
+let imp_of = (name: string): (DHExp.t => BuiltinsUtil.outcome) => {
   let named = (f: BuiltinsUtil.fn) => String.equal(f.name, name);
   switch (List.find(~f=named, BuiltinsBase.string_fns)) {
   | Some(f) => f.imp
@@ -17,53 +17,56 @@ let imp_of = (name: string): (DHExp.t => option(DHExp.t)) => {
 let call1 = (name: string, arg: string) => imp_of(name, Exp.string(arg));
 let call = (name: string, args) => imp_of(name, Exp.tuple(args));
 
-let as_string = (d: option(DHExp.t)): string =>
+let as_string = (d: BuiltinsUtil.outcome): string =>
   switch (d) {
-  | Some(d) =>
+  | Some(Ok(d)) =>
     switch (DHExp.term_of(d)) {
     | Atom(String(s)) => s
     | _ => failwith("expected a String result, got " ++ DHExp.show(d))
     }
+  | Some(Error(_)) => failwith("builtin raised a dynamic error")
   | None => failwith("builtin did not reduce")
   };
 
-let as_int = (d: option(DHExp.t)): int =>
+let as_int = (d: BuiltinsUtil.outcome): int =>
   switch (d) {
-  | Some(d) =>
+  | Some(Ok(d)) =>
     switch (DHExp.term_of(d)) {
     | Atom(Int(i)) => Bigint.to_int(i) |> Option.value_exn
     | _ => failwith("expected an Int result, got " ++ DHExp.show(d))
     }
+  | Some(Error(_)) => failwith("builtin raised a dynamic error")
   | None => failwith("builtin did not reduce")
   };
 
-let as_bool = (d: option(DHExp.t)): bool =>
+let as_bool = (d: BuiltinsUtil.outcome): bool =>
   switch (d) {
-  | Some(d) =>
+  | Some(Ok(d)) =>
     switch (DHExp.term_of(d)) {
     | Atom(Bool(b)) => b
     | _ => failwith("expected a Bool result, got " ++ DHExp.show(d))
     }
+  | Some(Error(_)) => failwith("builtin raised a dynamic error")
   | None => failwith("builtin did not reduce")
   };
 
-let as_strings = (d: option(DHExp.t)): list(string) =>
+let as_strings = (d: BuiltinsUtil.outcome): list(string) =>
   switch (d) {
-  | Some(d) =>
+  | Some(Ok(d)) =>
     switch (DHExp.term_of(d)) {
-    | ListLit((ds, _)) => List.map(~f=d => as_string(Some(d)), ds)
+    | ListLit((ds, _)) => List.map(~f=d => as_string(Some(Ok(d))), ds)
     | _ => failwith("expected a list result, got " ++ DHExp.show(d))
     }
+  | Some(Error(_)) => failwith("builtin raised a dynamic error")
   | None => failwith("builtin did not reduce")
   };
 
-let is_index_error = (d: option(DHExp.t)): bool =>
-  Option.exists(d, ~f=d =>
-    switch (DHExp.term_of(d)) {
-    | DynamicErrorHole(_, IndexOutOfBounds) => true
-    | _ => false
-    }
-  );
+let is_index_error = (d: BuiltinsUtil.outcome): bool =>
+  switch (d) {
+  | Some(Error(IndexOutOfBounds)) => true
+  | Some(Error(_) | Ok(_))
+  | None => false
+  };
 
 let grin = "\xF0\x9F\x98\x80"; /* U+1F600 */
 let family = "\xF0\x9F\x91\xA8\xE2\x80\x8D\xF0\x9F\x91\xA9\xE2\x80\x8D\xF0\x9F\x91\xA7\xE2\x80\x8D\xF0\x9F\x91\xA6"; /* ZWJ family */
@@ -179,6 +182,14 @@ let search_tests = {
           3,
           as_int(search("a", grin ++ "a" ++ grin ++ "a", 2)),
         );
+      },
+    ),
+    test_case(
+      "string_search finds the end anchor only up to the last boundary",
+      `Quick,
+      () => {
+        check(int, "at end", 3, as_int(search("$", "abc", 3)));
+        check(int, "past end", -1, as_int(search("$", "abc", 4)));
       },
     ),
     test_case(
@@ -487,14 +498,7 @@ let clusters_agree = (s, clusters, i, len) => {
   let result = imp_of("string_sub", args);
   let slice =
     if (i < 0 || len < 0 || i + len > n) {
-      let op = Exp.ap(Forward, Exp.builtin_fun("string_sub"), args);
-      check(
-        Test_Evaluator_Prelude.dhexp_typ,
-        "bad slice",
-        Exp.dynamic_error_hole(op, IndexOutOfBounds),
-        Option.value_exn(result),
-      );
-      true;
+      is_index_error(result);
     } else {
       String.equal(
         as_string(result),

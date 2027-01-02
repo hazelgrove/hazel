@@ -22,6 +22,10 @@ module Model = {
     show_debug_panel: bool,
     explainThis: ExplainThisModel.Settings.t,
     sidebar: SidebarModel.Settings.t,
+    sidebar_width: int,
+    /* Until the first explicit choice, show it where there is room. */
+    outline_visible: option(bool),
+    outline_width: int,
     [@sexp.default false]
     quiver_flagpole: bool,
     quiver: bool, /* Show completion visualization (quiver arrows) */
@@ -29,7 +33,6 @@ module Model = {
     agent_globals: AgentGlobals.Model.t,
     line_numbers: bool,
     relative_line_numbers: bool,
-    cap_undo_stack: bool,
     show_row_lines: bool,
     show_incremental_deco: bool,
     /* Shortcut overrides derived from the Shortcuts config slide: a
@@ -38,6 +41,9 @@ module Model = {
        (NinjaKeys.initialize), so it survives palette rebuilds and reloads. */
     shortcut_overrides: list((string, option(string))),
     simple_indication: bool,
+    /* the ⇓ toggle: a Scratch or Documentation program's value in a
+       drawer after the program */
+    tail_probe: bool,
   };
 
   let init = {
@@ -102,17 +108,20 @@ module Model = {
       worker_encodings: [WorkerServer.Marshal],
       settings_folded: ["Stepper", "Developer"],
     },
+    sidebar_width: 400,
+    outline_visible: None,
+    outline_width: 224,
     quiver_flagpole: false,
     quiver: true, /* On by default (andrew 2026-07-09) */
     autoprobe_mode: Off,
     agent_globals: AgentGlobals.init(),
     line_numbers: false,
     relative_line_numbers: false,
-    cap_undo_stack: false,
     show_row_lines: false,
     show_incremental_deco: false,
     shortcut_overrides: [],
     simple_indication: false,
+    tail_probe: true,
   };
 
   /* Keep the persisted fields compatible with existing preferences, while
@@ -157,6 +166,16 @@ module Model = {
   type persistent = t;
 };
 
+/* Only the show-all preference outlives the links on the current page. */
+let clear_link_targets =
+    (highlight: ExplainThisModel.Settings.highlight)
+    : ExplainThisModel.Settings.highlight =>
+  switch (highlight) {
+  | All => All
+  | NoHighlight
+  | One(_, _, _) => NoHighlight
+  };
+
 module Store = {
   exception Unsupported_format(string);
 
@@ -176,12 +195,23 @@ module Store = {
     /* The settings record is also the settings section of Export All.
        Check its format before decoding any preferences. */
     let format = Sexplib.Sexp.List([Atom("format"), Atom(version)]);
-    let sexp_of_t = settings =>
-      switch (Model.sexp_of_persistent(settings)) {
+    let sexp_of_t = (settings: t) => {
+      let explainThis = settings.explainThis;
+      let highlight = clear_link_targets(explainThis.highlight);
+      switch (
+        Model.sexp_of_persistent({
+          ...settings,
+          explainThis: {
+            ...explainThis,
+            highlight,
+          },
+        })
+      ) {
       | List(fields) => Sexplib.Sexp.List([format, ...fields])
       /* The derived serializer for the settings record emits a field list. */
       | Atom(_) => assert(false)
       };
+    };
     let t_of_sexp = (data: Sexplib.Sexp.t) =>
       switch (data) {
       | List([header, ...fields]) when Sexplib.Sexp.equal(header, format) =>
@@ -194,8 +224,12 @@ module Store = {
     let default = () => Model.init;
   });
 
-  /* An unreadable import must leave the user's current preferences intact. */
-  let import = data => save(deserialize(data, reject));
+  /* Validate the settings before Import All saves even the outgoing page. */
+  let import = (~before=() => (), data) => {
+    let settings = deserialize(data, reject);
+    before();
+    save(settings);
+  };
   let export = () => serialize(load());
 };
 
@@ -237,6 +271,9 @@ module Update = {
     | ShowDebugPanel
     | Evaluation(evaluation)
     | Sidebar(SidebarModel.Settings.action)
+    | SidebarWidth(int)
+    | ShowOutline(bool)
+    | OutlineWidth(int)
     | ExplainThis(ExplainThisModel.Settings.action)
     | DisplayWarnings
     | ShowImplicitQuantifiers
@@ -247,11 +284,16 @@ module Update = {
     | SampleStickyInPlace
     | ToggleLineNumbers
     | ToggleRelativeLineNumbers
-    | CapUndoStack
     | ShowRowLines
     | ShowIncrementalDeco
     | SetShortcutOverrides(list((string, option(string))))
-    | SimpleIndication;
+    | SimpleIndication
+    | TailProbe;
+
+  /* Checking a choice enables its prerequisites. Unchecking it leaves
+     them alone, even when the choice was waiting for them. */
+  let prerequisite_after_toggle = (~chosen, prerequisite) =>
+    !chosen || prerequisite;
 
   /* `mode` is the current editor mode, whose sidebar ToggleShow and
      SwitchPanel act on. */
@@ -265,20 +307,34 @@ module Update = {
       : Updated.t(Model.t) => {
     (
       switch (action) {
+      | SidebarWidth(width) => {
+          ...settings,
+          sidebar_width: width,
+        }
+      | ShowOutline(visible) => {
+          ...settings,
+          outline_visible: Some(visible),
+        }
+      | OutlineWidth(width) => {
+          ...settings,
+          outline_width: width,
+        }
       | Statics => {
           ...settings,
           core: {
             ...settings.core,
             statics: !settings.core.statics,
-            assist: !settings.core.statics,
-            dynamics: !settings.core.statics && settings.core.dynamics,
           },
         }
       | Elaborate => {
           ...settings,
           core: {
             ...settings.core,
-            statics: !settings.core.elaborate || settings.core.statics,
+            statics:
+              prerequisite_after_toggle(
+                ~chosen=settings.core.elaborate,
+                settings.core.statics,
+              ),
             elaborate: !settings.core.elaborate,
           },
         }
@@ -286,7 +342,11 @@ module Update = {
           ...settings,
           core: {
             ...settings.core,
-            statics: !settings.core.dynamics || settings.core.statics,
+            statics:
+              prerequisite_after_toggle(
+                ~chosen=settings.core.dynamics,
+                settings.core.statics,
+              ),
             dynamics: !settings.core.dynamics,
           },
         }
@@ -294,9 +354,16 @@ module Update = {
           ...settings,
           core: {
             ...settings.core,
-            /* Turning on probe_all requires dynamics to be on */
-            dynamics: !settings.core.probe_all || settings.core.dynamics,
-            statics: !settings.core.probe_all || settings.core.statics,
+            statics:
+              prerequisite_after_toggle(
+                ~chosen=settings.core.probe_all,
+                settings.core.statics,
+              ),
+            dynamics:
+              prerequisite_after_toggle(
+                ~chosen=settings.core.probe_all,
+                settings.core.dynamics,
+              ),
             probe_all: !settings.core.probe_all,
           },
         }
@@ -304,6 +371,16 @@ module Update = {
           ...settings,
           core: {
             ...settings.core,
+            statics:
+              prerequisite_after_toggle(
+                ~chosen=settings.core.incremental_eval,
+                settings.core.statics,
+              ),
+            dynamics:
+              prerequisite_after_toggle(
+                ~chosen=settings.core.incremental_eval,
+                settings.core.dynamics,
+              ),
             incremental_eval: !settings.core.incremental_eval,
           },
         }
@@ -332,7 +409,11 @@ module Update = {
           ...settings,
           core: {
             ...settings.core,
-            statics: !settings.core.assist || settings.core.statics,
+            statics:
+              prerequisite_after_toggle(
+                ~chosen=settings.core.assist,
+                settings.core.statics,
+              ),
             assist: !settings.core.assist,
           },
         }
@@ -347,6 +428,11 @@ module Update = {
           ...settings,
           core: {
             ...settings.core,
+            statics:
+              prerequisite_after_toggle(
+                ~chosen=settings.core.display_warnings,
+                settings.core.statics,
+              ),
             display_warnings: !settings.core.display_warnings,
           },
         }
@@ -567,11 +653,32 @@ module Update = {
         let highlight: ExplainThisModel.Settings.highlight =
           switch (a, settings.explainThis.highlight) {
           | (Toggle, All) => NoHighlight
-          | (Toggle, _) => All
-          | (Hover(_), All) => All
-          | (Hover(id), _) => One(id)
-          | (UnsetHover, All) => All
-          | (UnsetHover, _) => NoHighlight
+          | (Toggle, NoHighlight | One(_, _, _)) => All
+          | (Clear, highlight) => clear_link_targets(highlight)
+          | (Enter(_, _) | Leave(_), All) => All
+          | (Leave(_), NoHighlight) => NoHighlight
+          | (Enter(input, id), NoHighlight) => One(input, id, None)
+          | (Enter(input, id), One(active, current, other)) =>
+            One(
+              input,
+              id,
+              Poly.equal(input, active) ? other : Some(current),
+            )
+          | (Leave(input), One(active, current, other)) =>
+            if (!Poly.equal(input, active)) {
+              One(active, current, None);
+            } else {
+              switch (other) {
+              | None => NoHighlight
+              | Some(id) =>
+                let remaining: ExplainThisModel.Settings.input =
+                  switch (active) {
+                  | Pointer => Focus
+                  | Focus => Pointer
+                  };
+                One(remaining, id, None);
+              };
+            }
           };
         let explainThis = {
           ...settings.explainThis,
@@ -649,10 +756,6 @@ module Update = {
           ...settings,
           relative_line_numbers: !settings.relative_line_numbers,
         }
-      | CapUndoStack => {
-          ...settings,
-          cap_undo_stack: !settings.cap_undo_stack,
-        }
       | ShowRowLines => {
           ...settings,
           show_row_lines: !settings.show_row_lines,
@@ -669,15 +772,60 @@ module Update = {
           ...settings,
           simple_indication: !settings.simple_indication,
         }
+      | TailProbe => {
+          ...settings,
+          tail_probe: !settings.tail_probe,
+        }
       }
     )
     |> Updated.return(
          ~scroll=Never,
+         /* The sample menu lives entirely in the view. Opening it
+            changes neither the program nor the owner of a measurement. */
+         ~is_edit=
+           switch (action) {
+           | SampleStickyInPlace => false
+           | _ => true
+           },
          ~historic=
            switch (action) {
-           /* Only opening or closing the stepper settings is outside history. */
+           | SampleStickyInPlace
+           | SidebarWidth(_)
+           | OutlineWidth(_)
+           | ShowOutline(_)
            | Evaluation(ShowSettings) => false
-           | _ => true
+           | Captions
+           | SecondaryIcons
+           | Statics
+           | Dynamics
+           | IncrementalEval
+           | ProbeAll
+           | AutoReindent
+           | FormatShortcut(_)
+           | SelectionChunkiness
+           | Assist
+           | Elaborate
+           | Benchmark
+           | ContextInspector
+           | InstructorMode
+           | ShowLogPanel
+           | ShowDebugPanel
+           | Evaluation(_)
+           | Sidebar(_)
+           | ExplainThis(_)
+           | DisplayWarnings
+           | ShowImplicitQuantifiers
+           | FlipAnimations
+           | CompletionDisplay(_)
+           | AutoprobeMode
+           | SetAutoprobe(_)
+           | TailProbe
+           | ToggleLineNumbers
+           | ToggleRelativeLineNumbers
+           | ShowRowLines
+           | ShowIncrementalDeco
+           | SetShortcutOverrides(_)
+           | SimpleIndication => true
            },
        );
   };

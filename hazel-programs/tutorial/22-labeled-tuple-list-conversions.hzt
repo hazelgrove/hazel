@@ -2,12 +2,12 @@
 Tuple Structural Operations / Labeled Tuple List Conversions
 
 @flags
-show_report version=1 id=e6334292-295b-4d50-bbaf-f762cc6fd351
+show_report version=2 id=e6334292-295b-4d50-bbaf-f762cc6fd351
 
 @prompt
 To aid in the dynamic processing and generation of labeled tuples, Hazel provides two operations for converting between labeled tuples and lists.
 
-### to_lvs : ? -> [(label=String, value=?)]
+### to_lvs : Any -> [(label=String, value=Any)]
 Turns a labeled tuple into a list of label/value pairs.
 
 ```hazel
@@ -15,9 +15,9 @@ let t = (length=3, width=5, height=7) in
 to_lvs(t)
 ```
 
-If the types of the values are consistent, this will give the combined type of all the values; otherwise it falls back to the unknown type `?`.
+If the fields have compatible types, Hazel combines them. Otherwise the values have type `Any`.
 
-### from_lvs : [(label=String, value=?)] -> ?
+### from_lvs : [(label=String, value=Any)] -> Any
 The inverse of `to_lvs`. Takes a list of label/value pairs and returns a labeled tuple.
 
 ```hazel
@@ -30,31 +30,31 @@ from_lvs(dimensions)
 
 ### Gradually typed
 
-Because Hazel is gradually typed and has the unknown type `?` (a type hole represented by a hexagon), lists with inconsistent element types can be used to build a labeled tuple with inconsistent values dynamically.
+Use `Any` for the value field so that the same list can hold both names and ages.
 
 ```hazel
-let attributes : [(label=String, value= )] = [(label="first_name", value="George"), (label="last_name", value="Patel"), (label="age", value=32)] in
+let attributes : [(label=String, value=Any)] = [(label="first_name", value="George"), (label="last_name", value="Patel"), (label="age", value=32)] in
 from_lvs(attributes)
 
 ```
 
 
-### Unknown type for arbitrary tuples
+### Dynamic types for arbitrary tuples
 
-Hazel does not provide a way to give an arbitrary tuple a concrete type annotation, so the `t` parameter uses the unknown type `?` — similar to `any` in TypeScript or `Any` in Python. The update function `fn` similarly takes `?` and returns `?` for the same reason.
+The tuple can have any fields, so give `t` the type `Any`. The update function can change the type of a field, so give it the type `Any -> Any`.
 
 # Task
 
 Implement the function:
 
 ```hazelnostatics
-update_entry : (?, String -> Bool, (? -> ?)) -> ?
+update_entry : (Any, String -> Bool, (Any -> Any)) -> Any
 ```
 
 `update_entry(tuple, label_predicate, update_fn)`:
-- `tuple` — a labeled tuple (typed as `?`).
+- `tuple` — a labeled tuple (typed as `Any`).
 - `label_predicate` — a function `String -> Bool` that determines which labels should be updated.
-- `update_fn` — a function `? -> ?` applied to the values of all matching entries.
+- `update_fn` — a function `Any -> Any` applied to the values of all matching entries.
 
 Apply `update_fn` to every value whose label satisfies `label_predicate`.
 
@@ -73,8 +73,8 @@ Convert the tuple to a list, map over the list to update the relevant entries, t
 @reference
 ### to_lvs
 ```hazelnostatics
-to_lvs : ? -> [
-  (label=String, value=?)
+to_lvs : Any -> [
+  (label=String, value=Any)
 ]
 ```
 
@@ -90,8 +90,8 @@ to_lvs(
 ### from_lvs
 ```hazelnostatics
 from_lvs : [
-  (label=String, value=?)
-] -> ?
+  (label=String, value=Any)
+] -> Any
 ```
 
 ---
@@ -132,7 +132,7 @@ Empty tuple
 
 @code
 let update_entry =
-  fun (t, label_predicate : (String -> Bool), fn : (? -> ?)) ->
+  fun (t : Any, label_predicate : (String -> Bool), fn : (Any -> Any)) ->
     ¿
 in
 update_entry((apple=1, pear=2, avocado=3),
@@ -141,7 +141,7 @@ update_entry((apple=1, pear=2, avocado=3),
 
 @solution
 let update_entry =
-  fun (t, label_predicate : (String -> Bool), fn : (? -> ?)) ->
+  fun (t : Any, label_predicate : (String -> Bool), fn : (Any -> Any)) ->
     t |> to_lvs
     |> map(_, fun e ->
       if label_predicate(e.label)

@@ -33,47 +33,34 @@ module Model = {
     module_name: string,
     prompt: string,
     max_points: int,
+    original_lemmas: Zipper.t,
     cells,
     editing_flags,
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
-    lemmas: CellEditor.Model.persistent,
+    [@sexp.option]
+    lemmas: option(PersistentZipper.t),
+    lemmas_result: EvalResult.Model.persistent,
     theorem: EvalResult.Model.persistent,
   };
 
   let persist = (model: t): persistent => {
-    lemmas: model.cells.lemmas |> CellEditor.Model.persist,
+    lemmas:
+      PersistentZipper.persist_changed(
+        ~text_only=true,
+        ~original=model.original_lemmas,
+        model.cells.lemmas.editor.editor.state.zipper,
+      ),
+    lemmas_result: EvalResult.Model.persist(model.cells.lemmas.result),
     theorem: model.cells.theorem.result |> EvalResult.Model.persist,
-  };
-
-  let unpersist =
-      (~settings, spec: TheoremExercise.spec, persistent: persistent): t => {
-    {
-      id: spec.id,
-      title: spec.title,
-      module_name: spec.module_name,
-      prompt: spec.prompt,
-      max_points: spec.max_points,
-      cells: {
-        prelude:
-          CellEditor.Model.mk(Editor.Model.mk(spec.prelude, ~root=Exp)),
-        lemmas: persistent.lemmas |> CellEditor.Model.unpersist(~settings),
-        theorem: {
-          editor:
-            CellEditor.Model.mk(Editor.Model.mk(spec.theorem, ~root=Exp)).
-              editor,
-          result: persistent.theorem |> EvalResult.Model.unpersist,
-        },
-      },
-      editing_flags: editing_flags_false,
-    };
   };
 
   let of_spec = (spec: TheoremExercise.spec): t => {
     {
       id: spec.id,
+      original_lemmas: spec.lemmas,
       title: spec.title,
       module_name: spec.module_name,
       prompt: spec.prompt,
@@ -86,6 +73,35 @@ module Model = {
           CellEditor.Model.mk(Editor.Model.mk(spec.theorem, ~root=Exp)),
       },
       editing_flags: editing_flags_false,
+    };
+  };
+
+  let unpersist = (spec: TheoremExercise.spec, persistent: persistent): t => {
+    let lemmas =
+      Option.value_map(
+        persistent.lemmas,
+        ~default=spec.lemmas,
+        ~f=PersistentZipper.unpersist(~root=Exp),
+      );
+    let model =
+      of_spec({
+        ...spec,
+        lemmas,
+      });
+    {
+      ...model,
+      original_lemmas: spec.lemmas,
+      cells: {
+        ...model.cells,
+        lemmas: {
+          ...model.cells.lemmas,
+          result: EvalResult.Model.unpersist(persistent.lemmas_result),
+        },
+        theorem: {
+          ...model.cells.theorem,
+          result: EvalResult.Model.unpersist(persistent.theorem),
+        },
+      },
     };
   };
 
@@ -102,12 +118,6 @@ module Model = {
     };
   };
 
-  let export_module = (model: t): string => {
-    let prefix = "let exercise : Exercise.t = Theorem\n";
-    let spec = spec_of_t(model);
-    prefix ++ TheoremExercise.show_spec(spec) ++ "\n";
-  };
-
   /* That the lemmas change what the goal means */
   let redefinitions = (model: t): option(list(Redefinitions.part)) => {
     let { term: scratch, info_map, _ }: CachedStatics.t =
@@ -117,6 +127,16 @@ module Model = {
       ~scratch,
       info_map,
     );
+  };
+
+  let map_editors =
+      (~cell: CellEditor.Model.t => CellEditor.Model.t, model: t): t => {
+    ...model,
+    cells: {
+      prelude: cell(model.cells.prelude),
+      lemmas: cell(model.cells.lemmas),
+      theorem: cell(model.cells.theorem),
+    },
   };
 
   /* Editors whose problems should appear in the Problems sidebar. All three
@@ -236,6 +256,7 @@ module Update = {
             switch (action) {
             | MainEditor(a) =>
               Option.is_some(CodeSelectable.Update.convert_action(a))
+            | DrawerRows(_, _) => true
             | ResultAction(a) => EvalResult.Update.applies_to_read_only(a)
             }
           ) =>
@@ -286,13 +307,9 @@ module Update = {
           theorem: new_cell,
         },
       };
-    | Theorem(ResultAction(action)) =>
+    | Theorem((ResultAction(_) | DrawerRows(_)) as action) =>
       let* new_cell =
-        CellEditor.Update.update(
-          ~settings,
-          ResultAction(action),
-          model.cells.theorem,
-        );
+        CellEditor.Update.update(~settings, action, model.cells.theorem);
       {
         ...model,
         cells: {

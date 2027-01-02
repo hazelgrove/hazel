@@ -484,8 +484,7 @@ let take_step = (step: EvalObj.t) => {
      implicit `TypFun` or an implicit `TypAp` to a plain `Constructor`). */
   let next_expr =
     EvalCtx.compose(step.ctx, next_expr)
-    |> Substitution.in_exp(Environment.empty)
-    |> Exp.replace_all_ids;
+    |> Substitution.with_fresh_ids(Environment.empty);
   next_expr;
 };
 
