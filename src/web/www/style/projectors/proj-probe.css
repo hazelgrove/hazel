@@ -1195,3 +1195,46 @@ body.sample-resizing * {
   position: static;
   display: inline-block;
 }
+
+/* The same disclosure controls in drawers and inspectors. */
+.fold-outline {
+  padding-inline-start: 1.5ch;
+  font-family: var(--code-font);
+  white-space: pre;
+}
+.fold-outline .fold-row {
+  position: relative;
+}
+.fold-outline .fold-kids {
+  padding-left: 2ch;
+}
+.fold-outline .fold-pretty {
+  display: inline-block;
+  vertical-align: top;
+}
+.fold-outline .fold-head {
+  cursor: pointer;
+  pointer-events: auto;
+  border-radius: 2px;
+}
+.fold-outline .fold-head:focus-visible {
+  outline: 1.5px solid var(--border-error);
+}
+.fold-outline .fold-caret {
+  position: absolute;
+  left: -1.5ch;
+  width: 1.5ch;
+  text-align: center;
+  color: var(--text-strong);
+}
+.fold-outline .fold-head:hover {
+  background-color: var(--surface-highlight);
+}
+.fold-outline .fold-caret::before {
+  content: attr(data-caret);
+}
+/* This layer contains real labels, punctuation and values, not only
+   secondary spaces between coloured code tokens. */
+.code.fold-outline > .code-text {
+  color: var(--text-default);
+}

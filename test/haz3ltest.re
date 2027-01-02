@@ -155,6 +155,7 @@ let suites =
       Test_TableTransforms.tests,
       Test_RichProbeRegistry.tests,
       Test_ProbeDrawer.tests,
+      Test_ValueOutline.tests,
       Test_FloatingMenus.tests,
     ]
     @ Test_PrettyPrint.tests

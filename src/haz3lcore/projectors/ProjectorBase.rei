@@ -14,6 +14,7 @@ type utility = {
   seg_to_term: Base.segment => option(Language.Any.t),
   /* Whether implicit quantifiers / type instantiations are shown */
   show_implicit_quantifiers: bool,
+  term_to_seg: (~inline: bool, Language.Any.t) => Base.segment,
   exp_to_seg: (~inline: bool, Language.Exp.t) => Base.segment,
   label_to_seg: (~inline: bool, Language.Label.t) => Base.segment,
   seg_to_string: Base.segment => string,

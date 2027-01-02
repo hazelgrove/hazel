@@ -15,31 +15,52 @@ let fast_copy: (Id.t, t) => t = IdTagged.fast_copy;
 
 let mk = (ids, term): t => IdTagged.mk_internal(ids, term);
 
-let strip_ascriptions = {
+let strip_pat_ascriptions = {
   let rec pat = (continue, p: Pat.t) =>
     switch (p.term) {
     | Asc(inner, _) => pat(continue, inner)
     | _ => continue(p)
     };
+  pat;
+};
+
+let strip_exp_ascriptions = {
   let rec exp = (continue, e: Exp.t) =>
     switch (e.term) {
     | Asc(inner, _) => exp(continue, inner)
     | _ => continue(e)
     };
+  exp;
+};
+
+/* A signature declares a value by its type. The colon in a SigLet
+   is part of that declaration, even when casts are hidden. */
+let strip_sig_ascriptions = (continue, item: Sig.t) =>
+  switch (item.term) {
+  | SigLet(_) => item
+  | SigType(_)
+  | SigModule(_)
+  | SigHole(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => continue(item)
+  };
+
+let strip_ascriptions =
   map_term(
-    ~f_pat=pat,
-    ~f_exp=exp,
-    /* A signature declares a value by its type. The colon in a SigLet
-       is part of that declaration, even when casts are hidden. */
-    ~f_sig=
-      (continue, item) =>
-        switch (item.term) {
-        | SigLet(_) => item
-        | _ => continue(item)
-        },
+    ~f_pat=strip_pat_ascriptions,
+    ~f_exp=strip_exp_ascriptions,
+    ~f_sig=strip_sig_ascriptions,
     _,
   );
-};
+
+let strip_mod_ascriptions: Mod.t => Mod.t =
+  Mod.map_term(
+    ~f_pat=strip_pat_ascriptions,
+    ~f_exp=strip_exp_ascriptions,
+    ~f_sig=strip_sig_ascriptions,
+    _,
+  );
 
 let assign_name_if_none = (t, name) =>
   map_fn_name(

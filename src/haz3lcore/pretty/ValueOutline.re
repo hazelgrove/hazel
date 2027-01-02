@@ -1,0 +1,214 @@
+/* Andrew Blinn's drawer outline (#2865). Paths identify occurrences, so two
+   uses of a shared subtree can be opened independently. A source supplies
+   a bounded one-line printer and one level of children on demand. */
+open Util;
+
+module Paths = Stdlib.Map.Make(String);
+type choice =
+  | Open(bool)
+  | Show(int);
+type folds = {
+  opened: Paths.t(bool),
+  shown: Paths.t(int),
+};
+let no_folds = {
+  opened: Paths.empty,
+  shown: Paths.empty,
+};
+let change = (folds, key, choice) =>
+  switch (choice) {
+  | Open(b) => {
+      ...folds,
+      opened: Paths.add(key, b, folds.opened),
+    }
+  | Show(n) => {
+      ...folds,
+      shown: Paths.add(key, n, folds.shown),
+    }
+  };
+
+let ellipsis = "…";
+let count_note = n => ellipsis ++ "+" ++ string_of_int(n);
+let cols = Unicode.Width.columns_of_string;
+let child_key = (key, i) =>
+  String.is_empty(key) ? string_of_int(i) : key ++ "." ++ string_of_int(i);
+
+/* The count may walk a list spine. Taking a page neither allocates a node
+   for the tail nor asks a printer about its members. */
+type node = {
+  inline: int => option(string),
+  shape,
+}
+and shape =
+  | Leaf(int => Segment.t)
+  | Group(group)
+and group = {
+  opener: string,
+  closer: string,
+  separator: string,
+  count: Lazy.t(int),
+  take: int => list((string, node)),
+};
+let leaf = (~inline, pretty) => {
+  inline,
+  shape: Leaf(pretty),
+};
+let group = (~inline, ~opener, ~closer, ~separator, ~child, items) => {
+  inline,
+  shape:
+    Group({
+      opener,
+      closer,
+      separator,
+      count: lazy(List.length(items)),
+      take: n => List.take(items, n) |> List.map(~f=child),
+    }),
+};
+
+type body =
+  | Text(string)
+  | Summary(string, string)
+  | Pretty(string, Segment.t, int)
+  | More(string, int, int);
+
+type out =
+  | Row(string, body, string)
+  | Block(block)
+and block = {
+  key: string,
+  label: string,
+  opener: string,
+  kids: list(out),
+  closer: string,
+  suffix: string,
+};
+
+let rec rows = (o: out): int =>
+  switch (o) {
+  | Row(_, Pretty(_, _, r), _) => max(1, r)
+  | Row(_, Text(_) | Summary(_) | More(_), _) => 1
+  | Block(b) =>
+    List.fold_left(~f=(acc, k) => acc + rows(k), ~init=2, b.kids)
+  };
+
+let row_count = seg =>
+  Measured.of_segment(seg, ProjectorCore.Shape.Map.empty, Id.Map.empty)
+  |> Measured.total_rows;
+
+let flat = (n, room) =>
+  room < 1 ? None : Option.filter(n.inline(room), ~f=s => cols(s) <= room);
+
+/* The cost of opening a group is its children and its closing delimiter.
+   Spend rows breadth first. A long root gets a prefix and a count. No trial
+   layouts of the hidden suffix or of a folded group's children. */
+let fit = (~width, ~rows, ~folds, root) => {
+  let queue = Queue.create();
+  let remaining = ref(rows - 1);
+  let base = ref(no_folds);
+  Queue.enqueue(queue, ("", root, 0, width));
+  while (remaining^ > 0 && !Queue.is_empty(queue)) {
+    let (key, n, indent, room) = Queue.dequeue_exn(queue);
+    switch (n.shape) {
+    | Leaf(_) => ()
+    | Group(g)
+        when
+          Poly.(Paths.find_opt(key, folds.opened) != Some(false))
+          && Option.is_none(flat(n, room)) =>
+      let count = Lazy.force(g.count);
+      let whole = count + 1 <= remaining^;
+      let shown = whole ? count : String.is_empty(key) ? remaining^ - 2 : 0;
+      if (shown > 0) {
+        base := change(base^, key, Open(true));
+        if (!whole) {
+          base := change(base^, key, Show(shown));
+        };
+        remaining := remaining^ - (whole ? count + 1 : shown + 2);
+        if (remaining^ > 0) {
+          List.iteri(
+            g.take(shown),
+            ~f=(i, (label, child)) => {
+              let end_cols = i == count - 1 ? 0 : cols(g.separator);
+              let room = width - indent - 2 - cols(label) - end_cols;
+              Queue.enqueue(
+                queue,
+                (child_key(key, i), child, indent + 2, room),
+              );
+            },
+          );
+        };
+      };
+    | Group(_) => ()
+    };
+  };
+  base^;
+};
+
+let layout = (~width, ~rows, ~folds, root) => {
+  let base = fit(~width, ~rows, ~folds, root);
+  let chunk = max(1, rows - 3);
+  let rec emit = (key, indent, label, n, suffix) => {
+    let room = width - indent - cols(label) - cols(suffix);
+    let auto = Paths.mem(key, base.opened);
+    let choice = Paths.find_opt(key, folds.opened);
+    let opened = Option.value(choice, ~default=auto);
+    let row = body => Row(label, body, suffix);
+    switch (n.shape) {
+    | Group(g) when opened =>
+      let count = Lazy.force(g.count);
+      let limit =
+        Paths.find_opt(key, base.shown)
+        |> Option.value(~default=auto ? count : chunk);
+      let shown =
+        min(
+          count,
+          max(
+            limit,
+            Option.value(Paths.find_opt(key, folds.shown), ~default=0),
+          ),
+        );
+      let kids =
+        List.mapi(g.take(shown), ~f=(i, (label, child)) => {
+          emit(
+            child_key(key, i),
+            indent + 2,
+            label,
+            child,
+            i == count - 1 ? "" : g.separator,
+          )
+        });
+      let more =
+        shown < count
+          ? [
+            Row(
+              "",
+              More(key, count - shown, min(count, shown + chunk)),
+              "",
+            ),
+          ]
+          : [];
+      Block({
+        key,
+        label,
+        opener: g.opener,
+        kids: kids @ more,
+        closer: g.closer,
+        suffix,
+      });
+    | Group(g) =>
+      let brief = () => g.opener ++ ellipsis ++ g.closer;
+      let summary =
+        Poly.(choice == Some(false))
+          ? brief() : Option.value_or_thunk(flat(n, room), ~default=brief);
+      row(Summary(key, summary));
+    | Leaf(pretty) =>
+      switch (flat(n, room)) {
+      | Some(s) => row(Text(s))
+      | None when opened || String.is_empty(key) && Option.is_none(choice) =>
+        let seg = pretty(max(20, room));
+        row(Pretty(key, seg, row_count(seg)));
+      | None => row(Summary(key, ellipsis))
+      }
+    };
+  };
+  emit("", 0, "", root, "");
+};

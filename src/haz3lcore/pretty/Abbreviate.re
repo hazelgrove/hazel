@@ -125,6 +125,7 @@ let hole = (x: Any.t): Any.t =>
 let as_exp = x => Option.value_exn(Any.is_exp(x));
 let as_pat = x => Option.value_exn(Any.is_pat(x));
 let as_typ = x => Option.value_exn(Any.is_typ(x));
+let as_mod = x => Option.value_exn(Any.is_mod(x));
 
 /* The continuation from TermBase already knows how to rebuild each form.
    Enter the root once and stop at each immediate child. */
@@ -1188,3 +1189,17 @@ let abbreviate_typ = (~render, ~available=12, t) => {
     shorten(~render=x => render(as_typ(x)), available, Typ(t));
   (as_typ(x), w);
 };
+
+/* A drawer shows the actual function, including its body. Only the
+   one-line probe may substitute <function>. Bound the syntax before
+   stripping casts, just as for the larger drawer's block printer. */
+let whole_value = (~show_implicit_quantifiers, ~limit, e) => {
+  let e =
+    show_implicit_quantifiers ? e : ImplicitQuantification.strip_exp_head(e);
+  whole(~cleanup=Syntax, limit, Exp(e))
+  |> Option.map(~f=t => DHExp.strip_ascriptions(as_exp(t)));
+};
+
+let whole_mod = (~limit, m) =>
+  whole(~cleanup=Syntax, limit, Mod(m))
+  |> Option.map(~f=t => DHExp.strip_mod_ascriptions(as_mod(t)));

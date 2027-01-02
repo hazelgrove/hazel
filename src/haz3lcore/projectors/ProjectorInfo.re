@@ -64,6 +64,7 @@ let make_utility =
   let seg_to_string = Printer.of_segment(~holes="?");
   {
     show_implicit_quantifiers,
+    term_to_seg: (~inline, any) => term_to_seg(inline, any),
     exp_to_seg: (~inline, exp) => term_to_seg(inline, Exp(exp)),
     label_to_seg: (~inline, label) => term_to_seg(inline, Label(label)),
     seg_to_term,

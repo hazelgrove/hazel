@@ -10,6 +10,7 @@ let renderer_of_model_string: string => option(string);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type action =
   | ChangeLength(int, int)
+  | RefreshOutline
   | ToggleRenderer(option(RichProbe.packed_model))
   | RendererAction(RichProbe.packed_action)
   | ToggleWindowMode

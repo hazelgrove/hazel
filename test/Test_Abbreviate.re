@@ -2206,6 +2206,15 @@ let gen_value = {
       oneof([
         leaf,
         map(E.closure(Environment.empty), inner),
+        map(
+          inner =>
+            E.module_([
+              Mod.fresh(
+                ModVal("N", E.module_([Mod.fresh(ModVal("x", inner))])),
+              ),
+            ]),
+          inner,
+        ),
         map(values, list_size(int_range(0, 5), inner)),
         map(E.tuple, list_size(int_range(1, 4), inner)),
         map(E.parens, inner),
