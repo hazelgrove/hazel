@@ -1,5 +1,4 @@
 let version: int;
-let alert: string => unit;
 let export_message: string;
 let message: string;
 exception Refused;

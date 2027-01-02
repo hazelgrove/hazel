@@ -215,7 +215,7 @@ module Update = {
   let update = (~import_log, ~get_log_and, ~schedule_action, action, model) =>
     try(apply(~import_log, ~get_log_and, ~schedule_action, action, model)) {
     | ExportFormat.Refused =>
-      ExportFormat.alert(ExportFormat.message);
+      JsUtil.alert(ExportFormat.message);
       Updated.return_quiet(model);
     };
 

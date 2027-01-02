@@ -90,7 +90,7 @@ let with_db = (f): unit => {
   request##.onupgradeneeded := on(() => upgrade(request##.result));
   /* Another tab holds a connection to the older version. The browser opens
      the database once that tab is closed. */
-  request##.onblocked := on(() => ExportFormat.alert(blocked_message));
+  request##.onblocked := on(() => Util.JsUtil.alert(blocked_message));
   request##.onerror :=
     on(() => {
       print_endline("ERROR: HazelDB.open");
@@ -98,7 +98,7 @@ let with_db = (f): unit => {
       if (String.equal(Js_of_ocaml.Js.to_string(name), "VersionError")
           && ! told_outdated^) {
         told_outdated := true;
-        ExportFormat.alert(outdated_message);
+        Util.JsUtil.alert(outdated_message);
       };
     });
   request##.onsuccess :=

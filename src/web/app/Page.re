@@ -137,7 +137,7 @@ module Store = {
         )
       ) {
       | exception ExportFormat.Refused =>
-        ExportFormat.alert(ExportFormat.export_message)
+        JsUtil.alert(ExportFormat.export_message)
       | file => JsUtil.download_json(filename, file)
       };
     });

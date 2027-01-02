@@ -6,8 +6,6 @@ let version = 4;
 let message = "This file was exported by a different version of Hazel and can't be imported.";
 let export_message = "Hazel can't read the saved action log. No submission was downloaded.";
 exception Refused;
-let alert = message =>
-  Js_of_ocaml.Dom_html.window##alert(Js_of_ocaml.Js.string(message));
 
 [@deriving yojson]
 type envelope('a) = {
