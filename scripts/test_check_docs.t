@@ -227,6 +227,31 @@ Libraries without internal dependencies or users can stand alone.
   $ unlink src/solo/dune
   $ rmdir src/solo
 
+Library names starting with `graph` and hyphenated Mermaid IDs are preserved.
+
+  $ cp docs/overview.md overview.md.bak
+  $ mkdir src/graph_utils
+  $ echo '(library (name graph_utils))' > src/graph_utils/dune
+  $ sed '/flowchart LR/a\
+  >   graph_utils
+  > ' overview.md.bak > docs/overview.md
+  $ echo '`src/graph_utils`' >> docs/overview.md
+  $ ./check_docs.exe .
+  $ sed '/flowchart LR/a\
+  >   graph_utils\
+  >   graph_ghost
+  > ' overview.md.bak > docs/overview.md
+  $ echo '`src/graph_utils`' >> docs/overview.md
+  $ ./check_docs.exe .
+  docs/overview.md:5: unknown library `graph_ghost` in dependency diagram
+  Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
+  [1]
+  $ unlink src/graph_utils/dune
+  $ rmdir src/graph_utils
+  $ sed -e 's/util --> language/my-node["util"]\n  my-node --> language/' overview.md.bak > docs/overview.md
+  $ ./check_docs.exe .
+  $ mv overview.md.bak docs/overview.md
+
 A destination can start on the next line, and quoting preserves both targets
 and diagnostic lines across inline and reference forms.
 

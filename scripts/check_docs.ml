@@ -966,6 +966,32 @@ let split_arrow line =
   in
   find 0
 
+let is_diagram_header s =
+  let has_kw kw =
+    s = kw
+    || starts_with ~prefix:kw s
+       &&
+       let c = s.[String.length kw] in
+       c = ' ' || c = '\t'
+  in
+  split_arrow s = None && (has_kw "flowchart" || has_kw "graph")
+
+let is_mermaid_id s =
+  let n = String.length s in
+  n > 0
+  && (is_upper s.[0] || is_lower s.[0] || s.[0] = '_')
+  &&
+  let rec loop i =
+    i >= n
+    || (is_upper s.[i]
+       || is_lower s.[i]
+       || is_digit s.[i]
+       || s.[i] = '_'
+       || s.[i] = '-')
+       && loop (i + 1)
+  in
+  loop 1
+
 let extract_first_mermaid_diagram lines =
   let start_line = ref 0 in
   let raw_lines = ref [] in
@@ -986,8 +1012,7 @@ let extract_first_mermaid_diagram lines =
         if
           trimmed <> ""
           && (not (starts_with ~prefix:"%%" trimmed))
-          && (not (starts_with ~prefix:"flowchart" trimmed))
-          && not (starts_with ~prefix:"graph" trimmed)
+          && not (is_diagram_header trimmed)
         then
           match split_arrow trimmed with
           | Some (lhs, rhs) ->
@@ -1003,7 +1028,7 @@ let extract_first_mermaid_diagram lines =
                 arrows := { lineno; src_id; dst_id } :: !arrows
           | None ->
               let id, lbl = parse_node_token trimmed in
-              if is_ident id then (
+              if is_mermaid_id id && id <> "end" then (
                 standalone := (lineno, id) :: !standalone;
                 Option.iter
                   (fun ls -> labels := StringMap.add id ls !labels)
