@@ -54,14 +54,15 @@ let with_literal many = function
    or not, every other typ a BadEntry. The arguments are then the entries of a
    tuple. (Header must be OCaml.) *)
 let sumterm_of_typ (t : typ) : sumterm =
-  (* The lexer gives derivation type names the token of a constructor. *)
-  let is_free name = Option.is_none (Language.BaseAtom.typ_term_of name) in
+  let entry head arg =
+    match name_of_typ head with
+    | Some name -> Variant (name, arg)
+    | None -> BadEntry t
+  in
   match t with
-  | TypVar name when is_free name -> Variant (name, None)
-  | TypParamAp (TypVar name, TypTuple ts) when is_free name ->
-      Variant (name, Some (TupleType ts))
-  | TypParamAp (TypVar name, t) when is_free name -> Variant (name, Some t)
-  | t -> BadEntry t
+  | TypParamAp (head, TypTuple ts) -> entry head (Some (TupleType ts))
+  | TypParamAp (head, arg) -> entry head (Some arg)
+  | head -> entry head None
 
 (* A sum with a leading plus, from what follows the plus: one entry, or a sum
    without the plus, which this then is. A parenthesized sum is a ParenTyp, so
@@ -531,15 +532,7 @@ expIdent:
    `Internal`. As in the editor, each is an ordinary name where an
    expression, pattern or module binder stands. *)
 %inline baseTypName:
-    | INT_TYPE { "Int" }
-    | SINT_TYPE { "SInt" }
-    | NAT_TYPE { "Nat" }
-    | FLOAT_TYPE { "Float" }
-    | BOOL_TYPE { "Bool" }
-    | STRING_TYPE { "String" }
-    | VOID_TYPE { "Void" }
-    | UNKNOWN { "Unknown" }
-    | INTERNAL { "Internal" }
+    | t = baseTyp { Option.value_exn (name_of_typ t) }
 
 (* The same keywords as types. The editor has no base type called `Unknown`
    or `Internal`, so alone each is a type variable. *)
@@ -585,7 +578,7 @@ tupTypeEntry:
 %inline tupleType:
     | OPEN_PAREN; ts = tupleEntries; CLOSE_PAREN { ParenTyp(TupleType(ts)) }
 
-(* Brackets and the in of type and use delimit a type comma themselves. *)
+(* Brackets, member boundaries and the in of type and use delimit a type comma. *)
 %inline delimitedTyp:
     | t = typ { t }
     | ts = tupleEntries { TupleType(ts) }
@@ -1056,13 +1049,13 @@ modItem:
     | LET; i = pat; SINGLE_EQUAL; e = bareTupleExp { ModItemLet(i, e) }
     | LET; p = bareTuplePat; SINGLE_EQUAL; e = bareTupleExp { ModItemLet(p, e) }
     | MODULE; mp = mpat; SINGLE_EQUAL; e = exp { ModItemModule(mp, e) }
-    | TYP; tp = tpat; SINGLE_EQUAL; ty = typ { ModItemType(tp, ty) }
+    | TYP; tp = tpat; SINGLE_EQUAL; ty = delimitedTyp { ModItemType(tp, ty) }
     | e = exp { mod_exp e }
 
 sigItem:
     | QUESTION { SigItemHole }
     | LET; p = pat { SigItemLet p }
-    | TYP; tp = tpat; SINGLE_EQUAL; ty = typ { SigItemType(tp, ty) }
+    | TYP; tp = tpat; SINGLE_EQUAL; ty = delimitedTyp { SigItemType(tp, ty) }
     | TYP; tp = tpat { SigItemTypeAbstract(tp) }
     | MODULE; mp = mpat {
         (* Here a gap can separate signature items, as in {module M:A ⧖ ()}.

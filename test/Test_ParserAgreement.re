@@ -882,6 +882,16 @@ let found = [
 /* These the editor reads as it reads any program, so Menhir must too. */
 let agree = [
   (
+    "a type definition owns its commas up to the next member",
+    [
+      "module M = {type T = Int, Bool} in 1",
+      "module M : {type T = Int, Bool} = {} in 1",
+      "{type T = a=Int, b=Bool -> Int; let x = 1}",
+      "type S = {type T = a=Int, b=Bool -> Int; type U} in 1",
+      "{let x = 1 : Int, true}",
+    ],
+  ),
+  (
     "a call in a type path can take a nested tuple of literals",
     ["x:F((1,2),3).T", "x:F(A,(a=1,b=B.x)).T"],
   ),
