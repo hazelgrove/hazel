@@ -764,8 +764,9 @@ let refine_entries = (~entry, tys, entries, ~f) => {
    conflicts with `ana` as a whole. */
 let refined_where_consistent =
     (~only_conflicts=false, ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
-  /* What each pair of recursive types gave. */
-  let refined_calls: ref(list(((Typ.t, Typ.t), ref(Typ.t)))) = ref([]);
+  /* None while refining this pair, then the type it gave. */
+  let refined_calls: ref(list(((Typ.t, Typ.t), ref(option(Typ.t))))) =
+    ref([]);
   let conflicting = syn =>
     only_conflicts ? Unknown(Internal) |> Typ.temp : syn;
   let rec go = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t =>
@@ -941,9 +942,7 @@ let refined_where_consistent =
         Typ.fast_equal(refined, syn_head) ? syn : refined;
       };
       let once = () => {
-        let same_pair = ((ana, syn)) =>
-          Typ.fast_equal(ana, ana_call) && Typ.fast_equal(syn, syn_call);
-        let same_definitions = ((ana, syn)) => {
+        let same_definitions = (((ana, syn), _)) => {
           let is_one = (a, b) =>
             Option.equal(
               Id.equal,
@@ -952,21 +951,31 @@ let refined_where_consistent =
             );
           is_one(ana, ana_call) && is_one(syn, syn_call);
         };
-        let find = (~f) =>
-          List.find(refined_calls^, ~f=((pair, _)) => f(pair));
-        switch (find(~f=same_pair)) {
-        | Some((_, refined)) => refined^
+        /* As in Typ.grows, only needed arguments matter for a cycle.
+           P([a]) can be P(a) even though each unfolding adds a list.
+           Reuse a completed refinement only at the same spelling. */
+        let same_pair = (((ana, syn), refined) as entry) =>
+          Typ.fast_equal(ana, ana_call)
+          && Typ.fast_equal(syn, syn_call)
+          || Option.is_none(refined^)
+          && same_definitions(entry)
+          && Typ.equal_up_to_aliases(ctx, ana, ana_call)
+          && Typ.equal_up_to_aliases(ctx, syn, syn_call);
+        switch (List.find(refined_calls^, ~f=same_pair)) {
+        | Some((_, refined)) =>
+          Option.value_or_thunk(refined^, ~default=() => conflicting(syn))
         | None
             when
-              Option.is_some(find(~f=same_definitions))
+              List.exists(refined_calls^, ~f=same_definitions)
               && (Typ.grows(ctx, ana_call) || Typ.grows(ctx, syn_call)) =>
           conflicting(syn)
         | None =>
-          let refined = ref(conflicting(syn));
+          let refined = ref(None);
           refined_calls :=
             [((ana_call, syn_call), refined), ...refined_calls^];
-          refined := by_heads();
-          refined^;
+          let result = by_heads();
+          refined := Some(result);
+          result;
         };
       };
       switch (by_arguments) {

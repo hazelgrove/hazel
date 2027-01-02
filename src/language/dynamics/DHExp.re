@@ -282,6 +282,13 @@ let rec constructor_type = (d: t): option(Typ.t) =>
   | _ => None
   };
 
+/* Only an Atom and its Atom type prove a literal cast redundant here. */
+let literal_has_type = (d: t, ty: Typ.t): bool =>
+  switch (term_of(d), Typ.term_of(ty)) {
+  | (Atom(value), Atom(cls)) => Atom.equal_cls(Atom.cls_of_t(value), cls)
+  | _ => false
+  };
+
 /* Atoms are comparable only within the same class. */
 let same_atom_class = (t1: Atom.t, t2: Atom.t): bool =>
   Atom.equal_cls(Atom.cls_of_t(t1), Atom.cls_of_t(t2));
@@ -609,8 +616,16 @@ let rec poly_equal = (d1, d2): option(bool) => {
   | (_, Parens(d2)) => poly_equal(d1, d2)
   | (Projector(_, d1), _) => poly_equal(d1, d2)
   | (_, Projector(_, d2)) => poly_equal(d1, d2)
-  | (Asc(d1, _), _) => poly_equal(d1, d2)
-  | (_, Asc(d2, _)) => poly_equal(d1, d2)
+  | (Asc(d, ty), _)
+      when literal_has_type(strip_wrappers(d), Typ.strip_wrappers(ty)) =>
+    poly_equal(d, d2)
+  | (_, Asc(d, ty))
+      when literal_has_type(strip_wrappers(d), Typ.strip_wrappers(ty)) =>
+    poly_equal(d1, d)
+  /* A cast still present on a final operand has not yielded its value.
+     In particular, a label it is waiting for can change the comparison. */
+  | (Asc(_), _)
+  | (_, Asc(_)) => None
 
   // Comparable forms
   | (Atom(t1), Atom(t2)) =>

@@ -1032,7 +1032,7 @@ let poly_equal_tests = [
     },
   ),
   test_case(
-    "poly_equal: parens and ascriptions are transparent",
+    "poly_equal: parens and a literal’s own type are transparent",
     `Quick,
     () => {
       poly("(1) = 1", Some(true), Exp.parens(Exp.int(1)), Exp.int(1));
@@ -1041,6 +1041,12 @@ let poly_equal_tests = [
         "(1 : Int) = 1",
         Some(true),
         Exp.asc(Exp.int(1), Typ.int()),
+        Exp.int(1),
+      );
+      poly(
+        "(1 : Bool) = 1",
+        None,
+        Exp.asc(Exp.int(1), Typ.bool()),
         Exp.int(1),
       );
       poly("fold(1) = 1", Some(true), fold(Exp.int(1)), Exp.int(1));

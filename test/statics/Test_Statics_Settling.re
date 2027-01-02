@@ -2133,6 +2133,12 @@ let tests = (
       "(rec Q -> abs a -> E + C((Bool, a, Q((a, a)))))(Int)",
     ),
     refines_written(
+      "Refinement recognizes a repeated call at an unused argument",
+      ~ana="(rec P -> abs a -> + C(Int, P([a])))(Int)",
+      ~syn="(rec Q -> abs a -> + C(Bool, Q([a])))(Int)",
+      "(rec Q -> abs a -> +C((Bool, Q([a]))))(Int)",
+    ),
+    refines_written(
       "Refinement keeps a recursive syn that it does not change",
       ~ana="(Int, [Int])",
       ~syn="rec t -> (Bool, [t])",

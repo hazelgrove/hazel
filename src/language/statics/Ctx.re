@@ -96,6 +96,11 @@ type named = {
   ctr_is_newest: bool,
 };
 
+/* A closure may outlive all the bindings in which it was read. Give it
+   the identity of the scope without retaining the bindings themselves. */
+type scope_key = ref(unit);
+let new_scope = entries => (entries, ref());
+
 /* The newest entry of each name among some entries. */
 type names = {
   written: Maps.StringMap.t(named),
@@ -110,7 +115,7 @@ type names = {
      below). */
   type_scope: list(entry),
   /* From the newest binding that can affect a normal form. */
-  normal_scope: list(entry),
+  normal_scope: (list(entry), scope_key),
   /* These entries from the newest that binds a type or a value as this very name,
      and how many they are. */
   bound_at: TyVarMap.t((int, list(entry))),
@@ -148,7 +153,7 @@ let no_names: names = {
   tvars_in_term: TyVarMap.empty,
   livelits: Maps.StringMap.empty,
   type_scope: [],
-  normal_scope: [],
+  normal_scope: new_scope([]),
   bound_at: TyVarMap.empty,
   depth: 0,
 };
@@ -240,7 +245,8 @@ let add_name = (~entries, entry: entry, names: names): names => {
       written,
       type_scope: entries,
       normal_scope:
-        shadows || may_supply_module(v.typ) ? entries : names.normal_scope,
+        shadows || may_supply_module(v.typ)
+          ? new_scope(entries) : names.normal_scope,
       bound_at: bound_at(v.name),
       depth,
     };
@@ -282,7 +288,7 @@ let add_name = (~entries, entry: entry, names: names): names => {
       tvars_in_term:
         TyVarMap.set(names.tvars_in_term, ~key=v.in_term, ~data=v),
       type_scope: entries,
-      normal_scope: entries,
+      normal_scope: new_scope(entries),
       bound_at: bound_at(v.name),
       depth,
     };
@@ -611,7 +617,8 @@ let scope_of = (ctx: t, xs: list(TyVar.t)): list(entry) => {
   )
   |> snd;
 };
-let normal_scope = (ctx: t): list(entry) => names(ctx).normal_scope;
+let normal_scope = (ctx: t): list(entry) => fst(names(ctx).normal_scope);
+let normal_scope_key = (ctx: t): scope_key => snd(names(ctx).normal_scope);
 
 /* [retail(~from, ~onto)] maps a ctx that extends FROM (physically: a ctx some
    analysis consed onto its entries) to ONTO extended by the same entries, and

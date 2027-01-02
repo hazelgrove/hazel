@@ -1251,12 +1251,11 @@ let cast_on = (t: Typ.t, d: DHExp.t): option(DHExp.t) => {
   };
 };
 
-/* Whether `d` is plainly a value of type `t` already: a literal, or a list or an
-   applied constructor that carries the type, whose elements or argument have
-   been cast to it. */
+/* Lists and applied constructors carry the type their parts were cast to.
+   For any other form, only a literal of its own class can skip the cast
+   here. Without that proof the ordinary transition checks the cast. */
 let has_type = (d: DHExp.t, t: Typ.t): bool =>
   switch (DHExp.term_of(d), Typ.term_of(t)) {
-  | (Atom(value), Atom(cls)) => Atom.equal_cls(Atom.cls_of_t(value), cls)
   | (ListLit((_, ty0)), List(ty)) => leaves_as_is(~from=ty0, ty)
   | (
       Ap(
@@ -1270,8 +1269,7 @@ let has_type = (d: DHExp.t, t: Typ.t): bool =>
       _,
     ) =>
     same_cast(sumt, t) && !Typ.knows_a_module(sumt)
-  /* Not plain. */
-  | _ => false
+  | _ => DHExp.literal_has_type(d, t)
   };
 
 let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {

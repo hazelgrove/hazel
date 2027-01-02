@@ -92,25 +92,36 @@ function escape(text) {
     .replace(/[\0-\x08\x0b\x0c\x0e-\x1f]/g, '\ufffd');
 }
 
+// SuiteRunner flushes a line on entry and an empty line on return.
+function running(dir, i) {
+  try {
+    const lines = fs.readFileSync(path.join(dir, `${i}.laws.progress`), 'utf8').split('\n');
+    return lines.at(-2) || 'between tests';
+  } catch {
+    return 'no test recorded';
+  }
+}
+
 // A report whose one entry stands for a shard that left none. The nightly run
 // (extended-tests.yml) files its issues by classname and name, so these must
 // not say which shard it was. The issue quotes the element's text, and the
 // checks' reports show its message, so both do.
-function missingReport(shard, code, log) {
+function missingReport(shard, code, log, active) {
   const message =
     `shard ${shard} left no complete report (exit code ${code}), ` +
     'so the results of its tests are missing';
   // run_node.sh prints the logs of the shards that fail.
-  const printed = code === '0'
+  const printed = code === '0' || code === 'missing'
     ? '' : `\nThe output of the run has it too, under "===== shard ${shard} =====".`;
-  return failingEntry(message, `Its log: ${log}${printed}`);
+  return failingEntry(message, `Running: ${active}\nIts log: ${log}${printed}`);
 }
 
-function stoppedReport(shards, count) {
+function stoppedReport(shards, count, dir) {
+  const active = shards.map(i => `Shard ${i}: ${running(dir, i)}`);
   return failingEntry(
     `${shards.length} of ${count} shards had not finished when the run was ` +
       'stopped, so the results of their tests are missing',
-    `Not finished: ${shards.join(', ')}`);
+    `Not finished: ${shards.join(', ')}\n${active.join('\n')}`);
 }
 
 function failingEntry(message, details, name = 'every shard leaves a complete report',
@@ -191,12 +202,17 @@ function main([out, dir, ...codes]) {
   codes.forEach((code, i) => {
     const input = path.join(dir, `${i}.xml`);
     try {
-      if (ci && !/^\d+$/.test(code)) throw new Error('missing or invalid exit status');
       const report = parse(fs.readFileSync(input, 'utf8'));
       const laws = path.join(dir, `${i}.laws`);
       parts.push(...JSON.parse(fs.readFileSync(laws, 'utf8')));
       reports.push(report);
-      if (ci && code !== '0' && !report.counts.failures && !report.counts.errors) {
+      // run_node waits in index order. A timeout at an earlier shard
+      // can lose this one's exit code even though both reports are intact.
+      if (ci && !/^\d+$/.test(code)) {
+        reports.push(failingEntry(
+          `shard ${i}/${codes.length} has no valid exit status`,
+          'Its tests finished and are included above.'));
+      } else if (ci && code !== '0' && !report.counts.failures && !report.counts.errors) {
         const message =
           `shard ${i}/${codes.length} exited with code ${code} after writing a passing report`;
         console.error(`FAILED run_node.sh: ${message}`);
@@ -207,11 +223,11 @@ function main([out, dir, ...codes]) {
     } catch (error) {
       console.error(`merge_junit: leaving out ${input}: ${error.message}`);
       missing.push(stopped ? i : missingReport(
-        `${i}/${codes.length}`, code, path.join(dir, `${i}.log`)));
+        `${i}/${codes.length}`, code, path.join(dir, `${i}.log`), running(dir, i)));
     }
   });
   const entries = stopped && missing.length > 0
-    ? [stoppedReport(missing, codes.length)] : missing;
+    ? [stoppedReport(missing, codes.length, dir)] : missing;
   if (!missing.length && reports.every(({ counts }) => counts.tests === counts.skipped)) {
     console.error(`merge_junit: no tests ran, so ${out} is not written`);
     return 1;
