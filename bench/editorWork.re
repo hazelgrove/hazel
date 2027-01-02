@@ -104,6 +104,7 @@ let check_poly_placement = (~leaves, k, exp) => {
     switch (Exp.strip_wrappers(e).term) {
     | Atom(Int(_)) => n == 1
     | BinOp(Int(Plus), l, r) when n > 1 => tree(n / 2, l) && tree(n / 2, r)
+    /* Any other expression constructor is not a leaf or addition node. */
     | _ => false
     };
   /* Only the left operand in f is searched before reaching the use. */
@@ -125,11 +126,14 @@ let check_poly_placement = (~leaves, k, exp) => {
               _,
             ) =>
             TyVar.written(x) == name(k)
+          /* Any other expression form is not the annotated let binding. */
           | _ => false
           }
         )
+      /* Any other expression form is not the sum placing leaves before the use. */
       | _ => false
       }
+    /* Any other expression form is not the outer polymorphic let binding. */
     | _ => false
     };
   if (!placed
