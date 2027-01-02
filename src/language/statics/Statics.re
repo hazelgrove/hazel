@@ -548,6 +548,15 @@ let ignored_info = (~ctx, ~ana: Typ.t, ~ancestors, e: Exp.t): Info.exp => {
   inferred_label: None,
 };
 
+/* A module item can also be checked out of position inside a hole. */
+let module_syntax_marks = (item: Mod.t): list(Mark.t) =>
+  switch (item.term) {
+  | Invalid(token) => [BadToken(token)]
+  | MultiHole(_) => [IsMulti]
+  /* A hole to fill and the ordinary items are valid syntax. */
+  | _ => []
+  };
+
 /* only_type is set when the caller reads nothing but the type of the
    expression it is working out. An expression inside a type, or inside a hole
    of any sort but expressions, has no part in that type, so the functions below
@@ -5979,6 +5988,7 @@ and uexp_to_info_map_core =
             let m =
               add_item(
                 ~ctx,
+                ~marks=module_syntax_marks(item),
                 ~ty=None,
                 ~co_ctx,
                 ~scope_co_ctx=c.co_ctx,
@@ -9118,7 +9128,7 @@ and utpat_to_info_map =
     (
       ~only_type,
       ~pending: Written.t=ref(None),
-      ~at_alias_head=false,
+      ~position=`Parameter,
       ~alias_kind: option(TypKind.t)=?,
       ~ctx,
       ~ancestors,
@@ -9128,8 +9138,8 @@ and utpat_to_info_map =
       m: Map.t,
     )
     : (Info.tpat, Map.t) => {
-  /* `at_alias_head`: this is the tpat of a `type … = …` declaration,
-     the only place the `T(a, b)` form (`TPat.Param`) is allowed.
+  /* Only a declaration can take a parameter list. Its head still names
+     the alias even when another parameter list intervenes.
      `alias_kind`: the alias's kind, as computed by `TyAlias`, or that of a
      `rec`, whose variable names it as an alias does.
      `duplicate_binders`: names bound more than once by the enclosing
@@ -9140,10 +9150,12 @@ and utpat_to_info_map =
   let rec status_for_node =
           (utpat: TPat.t): (list(Mark.t), option(Message.ok_tpat)) =>
     switch (utpat.term) {
-    /* `Parens` is transparent — the cursor inspector entry for a
-       parens tile shows the inner node's info (class and message),
-       matching the exp/pat/typ convention. */
-    | Parens(inner) => status_for_node(inner)
+    /* The inner name owns its syntax problem. Indicated presents it
+       on the parentheses without counting it again. */
+    | Parens(inner) =>
+      let status = status_for_node(inner);
+      !only_type && Mark.is_syntax_error(TPat, fst(status))
+        ? ([], Some(Message.Default)) : status;
     | EmptyHole => ([], Some(Message.Empty))
     | Var(name) when Ctx.is_base_typ(name) => (
         [TPatShadowsType(TyVar.written(name), BaseTyp)],
@@ -9165,7 +9177,7 @@ and utpat_to_info_map =
       (
         [],
         Some(
-          at_alias_head
+          Poly.(position != `Parameter)
             ? Message.TypeAlias({
                 name,
                 kind: Option.value(alias_kind, ~default=TypKind.Type),
@@ -9176,7 +9188,7 @@ and utpat_to_info_map =
               }),
         ),
       );
-    | Param(head, _params) when !at_alias_head =>
+    | Param(head, _params) when Poly.(position != `Declaration) =>
       let name =
         TPat.head_name_of(head)
         |> Option.map(~f=TyVar.written)
@@ -9221,12 +9233,12 @@ and utpat_to_info_map =
       }
     | Tuple(_) => ([], Some(Message.Default))
     | Invalid(_)
-    | MultiHole(_) when !at_alias_head => (
+    | MultiHole(_) when Poly.(position == `Parameter) => (
         [TPatNotAVar(NotAParameter)],
         None,
       )
-    | Invalid(_) => ([TPatNotAVar(NotCapitalized)], None)
-    | MultiHole(_) => ([TPatNotAVar(Other)], None)
+    | Invalid(token) => ([BadToken(token)], None)
+    | MultiHole(_) => ([IsMulti], None)
     };
   let add = (~co_ctx, m) => {
     let st =
@@ -9265,19 +9277,13 @@ and utpat_to_info_map =
   | EmptyHole
   | Var(_) => leaf(m)
   | Param(head, params) =>
-    /* The head is a sibling AST node with its own tile id, and names the
-       alias, so it is an alias head too, of the alias's kind. Not a head that
-       has parameters itself: `type T(a)(b) = …` binds only `b`, so the inner
-       list is marked. Only `abs` writes a curried type function. */
-    let head_is_name =
-      switch (TPat.unwrap_parens(head).term) {
-      | Param(_) => false
-      | Var(_)
-      | Tuple(_)
-      | Parens(_)
-      | Invalid(_)
-      | EmptyHole
-      | MultiHole(_) => true
+    /* `type T(a)(b) = …` binds only b. Reject the inner list without
+       treating T as a parameter. */
+    let head_position =
+      switch (position) {
+      | `Declaration
+      | `AliasName => `AliasName
+      | `Parameter => `Parameter
       };
     let head_kind =
       switch (alias_kind) {
@@ -9288,7 +9294,7 @@ and utpat_to_info_map =
       utpat_to_info_map(
         ~pending,
         ~only_type,
-        ~at_alias_head=at_alias_head && head_is_name,
+        ~position=head_position,
         ~alias_kind=head_kind,
         ~ctx,
         ~ancestors=ancestors_inclusive,
@@ -9385,14 +9391,14 @@ and utpat_to_info_map =
       );
     add(~co_ctx=CoCtx.union(co_ctxs), m);
   | Parens(inner) =>
-    /* `Parens` is transparent — propagate `at_alias_head` and `alias_kind`
+    /* `Parens` is transparent — propagate `position` and `alias_kind`
        so e.g. `type (T(a)) = …` recognizes the inner `T(a)` as an alias
        head with the right kind. */
     let (inner, m) =
       utpat_to_info_map(
         ~pending,
         ~only_type,
-        ~at_alias_head,
+        ~position,
         ~alias_kind?,
         ~ctx,
         ~ancestors=ancestors_inclusive,
@@ -9516,7 +9522,7 @@ and mod_to_info_map =
         sort: Mod,
         ctx,
         ancestors,
-        marks: [],
+        marks: module_syntax_marks(m_term),
         ty: None,
         co_ctx: CoCtx.empty,
         scope_co_ctx: CoCtx.empty,
@@ -9584,7 +9590,7 @@ and type_decl_to_info_map =
   let head = (~alias_kind, ~definition_marks=?, m) =>
     utpat_to_info_map(
       ~only_type,
-      ~at_alias_head=true,
+      ~position=`Declaration,
       ~alias_kind,
       ~ctx,
       ~ancestors,
@@ -9737,7 +9743,7 @@ and sig_to_info_map =
     let mark = (tm: Any.t): Mark.t =>
       switch (tm) {
       | Typ(_) => TypParseFailure
-      | TPat(_) => TPatNotAVar(Other)
+      | TPat(_)
       | Exp(_)
       | Pat(_)
       | Rul(_)
@@ -9773,7 +9779,7 @@ and sig_to_info_map =
         ~only_type,
         ~ctx,
         ~ancestors,
-        ~at_alias_head=true,
+        ~position=`Declaration,
         ~alias_kind=Sig.hidden_kind(snd(Typ.head_and_params(tp))),
         TPat.to_written(tp),
         m,

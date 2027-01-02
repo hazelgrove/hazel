@@ -37,7 +37,6 @@ type tpat_shadow_src =
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type tpat_var_err =
   | Other
-  | NotCapitalized
   /* Where a type parameter is bound, rather than an alias. */
   | NotAParameter;
 
@@ -231,6 +230,8 @@ type syntax_mark =
 
 let syntax_mark: t => option(syntax_mark) =
   fun
+  /* A bad token in a parameter slot has more specific guidance. */
+  | TPatNotAVar(NotAParameter)
   | BadToken(_) => Some(Token)
   | IsMulti => Some(Multi)
   | TypParseFailure => Some(TypParse)
@@ -256,7 +257,7 @@ let syntax_mark: t => option(syntax_mark) =
   | InvalidLabel(_)
   | UnexpectedLabelSort(_)
   | TPatShadowsType(_)
-  | TPatNotAVar(_)
+  | TPatNotAVar(Other)
   | TPatParamNotAtAliasHead(_)
   | TypFreeTypeVariable(_)
   | TypVariableCalled(_)
@@ -292,12 +293,14 @@ let syntax_mark: t => option(syntax_mark) =
 
 /* Determines whether a set of marks represents a syntax error (bad token or
    parse failure) as opposed to a static type error. Dispatches on sort because
-   Exp/Pat/Label/Sig look at the highest-ranked mark, while Typ looks for any BadToken or
+   most sorts look at the highest-ranked mark, while Typ looks for any BadToken or
    TypParseFailure anywhere in the list. */
 let is_syntax_error = (sort: Sort.t, marks: list(t)): bool =>
   switch (sort) {
   | Exp
   | Pat
+  | TPat
+  | Mod
   | Sig
   | Hyp
   | MPat
@@ -321,7 +324,5 @@ let is_syntax_error = (sort: Sort.t, marks: list(t)): bool =>
   /* No other sort's statics emits BadToken, IsMulti or TypParseFailure. */
   | Drv(_)
   | Any
-  | TPat
-  | Rul
-  | Mod => false
+  | Rul => false
   };

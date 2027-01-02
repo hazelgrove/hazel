@@ -906,11 +906,7 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
 };
 
 let inexhaustive_view = (~globals, what: string, example): list(Node.t) => {
-  let message =
-    switch (example) {
-    | Grammar.Exp(_) => "No pattern matches the value "
-    | _ => what ++ " is inexhaustive. An example of a missing pattern is "
-    };
+  let message = Haz3lcore.ErrorPrint.inexhaustive(what, example);
   [text(message), view_any(~globals, example)];
 };
 
@@ -1335,19 +1331,40 @@ let pat_marks_err_view =
 
 let pat_view = (~globals, ~show_type_colon=true, info: Info.pat) => {
   let cls = info.cls;
-  let readings = Readings.pat(info);
-  List.is_empty(info.marks)
-    ? div_ok_or_neutral(
-        readings.types,
-        common_ok_view(
-          ~globals,
-          ~show_type_colon,
-          ~inferred_label=info.inferred_label,
-          cls,
-          readings,
-        ),
+  let ok = readings =>
+    common_ok_view(
+      ~globals,
+      ~show_type_colon,
+      ~inferred_label=info.inferred_label,
+      cls,
+      readings,
+    );
+  switch (info.marks) {
+  | [] =>
+    let readings = Readings.pat(info);
+    div_ok_or_neutral(readings.types, ok(readings));
+  /* Indicated borrows this mark from the enclosing binding. Keep the
+     type reading of the unmarked pattern beside the missing example. */
+  | [InexhaustiveMatch(_, example)] =>
+    div_err(
+      ok(
+        Readings.pat({
+          ...info,
+          marks: [],
+        }),
       )
-    : pat_marks_err_view(~globals, ~show_type_colon, cls, info, readings);
+      @ [text(". "), ...inexhaustive_view(~globals, "Pattern", example)],
+    )
+  /* Only the singleton borrowed mark changes presentation. All local marks use the pattern diagnostics. */
+  | _ =>
+    pat_marks_err_view(
+      ~globals,
+      ~show_type_colon,
+      cls,
+      info,
+      Readings.pat(info),
+    )
+  };
 };
 
 let typ_view = (~globals: Globals.t, info: Info.typ): Node.t => {
@@ -1379,6 +1396,10 @@ let mod_view =
     )
     : Node.t =>
   switch (Mark.highest(marks)) {
+  | Some(BadToken(token)) =>
+    div_err([text(Haz3lcore.ErrorPrint.module_syntax_error(Some(token)))])
+  | Some(IsMulti) =>
+    div_err([text(Haz3lcore.ErrorPrint.module_syntax_error(None))])
   | Some(InexhaustiveMatch(_, example)) =>
     div_err(inexhaustive_view(~globals, Cls.show(cls), example))
   | Some(
@@ -1398,7 +1419,6 @@ let mod_view =
       IsLivelitName(_) |
       ExpectationMismatch(_) |
       ModuleTypeMemberMismatch(_) |
-      BadToken(_) |
       BadLabel(_) |
       InvalidLabel(_) |
       UnexpectedLabelSort(_) |
@@ -1433,7 +1453,6 @@ let mod_view =
       NoMeet(_) |
       Redundant |
       ExpectedConstructor |
-      IsMulti |
       DuplicateLabel(_) |
       DuplicateVar(_),
     ) =>
@@ -1517,8 +1536,8 @@ let tpat_view =
     | None => div_err([text("(internal) missing type pattern mark")])
     | Some(m) =>
       switch (m) {
-      | TPatNotAVar(NotCapitalized) =>
-        div_err([text("Not a valid type name")])
+      | BadToken(_)
+      | IsMulti => div_err([text(Haz3lcore.ErrorPrint.tpat_mark_string(m))])
       | TPatNotAVar(NotAParameter) =>
         div_err([
           text("Expected a type parameter, a name such as"),
@@ -1561,7 +1580,6 @@ let tpat_view =
       | BadLivelitModel(_)
       | IsLivelitName(_)
       | ExpectationMismatch(_)
-      | BadToken(_)
       | BadLabel(_)
       | InvalidLabel(_)
       | UnexpectedLabelSort(_)
@@ -1590,7 +1608,6 @@ let tpat_view =
       | ExpectedSignatureName
       | ExpectedTheoremName
       | ExpectedStringLiteral
-      | IsMulti
       | ModuleMissingMembers(_)
       | ModuleMemberNotFound(_)
       | ModuleMemberIsType(_)

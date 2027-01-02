@@ -61,6 +61,18 @@ let empty = {
 let indicated_id = (cursor: cursor(_)): option(Id.t) =>
   Option.map(~f=Piece.id, cursor.indicated_piece);
 
+let for_explanation = (cursor: cursor(_)) =>
+  switch (cursor.info, cursor.inspected) {
+  /* Explain This unwraps type patterns. Use the inner name's diagnostic
+     too, since it distinguishes an alias from a parameter. */
+  | (Some(InfoTPat(_)), Some(InfoTPat(_) as inner))
+      when Info.is_syntax_error(inner) =>
+    cursor.inspected
+  /* Otherwise explain the indicated syntax, even when the inspector
+     redirects to a different term such as a projection's label. */
+  | _ => cursor.info
+  };
+
 let with_actions = (actions: list(ContextualAction.t), cursor) => {
   ...cursor,
   contextual_actions: cursor.contextual_actions @ actions,

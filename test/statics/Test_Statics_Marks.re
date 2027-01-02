@@ -327,8 +327,22 @@ let token_case = {
       Typ.fresh(Sig(Open(before @ [G.Sig.invalid("x"), ...after]))),
     );
   };
+  /* The ordinary binder generator separates its parameters with commas. */
+  let gap = {
+    let+ (alias, body) = pair(bool, full);
+    let tp =
+      G.TPat.multi_hole([TPat(G.TPat.var("a")), TPat(G.TPat.var("b"))]);
+    alias
+      ? G.Exp.ty_alias(
+          G.TPat.param(G.TPat.var("T"), [tp]),
+          G.Typ.int(),
+          body,
+        )
+      : G.Exp.typ_fun(tp, body, None);
+  };
   let+ (token, e) =
     oneof_weighted([
+      (1, pair(token, gap)),
       (6, pair(token, items)),
       (3, pair(token, full)),
       (2, pair(token, signature)),
@@ -378,11 +392,25 @@ let empty = (term: Any.t) =>
   | _ => false
   };
 
-/* Whether `mark` says that `token`, read as the invalid `term`, is none. */
-let names_token = (term: Any.t, token, mark: Mark.t) =>
+/* A parameter list and parentheses can stand between an alias name
+   and its declaration. Follow only their head, never a parameter. */
+let rec alias_name = (infos, id) =>
+  switch (Statics.Map.parent_term_of(infos, id)) {
+  | Some(
+      Exp({ term: TyAlias(_), _ }) | Mod({ term: ModType(_), _ }) |
+      Sig({ term: SigType(_), _ }),
+    ) =>
+    true
+  | Some(TPat({ term: Parens(head) | Param(head, _), _ } as tp)) =>
+    Id.equal(TPat.rep_id(head), id) && alias_name(infos, TPat.rep_id(tp))
+  /* Only a type declaration can introduce an alias. */
+  | _ => false
+  };
+
+let names_token = (infos, id, term: Any.t, token, mark: Mark.t) =>
   switch (term, mark) {
-  | (TPat(_), TPatNotAVar(NotCapitalized | NotAParameter)) => true
-  | (TPat(_), _) => false
+  | (TPat(_), _) when !alias_name(infos, id) =>
+    equal_mark(mark, TPatNotAVar(NotAParameter))
   /* Other sorts name the token. */
   | _ => equal_mark(mark, BadToken(token))
   };
@@ -394,14 +422,61 @@ let wrong_or_missing = (sort, token) =>
     token,
   );
 
-/* Each term that is read as invalid has a mark of its own that names its
-   token. */
-let every_invalid_name_has_an_error = (parsed: Haz3lcore.MakeTerm.t, marks) =>
+/* The reader also temporarily uses a multi-hole on the commas of a
+   binder list. A missing separator has a grout piece instead. */
+let binder_gap = (parsed: Haz3lcore.MakeTerm.t, id, term: Any.t) =>
+  switch (term) {
+  | TPat({ term: MultiHole(_), _ }) =>
+    Option.exists(
+      Haz3lcore.TermData.root_piece(id, parsed.term_data),
+      ~f=Haz3lcore.Piece.is_grout,
+    )
+  | _ => false
+  };
+
+/* Each parameter remains addressable even when the list owns its commas. */
+let parameters_keep_their_ids = (parsed: Haz3lcore.MakeTerm.t) =>
+  Id.Map.for_all(parsed.terms, ~f=term =>
+    switch (term) {
+    | TPat({ term: Param(_, params), _ }) =>
+      List.for_all(
+        params,
+        ~f=p => {
+          let id = TPat.rep_id(p);
+          Option.exists(Id.Map.find(parsed.terms, id), ~f=tm =>
+            Id.equal(id, Any.rep_id(tm))
+          )
+          || QCheck.Test.fail_report("parameters_keep_their_ids");
+        },
+      )
+    /* Only a parameter list can take over a parameter's id. */
+    | _ => true
+    }
+  );
+
+/* Each invalid name or binder gap has a syntax error of its own. */
+let every_invalid_name_has_an_error = (parsed: Haz3lcore.MakeTerm.t, infos) =>
   Id.Map.for_alli(parsed.terms, ~f=(~key as id, ~data as term) =>
     switch (invalid(term)) {
-    | None => true
+    | None =>
+      !binder_gap(parsed, id, term)
+      || Option.exists(Id.Map.find(infos, id), ~f=info =>
+           Info.is_syntax_error(info)
+           && List.mem(
+                Info.marks_of(info),
+                alias_name(infos, id) ? IsMulti : TPatNotAVar(NotAParameter),
+                ~equal=equal_mark,
+              )
+         )
+      || wrong_or_missing("tpat", "gap")
     | Some((sort, token)) =>
-      List.exists(marks_at(marks, id), ~f=names_token(term, token))
+      Option.exists(Id.Map.find(infos, id), ~f=info =>
+        Info.is_syntax_error(info)
+        && List.exists(
+             Info.marks_of(info),
+             ~f=names_token(infos, id, term, token),
+           )
+      )
       || wrong_or_missing(sort, token)
     }
   );
@@ -421,6 +496,7 @@ let token_marks = {
     coverage(
       tokens
       @ [
+        "binder gap",
         "module item",
         "signature item",
         "exp",
@@ -446,9 +522,12 @@ let token_marks = {
       count(token);
       let parsed =
         MakeTerm.from_zip_for_sem(Zipper.unzip(program), ~root=Exp);
-      Id.Map.iter(
+      Id.Map.iteri(
         parsed.terms,
-        ~f=term => {
+        ~f=(~key as id, ~data as term) => {
+          if (binder_gap(parsed, id, term)) {
+            count("binder gap");
+          };
           switch ((term: Any.t)) {
           | Mod(_) => count("module item")
           | Sig(_) => count("signature item")
@@ -458,9 +537,10 @@ let token_marks = {
           Option.iter(invalid(term), ~f=((sort, _)) => count(sort));
         },
       );
-      let marks = collect_errors(statics_unchecked(parsed.term));
+      let infos = statics_unchecked(parsed.term);
       no_token_is_lost(parsed, token, replaced)
-      && every_invalid_name_has_an_error(parsed, marks);
+      && parameters_keep_their_ids(parsed)
+      && every_invalid_name_has_an_error(parsed, infos);
     },
   );
 };
@@ -611,5 +691,26 @@ let theorem_name_marks = {
 
 let tests = (
   "Statics.Marks",
-  type_marks @ token_marks @ signature_name_marks @ theorem_name_marks,
+  type_marks
+  @ token_marks
+  @ [
+    Alcotest.test_case(
+      "An extra parameter list leaves the invalid alias name at the head",
+      `Quick,
+      () => {
+        open Haz3lcore;
+        let src = "type 1(a)(b) = Int in 1";
+        let z = Parser.to_zipper(~root=Exp, src) |> Option.value_exn;
+        let parsed = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+        let infos = statics_unchecked(parsed.term);
+        Alcotest.(check(bool))(
+          src,
+          true,
+          every_invalid_name_has_an_error(parsed, infos),
+        );
+      },
+    ),
+  ]
+  @ signature_name_marks
+  @ theorem_name_marks,
 );

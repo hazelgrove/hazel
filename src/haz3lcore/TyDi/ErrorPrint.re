@@ -37,17 +37,14 @@ module Print = {
     show_implicit_quantifiers: true,
   };
 
-  /* A diagnostic quotes the user's term: with its annotations, even when
-     evaluation hides them, and with no parentheses but the user's. Empty
-     holes are shown as nothing. */
-  let term = (term: Any.t): string => {
+  let render = (~parenthesization, term: Any.t): string => {
     let settings = {
       ...settings,
       show_ascriptions: true,
       show_filters: true,
       hide_fixpoints: false,
       fold_fn_bodies: `NoFold,
-      parenthesization: Structural,
+      parenthesization,
     };
     term
     |> ExpToSegment.any_to_segment(
@@ -56,6 +53,15 @@ module Print = {
        )
     |> seg(~holes="");
   };
+
+  /* A diagnostic quotes the user's term: with its annotations, even when
+     evaluation hides them, and with no parentheses but the user's. Empty
+     holes are shown as nothing. */
+  let term = term => render(~parenthesization=Structural, term);
+
+  /* Coverage generates patterns without surface parentheses. Preserve the
+     grouping of nested tuples and list patterns when they are read back. */
+  let witness = example => render(~parenthesization=Defensive, example);
 
   /* [ty], shown among other types as [show] says (see Naming.show): a
      type variable's tag follows its name, as `T~3f2` or `T'`. Types in
@@ -643,6 +649,19 @@ let drv_error = (ctx: Ctx.t): (DrvInfo.error => string) =>
       List.map(~f=DrvSort.to_string, actuals) |> String.concat(~sep=", "),
     );
 
+let module_syntax_error = token =>
+  switch (token) {
+  | Some(token) => prn("\"%s\" isn't a valid module item", token)
+  | None => "Expected a single module item"
+  };
+
+let inexhaustive = (what, example: Any.t) =>
+  switch (example) {
+  | Exp(_) => "No pattern matches the value "
+  /* Only runtime failures carry expressions. All other witnesses are missing patterns. */
+  | _ => what ++ " is inexhaustive. An example of a missing pattern is "
+  };
+
 let exp_mark_to_string =
     (~cls: Cls.t, ~term: option(Exp.t)=?, ctx: Ctx.t, ana: Typ.t, m: Mark.t)
     : string => {
@@ -650,7 +669,8 @@ let exp_mark_to_string =
   switch (m) {
   | Free("abs") when Typ.is_arrow(Typ.head(ctx, ana)) => "Variable abs is not bound (for integer absolute value, use abs_int)"
   | Free(name) => "Variable " ++ name ++ " is not bound"
-  | InexhaustiveMatch(_) => "Match is not exhaustive"
+  | InexhaustiveMatch(_, example) =>
+    inexhaustive(Cls.show(cls), example) ++ Print.witness(example)
   | IsDeferral(InAp | InApNth(_)) => "(internal)"
   | IsDeferral(OutsideAp) => "Unused deferral"
   | IsBadPartialAp(NoDeferredArgs) => "Bad partial application"
@@ -974,7 +994,9 @@ let sig_mark_string: Mark.t => string =
 let tpat_mark_string: Mark.t => string =
   fun
   | TPatNotAVar(NotAParameter) => "Expected a type parameter, a name such as a"
-  | TPatNotAVar(NotCapitalized | Other) => "Not a valid type name" //TODO: elaborate
+  | BadToken(token) => prn("Not a valid type name: %s", token)
+  | IsMulti => "Expected a single type name"
+  | TPatNotAVar(Other) => "Not a valid type name"
   | TypOnlyItself(name) => only_itself(name)
   | TPatShadowsType(name, _) => "Can't shadow type " ++ name //TODO: elaborate
   | DuplicateVar(name, _) => prn("Duplicate type variable %s", name)
@@ -1005,7 +1027,6 @@ let tpat_mark_string: Mark.t => string =
   | BadLivelitModel(_)
   | IsLivelitName(_)
   | ExpectationMismatch(_)
-  | BadToken(_)
   | BadLabel(_)
   | InvalidLabel(_)
   | UnexpectedLabelSort(_)
@@ -1034,7 +1055,6 @@ let tpat_mark_string: Mark.t => string =
   | ExpectedSignatureName
   | ExpectedTheoremName
   | ExpectedStringLiteral
-  | IsMulti
   | DuplicateLabel(_) => "(static error)";
 
 let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
@@ -1105,6 +1125,10 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
   | InfoMPat({ ctx, cls, _ })
   | InfoMod({ ctx, cls, _ }) =>
     switch (Mark.highest(marks)) {
+    | Some(BadToken(token)) when Sort.equal(Info.sort_of(info), Mod) =>
+      module_syntax_error(Some(token))
+    | Some(IsMulti) when Sort.equal(Info.sort_of(info), Mod) =>
+      module_syntax_error(None)
     | Some(m) =>
       exp_mark_to_string(~cls, ctx, Unknown(Internal) |> Typ.temp, m)
     | None => "(static error)"
