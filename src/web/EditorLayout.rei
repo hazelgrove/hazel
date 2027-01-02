@@ -6,7 +6,7 @@ let after_display:
     ~editor_key: string,
     ~cells: list(Haz3lcore.Id.Map.t(int)),
     ~editor: Haz3lcore.Editor.t,
-    ~reveal: bool,
+    ~reveal: option(Util.JsUtil.reveal),
     ~restore: option(unit => unit),
     ~animate: bool,
     ~follow_rows: Util.AfterLayout.read
