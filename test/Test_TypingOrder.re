@@ -6484,6 +6484,44 @@ let tests = [
       edit_case(`Quick, ("casex || 1 => 2 end", Cut(4, 7))),
       edit_case(`Quick, ("x : M.fun T -> 1", Cut(6, 10))),
       edit_case(`Quick, ("x:++A", Key(2, Right))),
+      Alcotest.test_case(
+        "loose hashes between colon and leading plus reunite before deciding sum",
+        `Quick,
+        () => {
+          let sp = Piece.mk_secondary(Id.mk(), " ");
+          let tok = s => Piece.mk_tile(Form.classify_label(Exp, [s]), []);
+          let seg = [
+            tok("x"),
+            sp,
+            tok(":"),
+            sp,
+            tok("#"),
+            sp,
+            tok("a"),
+            tok("#"),
+            sp,
+            tok("+"),
+            sp,
+            tok("{"),
+            sp,
+            tok("let"),
+            sp,
+            tok("y"),
+            sp,
+            tok(":"),
+            sp,
+            tok("Int"),
+            sp,
+            tok("}"),
+          ];
+          let got = Reassociate.read(~root=Exp, seg);
+          Alcotest.(check(option(EditingPrelude.segment)))(
+            "reads as whole",
+            Some(holes_first(read_whole("x : # a# + { let y : Int }"))),
+            Option.map(got, ~f=holes_first),
+          );
+        },
+      ),
       edit_case(`Quick, ("^x", Wrap(0, 1, "{"))),
       edit_case(`Quick, ("&&", Wrap(0, 1, "{"))),
     ]

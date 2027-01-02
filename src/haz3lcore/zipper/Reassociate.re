@@ -1164,20 +1164,24 @@ let read_finished =
     : option(Segment.t) => {
   let original = original_at(source);
   let index = ref(-1);
-  /* Save the outer sum with its place while inside a payload. */
-  let after = ((place: Form.Expansion.place, leading_plus), t: Tile.t, rest) => {
+  /* Track whether an expression annotation begins with `+` after any gaps
+     or comments reunited by `next`, keeping the outer state across payloads. */
+  let after = ((place: Form.Expansion.place, sum), t: Tile.t) => {
     let local = Segment.next_sort(place.local, t);
-    let leading_plus =
-      local == Typ
-      && (
-        t.form == Compound(TypeAsc) ? Segment.starts_sum(rest) : leading_plus
-      );
+    let sum =
+      if (local != Typ) {
+        `None;
+      } else if (t.form == Compound(TypeAsc)) {
+        `After_colon;
+      } else {
+        sum;
+      };
     (
       {
         ...place,
         local,
       },
-      leading_plus,
+      sum,
     );
   };
   /* How often each delimiter is in `waiting`, which can be as long as the text */
@@ -1225,7 +1229,14 @@ let read_finished =
               list(
                 (
                   list(Tile.t),
-                  (Form.Expansion.place, bool),
+                  (
+                    Form.Expansion.place,
+                    [
+                      | `None
+                      | `After_colon
+                      | `Leading_plus
+                    ],
+                  ),
                   option(Tile.t),
                 ),
               ),
@@ -1241,6 +1252,19 @@ let read_finished =
       if (!List.is_empty(source)) {
         ignore(original(byte_length(p)));
       };
+      let blocks_sum =
+        switch (p) {
+        | Grout({ written: true, shape: Convex, _ })
+        | Projector(_) => true
+        | Secondary(_)
+        | Grout({ written: false, _ } | { shape: Concave, _ })
+        | Tile(_) => false
+        };
+      let here =
+        switch (here) {
+        | (place, `After_colon) when blocks_sum => (place, `None)
+        | (_, `None | `After_colon | `Leading_plus) => here
+        };
       go(waiting, here, member, [p, ...acc], tl);
     | [Tile(t), ...tl] =>
       incr(index);
@@ -1319,7 +1343,7 @@ let read_finished =
       /* A missing semicolon between lines ends a member just as a
          written one does. Decide this before the next opener can take
          the 'in' of a definition outside the module. */
-      let ((place, leading_plus) as here, member) =
+      let ((place, sum) as here, member) =
         Segment.after_item_gap(place, acc)
           ? (
             (
@@ -1327,7 +1351,7 @@ let read_finished =
                 ...place,
                 local: place.parent,
               },
-              false,
+              `None,
             ),
             None,
           )
@@ -1351,6 +1375,18 @@ let read_finished =
               && Form.Expansion.is_taken(~is_next=false, token) =>
           None
         | (_, Some(_) | None) =>
+          let sum =
+            switch (sum) {
+            | `After_colon => String.equal(token, "+") ? `Leading_plus : `None
+            | `None
+            | `Leading_plus => sum
+            };
+          let leading_plus =
+            switch (sum) {
+            | `Leading_plus => true
+            | `None
+            | `After_colon => false
+            };
           let place = past_a_type(~leading_plus, place, token);
           let (sort, label) =
             switch (Form.Expansion.typed(place, token)) {
@@ -1383,7 +1419,7 @@ let read_finished =
                 children: [],
               };
             };
-          Some((t, (place, leading_plus), waiting, member));
+          Some((t, (place, sum), waiting, member));
         };
       /* Not a function that calls `go`: that would take a frame for each token. */
       switch (taken) {
@@ -1399,7 +1435,7 @@ let read_finished =
             } else {
               member;
             };
-          go(around, after(here, shard, tl), member, acc, tl);
+          go(around, after(here, shard), member, acc, tl);
         } else {
           let missing = Tile.right_missing_shards(shard);
           count(Hashtbl.incr, missing);
@@ -1411,7 +1447,7 @@ let read_finished =
                 shard,
                 Tile.l_shard(shard),
               ),
-              false,
+              `None,
             ),
             None,
             acc,
@@ -1420,7 +1456,7 @@ let read_finished =
         };
       };
     };
-  go([], (Form.Expansion.at_root(root), false), None, [], tokens);
+  go([], (Form.Expansion.at_root(root), `None), None, [], tokens);
 };
 
 let as_program = (~root, z) =>
