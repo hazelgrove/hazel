@@ -1471,6 +1471,30 @@ let pending_delimiter_tests = [
       check(int, "discarded", 0, List.length(empty.clamped_comments));
     },
   ),
+  test_case(
+    "Jumping to either end and Select All keep clamped comment originals",
+    `Quick,
+    () => {
+      let z =
+        perform(parse_with_caret("let x =\n  i¦ #a\nb#"), [Insert("n")]);
+      List.iter(
+        [
+          ("start", Action.Move(Start)),
+          ("end", Move(End)),
+          ("select to start", Select(Resize(Start))),
+          ("select to end", Select(Resize(End))),
+          ("select all", Select(All)),
+        ],
+        ~f=((name, action)) =>
+        check(
+          int,
+          name,
+          1,
+          List.length(perform(z, [action]).clamped_comments),
+        )
+      );
+    },
+  ),
   /* Cyrus's example: the second Enter used to land at column 0, as if
      the pending `in` sat right after `+ A` */
   typed(

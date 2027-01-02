@@ -73,6 +73,31 @@ let local = (chunkiness: Action.chunkiness, d: Direction.t, z: t): option(t) => 
   };
 };
 
+/* The caret at the start (Left) or end (Right) of the program: the zipper
+   that moving a token at a time until it gets there ends at, built outright.
+   Each of those steps is a Zipper.move, which reassembles what it passes, so
+   walking is quadratic in the length of the program. Test_Move checks the two
+   agree. As with the walk, a caret already there leaves [z] as it was. */
+let to_extreme = (d: Direction.t, z: t): t => {
+  let unselected = unselect(z);
+  let { siblings, ancestors }: Relatives.t = unselected.relatives;
+  let there =
+    List.is_empty(ancestors)
+    && List.is_empty((d == Left ? fst : snd)(siblings));
+  /* Except that a caret inside the first token moves out of it. */
+  there && (unselected.caret == Outer || d == Right)
+    ? z
+    /* unselect_and_zip reassembles; Zipper.zip would keep a multi-shard
+       tile split when directional_unselect popped its closing shard to
+       keep an Inner caret on its right. */
+    : {
+      ...Zipper.unzip(~direction=d, Zipper.unselect_and_zip(unselected)),
+      selection: unselected.selection,
+      refractors: z.refractors,
+      clamped_comments: z.clamped_comments,
+    };
+};
+
 /* A complete token cannot join a sibling. Cross it if its characters
    advance on one row and its far edge reaches or falls short of the goal.
    Grout and line breaks have no inner caret, even when a break spans
@@ -122,14 +147,13 @@ let to_point = (~measured: Measured.t, ~goal: Point.t, z: t): option(t) =>
     do_towards_point(~measured, towards(~measured, ~goal), goal, z)
     |> Option.value(~default=z),
   );
-
 /* Do move_action until the indicated piece is such that piece_p is true,
    restarting from the beginning/end if not found in forward direction.
    If no such piece is found, don't move. */
 let move_until_wrap = (p, d, z) =>
   switch (do_until(local(ByToken, d), p, z)) {
   | None =>
-    let z = do_to_extreme(local(ByToken, Direction.toggle(d)), z);
+    let z = to_extreme(Direction.toggle(d), z);
     do_until(local(ByToken, d), p, z);
   | Some(z) => Some(z)
   };
@@ -341,9 +365,9 @@ let vertical =
   do_towards_point(~force_progress=true, ~measured, local(ByChar), goal, z);
 };
 
-let to_start: t => t = do_to_extreme(local(ByToken, Left));
+let to_start: t => t = to_extreme(Left);
 
-let to_end: t => t = do_to_extreme(local(ByToken, Right));
+let to_end: t => t = to_extreme(Right);
 
 /* Neighbor in direction d is horizontal whitespace (space, not linebreak) */
 let space_on = (d: Direction.t, z: t): bool =>
