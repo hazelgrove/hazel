@@ -2830,11 +2830,7 @@ let definition_is_empty =
       false
     | Tile(t) =>
       !is_probed(t.id)
-      && Option.exists(Tile.single_token(t), ~f=w =>
-           Token.is_explicit_hole(w)
-           || Token.is_llm_hole(w)
-           || Token.is_implicit_hole_marker(w)
-         )
+      && Option.exists(Tile.single_token(t), ~f=Token.is_hole)
     };
   let rec body_is_empty =
     fun
