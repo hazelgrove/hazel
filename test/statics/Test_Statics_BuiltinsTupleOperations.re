@@ -484,6 +484,27 @@ module SelectLabels = {
         ),
       )
     ),
+    test_case(
+      "Repeated missing labels close both slots and report both misses",
+      `Quick,
+      () =>
+      annotated_tree_test(
+        {|select_labels((), `x`, `x`)|},
+        prod([no_label(unknown(Internal)), no_label(unknown(Internal))]),
+        FIError.Exp.(
+          let missing = Some(Marks([InvalidLabel("x", [])]));
+          ap(
+            Forward,
+            var("select_labels"),
+            tuple([
+              tuple([]),
+              label_lit(~ann=missing, "x"),
+              label_lit(~ann=missing, "x"),
+            ]),
+          )
+        ),
+      )
+    ),
     test_case("select_labels with non-label", `Quick, () =>
       annotated_tree_test(
         {|select_labels((a=1, b=true, c=3), `a`, 3, `c`)|},
