@@ -2,6 +2,21 @@ open Virtual_dom.Vdom;
 open Node;
 open Util.WebUtil;
 
+/* Only the very alias being defined binds these recursive uses. */
+let alias_body = (tvar, id, ty) =>
+  switch (Language.Typ.term_of(ty)) {
+  | Rec(binder, body)
+      when
+        Option.equal(
+          Language.TyVar.equal,
+          Language.TPat.tyvar_of_utpat(binder),
+          Some(tvar),
+        )
+        && Language.Id.equal(Language.TPat.rep_id(binder), id) => body
+  /* Not this alias's own `rec` wrapper: show the type as it is. */
+  | _ => ty
+  };
+
 /* Inline `span` (not a `div`) so an alias name placed alongside
    another inline node — e.g. the `type` keyword — sits on the same
    line. The parent `.context-entry` is `display: flex` so it
@@ -73,19 +88,7 @@ let context_entry_view =
         Kind.view(~globals, ~ctx, ~typ_kind, kind),
       ]
     | Singleton(ty) =>
-      let unwrapped =
-        switch (Language.Typ.term_of(ty)) {
-        | Rec(binder, body)
-            when
-              Option.equal(
-                Language.TyVar.equal,
-                Language.TPat.tyvar_of_utpat(binder),
-                Some(tvar),
-              )
-              && Language.Id.equal(Language.TPat.rep_id(binder), id) => body
-        /* Not this alias's own `rec` wrapper: show the type as it is. */
-        | _ => ty
-        };
+      let unwrapped = alias_body(tvar, id, ty);
       switch (Language.Typ.term_of(unwrapped)) {
       | TypAbs(binder, body) => [
           div_name([
