@@ -368,8 +368,8 @@ let merge_index =
     changed(id)
     || (Option.is_none(before) || Option.is_none(found))
     && String.equal(id, name);
-  let old =
-    Option.value_map(decode(mode, before), ~default=[], ~f=m => m.slots);
+  let before_idx = decode(mode, before);
+  let old = Option.value_map(before_idx, ~default=[], ~f=m => m.slots);
   if (Option.equal(String.equal, before, found)
       && List.for_all(requested.slots, ~f=s =>
            has(old, fst(s)) || supplies(s)
@@ -409,12 +409,17 @@ let merge_index =
     let position = id =>
       List.findi(slots, ~f=(_, (k, _)) => String.equal(k, id))
       |> Option.map(~f=fst);
+    let before_active =
+      Option.bind(before_idx, ~f=b => List.nth(b.slots, b.selected))
+      |> Option.map(~f=fst);
+    let disk_active =
+      List.nth(disk.slots, disk.selected) |> Option.map(~f=fst);
+    let want =
+      Option.equal(String.equal, before_active, Some(active))
+        ? Option.first_some(disk_active, Some(active)) : Some(active);
     let selected =
-      Option.value_or_thunk(position(active), ~default=() =>
-        List.nth(disk.slots, disk.selected)
-        |> Option.bind(~f=((k, _)) => position(k))
-        |> Option.value(~default=0)
-      );
+      Option.first_some(Option.bind(want, ~f=position), position(active))
+      |> Option.value(~default=0);
     encode({
       selected,
       slots,

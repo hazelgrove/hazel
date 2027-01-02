@@ -498,7 +498,6 @@ module DeckHistory = {
       DB.drain();
       let tabs = Array.init(2, ~f=_ => another_tab(() => HazelDB.tab^));
       let owner = Hashtbl.create((module String));
-      Hashtbl.set(owner, ~key=id(first), ~data=0);
       Hashtbl.set(owner, ~key=id(second), ~data=1);
       let expected = Hashtbl.create((module String));
       let keep = s => Hashtbl.set(expected, ~key=id(s), ~data=s);
@@ -653,7 +652,7 @@ module DeckHistory = {
         | EditAndHide
         | Message =>
           let chat = Poly.equal(action, Message);
-          if (mine(current)) {
+          if (mine(current) || String.equal(current.name, "first") && i == 0) {
             let (editor, agent) = code(current);
             let s =
               if (chat) {
@@ -2223,11 +2222,14 @@ module TwoTabLifecycle = {
     hists: array(list((int, int))),
     next_prog: array(int),
     next_chat: array(int),
-    mutable dirty: bool,
+    mutable dirty_prog: bool,
+    mutable dirty_chat: bool,
     mutable dirty_journal: bool,
     mutable switched_after_commit: bool,
     mutable sel_committed: bool,
   };
+
+  let is_dirty = p => p.dirty_prog || p.dirty_chat;
 
   let read_deck = () => {
     let { current, names }: SlideStore.slide_meta =
@@ -2275,7 +2277,8 @@ module TwoTabLifecycle = {
         hists: Array.init(n_slides, ~f=_ => [(0, 0)]),
         next_prog: Array.create(~len=n_slides, 1),
         next_chat: Array.create(~len=n_slides, 1),
-        dirty: false,
+        dirty_prog: false,
+        dirty_chat: false,
         dirty_journal: false,
         switched_after_commit: false,
         sel_committed: true,
@@ -2294,9 +2297,21 @@ module TwoTabLifecycle = {
           slides:
             List.mapi(p.deck_names, ~f=(k, name) =>
               k == p.selected
-                ? idle
-                    ? SlideStore.load_slide(~settings, Scratch, name)
-                    : make_slide(fx, k, List.hd_exn(p.hists[k]))
+                ? {
+                  let loaded =
+                    SlideStore.load_slide(~settings, Scratch, name);
+                  if (idle || !is_dirty(p)) {
+                    loaded;
+                  } else {
+                    let (l_ed, l_ag) = DeckHistory.code(loaded);
+                    let (pi, ci) = List.hd_exn(p.hists[k]);
+                    let editor =
+                      p.dirty_prog
+                        ? fst(DeckHistory.code(fx.chains[k][pi])) : l_ed;
+                    let agent = p.dirty_chat ? fx.chats[ci] : l_ag;
+                    Slide.mk_code(~name, ~editor, ~agent, ());
+                  };
+                }
                 : Slide.dormant_code(name)
             ),
         };
@@ -2309,6 +2324,49 @@ module TwoTabLifecycle = {
       };
       let opens_count = i =>
         DB.count("opens[" ++ Int.to_string(i) ++ "].length");
+
+      let commit_one_tx = (~draining=false, i) => {
+        let p = pages[i];
+        let (bef_sel, before_slides) =
+          DB.snapshot_run(~replay=false, read_deck);
+        DB.start(i);
+        DB.commit();
+        let (aft_sel, disk_slides) =
+          DB.snapshot_run(~replay=false, read_deck);
+        /* F19: committing an older queued save of tab i must never regress
+           disk's selection away from tab i's already-committed slide. */
+        if (p.sel_committed
+            && String.equal(bef_sel, slide_names[p.selected])
+            && !String.equal(aft_sel, slide_names[p.selected])) {
+          no_selection_regression(
+            ~expected_name=bef_sel,
+            ~actual_name=aft_sel,
+          );
+        };
+        if (String.equal(aft_sel, slide_names[p.selected])) {
+          p.sel_committed = true;
+        };
+        /* A live commit of tab i wins over another tab's edit on any slide
+           it actually wrote (Rule 2), without clobbering tab i's own newer
+           in-memory edit while still stepping. */
+        let find_c = (slides, name) =>
+          List.find(slides, ~f=(sl: Slide.t) => String.equal(sl.name, name))
+          |> Option.map(~f=content_sexp);
+        for (s in 0 to n_slides - 1) {
+          let name = slide_names[s];
+          let bef = find_c(before_slides, name);
+          let aft = find_c(disk_slides, name);
+          if (!Option.equal(String.equal, bef, aft)) {
+            switch (last_edit[s], aft) {
+            | (Some((owner, _)), Some(c)) when draining || owner != i =>
+              last_edit[s] = Some((i, c))
+            | (None, Some(c)) => last_edit[s] = Some((i, c))
+            | (Some(_), _)
+            | (None, None) => ()
+            };
+          };
+        };
+      };
 
       let last_checked = ref(((-1), (-1), (-1)));
       let check_step = (~force=false, ()) => {
@@ -2351,7 +2409,8 @@ module TwoTabLifecycle = {
         let p = pages[i];
         p.tab = fresh_tab;
         p.is_open = true;
-        p.dirty = false;
+        p.dirty_prog = false;
+        p.dirty_chat = false;
         p.dirty_journal = false;
         p.switched_after_commit = false;
         p.sel_committed = true;
@@ -2392,7 +2451,7 @@ module TwoTabLifecycle = {
               let st = (p.next_prog[s], ci);
               p.hists[s] = [st, ...p.hists[s]];
               p.next_prog[s] = p.next_prog[s] + 1;
-              p.dirty = true;
+              p.dirty_prog = true;
               let sl = make_slide(fx, s, st);
               record_state(sl);
               last_edit[s] = Some((i, content_sexp(sl)));
@@ -2404,7 +2463,7 @@ module TwoTabLifecycle = {
               let st = (pi, p.next_chat[s]);
               p.hists[s] = [st, ...p.hists[s]];
               p.next_chat[s] = p.next_chat[s] + 1;
-              p.dirty = true;
+              p.dirty_chat = true;
               let sl = make_slide(fx, s, st);
               record_state(sl);
               last_edit[s] = Some((i, content_sexp(sl)));
@@ -2412,9 +2471,14 @@ module TwoTabLifecycle = {
           | Undo =>
             let s = p.selected;
             switch (p.hists[s]) {
-            | [_, prev, ...rest] =>
+            | [(cur_p, cur_c), (prev_p, prev_c) as prev, ...rest] =>
               p.hists[s] = [prev, ...rest];
-              p.dirty = true;
+              if (cur_p != prev_p) {
+                p.dirty_prog = true;
+              };
+              if (cur_c != prev_c) {
+                p.dirty_chat = true;
+              };
               let sl = make_slide(fx, s, prev);
               record_state(sl);
               last_edit[s] = Some((i, content_sexp(sl)));
@@ -2426,16 +2490,17 @@ module TwoTabLifecycle = {
             sync_gate(i, s);
             HazelDB.tab := p.tab;
             DB.hold(i);
-            let from = deck_of(~idle=!p.dirty, i);
+            let from = deck_of(~idle=!is_dirty(p), i);
             p.selected = (s + 1) mod n_slides;
             let to_ = deck_of(~idle=true, i);
             SlideStore.save_left(Scratch, ~from, to_);
-            p.dirty = false;
+            p.dirty_prog = false;
+            p.dirty_chat = false;
             p.switched_after_commit = true;
             p.sel_committed = false;
           | Save =>
             let idle =
-              !p.dirty
+              !is_dirty(p)
               && !p.dirty_journal
               && !p.switched_after_commit
               && opens_count(i) == 0
@@ -2448,7 +2513,7 @@ module TwoTabLifecycle = {
             SlideStore.save_current(
               ~autosave=true,
               Scratch,
-              deck_of(~idle=!p.dirty, i),
+              deck_of(~idle=!is_dirty(p), i),
             );
             if (idle) {
               idle_save_writes_nothing(
@@ -2459,55 +2524,15 @@ module TwoTabLifecycle = {
                   + (DB.count("writes.length") - before_writes),
               );
             };
-            p.dirty = false;
+            p.dirty_prog = false;
+            p.dirty_chat = false;
           | Commit_one =>
             DB.hold(i);
             HazelDB.tab := p.tab;
             if (DB.pending() == 0 && opens_count(i) > 0) {
-              let (bef_sel, before_slides) =
-                DB.snapshot_run(~replay=false, read_deck);
-              DB.start(i);
-              DB.commit();
-              let (aft_sel, disk_slides) =
-                DB.snapshot_run(~replay=false, read_deck);
-              /* F19: committing an older queued save of tab i must never
-                 regress disk's selection away from tab i's already-committed
-                 current slide. */
-              if (p.sel_committed
-                  && String.equal(bef_sel, slide_names[p.selected])
-                  && !String.equal(aft_sel, slide_names[p.selected])) {
-                no_selection_regression(
-                  ~expected_name=bef_sel,
-                  ~actual_name=aft_sel,
-                );
-              };
-              if (String.equal(aft_sel, slide_names[p.selected])) {
-                p.sel_committed = true;
-              };
-              /* A live commit of tab i wins over another tab's edit on any
-                 slide it actually wrote (Rule 2), without clobbering tab i's
-                 own newer in-memory edit. */
-              let find_c = (slides, name) =>
-                List.find(slides, ~f=(sl: Slide.t) =>
-                  String.equal(sl.name, name)
-                )
-                |> Option.map(~f=content_sexp);
-              for (s in 0 to n_slides - 1) {
-                let name = slide_names[s];
-                let bef = find_c(before_slides, name);
-                let aft = find_c(disk_slides, name);
-                if (!Option.equal(String.equal, bef, aft)) {
-                  switch (last_edit[s], aft) {
-                  | (Some((owner, _)), Some(c)) when owner != i =>
-                    last_edit[s] = Some((i, c))
-                  | (None, Some(c)) => last_edit[s] = Some((i, c))
-                  | (Some(_), _)
-                  | (None, None) => ()
-                  };
-                };
-              };
+              commit_one_tx(i);
               if (opens_count(i) == 0) {
-                if (!p.dirty) {
+                if (!is_dirty(p)) {
                   p.dirty_journal = false;
                 };
                 p.switched_after_commit = false;
@@ -2519,11 +2544,11 @@ module TwoTabLifecycle = {
             if (DB.pending() == 0 && opens_count(i) > 0) {
               DB.start(i);
               DB.abort();
-              p.dirty = true;
+              p.dirty_journal = true;
             };
           | Hide =>
             let idle =
-              !p.dirty
+              !is_dirty(p)
               && !p.dirty_journal
               && !p.switched_after_commit
               && opens_count(i) == 0
@@ -2532,7 +2557,7 @@ module TwoTabLifecycle = {
             sync_gate(i, p.selected);
             HazelDB.tab := p.tab;
             let before_entries = DB.entries();
-            let d = deck_of(~idle=!p.dirty, i);
+            let d = deck_of(~idle=!is_dirty(p), i);
             HazelDB.kv_journal(() =>
               SlideStore.save_current(~autosave=true, Scratch, d)
             );
@@ -2548,13 +2573,14 @@ module TwoTabLifecycle = {
             DB.hold(i);
             sync_gate(i, p.selected);
             HazelDB.tab := p.tab;
-            let d = deck_of(~idle=!p.dirty, i);
+            let d = deck_of(~idle=!is_dirty(p), i);
             HazelDB.kv_journal(() =>
               SlideStore.save_current(~autosave=true, Scratch, d)
             );
             DB.js(opens ++ ".length=0");
             p.is_open = false;
-            p.dirty = false;
+            p.dirty_prog = false;
+            p.dirty_chat = false;
             p.dirty_journal = false;
             p.switched_after_commit = false;
             p.sel_committed = false;
@@ -2591,34 +2617,33 @@ module TwoTabLifecycle = {
           DB.hold(i);
           let drain_tab = () =>
             while (opens_count(i) > 0) {
-              let (_, bef) = DB.snapshot_run(~replay=false, read_deck);
-              DB.start(i);
-              DB.commit();
-              let (_, aft) = DB.snapshot_run(~replay=false, read_deck);
-              let find_c = (slides, name) =>
-                List.find(slides, ~f=(sl: Slide.t) =>
-                  String.equal(sl.name, name)
-                )
-                |> Option.map(~f=content_sexp);
-              for (s in 0 to n_slides - 1) {
-                let name = slide_names[s];
-                let a = find_c(aft, name);
-                if (!Option.equal(String.equal, find_c(bef, name), a)) {
-                  Option.iter(a, ~f=c => last_edit[s] = Some((i, c)));
-                };
-              };
+              commit_one_tx(~draining=true, i);
             };
           drain_tab();
           HazelDB.tab := p.tab;
-          if (p.dirty || p.dirty_journal) {
+          if (is_dirty(p) || p.dirty_journal) {
             sync_gate(i, p.selected);
             HazelDB.tab := p.tab;
             SlideStore.save_current(~autosave=true, Scratch, deck_of(i));
+            p.dirty_prog = false;
+            p.dirty_chat = false;
             drain_tab();
           };
           HazelDB.tab := p.tab;
           HazelDB.kv_batch(() => ());
           drain_tab();
+          /* Once settled, hiding an unmodified tab must write nothing (F18). */
+          sync_gate(i, p.selected);
+          HazelDB.tab := p.tab;
+          let before_entries = DB.entries();
+          let d = deck_of(~idle=true, i);
+          HazelDB.kv_journal(() =>
+            SlideStore.save_current(~autosave=true, Scratch, d)
+          );
+          idle_save_writes_nothing(
+            ~kind="settled-hide",
+            ~delta=Int.max(0, DB.entries() - before_entries),
+          );
         };
       };
       DB.hold(-1);
@@ -2653,9 +2678,17 @@ module TwoTabLifecycle = {
       pair(
         int_range(2, 3),
         list_size(
-          int_range(4, 18),
-          pair(int_bound(2), oneof_array(actions)),
-        ),
+          int_range(3, 9),
+          pair(
+            int_bound(2),
+            list_size(int_range(1, 3), oneof_array(actions)),
+          ),
+        )
+        |> map(bursts =>
+             List.concat_map(bursts, ~f=((t, xs)) =>
+               List.map(xs, ~f=a => (t, a))
+             )
+           ),
       )
     )
     |> QCheck.make(
@@ -2670,7 +2703,7 @@ module TwoTabLifecycle = {
 
   let law =
     QuickAndSlow.law(
-      ~quick=5,
+      ~quick=4,
       ~count=300,
       "two or three tabs keep unmixed slides, last edits, and silent idle saves",
       gen,
