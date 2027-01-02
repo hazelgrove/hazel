@@ -149,6 +149,11 @@ let rows: list((string, string, expected)) = [
   ("a loop", "type T = T in A", Undefined(["A"])),
   ("a loop of families", "type T(a) = T in A", Undefined(["A"])),
   (
+    "a recursive abstraction with a missing parameter gives no constructors",
+    "type x(?) = x in A",
+    Undefined(["A"]),
+  ),
+  (
     "two modules that name each other",
     "module M = { type T = N.T } in module N = { type T = M.T } in type T = N.T in A",
     Undefined(["A"]),

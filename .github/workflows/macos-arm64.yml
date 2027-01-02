@@ -15,8 +15,9 @@
 #                      action or this file: the changes most likely to break
 #                      arm64, checked before they merge.
 #   merge_group        Every merge group, with no path filter.
-#   push to dev        Every push, with no path filter: the post-merge safety
-#                      net for whatever the two above did not cover.
+#   push to dev        The newest push when the one before has finished, with no
+#                      path filter: the post-merge safety net for whatever the
+#                      two above did not cover.
 #   workflow_dispatch  By hand (or by a landing queue) on any branch head.
 #
 # macOS runners are scarcer than Linux ones, hence the path filter on pull
@@ -57,15 +58,17 @@ on:
       - dev
   workflow_dispatch:
 
-# A new push to a PR cancels that PR's superseded run, so rapid pushes don't
-# tie up macOS runners. Every other run gets a group of its own and is never
-# cancelled or evicted by a later one: each push to dev and each merge group is
-# checked, so a red run points at the commit that broke it, and a manual run
-# finishes.
+# macOS runners are scarce. On a pull request a newer push cancels the run in
+# flight. On dev the run in progress goes on to its end, and only the newest
+# landing waits behind it, so several landings in a row share one result; a red
+# run is narrowed down by hand (workflow_dispatch) on the landings since the
+# last green one, each from a branch that points at it. Merge groups and manual
+# runs always finish.
 concurrency:
   group: >-
     ${{
     github.event_name == 'pull_request' && format('macos-arm64-pr-{0}', github.event.pull_request.number) ||
+    github.event_name == 'push' && format('macos-arm64-{0}', github.ref) ||
     format('macos-arm64-{0}', github.run_id)
     }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
