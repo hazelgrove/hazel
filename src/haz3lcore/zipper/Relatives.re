@@ -355,7 +355,10 @@ let settle =
           t,
           suf,
         )
-      | _ =>
+      | (
+          _,
+          [] | [Piece.Tile(_) | Grout(_) | Secondary(_) | Projector(_), ..._],
+        ) =>
         switch (List.split_while(seg, ~f=p => !Id.equal(Piece.id(p), id))) {
         | (pre, [Piece.Tile(t), ...suf]) => (pre, t, suf)
         | (_, [] | [Grout(_) | Secondary(_) | Projector(_), ..._]) =>
@@ -402,7 +405,9 @@ let settle =
                 drain(need - Segment.byte_length(q), [q, ...acc], l, seg')
               | ([p, ...l'], seg) when need < 0 =>
                 drain(need + Segment.byte_length(p), acc, l', seg)
-              | _ => (List.rev(acc), seg)
+              | (_, [])
+              | ([], _) => (List.rev(acc), seg)
+              | ([_, ..._], [_, ..._]) => (List.rev(acc), seg)
               };
             drain(Segment.byte_length(p), acc, l', seg);
           };

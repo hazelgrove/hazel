@@ -2985,7 +2985,13 @@ let settle_reading =
             switch (p, q) {
             | (Tile(t), Tile(u))
                 when Poly.equal(t.form, u.form) && Sort.equal(t.sort, u.sort) => q
-            | _ => inside(~before_remold=p, q)
+            | (Tile(_), Tile(_)) => inside(~before_remold=p, q)
+            | (
+                Grout(_) | Secondary(_) | Projector(_),
+                Tile(_) | Grout(_) | Secondary(_) | Projector(_),
+              )
+            | (Tile(_), Grout(_) | Secondary(_) | Projector(_)) =>
+              inside(~before_remold=p, q)
             }
           );
       /* Completion can move signature items into a module body. A
