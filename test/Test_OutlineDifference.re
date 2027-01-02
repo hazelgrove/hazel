@@ -208,6 +208,66 @@ let renamed_tuple_label_keeps_body = () => {
   );
 };
 
+let type_hole_is_not_a_mismatch = () => {
+  open Alcotest;
+  let int_ty = Typ.fresh(Atom(Int));
+  let bool_ty = Typ.fresh(Atom(Bool));
+  let str_ty = Typ.fresh(Atom(String));
+  let hole_ty = Typ.fresh(Unknown(Internal));
+  let expected =
+    Typ.fresh(
+      Sig(Open([Sig.val_item("a", bool_ty), Sig.val_item("b", str_ty)])),
+    );
+  let actual =
+    Typ.fresh(
+      Sig(Open([Sig.val_item("a", hole_ty), Sig.val_item("b", int_ty)])),
+    );
+  let pair =
+    Haz3lcore.OutlineDifference.compare(~ctx=Ctx.empty, ~expected, ~actual);
+  check(
+    string,
+    "location points at b, not hole-consistent a",
+    "b",
+    Haz3lcore.OutlineDifference.location(pair),
+  );
+  check(int, "hole-consistent a agrees", 1, pair.agree);
+  let view =
+    Web.TypeComparisonView.draw(
+      ~place=Panel("hole-test", 72, 8),
+      ~globals=Test_ContextInspector.globals,
+      ~ctx=Ctx.empty,
+      ~expected,
+      ~actual,
+      () =>
+      []
+    )
+    |> List.hd_exn
+    |> H.unsafe_convert_exn;
+  check(
+    list(string),
+    "only String and Int are marked",
+    ["String", "Int"],
+    texts(view, ".mismatch-part"),
+  );
+  let tup_expected =
+    Typ.fresh(Prod([Unlabeled(bool_ty), Unlabeled(str_ty)]));
+  let tup_actual =
+    Typ.fresh(Prod([Unlabeled(hole_ty), Unlabeled(int_ty)]));
+  let tup_pair =
+    Haz3lcore.OutlineDifference.compare(
+      ~ctx=Ctx.empty,
+      ~expected=tup_expected,
+      ~actual=tup_actual,
+    );
+  check(
+    string,
+    "tuple hole points at entry 2",
+    "entry 2",
+    Haz3lcore.OutlineDifference.location(tup_pair),
+  );
+  check(int, "tuple hole entry agrees", 1, tup_pair.agree);
+};
+
 let tests = (
   "OutlineDifference",
   Alcotest.[
@@ -220,6 +280,11 @@ let tests = (
       "renamed tuple label keeps body",
       `Quick,
       renamed_tuple_label_keeps_body,
+    ),
+    test_case(
+      "type hole is not a mismatch",
+      `Quick,
+      type_hole_is_not_a_mismatch,
     ),
   ]
   @ QuickAndSlow.law(~quick=2, ~count=40, "mismatch", examples, mismatch),

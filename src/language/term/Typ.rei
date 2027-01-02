@@ -976,7 +976,14 @@ let entry_of_arg: t => TupleEntry.t(t);
    alias expansion and the nodes that carry no meaning of their own -- thread
    it; descending into a component starts over. */
 let diff:
-  (~ctx: Ctx.t=?, ~expanded_aliases: list(TyVar.t)=?, t, t) => list(Id.t);
+  (
+    ~ctx: Ctx.t=?,
+    ~unknown_matches: bool=?,
+    ~expanded_aliases: list(TyVar.t)=?,
+    t,
+    t
+  ) =>
+  list(Id.t);
 
 /* All ids that diff can mark in this part, including variant names. */
 let all_ids: t => list(Id.t);

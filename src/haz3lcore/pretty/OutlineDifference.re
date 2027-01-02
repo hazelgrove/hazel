@@ -53,7 +53,8 @@ let part = (path, name) =>
   String.is_empty(path) ? name : path ++ " · " ++ name;
 
 let project = (ctx, other, full) => {
-  let marks = Typ.diff(~ctx, other, full) |> Id.Set.of_list;
+  let marks =
+    Typ.diff(~ctx, ~unknown_matches=true, other, full) |> Id.Set.of_list;
   let marked = id => Id.Set.mem(marks, id);
   let changed = t => List.exists(Typ.all_ids(t), ~f=marked);
   let equal = ref(0);

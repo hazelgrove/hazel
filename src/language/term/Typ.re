@@ -7863,287 +7863,287 @@ let variant_all_ids = (v: ConstructorMap.variant(t)): list(Id.t) =>
   | BadEntry(t) => all_ids(t)
   };
 
-let rec diff =
-        (
-          ~ctx: option(Ctx.t)=?,
-          ~expanded_aliases: list(TyVar.t)=[],
-          ty: t,
-          ty': t,
-        )
-        : list(Id.t) => {
-  let get_ids = () => all_ids(ty');
-  let expand = name =>
-    if (List.mem(expanded_aliases, name, ~equal=TyVar.equal)) {
-      None;
-    } else {
-      ctx |> Option.map(~f=Ctx.lookup_alias(_, name)) |> Option.join;
-    };
-  /* Whether [ty] can stand for a type made of parts: a compound type, an
-     abstract type variable, an unknown, or an alias that expands to one. */
-  let rec may_have_parts = (~seen=expanded_aliases, ty: t): bool => {
-    let ty = strip_wrappers(ty);
-    switch (term_of(ty)) {
-    | Unknown(_)
-    | TypeMember(_) => true
-    | Var(name) =>
-      if (List.mem(seen, name, ~equal=TyVar.equal)) {
-        true;
+let diff =
+    (
+      ~ctx: option(Ctx.t)=?,
+      ~unknown_matches=false,
+      ~expanded_aliases: list(TyVar.t)=[],
+      ty: t,
+      ty': t,
+    )
+    : list(Id.t) => {
+  let rec go =
+          (~expanded_aliases: list(TyVar.t)=[], ty: t, ty': t): list(Id.t) => {
+    let get_ids = () => all_ids(ty');
+    let expand = name =>
+      if (List.mem(expanded_aliases, name, ~equal=TyVar.equal)) {
+        None;
       } else {
-        switch (ctx |> Option.bind(~f=Ctx.lookup_alias(_, name))) {
-        | Some({ term: Unknown(Hole(Invalid(_))), _ })
-        | None => true
-        | Some(expanded) => may_have_parts(~seen=[name, ...seen], expanded)
-        };
-      }
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Label(_)
-    | Deferral
-    | Sig(_) => false
-    | List(_)
-    | Arrow(_)
-    | TypAbs(_)
-    | TypParamAp(_)
-    | TypTuple(_)
-    | Rec(_)
-    | Poly(_)
-    | Path(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | Parens(_)
-    | Projector(_)
-    | Prod(_)
-    | Sum(_) => !List.is_empty(parts(ty))
-    };
-  };
-  /* A tagged view has already written its projections. Its static
-     counterpart still has the selection that opened to a type. */
-  let printed = t => term_of(WrittenNames.projection(t));
-  switch (printed(ty), printed(ty')) {
-  | (Parens(t1), _) => diff(~ctx?, ~expanded_aliases, t1, ty')
-  | (_, Projector(_, t2)) => diff(~ctx?, ~expanded_aliases, ty, t2)
-  | (Projector(_, t1), _) => diff(~ctx?, ~expanded_aliases, t1, ty')
-  /* Parens carry no meaning of their own, so they take the verdict of the
-     node they wrap: marked when that node is itself replaced, unmarked when
-     it merely contains something that changed. `(Int, ?)` vs `(Int, String)`
-     leaves the parens alone -- still the same tuple, one component differs --
-     while `?` vs `(a=Int)` marks them, the tuple being wholly new. */
-  | (_, Parens(t2)) =>
-    let inner = diff(~ctx?, ~expanded_aliases, ty, t2);
-    let wrapped_replaced =
-      IdTagged.ids(t2)
-      |> List.exists(~f=id => List.mem(inner, id, ~equal=Id.equal));
-    wrapped_replaced ? IdTagged.ids(ty') @ inner : inner;
-  /* Runtime knowing less than statics is not something runtime supplied:
-     `?` on the right is unmarked whatever stands on the left. */
-  | (_, Unknown(_)) => []
-  | (Unknown(_), _) => get_ids()
-  | (Atom(c1), Atom(c2)) when Atom.equal_cls(c1, c2) => []
-  | (Atom(_), _) => get_ids()
-  | (DrvQuoteTy(d1), DrvQuoteTy(d2)) when DrvSort.equal(d1, d2) => []
-  | (DrvQuoteTy(_), _) => get_ids()
-  | (Label(l1), Label(l2)) when String.equal(l1, l2) => []
-  | (Label(_), _) => get_ids()
-  | (Deferral, Deferral) => []
-  | (Deferral, _) => get_ids()
-  | (TypeMember(r1), TypeMember(r2)) when Grammar.equal_member_ref(r1, r2) =>
-    []
-  | (TypeMember(_), _) => get_ids()
-  | (Var(v1), Var(v2)) when TyVar.equal(v1, v2) => []
-  /* What is cut is made of parts. Whether it differs from a compound type, an
-     abstract type variable, or an alias for one is not known; an atom or other
-     partless type definitely differs. */
-  | (Var(cut), _) when TyVar.equal(cut, cut_mark) =>
-    may_have_parts(ty') ? [] : get_ids()
-  | (_, Var(cut)) when TyVar.equal(cut, cut_mark) =>
-    may_have_parts(ty) ? [] : get_ids()
-  | (Var(name), _) =>
-    switch (expand(name)) {
-    | Some(expanded) =>
-      diff(
-        ~ctx?,
-        ~expanded_aliases=[name, ...expanded_aliases],
-        expanded,
-        ty',
-      )
-    | None => get_ids()
-    }
-  /* An alias prints as one token carrying the Var node's own ids, so the
-     expansion decides only WHETHER it differs; the ids returned are the
-     Var's, and the verdict is all-or-nothing. */
-  | (_, Var(name)) =>
-    switch (expand(name)) {
-    | Some(expanded) =>
-      List.is_empty(
-        diff(
-          ~ctx?,
-          ~expanded_aliases=[name, ...expanded_aliases],
-          ty,
-          expanded,
-        ),
-      )
-        ? [] : get_ids()
-    | None => get_ids()
-    }
-  | (Rec(tp1, t1), Rec(tp2, t2)) when Equality.syntactic.tpat(tp1, tp2) =>
-    diff(~ctx?, t1, t2)
-  | (Rec(_), _) => get_ids()
-  | (Poly(tp1, t1), Poly(tp2, t2)) when Equality.syntactic.tpat(tp1, tp2) =>
-    diff(~ctx?, t1, t2)
-  | (Poly(_), _) => get_ids()
-  | (TypAbs(tp1, t1), TypAbs(tp2, t2))
-      when Equality.syntactic.tpat(tp1, tp2) =>
-    diff(~ctx?, t1, t2)
-  /* A type of another form differs as a whole. */
-  | (TypAbs(_), _) => get_ids()
-  | (Path(Literal(a)), Path(Literal(b))) when Atom.equal(a, b) => []
-  | (Path(Call(t1a, t1b)), Path(Call(t2a, t2b)))
-  | (Path(Instantiate(t1a, t1b)), Path(Instantiate(t2a, t2b)))
-  | (Path(Narrow(t1a, t1b)), Path(Narrow(t2a, t2b)))
-  | (TypParamAp(t1a, t1b), TypParamAp(t2a, t2b)) =>
-    diff(~ctx?, t1a, t2a) @ diff(~ctx?, t1b, t2b)
-  /* A type of another form differs as a whole. */
-  | (TypParamAp(_), _) => get_ids()
-  | (TypTuple(tys1), TypTuple(tys2))
-      when List.length(tys1) == List.length(tys2) =>
-    List.map2_exn(tys1, tys2, ~f=diff(~ctx?)) |> List.concat
-  /* A type of another form, or a tuple of another width, differs as a whole. */
-  | (TypTuple(_), _) => get_ids()
-  | (Arrow(t1a, t1b), Arrow(t2a, t2b)) =>
-    diff(~ctx?, t1a, t2a) @ diff(~ctx?, t1b, t2b)
-  | (Arrow(_), _) => get_ids()
-  | (Prod(tys1), Prod(tys2)) when List.length(tys1) == List.length(tys2) =>
-    List.map2_exn(
-      tys1,
-      tys2,
-      ~f=(e1, e2) => {
-        let same_label =
-          Option.equal(
-            String.equal,
-            TupleEntry.known_label_name(e1),
-            TupleEntry.known_label_name(e2),
-          );
-        let values_diff = () =>
-          diff(~ctx?, TupleEntry.value(e1), TupleEntry.value(e2));
-        /* As with a printed `?` above, a printed entry knowing less than
-           statics is not marked: its label is unknown, or it is `?` */
-        let printed_knows_less =
-          switch (TupleEntry.label_status(e2), e2) {
-          | (UnknownLabel, _) => true
-          | (Named(_) | NoLabel, Unlabeled(v)) =>
-            Option.is_some(entry_unknown(v))
-          | (Named(_) | NoLabel, Labeled(_)) => false
-          };
-        if (printed_knows_less || same_label) {
-          values_diff();
-        } else {
-          switch (e2) {
-          | Grammar.Labeled(_, l, _) => Label.ids(l) @ values_diff()
-          /* The printed entry dropped a label: it has no label to mark, so
-             the whole entry is */
-          | Unlabeled(v) => all_ids(v)
-          };
-        };
-      },
-    )
-    |> List.concat
-  | (Prod(_), _) => get_ids()
-  | (List(t1), List(t2)) => diff(~ctx?, t1, t2)
-  | (List(_), _) => get_ids()
-  /* As with a printed `?`, a printed unknown label is not marked */
-  | (Path(Select(t1, TypeStep, l1)), Path(Select(t2, TypeStep, l2)))
-  | (Path(Select(t1, ModuleStep, l1)), Path(Select(t2, ModuleStep, l2)))
-  | (ProdProjection(t1, l1), ProdProjection(t2, l2)) =>
-    diff(~ctx?, t1, t2)
-    @ (
-      switch (Label.status(l1), Label.status(l2)) {
-      | (Named(_) | NoLabel | UnknownLabel, UnknownLabel)
-      | (NoLabel, NoLabel) => []
-      | (Named(n1), Named(n2)) when String.equal(n1, n2) => []
-      | (Named(_) | NoLabel | UnknownLabel, Named(_) | NoLabel) =>
-        Label.ids(l2)
-      }
-    )
-  | (Path(_), _)
-  | (ProdProjection(_, _), _) => get_ids()
-  | (ProdExtension(t1, t2), ProdExtension(t1', t2')) =>
-    diff(~ctx?, t1, t1') @ diff(~ctx?, t2, t2')
-  | (ProdExtension(_, _), _) => get_ids()
-  | (Sum(sm1), Sum(sm2)) =>
-    let (inter, left, right) =
-      ConstructorMap.venn_regions(
-        ConstructorMap.same_constructor(fast_equal),
-        sm1,
-        sm2,
-      );
-    if (!List.is_empty(left)) {
-      /* A constructor missing on the right makes the whole Sum different. */
-      get_ids();
-    } else {
-      let matched_ids =
-        List.concat_map(
-          ~f=
-            ((v1, v2)) =>
-              switch (v1, v2) {
-              | (
-                  ConstructorMap.Variant(_, _, Some(t1)),
-                  ConstructorMap.Variant(_, _, Some(t2)),
-                ) =>
-                diff(~ctx?, t1, t2)
-              | (
-                  ConstructorMap.Variant(_, _, None),
-                  ConstructorMap.Variant(_, _, None),
-                ) =>
-                []
-              | (ConstructorMap.BadEntry(t1), ConstructorMap.BadEntry(t2)) =>
-                diff(~ctx?, t1, t2)
-              | (_, v2) => variant_all_ids(v2)
-              },
-          inter,
-        );
-      let right_ids = List.concat_map(~f=variant_all_ids, right);
-      matched_ids @ right_ids;
-    };
-  | (Sum(_), _) => get_ids()
-  | (Sig(before), Sig(after)) =>
-    /* Pair repeated members in order within their namespace. A type
-       can change from hidden to defined or back at the same slot. */
-    module Index = Stdlib.Hashtbl;
-    let field = (m: Sig.member) =>
-      switch (m) {
-      | Val(name, ty) => (Grammar.ValueRoot(name), `Defined(ty))
-      | TypeManifest(name, ty) => (Grammar.TypeRoot(name), `Defined(ty))
-      | TypeAbstract(name, params) => (
-          Grammar.TypeRoot(name),
-          `Hidden(List.length(params)),
-        )
+        ctx |> Option.map(~f=Ctx.lookup_alias(_, name)) |> Option.join;
       };
-    let known = Index.create(8);
-    List.iter(
-      List.rev(Sig.members(Sig.items(before))),
-      ~f=m => {
-        let (key, shown) = field(m);
-        Index.add(known, key, shown);
-      },
-    );
-    List.concat_map(Sig.items(after), ~f=item =>
-      switch (Sig.member_of_item(item)) {
-      | None => []
-      | Some(member) =>
-        let (key, shown) = field(member);
-        let previous = Index.find_opt(known, key);
-        Index.remove(known, key);
-        switch (previous, shown) {
-        | (Some(`Defined(ty)), `Defined(t)) => diff(~ctx?, ty, t)
-        | (Some(`Hidden(n)), `Hidden(m)) when n == m => []
-        | _ =>
-          all_ids({
-            annotation: item.annotation,
-            term: Sig(Open([item])),
-          })
-        };
+    /* Whether [ty] can stand for a type made of parts: a compound type, an
+       abstract type variable, an unknown, or an alias that expands to one. */
+    let rec may_have_parts = (~seen=expanded_aliases, ty: t): bool => {
+      let ty = strip_wrappers(ty);
+      switch (term_of(ty)) {
+      | Unknown(_)
+      | TypeMember(_) => true
+      | Var(name) =>
+        if (List.mem(seen, name, ~equal=TyVar.equal)) {
+          true;
+        } else {
+          switch (ctx |> Option.bind(~f=Ctx.lookup_alias(_, name))) {
+          | Some({ term: Unknown(Hole(Invalid(_))), _ })
+          | None => true
+          | Some(expanded) =>
+            may_have_parts(~seen=[name, ...seen], expanded)
+          };
+        }
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Label(_)
+      | Deferral
+      | Sig(_) => false
+      | List(_)
+      | Arrow(_)
+      | TypAbs(_)
+      | TypParamAp(_)
+      | TypTuple(_)
+      | Rec(_)
+      | Poly(_)
+      | Path(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | Parens(_)
+      | Projector(_)
+      | Prod(_)
+      | Sum(_) => !List.is_empty(parts(ty))
+      };
+    };
+    /* A tagged view has already written its projections. Its static
+       counterpart still has the selection that opened to a type. */
+    let printed = t => term_of(WrittenNames.projection(t));
+    switch (printed(ty), printed(ty')) {
+    | (Parens(t1), _) => go(~expanded_aliases, t1, ty')
+    | (_, Projector(_, t2)) => go(~expanded_aliases, ty, t2)
+    | (Projector(_, t1), _) => go(~expanded_aliases, t1, ty')
+    /* Parens carry no meaning of their own, so they take the verdict of the
+       node they wrap: marked when that node is itself replaced, unmarked when
+       it merely contains something that changed. `(Int, ?)` vs `(Int, String)`
+       leaves the parens alone -- still the same tuple, one component differs --
+       while `?` vs `(a=Int)` marks them, the tuple being wholly new. */
+    | (_, Parens(t2)) =>
+      let inner = go(~expanded_aliases, ty, t2);
+      let wrapped_replaced =
+        IdTagged.ids(t2)
+        |> List.exists(~f=id => List.mem(inner, id, ~equal=Id.equal));
+      wrapped_replaced ? IdTagged.ids(ty') @ inner : inner;
+    /* Runtime knowing less than statics is not something runtime supplied:
+       `?` on the right is unmarked whatever stands on the left. When
+       comparing static types for a mismatch, `?` on either side matches. */
+    | (_, Unknown(_)) => []
+    | (Unknown(_), _) => unknown_matches ? [] : get_ids()
+    | (Atom(c1), Atom(c2)) when Atom.equal_cls(c1, c2) => []
+    | (Atom(_), _) => get_ids()
+    | (DrvQuoteTy(d1), DrvQuoteTy(d2)) when DrvSort.equal(d1, d2) => []
+    | (DrvQuoteTy(_), _) => get_ids()
+    | (Label(l1), Label(l2)) when String.equal(l1, l2) => []
+    | (Label(_), _) => get_ids()
+    | (Deferral, Deferral) => []
+    | (Deferral, _) => get_ids()
+    | (TypeMember(r1), TypeMember(r2)) when Grammar.equal_member_ref(r1, r2) =>
+      []
+    | (TypeMember(_), _) => get_ids()
+    | (Var(v1), Var(v2)) when TyVar.equal(v1, v2) => []
+    /* What is cut is made of parts. Whether it differs from a compound type, an
+       abstract type variable, or an alias for one is not known; an atom or other
+       partless type definitely differs. */
+    | (Var(cut), _) when TyVar.equal(cut, cut_mark) =>
+      may_have_parts(ty') ? [] : get_ids()
+    | (_, Var(cut)) when TyVar.equal(cut, cut_mark) =>
+      may_have_parts(ty) ? [] : get_ids()
+    | (Var(name), _) =>
+      switch (expand(name)) {
+      | Some(expanded) =>
+        go(~expanded_aliases=[name, ...expanded_aliases], expanded, ty')
+      | None => get_ids()
       }
-    );
-  | (Sig(_), _) => get_ids()
+    /* An alias prints as one token carrying the Var node's own ids, so the
+       expansion decides only WHETHER it differs; the ids returned are the
+       Var's, and the verdict is all-or-nothing. */
+    | (_, Var(name)) =>
+      switch (expand(name)) {
+      | Some(expanded) =>
+        List.is_empty(
+          go(~expanded_aliases=[name, ...expanded_aliases], ty, expanded),
+        )
+          ? [] : get_ids()
+      | None => get_ids()
+      }
+    | (Rec(tp1, t1), Rec(tp2, t2)) when Equality.syntactic.tpat(tp1, tp2) =>
+      go(t1, t2)
+    | (Rec(_), _) => get_ids()
+    | (Poly(tp1, t1), Poly(tp2, t2)) when Equality.syntactic.tpat(tp1, tp2) =>
+      go(t1, t2)
+    | (Poly(_), _) => get_ids()
+    | (TypAbs(tp1, t1), TypAbs(tp2, t2))
+        when Equality.syntactic.tpat(tp1, tp2) =>
+      go(t1, t2)
+    /* A type of another form differs as a whole. */
+    | (TypAbs(_), _) => get_ids()
+    | (Path(Literal(a)), Path(Literal(b))) when Atom.equal(a, b) => []
+    | (Path(Call(t1a, t1b)), Path(Call(t2a, t2b)))
+    | (Path(Instantiate(t1a, t1b)), Path(Instantiate(t2a, t2b)))
+    | (Path(Narrow(t1a, t1b)), Path(Narrow(t2a, t2b)))
+    | (TypParamAp(t1a, t1b), TypParamAp(t2a, t2b)) =>
+      go(t1a, t2a) @ go(t1b, t2b)
+    /* A type of another form differs as a whole. */
+    | (TypParamAp(_), _) => get_ids()
+    | (TypTuple(tys1), TypTuple(tys2))
+        when List.length(tys1) == List.length(tys2) =>
+      List.map2_exn(tys1, tys2, ~f=go(~expanded_aliases=[])) |> List.concat
+    /* A type of another form, or a tuple of another width, differs as a whole. */
+    | (TypTuple(_), _) => get_ids()
+    | (Arrow(t1a, t1b), Arrow(t2a, t2b)) => go(t1a, t2a) @ go(t1b, t2b)
+    | (Arrow(_), _) => get_ids()
+    | (Prod(tys1), Prod(tys2)) when List.length(tys1) == List.length(tys2) =>
+      List.map2_exn(
+        tys1,
+        tys2,
+        ~f=(e1, e2) => {
+          let same_label =
+            Option.equal(
+              String.equal,
+              TupleEntry.known_label_name(e1),
+              TupleEntry.known_label_name(e2),
+            );
+          let values_diff = () =>
+            go(TupleEntry.value(e1), TupleEntry.value(e2));
+          /* As with a printed `?` above, a printed entry knowing less than
+             statics is not marked: its label is unknown, or it is `?` */
+          let entry_knows_less = e =>
+            switch (TupleEntry.label_status(e), e) {
+            | (UnknownLabel, _) => true
+            | (Named(_) | NoLabel, Unlabeled(v)) =>
+              Option.is_some(entry_unknown(v))
+            | (Named(_) | NoLabel, Labeled(_)) => false
+            };
+          if (entry_knows_less(e2)
+              || unknown_matches
+              && entry_knows_less(e1)
+              || same_label) {
+            values_diff();
+          } else {
+            switch (e2) {
+            | Grammar.Labeled(_, l, _) => Label.ids(l) @ values_diff()
+            /* The printed entry dropped a label: it has no label to mark, so
+               the whole entry is */
+            | Unlabeled(v) => all_ids(v)
+            };
+          };
+        },
+      )
+      |> List.concat
+    | (Prod(_), _) => get_ids()
+    | (List(t1), List(t2)) => go(t1, t2)
+    | (List(_), _) => get_ids()
+    /* As with a printed `?`, a printed unknown label is not marked */
+    | (Path(Select(t1, TypeStep, l1)), Path(Select(t2, TypeStep, l2)))
+    | (Path(Select(t1, ModuleStep, l1)), Path(Select(t2, ModuleStep, l2)))
+    | (ProdProjection(t1, l1), ProdProjection(t2, l2)) =>
+      go(t1, t2)
+      @ (
+        switch (Label.status(l1), Label.status(l2)) {
+        | (Named(_) | NoLabel | UnknownLabel, UnknownLabel)
+        | (NoLabel, NoLabel) => []
+        | (UnknownLabel, Named(_) | NoLabel) when unknown_matches => []
+        | (Named(n1), Named(n2)) when String.equal(n1, n2) => []
+        | (Named(_) | NoLabel | UnknownLabel, Named(_) | NoLabel) =>
+          Label.ids(l2)
+        }
+      )
+    | (Path(_), _)
+    | (ProdProjection(_, _), _) => get_ids()
+    | (ProdExtension(t1, t2), ProdExtension(t1', t2')) =>
+      go(t1, t1') @ go(t2, t2')
+    | (ProdExtension(_, _), _) => get_ids()
+    | (Sum(sm1), Sum(sm2)) =>
+      let (inter, left, right) =
+        ConstructorMap.venn_regions(
+          ConstructorMap.same_constructor(fast_equal),
+          sm1,
+          sm2,
+        );
+      if (!List.is_empty(left)) {
+        /* A constructor missing on the right makes the whole Sum different. */
+        get_ids();
+      } else {
+        let matched_ids =
+          List.concat_map(
+            ~f=
+              ((v1, v2)) =>
+                switch (v1, v2) {
+                | (
+                    ConstructorMap.Variant(_, _, Some(t1)),
+                    ConstructorMap.Variant(_, _, Some(t2)),
+                  ) =>
+                  go(t1, t2)
+                | (
+                    ConstructorMap.Variant(_, _, None),
+                    ConstructorMap.Variant(_, _, None),
+                  ) =>
+                  []
+                | (ConstructorMap.BadEntry(t1), ConstructorMap.BadEntry(t2)) =>
+                  go(t1, t2)
+                | (_, v2) => variant_all_ids(v2)
+                },
+            inter,
+          );
+        let right_ids = List.concat_map(~f=variant_all_ids, right);
+        matched_ids @ right_ids;
+      };
+    | (Sum(_), _) => get_ids()
+    | (Sig(before), Sig(after)) =>
+      /* Pair repeated members in order within their namespace. A type
+         can change from hidden to defined or back at the same slot. */
+      module Index = Stdlib.Hashtbl;
+      let field = (m: Sig.member) =>
+        switch (m) {
+        | Val(name, ty) => (Grammar.ValueRoot(name), `Defined(ty))
+        | TypeManifest(name, ty) => (Grammar.TypeRoot(name), `Defined(ty))
+        | TypeAbstract(name, params) => (
+            Grammar.TypeRoot(name),
+            `Hidden(List.length(params)),
+          )
+        };
+      let known = Index.create(8);
+      List.iter(
+        List.rev(Sig.members(Sig.items(before))),
+        ~f=m => {
+          let (key, shown) = field(m);
+          Index.add(known, key, shown);
+        },
+      );
+      List.concat_map(Sig.items(after), ~f=item =>
+        switch (Sig.member_of_item(item)) {
+        | None => []
+        | Some(member) =>
+          let (key, shown) = field(member);
+          let previous = Index.find_opt(known, key);
+          Index.remove(known, key);
+          switch (previous, shown) {
+          | (Some(`Defined(ty)), `Defined(t)) => go(ty, t)
+          | (Some(`Hidden(n)), `Hidden(m)) when n == m => []
+          | _ =>
+            all_ids({
+              annotation: item.annotation,
+              term: Sig(Open([item])),
+            })
+          };
+        }
+      );
+    | (Sig(_), _) => get_ids()
+    };
   };
+  go(~expanded_aliases, ty, ty');
 };
