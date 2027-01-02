@@ -77,6 +77,7 @@ function shown() {
     const code = e.querySelector(":scope > .code-container > .code");
     if (!code) throw new Error("Missing editor code");
     const text = code.cloneNode(true);
+    for (const ghost of text.querySelectorAll(".in-unparsed-buffer,.in-parsed-buffer")) ghost.remove();
     for (const hole of text.querySelectorAll(".empty-hole")) hole.replaceWith("⬡");
     // The same outlines can be appended in a different order on reload.
     // Compare their locations, keeping repeated outlines at the same spot.
@@ -165,7 +166,7 @@ function fitsRow(boxes) {
   requireThat("fitsRow", boxes.filter(b => b.overflow > 1), []);
 }
 
-// Where an item is visible, a hit in its middle reaches it or one of its children.
+// Where an item is visible, a hit in its visible middle reaches it or one of its children.
 function uncovered(boxes) {
   requireThat("uncovered", boxes.filter(b => b.cover), []);
 }
@@ -182,9 +183,10 @@ function boxes() {
       const row = parent ? el.closest(parent).getBoundingClientRect() : screen;
       const overflow = Math.max(0, row.left - r.left, r.right - row.right, row.top - r.top, r.bottom - row.bottom,
         el.closest(".induction-scrut") ? r.right - pane.right : 0);
-      const x = r.left + r.width / 2, y = r.top + r.height / 2;
-      const visible = x >= clip.left && x < clip.right && y >= clip.top && y < clip.bottom;
-      const hit = visible && document.elementFromPoint(x, y);
+      const left = Math.max(r.left, clip.left), right = Math.min(r.right, clip.right);
+      const top = Math.max(r.top, clip.top), bottom = Math.min(r.bottom, clip.bottom);
+      const visible = right - left >= 4 && bottom - top >= 4;
+      const hit = visible && document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
       const wideProof = !!el.closest(".induction-scrut") && !el.querySelector(".code-scroll");
       result.push({selector, overflow, wideProof, cover: hit && !el.contains(hit) && hit.outerHTML.slice(0, 80)});
     }
