@@ -550,19 +550,19 @@ let restores_selection = (before, after) => {
 
 /* A refused edit preserves the selection. An accepted one preserves the
    outside characters, reads back as typed, and undoes in one step. */
-let literal_edit = (src, a, b, model, action) => {
+let literal_edit = (src, a, b, model, change) => {
   open Test_EditSequence;
   let selected = Test_Editing.printer(zipper(model));
-  let edited = step(ref(""), model, Edit(action));
+  let edited = step(ref(""), model, Edit(change));
   let z = zipper(edited);
-  if (refuses_lines(src, a, b, action)) {
+  if (refuses_lines(src, a, b, change)) {
     Alcotest.(check(string))(
       "refuses_lines",
       selected,
       Test_Editing.printer(z),
     );
   } else {
-    outside_unchanged(src, min(a, b), max(a, b), action, z);
+    outside_unchanged(src, min(a, b), max(a, b), change, z);
     reads_back(z);
     restores_selection(selected, edited);
   };
