@@ -337,7 +337,6 @@ module Update = {
     | Configuration(SwitchConfig(_) | ResetCurrent | RefreshStatics)
     | Tutorial(
         SwitchExercise(_) | ExportModule | ExportSubmission |
-        ExportTransitionary |
         Tutorial(
           RefreshStatics | ResetEditor(_) | ResetTutorial | MoveToNextExercise |
           MoveToPrevExercise |
