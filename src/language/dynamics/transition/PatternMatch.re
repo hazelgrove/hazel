@@ -146,11 +146,9 @@ let match_pattern =
     LabeledTuple.equal_label(name, name') ? matches_with([]) : DoesNotMatch;
   | Tuple(ps) =>
     let* entries = Unboxing.unbox(TupleEntriesN(List.length(ps)), d);
-    let line_up = entries =>
-      TupleEntry.line_up_all(
-        List.map(ps, ~f=TupleEntry.term_claim),
-        List.map(entries, ~f=TupleEntry.value_claim),
-      );
+    let pat_claims = List.map(ps, ~f=TupleEntry.term_claim);
+    let entry_claims = List.map(entries, ~f=TupleEntry.value_claim);
+    let line_up = claims => TupleEntry.line_up_all(pat_claims, claims);
     let in_place = entries =>
       List.map2_exn(ps, entries, ~f=(p, entry) =>
         recur(TupleEntry.value(p), TupleEntry.value(entry))
@@ -181,12 +179,14 @@ let match_pattern =
       };
     /* While it is not known which entries go together, neither is the match,
        unless no pairing works. Filling a label hole only removes possible
-       pairs (TupleEntry.line_up). Each pair is
-       asked about once, or nested tuples would take exponential time. */
+       pairs (TupleEntry.may_line_up_between). Each pair is asked about once,
+       or nested tuples would take exponential time. */
     let undecided = () => {
+      let may_line_up =
+        TupleEntry.may_line_up_between(pat_claims, entry_claims);
       may_be_the_value
       || can_pair_entries(ps, entries, ~fits=(p, entry) =>
-           TupleEntry.may_line_up(
+           may_line_up(
              TupleEntry.term_claim(p),
              TupleEntry.value_claim(entry),
            )
@@ -194,7 +194,7 @@ let match_pattern =
          )
         ? IndetMatch : DoesNotMatch;
     };
-    switch (line_up(entries), by_name) {
+    switch (line_up(entry_claims), by_name) {
     | (Fit(_), _) => in_place(entries)
     | (MayFit(_), _) => undecided()
     | (Misfit, Some(entries)) => in_place(entries)
@@ -204,11 +204,14 @@ let match_pattern =
          known. */
       switch (
         line_up(
-          TupleEntry.arrange(
-            ~place=TupleEntry.term_claim,
-            ~entry=TupleEntry.value_claim,
-            ps,
-            entries,
+          List.map(
+            TupleEntry.arrange(
+              ~place=TupleEntry.term_claim,
+              ~entry=TupleEntry.value_claim,
+              ps,
+              entries,
+            ),
+            ~f=TupleEntry.value_claim,
           ),
         )
       ) {

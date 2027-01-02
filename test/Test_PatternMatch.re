@@ -258,7 +258,11 @@ module Laws = {
           ]);
         let label = l =>
           oneof_weighted(
-            [(4, return(l)), (1, return("_")), (1, return("c"))]
+            (
+              holes || !String.equal(l, "?")
+                ? [(4, return(l))] : [(4, return("b"))]
+            )
+            @ [(1, return("_")), (1, return("c"))]
             @ (List.length(entries) > 1 ? [(1, return(""))] : [])
             @ (holes ? [(5, return("?"))] : []),
           );
@@ -320,6 +324,7 @@ module Laws = {
     List(Labeled([("a", Int), ("b", Bool)])),
     Labeled([("a", Int), ("b", Int), ("c", Int)]),
     Labeled([("a", Int), ("", Int), ("b", Int)]),
+    Labeled([("a", Int), ("?", Int)]),
   ];
 
   let arb = (types: list(ty)): QCheck.arbitrary((pat, Language.Exp.t)) =>
@@ -728,6 +733,39 @@ let tests = (
             through_hole: false,
           }),
           matches(pat, expression),
+        );
+      },
+    ),
+    test_case(
+      "A label hole cannot pair with a name its own tuple already has",
+      `Quick,
+      () => {
+        let value =
+          Exp.tuple_entries([
+            Exp.labeled("a", Exp.int(1)),
+            Exp.labeled'(Label.empty_hole(), Exp.int(0)),
+          ]);
+        let pat_with_hole =
+          Pat.tuple_entries([
+            Pat.labeled("a", Pat.int(0)),
+            Pat.labeled'(Label.empty_hole(), Pat.int(1)),
+          ]);
+        let pat_unlabeled_first =
+          Pat.tuple_entries([
+            Unlabeled(Pat.int(1)),
+            Pat.labeled("a", Pat.int(0)),
+          ]);
+        check(
+          match_result,
+          "(a=0, ?=1) against (a=1, ?=0)",
+          DoesNotMatch,
+          matches(pat_with_hole, value),
+        );
+        check(
+          match_result,
+          "(1, a=0) against (a=1, ?=0)",
+          DoesNotMatch,
+          matches(pat_unlabeled_first, value),
         );
       },
     ),

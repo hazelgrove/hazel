@@ -87,6 +87,10 @@ let line_up: (claim, claim) => lined_up;
 /* Whether two entries fit each other or may yet, by line_up */
 let may_line_up: (claim, claim) => bool;
 
+/* Whether two entries from tuples with these claims may line up: by line_up,
+   and a label hole cannot be a name its own tuple already has. */
+let may_line_up_between: (list(claim), list(claim), claim, claim) => bool;
+
 /* Whether two tuples fit each other in place, as far as their labels go, and
    the labels a tuple that is both would have. Besides line_up of each pair
    of entries, no tuple has a label twice: (?, a=Int) and (a=Int, ?) do not

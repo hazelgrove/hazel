@@ -307,6 +307,32 @@ let may_share_label =
   || may_fill(has_name2, labels2, labels1);
 };
 
+/* A label hole cannot be a name another entry of its own tuple has. */
+let hole_ruled_out = (own_has_name, hole: claim, across: claim): bool =>
+  switch (hole, across) {
+  | (Written(_, l), Written(_, l')) =>
+    switch (Label.status(l), Label.status(l')) {
+    | (UnknownLabel, Named(name)) => own_has_name(name)
+    | (UnknownLabel, NoLabel | UnknownLabel)
+    | (Named(_) | NoLabel, _) => false
+    }
+  | (Written(_), Open | Closed)
+  | (Open | Closed, _) => false
+  };
+
+let may_line_up_between = (cs1: list(claim), cs2: list(claim)) => {
+  let has_name1 = is_one_of(() => List.filter_map(cs1, ~f=claimed_name));
+  let has_name2 = is_one_of(() => List.filter_map(cs2, ~f=claimed_name));
+  (c1: claim, c2: claim) =>
+    switch (line_up(c1, c2)) {
+    | Agree(_) => true
+    | NotKnownYet(_) =>
+      !hole_ruled_out(has_name1, c1, c2)
+      && !hole_ruled_out(has_name2, c2, c1)
+    | Differ => false
+    };
+};
+
 type all_lined_up =
   | Fit(list(slot))
   | MayFit(list(slot))
@@ -325,18 +351,6 @@ let line_up_all =
     );
   let has_name1 = is_one_of(() => List.filter_map(cs1, ~f=claimed_name));
   let has_name2 = is_one_of(() => List.filter_map(cs2, ~f=claimed_name));
-  /* A label hole cannot be a name another entry of its own tuple has. */
-  let ruled_out = (own_has_name, hole: claim, across: claim): bool =>
-    switch (hole, across) {
-    | (Written(_, l), Written(_, l')) =>
-      switch (Label.status(l), Label.status(l')) {
-      | (UnknownLabel, Named(name)) => own_has_name(name)
-      | (UnknownLabel, NoLabel | UnknownLabel)
-      | (Named(_) | NoLabel, _) => false
-      }
-    | (Written(_), Open | Closed)
-    | (Open | Closed, _) => false
-    };
   /* The labels the open entries of the other side take from this one */
   let given = (c: claim, across: claim, labels) =>
     switch (c, across) {
@@ -390,7 +404,8 @@ let line_up_all =
       | Differ => Misfit
       | Agree(slot) => go(~slots=[slot, ...slots], ~all_known)
       | NotKnownYet(slot) =>
-        ruled_out(has_name1, c1, c2) || ruled_out(has_name2, c2, c1)
+        hole_ruled_out(has_name1, c1, c2)
+        || hole_ruled_out(has_name2, c2, c1)
           ? Misfit
           : go(
               ~slots=[slot, ...slots],
