@@ -1,0 +1,36 @@
+# Working branches get previews under their own name. CI handles the same
+# PR events independently, so failed checks cannot block deployment.
+name: Working branch preview
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+jobs:
+  dispatch:
+    name: Start preview for working branches
+    # Same coarse filter as ci.yml. The planner checks the exact name.
+    if: >-
+      ${{ github.event.pull_request.head.repo.full_name == github.repository &&
+          (startsWith(github.head_ref, 'finish/') || contains(github.head_ref, '.partial-') ||
+           startsWith(github.head_ref, 'mm/suggested/') || startsWith(github.head_ref, 'tyvars') ||
+           startsWith(github.head_ref, 'small-merge-')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: write
+    steps:
+      - name: Checkout the planner
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts/plan-checks.js
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Dispatch for a working branch
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await require('./.github/scripts/plan-checks.js').dispatchPreview({ github, context });
