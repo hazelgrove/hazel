@@ -210,6 +210,7 @@ let rec trace = (s: StepperBase.step_model) => {
     };
   editor(count, Util.Calc.get_saved_exc(~print="step", s.editor));
   switch (s.next_step, s.step_kind) {
+  /* Every successor has its own editor, regardless of how we got there. */
   | (Some(next), _) => trace(next)
   | (
       None,
@@ -218,6 +219,8 @@ let rec trace = (s: StepperBase.step_model) => {
     true
   | (None, MissingStep({ next_steps: Calculated(AvailableSteps([])), _ })) =>
     false
+  /* Only a missing step with a calculated list of choices can tell us
+     whether another click is possible. */
   | (None, _) => failwith("no calculated final step")
   };
 };
