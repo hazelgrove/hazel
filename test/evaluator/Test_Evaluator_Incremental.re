@@ -2631,16 +2631,25 @@ let agrees_with_filtered_scopes =
         flag: Clean,
       }
     );
-  Bool.equal(
-    M.equal(Poly.equal, recorded, used(now)),
-    Option.is_none(
-      changed_dependency(
-        ~same_typ=Equality.syntactic.typ,
-        remember_dependencies(before),
-        now,
-      ),
-    ),
-  );
+  let now_used = used(now);
+  let same = M.equal(Poly.equal, recorded, now_used);
+  switch (
+    changed_dependency(
+      ~same_typ=Equality.syntactic.typ,
+      remember_dependencies(before),
+      now,
+    )
+  ) {
+  | None => same
+  | Some(name) =>
+    !same
+    && !
+         Option.equal(
+           Poly.equal,
+           M.find(recorded, name),
+           M.find(now_used, name),
+         )
+  };
 };
 
 let qcheck_dependencies = {
