@@ -80,7 +80,11 @@ let unwrap_quote = (d: Direction.t, t: Token.t, z: t, ~root): option(t) => {
      can take the following operand, as in #1^^probe(#x. */
   if (String.is_empty(content)
       || !Parser.has_balanced_delimiters(~brackets=false, content)) {
-    Parser.to_zipper(~root, ~loading=true, ~was, ~zipper_init=z, content);
+    let+ z' =
+      Parser.to_zipper(~root, ~loading=true, ~was, ~zipper_init=z, content);
+    String.is_substring(content, ~substring=MarkerParse.default_implicit_hole)
+    || String.is_substring(content, ~substring=Token.concave_hole_marker)
+      ? MarkerParse.strip_markers(~before=z, z') : z';
   } else {
     let+ read =
       MarkerParse.of_text(~root=Relatives.sort(~root, z.relatives), content);

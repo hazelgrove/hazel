@@ -1111,6 +1111,19 @@ let tests = (
         );
       },
     ),
+    Alcotest.test_case(
+      "unbalanced quote fallback strips implicit hole markers",
+      `Quick,
+      () => {
+        let after = unwrap("#", "¿\"", true, "");
+        let balanced = unwrap("#", "¿\"\"", true, "");
+        Alcotest.(check(bool))(
+          "matches balanced unwrap without literal marker tile",
+          true,
+          Sexp.equal(unwrapped_state(balanced), unwrapped_state(after)),
+        );
+      },
+    ),
   ]
   @ List.map(
       [
@@ -1121,6 +1134,7 @@ let tests = (
         ("#", "1^^probe(", ""),
         ("#", "1^^probe(", "x"),
         ("#", "¿", ""),
+        ("#", "¿ + \"", ""),
         ("\"", "1^^probe(2)", ""),
         ("`", "1^^fold(2)", ""),
       ],
