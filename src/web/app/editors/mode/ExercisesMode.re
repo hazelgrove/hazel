@@ -175,7 +175,7 @@ module Model = {
       switch (live) {
       | Some(live) =>
         List.map2_exn(restored.exercises, live.exercises, ~f=(e, l) =>
-          Slides.same_version(e, exercise(e, Some(l)))
+          Slides.same_version(~from=e, exercise(e, Some(l)))
         )
       | None =>
         Slides.map_caches(restored.exercises, ~f=e => exercise(e, None))

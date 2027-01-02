@@ -554,7 +554,7 @@ module Persist = {
     let scratchpads =
       if (List.length(m.scratchpads) == List.length(present)) {
         List.map2_exn(m.scratchpads, present, ~f=(s, now) =>
-          Model.Slides.same_version(s, restore(s, Some(now)))
+          Model.Slides.same_version(~from=s, restore(s, Some(now)))
         );
       } else {
         let by_name =

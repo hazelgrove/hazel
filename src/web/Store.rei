@@ -16,8 +16,9 @@ module Slides:
    }) =>
    {
     /* Both only for a copy that leaves the persisted state unchanged: it
-       need not be saved again. */
-    let same_version: (Slide.t, Slide.t) => Slide.t;
+       need not be saved again. `same_version(~from, copy)` gives `copy` the
+       version of `from` and returns `copy`. */
+    let same_version: (~from: Slide.t, Slide.t) => Slide.t;
     let map_caches: (list(Slide.t), ~f: Slide.t => Slide.t) => list(Slide.t);
     let off_screen_unsaved:
       (~from: (int, list(Slide.t)), (int, list(Slide.t))) => list(Slide.t);

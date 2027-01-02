@@ -35,12 +35,12 @@ module Slides = (Slide: {
   let version = (slide: Slide.t) =>
     Util.PhysMemo.find_or_add(versions, slide, ~compute=() => ref());
 
-  /* [copy] differs from [slide] only in what is not stored. */
-  let same_version = (slide, copy) => {
-    if (!phys_equal(slide, copy)) {
+  /* [copy] differs from [from] only in what is not stored. */
+  let same_version = (~from, copy) => {
+    if (!phys_equal(from, copy)) {
       ignore(
         Util.PhysMemo.find_or_add(versions, copy, ~compute=() =>
-          version(slide)
+          version(from)
         ),
       );
     };
@@ -48,7 +48,7 @@ module Slides = (Slide: {
   };
 
   let map_caches = (slides, ~f) =>
-    List.map(slides, ~f=slide => same_version(slide, f(slide)));
+    List.map(slides, ~f=slide => same_version(~from=slide, f(slide)));
 
   /* Every slide previously off screen is already stored. The slide just
      left, or a different version restored by undo, may need saving. */
