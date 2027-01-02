@@ -1235,6 +1235,76 @@ let cold_editor_tests = {
         within_budget(name, ~what=Calls, ~budget, calls);
       },
     );
+  let nested = (~inside=Fn.id, name, kind, operand, budget) =>
+    test_case(
+      "Print nested " ++ name,
+      `Quick,
+      () => {
+        let (module P) = ProjectorInit.to_module(kind);
+        let model = Option.value_exn(P.init(Exp(operand())));
+        let rec nest = (n, e) =>
+          n <= 0
+            ? e
+            : nest(
+                n - 1,
+                Exp.fresh(
+                  Projector(
+                    {
+                      kind,
+                      model,
+                    },
+                    inside(e),
+                  ),
+                ),
+              );
+        let calls_for = n => {
+          let term = nest(n, operand());
+          let printed = ref([]);
+          let calls =
+            function_calls(() =>
+              printed := QCheck_Util.editable_segment(term)
+            );
+          check(
+            int,
+            "all layers retained",
+            n,
+            List.length(MakeTerm.go(printed^).projector_list),
+          );
+          calls;
+        };
+        let c32 = calls_for(32);
+        let c64 = calls_for(64);
+        let c128 = calls_for(128);
+        Printf.printf(
+          "PERF Print nested %s: n=32:%d n=64:%d n=128:%d\n",
+          name,
+          c32,
+          c64,
+          c128,
+        );
+        /* Each previously reparsed every layer, costing over five million
+           calls at depth 128. A livelit in another's model still has one
+           application to check at each layer (684,195 on 2027-01-01). */
+        within_budget(
+          "Print 128 nested " ++ name,
+          ~what=Calls,
+          ~budget,
+          c128,
+        );
+        check(
+          bool,
+          Printf.sprintf(
+            "nested %s scale linearly: 32 (%d), 64 (%d), 128 (%d)",
+            name,
+            c32,
+            c64,
+            c128,
+          ),
+          true,
+          c64 <= c32 * 3 && c128 <= c64 * 3,
+        );
+      },
+    );
   let program = () => fresh_copy(zipper_of(let_chain(100)));
   [
     budget(
@@ -1265,6 +1335,22 @@ let cold_editor_tests = {
         ignore(perform(Zipper.init(), paste));
         () => ignore(perform(z, paste));
       },
+    ),
+    nested("folds", Fold, () => IdTagged.FreshGrammar.Exp.int(1), 85_000),
+    nested(
+      "livelits",
+      Livelit,
+      () => Option.value_exn(Parser.to_term("^slider(3)", ~root=Exp)),
+      90_000,
+    ),
+    nested(
+      "livelit models",
+      Livelit,
+      () => Option.value_exn(Parser.to_term("^slider(3)", ~root=Exp)),
+      ~inside=
+        model =>
+          Exp.fresh(Ap(Forward, Exp.fresh(LivelitName("slider")), model)),
+      790_000,
     ),
   ];
 };

@@ -3207,6 +3207,78 @@ let labeled_segment =
 let (@) = (seg1: Segment.t, seg2: Segment.t): Segment.t =>
   concat_segment(~secondary=AutoFormat, seg1, seg2);
 
+/* LivelitProj.Shape looks through parentheses and projectors. A livelit
+   already retained inside just these wrappers has passed the check on
+   the printed application. Parsing it again at each layer is quadratic. */
+let rec checked_livelit = (seg: Segment.t) =>
+  switch (seg) {
+  | [Projector(p)] =>
+    ProjectorCore.Kind.equal(p.kind, Livelit)
+    || checked_livelit(Piece.unparenthesize(p.syntax))
+  | [Tile({ form: Compound(Parens), children: [inner], _ })] =>
+    checked_livelit(inner)
+  /* Only those transparent wrappers preserve the checked application.
+     All other syntax still needs the ordinary initialization check. */
+  | _ => false
+  };
+
+/* What the check of a livelit application needs to read: its name and
+   whether an argument is deferred. A livelit in its model is neither and
+   has passed its own check, so a hole stands for it. Reading the nested
+   models again at each layer is quadratic. */
+let rec abridge_models = (piece: Piece.t): Piece.t =>
+  switch (piece) {
+  | Projector(p) =>
+    ProjectorCore.Kind.equal(p.kind, Livelit)
+      ? Piece.mk_grout(~id=p.id, Convex)
+      : Projector({
+          ...p,
+          syntax: abridge_models(p.syntax),
+        })
+  | Tile(t) => Tile(Tile.map_children(List.map(~f=abridge_models), t))
+  | Grout(_)
+  | Secondary(_) => piece
+  };
+
+/* Elaboration can change the operand. Beside `-.` a slider's integer
+   becomes a float. Check the syntax the projector will actually read. */
+let project =
+    (~id, kind: ProjectorCore.Kind.t, ~model, ~any: Any.t, inner: Segment.t)
+    : Segment.t => {
+  let syntax = Segment.parenthesize(inner);
+  let keep = () =>
+    Some(Piece.Projector(ProjectorCore.mk(~id, kind, syntax, model)));
+  let check = read => {
+    let any = Option.value(MakeTerm.for_projection(read), ~default=Any());
+    ProjectorInit.init_from_str(~id, kind, syntax, any, model);
+  };
+  let piece =
+    switch (kind) {
+    /* Tables can show an error. CSV starts on [] but then loads rows.
+       Folds accept every expression, pattern and type regardless of contents. */
+    | Fold
+    | Table
+    | Csv => keep()
+    | Livelit when checked_livelit(inner) => keep()
+    /* Acceptance depends only on sort, not on the printed operand. */
+    | Probe
+    | Statics => ProjectorInit.init_from_str(~id, kind, syntax, any, model)
+    /* Controls read the printed operand when drawn. */
+    | Checkbox
+    | Slider
+    | SliderF
+    | Card
+    | TextArea
+    | Keybinding
+    | Color => check(inner)
+    | Livelit => check(List.map(inner, ~f=abridge_models))
+    };
+  switch (piece) {
+  | Some(p) => [p]
+  | None => List.length(inner) == 1 ? inner : [syntax]
+  };
+};
+
 let fold_if = (condition, pieces) =>
   if (condition) {
     let syntax =
@@ -4542,10 +4614,9 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       | _ => seg
       };
     let+ inner_seg = go(e);
-    let syntax = Segment.parenthesize(unprojected(inner_seg));
     wrap(
       exp,
-      [Piece.Projector(ProjectorCore.mk(~id, kind, syntax, model))],
+      project(~id, kind, ~model, ~any=Exp(e), unprojected(inner_seg)),
     );
   | Cons(e1, e2, _) =>
     // TODO: Add optional newlines
@@ -4904,11 +4975,7 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
   | Projector({ kind, model }, p) =>
     let id = pat |> Pat.rep_id;
     let+ inner_seg = go(p);
-    let syntax = Segment.parenthesize(inner_seg);
-    wrap(
-      pat,
-      [Piece.Projector(ProjectorCore.mk(~id, kind, syntax, model))],
-    );
+    wrap(pat, project(~id, kind, ~model, ~any=Pat(p), inner_seg));
   | MultiHole(pieces) =>
     let (piece_settings, pieces) =
       switch (settings.secondary, op_lexeme(pat.annotation), pieces) {
@@ -5156,11 +5223,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   | Projector({ kind, model }, t) =>
     let id = typ |> Typ.rep_id;
     let+ inner_seg = go(t);
-    let syntax = Segment.parenthesize(inner_seg);
-    wrap(
-      typ,
-      [Piece.Projector(ProjectorCore.mk(~id, kind, syntax, model))],
-    );
+    wrap(typ, project(~id, kind, ~model, ~any=Typ(t), inner_seg));
   | Rec(tp, t) =>
     let id = typ |> Typ.rep_id;
     let+ tp = tpat_to_pretty(~settings: Settings.t, tp)
@@ -6900,33 +6963,35 @@ and piece_with_operand_holes = (p: Piece.t): Piece.t =>
    keep the first occurrence's id for links to source and for marks.
 
    Two things may share an id. A logical tile can be split across pieces with
-   distinct shard indices: only a repeated (id, shard) is a repeat. And a
-   function's fold has the id of the `fun` that it hides (fold_fun_if): the two
+   increasing shard indices, all of the same form. A function's fold has
+   the id of the `fun` that it hides (fold_fun_if): the two
    are renewed together, so that the one still leads to the other. */
 let uniquify_repeated_pieces = (seg: Segment.t): Segment.t => {
   /* Only tiles have shards.
      Most tiles are complete. Hash the id just once for all their shards. */
-  let seen = Hashtbl.create((module Id.Key));
-  let renew = (~is_folded=false, ~shards, id) =>
-    switch (Hashtbl.add(seen, ~key=id, ~data=shards)) {
+  let seen: Hashtbl.t(Id.t, option(Tile.t)) =
+    Hashtbl.create((module Id.Key));
+  let renew = (~is_folded=false, ~tile=?, id) =>
+    switch (Hashtbl.add(seen, ~key=id, ~data=tile)) {
     | `Ok => id
     | `Duplicate =>
-      let previous = Hashtbl.find_exn(seen, id);
-      let is_apart =
-        switch (previous, shards) {
-        | ([], _) => is_folded
-        | (_, []) => false
-        | ([_, ..._], [_, ..._]) =>
-          !List.exists(shards, ~f=List.mem(previous, ~equal=Int.equal))
-        };
-      if (is_apart) {
-        Hashtbl.set(seen, ~key=id, ~data=List.append(shards, previous));
+      switch (Hashtbl.find_exn(seen, id), tile) {
+      | (None, _) when is_folded =>
+        Hashtbl.set(seen, ~key=id, ~data=tile);
         id;
-      } else {
+      /* Reassembly concatenates shards in display order. Even disjoint
+         pieces cannot share an id if the closer precedes the opener. */
+      | (Some(previous), Some(current))
+          when
+            Form.equal(previous.form, current.form)
+            && Tile.r_shard(previous) < Tile.l_shard(current) =>
+        Hashtbl.set(seen, ~key=id, ~data=tile);
+        id;
+      | _ =>
         let id = Id.is_implicit(id) ? Id.mk_implicit() : Id.mk();
-        Hashtbl.set(seen, ~key=id, ~data=shards);
+        Hashtbl.set(seen, ~key=id, ~data=tile);
         id;
-      };
+      }
     };
   /* ~fold: the id of the projector around the piece, before and now */
   let rec go_seg = (~fold, seg: Segment.t): Segment.t =>
@@ -6936,17 +7001,21 @@ let uniquify_repeated_pieces = (seg: Segment.t): Segment.t => {
     | Tile(t) =>
       let (is_folded, id) =
         switch (fold) {
-        | Some((before, now)) when Id.equal(t.id, before) => (true, now)
+        | Some((before, now))
+            when Id.equal(t.id, before) && Tile.is_function(t) => (
+            true,
+            now,
+          )
         | Some(_)
         | None => (false, t.id)
         };
       Tile({
         ...t,
-        id: renew(~is_folded, ~shards=t.shards, id),
+        id: renew(~is_folded, ~tile=t, id),
         children: List.map(~f=go_seg(~fold), t.children),
       });
     | Projector(pr) =>
-      let id = renew(~shards=[], pr.id);
+      let id = renew(pr.id);
       Projector({
         ...pr,
         id,
@@ -6961,12 +7030,12 @@ let uniquify_repeated_pieces = (seg: Segment.t): Segment.t => {
     | Grout(g) =>
       Grout({
         ...g,
-        id: renew(~shards=[], g.id),
+        id: renew(g.id),
       })
     | Secondary(w) =>
       Secondary({
         ...w,
-        id: renew(~shards=[], w.id),
+        id: renew(w.id),
       })
     };
   go_seg(~fold=None, seg);

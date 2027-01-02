@@ -812,7 +812,8 @@ let edited_source = (~root, (text, deletion)) => {
     if (String.equal(Printer.of_zipper(z), Printer.of_zipper(after))) {
       QCheck.Test.fail_report("backspace did not edit the source");
     };
-    after;
+    /* Put the released = and its in on opposite sides of the caret. */
+    Test_TypingOrder.move_to(at - 1 + String.length(" x ="), after);
   };
 };
 
@@ -882,7 +883,7 @@ let same_program = (z, copy) => {
   String.equal(text(z), text(copy))
   && EditingPrelude.equal_segment(completion(z), completion(copy))
   || QCheck.Test.fail_reportf(
-       "same_program: %S became %S (was an unaccepted suggestion copied?)",
+       "same_program: text or completion differs for %S and %S",
        text(z),
        text(copy),
      );
@@ -903,16 +904,41 @@ let same_live_probes = (z, copy: Zipper.t) => {
   || QCheck.Test.fail_report("same_live_probes");
 };
 
-/* Refreshing ids copies the edited program without an unaccepted suggestion. */
+/* Both copies keep the edited program and live probes. The editor also
+   discards unaccepted suggestions. A second version sharing the benchmark
+   renaming still drops probes whose pieces are gone and keeps stable ids
+   for pieces it shares. */
 let refresh_ids = ((root, text, probes, source)) => {
   let z = program_with(edited_source(~root, text), probes, source);
+  let renaming = ref(Id.Map.empty);
+  let benchmark = EditorWork.fresh_copy(~renaming, z);
   let copy = copy_with_suggestion(~root, z, source);
-  same_program(z, copy) && fresh_ids(z, copy) && same_live_probes(z, copy);
+  let later_base = {
+    ...edited_source(~root, text),
+    refractors: z.refractors,
+  };
+  let later =
+    switch (pieces(later_base)) {
+    | [id, ..._] => Zipper.add_manual(id, Probe, later_base)
+    | [] => later_base
+    };
+  let benchmark_later = EditorWork.fresh_copy(~renaming, later);
+  let replay = EditorWork.fresh_copy(~renaming, z);
+  List.for_all([benchmark, copy], ~f=copy =>
+    same_program(z, copy) && fresh_ids(z, copy) && same_live_probes(z, copy)
+  )
+  && same_program(later, benchmark_later)
+  && fresh_ids(later, benchmark_later)
+  && same_live_probes(later, benchmark_later)
+  && (
+    List.equal(Id.equal, pieces(replay), pieces(benchmark))
+    || QCheck.Test.fail_report("shared renaming changed ids")
+  );
 };
 
 let prop_refresh_ids =
   QuickAndSlow.law(
-    ~quick=20,
+    ~quick=8,
     ~count=300,
     "a copy: same accepted text and completion, fresh ids, same live probes",
     copy_cases,
