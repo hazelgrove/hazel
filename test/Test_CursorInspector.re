@@ -1518,6 +1518,49 @@ let tests = (
         },
       )
     ),
+    test_case("a hole in a type says what goes there", `Quick, () => {
+      List.iter(
+        [
+          ("type A = + B +  in 1", "Fillable by a constructor"),
+          (
+            "module M = { type T = + Int_ +  } in 1",
+            "Fillable by a constructor",
+          ),
+          ("type A = +  in 1", "Fillable by a constructor"),
+          ("type A = ? + B in 1", "Fillable by a constructor"),
+          ("type S = { type T = + B +  } in 1", "Fillable by a constructor"),
+          ("let x : + B +  = 1 in x", "Fillable by a constructor"),
+          ("type A = ", "Fillable by any type"),
+          ("type A = + B( ) in 1", "Fillable by any type"),
+          ("let x :  = 1 in x", "Fillable by any type"),
+          ("let x : ?.T = 1 in x", "Fillable by a module"),
+          ("type A = ? ... (a=Int) in 1", "Fillable by a tuple type"),
+          ("let x : ?..a = 1 in x", "Fillable by a signature or tuple type"),
+        ],
+        ~f=((code, expected)) => {
+          let z = Test_Editing.parse_text(code);
+          let cs = editor_statics(z);
+          let hole =
+            find(
+              infos_in(cs.info_map),
+              ~f=
+                fun
+                | InfoTyp({ cls: Typ(EmptyHole), _ }) => true
+                /* Only the type hole in each program is sought. */
+                | _ => false,
+            );
+          let at =
+            Haz3lcore.Move.jump_to_id_indicated(z, Info.id_of(hole))
+            |> Option.value_exn;
+          check(
+            string,
+            code,
+            "Typ / Type hole " ++ expected,
+            inspector_text(at, cs.info_map),
+          );
+        },
+      )
+    }),
     test_case(
       "a hole or a wrong item in a module or a signature says what goes there",
       `Quick,
