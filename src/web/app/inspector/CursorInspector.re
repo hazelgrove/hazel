@@ -89,6 +89,35 @@ let parts_view =
      );
 };
 
+/* Keep the punctuation in the same span as the message. */
+let not_found =
+    (
+      ~view_type,
+      ~ctx,
+      ~ana=?,
+      ~ap_result: option(Info.application)=None,
+      ~kind_use=?,
+      cls,
+      name,
+      token,
+    ) => [
+  token,
+  ...parts_view(
+       ~view_type,
+       [
+         Text("not found"),
+         ...Haz3lcore.ErrorPrint.correction(
+              ~ctx,
+              ~ana?,
+              ~ap_result,
+              ~kind_use?,
+              cls,
+              name,
+            ),
+       ],
+     ),
+];
+
 let invalid_label_view =
     (name: string, expected: list(string)): list(Node.t) =>
   switch (expected) {
@@ -271,6 +300,7 @@ let for_label_view = (label: option(LabeledTuple.label)): list(Node.t) =>
 
 let core_mark_err_view =
     (
+      ~ap_result: option(Info.application)=None,
       ~globals,
       ~show_type_colon=true,
       ~introduced_labels: list(LabeledTuple.label),
@@ -330,7 +360,8 @@ let core_mark_err_view =
       | Other => [text(sprintf("\"%s\" isn't a valid token", token))]
       }
     | BadLabel(label) => [text("Malformed label: "), view_any(label)]
-    | FreeConstructor(name) => [code(name), text("not found")]
+    | FreeConstructor(name) =>
+      not_found(~view_type, ~ctx, ~ana, ~ap_result, cls, name, code(name))
     | CtrPatMissingArg(name) => [
         code(name),
         text("needs an argument in a pattern"),
@@ -742,7 +773,15 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
     | Some(parts) => parts_view(~view_type, parts)
     /* Here the name means no variable: view_type would prime it, to tell it
        from the one that a `typfun` calls otherwise or leaves out. */
-    | None => [view_typ_name(~globals, name), text("not found")]
+    | None =>
+      not_found(
+        ~view_type,
+        ~ctx,
+        ~kind_use=info.kind_use,
+        info.cls,
+        name,
+        view_typ_name(~globals, name),
+      )
     }
   /* [called] is the variable of the `typfun` that calls [name] so. Of those
      bound since, that is the first: another can have its name further in. */
@@ -928,6 +967,7 @@ let exp_mark_err_view =
   let ana = info.ana;
   let from_core = () =>
     core_mark_err_view(
+      ~ap_result=info.ap_result,
       ~globals,
       ~show_type_colon,
       ~introduced_labels,
@@ -946,7 +986,18 @@ let exp_mark_err_view =
       text("not found; for integer absolute value, use"),
       code("abs_int"),
     ])
-  | Free(name) => div_err([code(name), text("not found")])
+  | Free(name) =>
+    div_err(
+      not_found(
+        ~view_type,
+        ~ctx,
+        ~ana,
+        ~ap_result=info.ap_result,
+        cls,
+        name,
+        code(name),
+      ),
+    )
   | InexhaustiveMatch(inner_marks, example) =>
     let cls_str = Cls.show(cls);
     let additional =
@@ -1294,6 +1345,7 @@ let pat_marks_err_view =
       div_err([
         div_err(
           core_mark_err_view(
+            ~ap_result=info.ap_result,
             ~globals,
             ~show_type_colon,
             ~inferred_label,
@@ -1318,6 +1370,7 @@ let pat_marks_err_view =
     | Some(m) =>
       div_err(
         core_mark_err_view(
+          ~ap_result=info.ap_result,
           ~globals,
           ~show_type_colon,
           ~inferred_label,

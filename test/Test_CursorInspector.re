@@ -1680,6 +1680,45 @@ let tests = (
         )
       )
     ),
+    test_case("visible names in spelling suggestions", `Quick, () =>
+      List.iter(
+        [
+          ("let foo = 1 in ¦fo", "foo"),
+          (
+            "type Forest(a) = [a] in type Foress = Int in let x : ¦Fores = 1 in x",
+            "Foress",
+          ),
+          (
+            "type Forest(a) = [a] in type Foress = Int in let x : ¦Fores(Int) = ? in x",
+            "Forest",
+          ),
+          (
+            "let foo(x) = true in let fog(x) = 1 in let y : Int = ¦fo(1) in y",
+            "fog",
+          ),
+          (
+            "type U = + Reedy(Int) in type T = + Read(Int) in let x : T = ¦Reed(1) in x",
+            "Read",
+          ),
+          (
+            "type T = + Read(Int) in case Read(1) | ¦Reed(x) => x end",
+            "Read",
+          ),
+          ("let b : poly a -> Bool = ¦tru in b", "true"),
+          ("true && ¦True", "true"),
+          ("let f : ¦int -> int = ? in f", "Int"),
+        ],
+        ~f=((code, name)) => {
+          let shown = at_caret(code);
+          check(
+            bool,
+            shown,
+            true,
+            in_order(["not found", "Did you mean", name, "?"], shown),
+          );
+        },
+      )
+    ),
     test_case("an unknown entry that takes no label shows as `?`", `Quick, () =>
       List.iter(unknown_entries, ~f=((code, term, shown)) =>
         check(string, code, shown, shown_on(code, term))

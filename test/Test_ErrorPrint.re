@@ -414,13 +414,373 @@ let repeated_error_tests = (
   ),
 );
 
+let suggests_only = (name, code) =>
+  switch (errors_of(code)) {
+  | [message] => contains("Did you mean " ++ name ++ "?", message)
+  | []
+  | [_, _, ..._] => false
+  };
+
+/* Dropping one letter from a fresh binding suggests precisely that binding. */
+let a_missing_letter_finds_the_binding = ((stem, pos)) => {
+  let name = "student_" ++ stem;
+  let misspelled = Token.rm_nth(name, pos);
+  suggests_only(name, "let " ++ name ++ " = 1 in " ++ misspelled);
+};
+
+/* The prefix and the generated grapheme give nine possible deletions. */
+let omitted_letter =
+  QCheck.make(
+    ~print=((x, i)) => x ++ " at " ++ Int.to_string(i),
+    QCheck.Gen.pair(
+      MenhirParser.AST.gen_ident(~minimal_idents=false),
+      QCheck.Gen.int_range(0, 8),
+    ),
+  );
+
+let missing_letter_law =
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=60,
+    "a_missing_letter_finds_the_binding",
+    omitted_letter,
+    a_missing_letter_finds_the_binding,
+  );
+
+/* A deletion after the capital finds the applied constructor even when
+   an equally near constructor belongs to another sum. */
+let an_applied_pattern_finds_the_constructor = ((stem, pos)) => {
+  let name = "StudentX_" ++ stem;
+  let typo = Token.rm_nth(name, pos + 1);
+  let code =
+    "type U = + "
+    ++ typo
+    ++ "Q(Int) in type T = + "
+    ++ name
+    ++ "(Int) in case "
+    ++ name
+    ++ "(1) | "
+    ++ typo
+    ++ "(x) => x end";
+  suggests_only(name, code);
+};
+
+/* Two equally close functions differ in the result of the whole call. */
+let calls = [
+  ("(x) = 1", "(x) = true", "Int", "(1)"),
+  ("(x : Int) = 1", "(x : Int) = true", "Int -> Int", "(_)"),
+  ("(x : Int) = 1", "(x : Bool) = 1", "Int -> Int", "(_)"),
+  ("(x) = fun y -> 1", "(x) = fun y -> true", "Int", "(1)(2)"),
+  ("(x) = fun y -> 1", "(x) = fun y -> true", "Int -> Int", "(1)(_)"),
+  ("(x : Int) = 1", "(x : Int) = true", "Int", "(_)(1)"),
+  (
+    "(x : Int, y : Int) = 1",
+    "(x : Int, y : Bool) = 1",
+    "Int -> Int",
+    "(1, _)",
+  ),
+  (" = typfun a -> 1", " = typfun a -> true", "Int", "@<Int>"),
+  (
+    " = typfun a -> fun (x : a) -> x",
+    " = typfun a -> fun (x : a) -> true",
+    "Int -> Int",
+    "@<Int>(_)",
+  ),
+  (
+    " = typfun a -> fun (x : a) -> x",
+    " = typfun a -> fun (x : a) -> true",
+    "Int",
+    "@<Int>(1)",
+  ),
+];
+
+/* A deletion finds the only binding that fits after all applications. */
+let an_application_finds_the_only_fit =
+    (((stem, pos), (good, bad, expected, args))) => {
+  let name = "StudentX_" ++ stem;
+  let typo = Token.rm_nth(name, pos + 1);
+  let fn = String.uncapitalize(name);
+  let call = String.uncapitalize(typo);
+  suggests_only(
+    fn,
+    Printf.sprintf(
+      "let %s%s in let %sQ%s in let y : %s = %s%s in y",
+      fn,
+      good,
+      call,
+      bad,
+      expected,
+      call,
+      args,
+    ),
+  )
+  && suggests_only(
+       name,
+       Printf.sprintf(
+         "type %s(a) = [a] in type %sQ(a) = abs b -> (a, b) in let y : %s(_)(Int) = ? in y",
+         name,
+         typo,
+         typo,
+       ),
+     );
+};
+
+let application_law =
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=60,
+    "an_application_finds_the_only_fit",
+    QCheck.pair(
+      omitted_letter,
+      QCheck.oneof_list(
+        ~print=
+          ((good, bad, ty, args)) =>
+            String.concat(~sep=" ", [good, bad, ty, args]),
+        calls,
+      ),
+    ),
+    an_application_finds_the_only_fit,
+  );
+
+let applied_pattern_law =
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=60,
+    "an_applied_pattern_finds_the_constructor",
+    omitted_letter,
+    an_applied_pattern_finds_the_constructor,
+  );
+
 let tests = [
   unknown_entry_tests,
   hint_tests,
   repeated_error_tests,
   (
     "ErrorPrint.TypeNames",
-    [
+    missing_letter_law
+    @ applied_pattern_law
+    @ application_law
+    @ [
+      test_case("livelits have their own names", `Quick, () =>
+        says("let foo = 1 in ^fo(2)", "Variable fo is not bound")
+      ),
+      test_case(
+        "Boolean expressions under implicit type functions", `Quick, () =>
+        check_has("let b : poly a -> Bool = tru in b", "Did you mean true?")
+      ),
+      test_case(
+        "modules hide constructors only in expressions",
+        `Quick,
+        () => {
+          let scope = "type T = + Read(Int) in module Read = {} in ";
+          let pat = "let t : T = ? in case t | Reed(x) => x end";
+          check_has(scope ++ pat, "Did you mean Read?");
+          check_has(
+            "type U = + Read(Bool) in " ++ scope ++ pat,
+            "Did you mean Read?",
+          );
+          says(
+            scope ++ "let x : T = Reed(1) in x",
+            "Constructor is not defined",
+          );
+        },
+      ),
+      test_case("parenthesized patterns pass on the application", `Quick, () =>
+        check_has(
+          "type T = + Read(Int) in case Read(1) | (Reed)(x) => x end",
+          "Did you mean Read?",
+        )
+      ),
+      test_case("a function scrutinee does not supply an argument", `Quick, () =>
+        says(
+          "type T = + Read(Int) in case Read | Reed => 1 end",
+          "Constructor is not defined",
+        )
+      ),
+      test_case(
+        "an unbound name suggests only a unique nearby spelling in scope",
+        `Quick,
+        () => {
+          check_has("let foo = 1 in fo", "Did you mean foo?");
+          check_has("true && True", "Did you mean true?");
+          check(
+            int,
+            "both type names",
+            2,
+            List.count(
+              errors_of("let f : int -> int = ? in f"),
+              ~f=contains("Did you mean Int?"),
+            ),
+          );
+          check_has("let foo = 1 in let foo = 2 in fo", "Did you mean foo?");
+          check_has("type S = + Trus in True", "Did you mean true?");
+          check_has("let learnt = 1 in learλt", "Did you mean learnt?");
+          check_has(
+            "type Color = + Red + Green in Gren",
+            "Did you mean Green?",
+          );
+          check_has(
+            "type Color = + Red + Green in case Red | Gren => 1 end",
+            "Did you mean Green?",
+          );
+          check_has(
+            "type Resultant = Int in let x : Resultnt = ? in x",
+            "Did you mean Resultant?",
+          );
+          check_has("string_lengh", "Did you mean string_length?");
+          says(
+            "let foo = 1 in let fog = 2 in fo",
+            "Variable fo is not bound",
+          );
+          says("(let foo = 1 in foo), fo", "Variable fo is not bound");
+          says("let foo = 1 in distant", "Variable distant is not bound");
+          check(
+            list(string),
+            "valid label",
+            [],
+            errors_of("let x = 1 in x = 1"),
+          );
+        },
+      ),
+      test_case(
+        "only candidates that fit the expected type compete",
+        `Quick,
+        () => {
+          says("let foo = true in fo + 1", "Variable fo is not bound");
+          check_has(
+            "let foo = true in let fog = 1 in fo + 1",
+            "Did you mean fog?",
+          );
+          check_has("type A = + Trus in true && True", "Did you mean true?");
+        },
+      ),
+      test_case(
+        "only bare constructors compete at a bare use",
+        `Quick,
+        () => {
+          says(
+            "type T = + Read(Int) in let f:Int -> T = Reed in f",
+            "Constructor is not defined. Did you mean Read?",
+          );
+          says(
+            "type T = + Read(Int) in let x:T = Reed in x",
+            "Constructor is not defined",
+          );
+          says(
+            "type T = + Read(Int) in case Read(1) | Reed => 1 end",
+            "Constructor is not defined",
+          );
+          check_has(
+            "type T = + Red + Redo(Int) in case Red | Redx => 1 end",
+            "Did you mean Red?",
+          );
+        },
+      ),
+      test_case(
+        "call heads use the expected result",
+        `Quick,
+        () => {
+          says(
+            "let foo(x) = true in let y : Int = fo(1) in y",
+            "Variable fo is not bound",
+          );
+          check_has(
+            "let foo(x) = true in let fog(x) = 1 in let y : Int = fo(1) in y",
+            "Did you mean fog?",
+          );
+          says(
+            "type T = + Read(Int) in let x : Bool = Reed(1) in x",
+            "Constructor is not defined",
+          );
+          check_has(
+            "type U = + Reedy(Int) in type T = + Read(Int) in let x : T = Reed(1) in x",
+            "Did you mean Read?",
+          );
+          check_has("type T = + Read(Int) in Reed(1)", "Did you mean Read?");
+        },
+      ),
+      test_case("a nested call uses the final expected result", `Quick, () =>
+        says(
+          "let foo(x : Int) = fun (y : Int) -> true in let z : Int = fo(1)(2) in z",
+          "Variable fo is not bound",
+        )
+      ),
+      test_case(
+        "a type application uses the final expected result", `Quick, () =>
+        says(
+          "let foo = typfun a -> fun (x : a) -> true in let y : Int = fo@<Int>(1) in y",
+          "Variable fo is not bound",
+        )
+      ),
+      test_case("a partial call checks the remaining input", `Quick, () =>
+        says(
+          "let foo(x : Bool) = 1 in let y : Int -> Int = fo(_) in y",
+          "Variable fo is not bound",
+        )
+      ),
+      test_case("a partial call must produce a function", `Quick, () =>
+        reports(
+          "let foo(x : Int) = 1 in let y : Int = fo(_) in y",
+          "Variable fo is not bound$",
+        )
+      ),
+      test_case(
+        "an explicit constructor argument fixes the result", `Quick, () =>
+        says(
+          "type T(a) = + Read(a) in let y : T(Int) = Reed@<Bool>(true) in y",
+          "Constructor is not defined",
+        )
+      ),
+      test_case("a partial call keeps the expected output", `Quick, () =>
+        says(
+          "let foo(x : Int) = true in let y : Int -> Int = fo(_) in y",
+          "Variable fo is not bound",
+        )
+      ),
+      test_case(
+        "type names fit the written arguments",
+        `Quick,
+        () => {
+          let forest = "type Forest(a) = [a] in ";
+          says(
+            forest ++ "let x : Fores = 1 in x",
+            "Type variable Fores is not bound",
+          );
+          says(
+            "type Tree = Int in let x : Tre(Int) = ? in x",
+            "Type variable Tre is not bound",
+          );
+          let both = forest ++ "type Foress = Int in ";
+          check_has(both ++ "let x : Fores = 1 in x", "Did you mean Foress?");
+          check_has(
+            both ++ "let x : Fores(Int) = ? in x",
+            "Did you mean Forest?",
+          );
+          check_has(forest ++ "type A = Fores in 1", "Did you mean Forest?");
+        },
+      ),
+      test_case("patterns use the scrutinee type", `Quick, () =>
+        says(
+          "type T = + Red in case 1 | Reed => 1 end",
+          "Constructor is not defined",
+        )
+      ),
+      test_case(
+        "Unicode case and edit limits",
+        `Quick,
+        () => {
+          let near = String.make(64, 'a');
+          check_has(
+            "let " ++ near ++ "b = 1 in " ++ near,
+            "Did you mean " ++ near ++ "b?",
+          );
+          says(
+            "let " ++ near ++ "bb = 1 in " ++ near ++ "b",
+            "Variable " ++ near ++ "b is not bound",
+          );
+          check_has("let λλ = 1 in ΛΛ", "Did you mean λλ?");
+        },
+      ),
       test_case(
         "the reported term keeps its type annotation",
         `Quick,

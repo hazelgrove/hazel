@@ -66,6 +66,7 @@ let delimiter_of_cluster: string => option(char);
 let nfc_outside_strings: (~inside: char=?, string) => string;
 let true_: string;
 let false_: string;
+let bools: list(string);
 let is_bool: string => bool;
 let undefined: string;
 let is_undefined: string => bool;

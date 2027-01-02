@@ -28,6 +28,16 @@ let some_of:
   (~sep: list(part)=?, ~as_part: string => part, list(string)) => list(part);
 let label_not_found_parts: (string, list(string)) => list(part);
 let dot_requires_module_or_tuple_parts: list(part);
+let correction:
+  (
+    ~ctx: Language.Ctx.t,
+    ~ana: Language.Typ.t=?,
+    ~ap_result: option(Language.Info.application)=?,
+    ~kind_use: Language.TypKind.use=?,
+    Language.Cls.t,
+    string
+  ) =>
+  list(part);
 /* The root of a type path (`N` in `N.T`). */
 let free_path_root_parts: string => list(part);
 /* For a name no type has: a module's says that it is one. */

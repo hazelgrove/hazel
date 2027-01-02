@@ -265,9 +265,29 @@ type checked_items = {
 type application =
   | BeforeDot
   | Unapplied
-  | TypeArgument(Typ.t)
-  | Direct(Typ.t)
-  | Deferred(Typ.t);
+  | TypeArgument(Typ.t, Info.application)
+  | Direct(Typ.t, Info.application)
+  | Deferred(Typ.t, Info.application);
+
+let application =
+  fun
+  | TypeArgument(_, call)
+  | Direct(_, call)
+  | Deferred(_, call) => Some(call)
+  | BeforeDot
+  | Unapplied => None;
+
+let applying = (head, ana, arg): Info.application =>
+  switch (application(head)) {
+  | None => {
+      arguments: [arg],
+      expected: ana,
+    }
+  | Some(call) => {
+      ...call,
+      arguments: [arg, ...call.arguments],
+    }
+  };
 
 let directly_applied =
   fun
@@ -289,9 +309,9 @@ let constructor_target = (head, ana) =>
   switch (head) {
   | BeforeDot
   | Unapplied => ana
-  | TypeArgument(target)
-  | Direct(target)
-  | Deferred(target) => target
+  | TypeArgument(target, _)
+  | Direct(target, _)
+  | Deferred(target, _) => target
   };
 
 /* Resolve the head of C(x) at the constructor declared by the result.
@@ -533,6 +553,7 @@ let ignored_info = (~ctx, ~ana: Typ.t, ~ancestors, e: Exp.t): Info.exp => {
   warnings: [],
   ctx,
   typ_ctx: ctx,
+  ap_result: None,
   co_ctx: CoCtx.empty,
   probe_targets: SubexpProbeTargets.empty,
   ancestors,
@@ -1149,6 +1170,7 @@ and uexp_to_info_map_core =
       syn_ty,
       marks,
       ana,
+      ap_result: application(ap_head),
       message,
       warnings,
       ctx,
@@ -3932,7 +3954,12 @@ and uexp_to_info_map_core =
 
         let (fn_ana, lookup) = fn_ana(~deferred=false, ctx, ana, fn);
         let (fn, fn_elab, m) =
-          go(~ana=fn_ana, ~ap_head=Direct(lookup), fn, m);
+          go(
+            ~ana=fn_ana,
+            ~ap_head=Direct(lookup, applying(ap_head, ana, ValueArgument)),
+            fn,
+            m,
+          );
         switch (custom_statics) {
         | Some(kind) =>
           CustomStatics.custom_statics_ap(
@@ -3999,7 +4026,11 @@ and uexp_to_info_map_core =
       let (fn, fn_elab, m) =
         go(
           ~ana=typfn_ana,
-          ~ap_head=TypeArgument(constructor_target(ap_head, ana)),
+          ~ap_head=
+            TypeArgument(
+              constructor_target(ap_head, ana),
+              applying(ap_head, ana, TypeArgument(utyp)),
+            ),
           fn,
           m,
         );
@@ -4102,7 +4133,16 @@ and uexp_to_info_map_core =
 
       let (fn_ana, lookup) = fn_ana(~deferred=true, ctx, ana, fn);
       let (fn, fn_elab, m) =
-        go(~ana=fn_ana, ~ap_head=Deferred(lookup), fn, m);
+        go(
+          ~ana=fn_ana,
+          ~ap_head=
+            Deferred(
+              lookup,
+              applying(ap_head, ana, PartialArguments(args)),
+            ),
+          fn,
+          m,
+        );
       /* Parentheses and projectors leave the mark on the inner head. */
       let head = Exp.strip_wrappers(fn.user_term);
       let head_info =
@@ -6316,8 +6356,9 @@ and upat_to_info_map =
          pattern gives it. Inside an ascription or a constructor we
          instead match a value of the type given there. */
       ~from_call: bool=false,
-      /* At the head of C(p), the type to use for constructor lookup. */
-      ~ap_head=Unapplied,
+      /* At the head of C(p), keep both the lookup type for C and the
+         scrutinee type for checking alternative spellings. */
+      ~ap_head=None,
       /* Whether ana says more than is known of the value, by what is written
          beside this pattern. Only a variable takes the value for what ana says,
          so it casts it, whatever stands around it. */
@@ -6435,6 +6476,10 @@ and upat_to_info_map =
       );
     let info: Info.pat = {
       cls,
+      ap_result:
+        Option.map(ap_head, ~f=((_, expected)) =>
+          applying(Unapplied, expected, ValueArgument)
+        ),
       syn_ty,
       marks,
       ana,
@@ -6458,10 +6503,10 @@ and upat_to_info_map =
     let (syn_ctr, cms_ctr) =
       ConstructorStaticsHelpers.pat_typ(
         ~qualified?,
-        ~is_ap_head=directly_applied(ap_head),
+        ~is_ap_head=Option.is_some(ap_head),
         ctx,
         ctr,
-        constructor_target(ap_head, ana),
+        Option.value_map(ap_head, ~default=ana, ~f=fst),
         ty,
       );
     /* The elaboration carries the type synthesized here, so checking it
@@ -6501,7 +6546,7 @@ and upat_to_info_map =
         ~under_ascription=false,
         ~is_of_value=is_of_value,
         ~from_call=from_call,
-        ~ap_head=Unapplied,
+        ~ap_head=None,
         ~cast_variables=cast_variables,
         ~not_a_name=false,
         ~refine_lists=refine_lists,
@@ -7443,7 +7488,7 @@ and upat_to_info_map =
           ~ctx,
           ~duplicate_bindings=[],
           ~ana=fn_ana,
-          ~ap_head=Direct(lookup),
+          ~ap_head=Some((lookup, ana)),
           ~not_a_name,
           fn,
           m,
@@ -7763,6 +7808,7 @@ and resolved_utyp_to_info_map =
 }
 and record_type =
     (
+      ~kind_use=?,
       ~only_type,
       ~ctx,
       ~expects=TypExpectation.TypeExpected,
@@ -7774,6 +7820,7 @@ and record_type =
     : (Info.typ, Map.t) => {
   let find =
     resolved_utyp_to_info_map_once(
+      ~kind_use,
       ~only_type,
       ~ctx,
       ~expects,
@@ -7806,6 +7853,7 @@ and record_type =
 }
 and resolved_utyp_to_info_map_once =
     (
+      ~kind_use,
       ~only_type,
       ~ctx,
       ~expects,
@@ -7823,25 +7871,28 @@ and resolved_utyp_to_info_map_once =
   incr(TypWalk.work);
   /* When called with `AnyKindExpected`, skip the strict-Type check —
      the surrounding context (an alias body) is happy with any kind. */
-  let kind_marks_for_expected_type =
-      (~expects: TypExpectation.t, actual: TypKind.t): list(Mark.t) => {
+  let expected_kind = (expects: TypExpectation.t): TypKind.t =>
     switch (expects) {
-    | AnyKindExpected => []
+    | AnyKindExpected => Unknown
     | TypeExpected
     | ProductExpected
     | EntryExpected
     | ProjectionExpected
     | ConstructorExpected(_)
-    | VariantExpected(_) =>
-      TypKind.consistent(actual, TypKind.Type)
-        ? []
-        : [
-          Mark.TypKindMismatch({
-            expected: TypKind.Type,
-            actual,
-          }),
-        ]
+    | VariantExpected(_) => Type
     };
+  let kind_use =
+    Option.value(kind_use, ~default=TypKind.Expect(expected_kind(expects)));
+  let kind_marks_for_expected_type = (~expects, actual) => {
+    let expected = expected_kind(expects);
+    TypKind.consistent(actual, expected)
+      ? []
+      : [
+        Mark.TypKindMismatch({
+          expected,
+          actual,
+        }),
+      ];
   };
   /* Only a well-kinded type is reduced (Kinding.erase_kind_errors). */
   let judged = (m, ty) =>
@@ -8354,6 +8405,7 @@ and resolved_utyp_to_info_map_once =
       marks,
       message,
       expects,
+      kind_use,
       typ_kind,
       user_term: utyp,
       ty,
@@ -8400,11 +8452,13 @@ and resolved_utyp_to_info_map_once =
       (
         ~ctx=ctx,
         ~expects=TypExpectation.TypeExpected,
+        ~kind_use=?,
         ~seen=seen,
         t: Typ.t,
         m: Map.t,
       ) =>
     record_type(
+      ~kind_use?,
       ~only_type,
       ~ctx,
       ~ancestors=ancestors_inclusive,
@@ -8946,10 +9000,10 @@ and resolved_utyp_to_info_map_once =
     let (t, m) = go(t, m);
     add(~co_ctx=t.co_ctx, ~ty=List(t.ty) |> rewrap, m);
   | Parens(t) =>
-    let (t, m) = go(~expects=expects_inside, t, m);
+    let (t, m) = go(~kind_use, ~expects=expects_inside, t, m);
     wrapping(t, t => Parens(t), m);
   | Projector(d, t) =>
-    let (t, m) = go(~expects=expects_inside, t, m);
+    let (t, m) = go(~kind_use, ~expects=expects_inside, t, m);
     wrapping(t, t => Projector(d, t), m);
   | Arrow(t1, t2) =>
     let (t1, m) = go(t1, m);
@@ -8966,7 +9020,24 @@ and resolved_utyp_to_info_map_once =
        parenthesized/projected callee inside it don't get spurious
        `TypKindMismatch` marks, then show a "has kind …" summary
        on `t1` when it has no marks. */
-    let (fn_info, m) = go(~expects=AnyKindExpected, t1, m);
+    let (arg_info, m) = go(t2, m);
+    /* A deferred slot (`_`) is None: it has no kind of its own to
+       check, and makes the application a type function. */
+    let slot_kinds =
+      List.map(TypDeferral.slots(t2), ~f=slot =>
+        TypDeferral.is_deferral(slot)
+          ? None
+          : Some(Option.value(known(m, slot), ~default=TypKind.Unknown))
+      );
+    /* The callee itself may have any kind. An alternative spelling
+       must also accept the arguments already written here. */
+    let (fn_info, m) =
+      go(
+        ~kind_use=TypKind.Apply(slot_kinds, kind_use),
+        ~expects=AnyKindExpected,
+        t1,
+        m,
+      );
     let fn_kind = fn_info.typ_kind;
     let m =
       List.is_empty(fn_info.marks)
@@ -8979,15 +9050,6 @@ and resolved_utyp_to_info_map_once =
             m,
           )
         : m;
-    let (arg_info, m) = go(t2, m);
-    /* A deferred slot (`_`) is None: it has no kind of its own to
-       check, and makes the application a type function. */
-    let slot_kinds =
-      List.map(TypDeferral.slots(t2), ~f=slot =>
-        TypDeferral.is_deferral(slot)
-          ? None
-          : Some(Option.value(known(m, slot), ~default=TypKind.Unknown))
-      );
     /* Even when ill-kinded, the application has the kind its callee and
        arity give it, or an unknown kind: it or its argument carries the
        mark, so `Result(Option, _)(Int)` is not marked again. */
@@ -10079,7 +10141,7 @@ let upat_to_info_map =
     ~is_of_value=false,
     ~modules=ModuleNames.empty,
     ~from_call=false,
-    ~ap_head=Unapplied,
+    ~ap_head=None,
     ~cast_variables=false,
     ~at_binder=[],
     ~is_param=false,

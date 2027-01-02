@@ -31,6 +31,19 @@ type program = {
   co_ctx: CoCtx.t,
   probe_targets: SubexpProbeTargets.t,
 };
+/* From the head out to the call whose result has the expected type. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type argument =
+  | ValueArgument
+  | TypeArgument(Typ.t)
+  | PartialArguments(list(TupleEntry.t(Exp.t)));
+
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type application = {
+  arguments: list(argument),
+  expected: Typ.t,
+};
+
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type exp = {
   user_term: Exp.t,
@@ -40,6 +53,7 @@ type exp = {
   ctx: Ctx.t,
   typ_ctx: Ctx.t,
   ana: Typ.t,
+  ap_result: option(application),
   /* For a containing module still being checked. Where this literal
      disagrees with its signature, its type as defined and with those
      members left unknown to the items that follow. */
@@ -67,6 +81,7 @@ type pat = {
   typ_co_ctx: CoCtx.t, /* what the types written in the pattern use */
   probe_targets: SubexpProbeTargets.t, /* Equality witness for incremental eval cache invalidation */
   ana: Typ.t,
+  ap_result: option(application), /* Scrutinee type at the head of C(p). */
   syn_ty: Typ.t, /* What the pattern demands on its own, built from its parts' syn_ty */
   marks: list(Mark.t),
   cls: Cls.t,
@@ -87,6 +102,7 @@ type typ = {
      and what the expressions in it use. */
   co_ctx: CoCtx.t,
   expects: TypExpectation.t,
+  kind_use: TypKind.use,
   typ_kind: TypKind.t,
   cls: Cls.t,
   marks: list(Mark.t),

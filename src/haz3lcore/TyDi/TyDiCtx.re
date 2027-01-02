@@ -207,10 +207,13 @@ let bound_aps =
     ctx.entries,
   );
 
+let head_type = result =>
+  Arrow(Unknown(SynSwitch) |> Typ.temp, result) |> Typ.temp;
+
 /* `C(` is suggested only when applying `C` is what yields the expected type:
    where `C` already fits unapplied, it is suggested as it is. */
 let applied_result = (position: ctr_position, name, ty) => {
-  let ana = Arrow(Unknown(SynSwitch) |> Typ.temp, ty) |> Typ.temp;
+  let ana = head_type(ty);
   let (typ, marks) = position.ctr_typ(~is_ap_head=true, name, ana);
   switch (typ.term) {
   | Arrow(_, ty_out)
@@ -225,7 +228,7 @@ let applied_result = (position: ctr_position, name, ty) => {
   };
 };
 
-/* Expose the filter and the unpruned statics checks to the soundness law. */
+/* Completion can offer both a bare name and an application. */
 module For_testing = {
   let possible_constructor = possible_constructor;
   let accepts = (~pattern, scope, name, ty) => {
@@ -234,6 +237,65 @@ module For_testing = {
     || Option.is_some(applied_result(position, name, ty));
   };
 };
+
+/* Check the call with holes for supplied values. The ordinary application
+   rules instantiate type arguments and compute the remaining parameter
+   type from the labels and deferrals. */
+let call_fits = (ctx, name, { arguments, expected }: Info.application) => {
+  module Make = IdTagged.FreshGrammar.Exp;
+  let head =
+    Token.is_ctr(name) ? Make.constructor(name, None) : Make.var(name);
+  let argument = e => Exp.is_deferral(e) ? e : Make.empty_hole();
+  let call =
+    List.fold(arguments, ~init=head, ~f=(fn, arg) =>
+      switch ((arg: Info.argument)) {
+      | ValueArgument => Make.ap(Forward, fn, Make.empty_hole())
+      | TypeArgument(ty) => Make.typ_ap(fn, ty)
+      | PartialArguments(args) =>
+        Exp.fresh(
+          DeferredAp(fn, List.map(args, ~f=TupleEntry.map(argument))),
+        )
+      }
+    );
+  let (_, _, m) =
+    Statics.uexp_to_info_map(
+      ~ctx,
+      ~ana=expected,
+      ~ancestors=[],
+      call,
+      Id.Map.empty,
+    );
+  List.is_empty(Statics.Map.error_ids(m));
+};
+
+/* Check only the names that already match the spelling. */
+let accepts_name =
+    (~pattern, ~ap_result: option(Info.application), scope, name, ty) =>
+  switch (pattern, ap_result) {
+  | (true, Some({ expected, _ })) =>
+    Token.is_ctr(name)
+    && Option.is_some(applied_result(pat_position(scope), name, expected))
+  | (true, None) =>
+    Token.is_bool(name)
+      ? Typ.is_consistent(scope, ty, Typ.temp(Atom(Bool)))
+      : ctr_fits(pat_position(scope), name, ty)
+  | (false, Some(call)) =>
+    !Token.is_bool(name) && call_fits(scope, name, call)
+  | (false, None) =>
+    let intro = () => ImplicitQuantification.under_typfuns(scope, ty);
+    if (Token.is_bool(name)) {
+      let (scope, ty) = intro();
+      Typ.is_consistent(scope, ty, Typ.temp(Atom(Bool)));
+    } else {
+      switch (Ctx.lookup_value(scope, name)) {
+      | Some(Variable({ typ, _ })) => Typ.is_consistent(scope, ty, typ)
+      | Some(Constructor(_)) =>
+        let (scope, ty) = intro();
+        ctr_fits(exp_position(scope), name, ty);
+      | None => false
+      };
+    };
+  };
 
 let bound_constructor_aps =
     (position: ctr_position, ty: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) => {
