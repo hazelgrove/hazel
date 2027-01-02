@@ -1979,6 +1979,24 @@ let empty_bracket_offers =
         false,
         Test_MenhirCorpus.equal_terms(running(f_open), running(f_spaced)),
       );
+      /* Tile.close_empty_pair preserves ApEmpty at MPat directly without
+         relying on a later remold pass. */
+      let mpat_ap: Tile.t = {
+        id: Id.mk(),
+        form: Form.Compound(Ap),
+        sort: Sort.MPat,
+        shards: [0, 1],
+        children: [
+          [Piece.Grout(Grout.mk_fits_shape(Nib.Shape.concave()))],
+        ],
+      };
+      let closed_mpat = Tile.close_empty_pair(~keep_hole=_ => false, mpat_ap);
+      Alcotest.(check(bool))(
+        "MPat Ap collapses directly to ApEmpty at MPat",
+        true,
+        Form.equal(closed_mpat.form, Form.Compound(ApEmpty))
+        && Sort.equal(closed_mpat.sort, Sort.MPat),
+      );
       /* Missing openers before lone closers must still be offered and
          accepted by Tab. */
       List.iter(

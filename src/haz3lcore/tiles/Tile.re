@@ -306,14 +306,22 @@ let close_empty_pair = (~keep_hole: Id.t => bool, t: t): t =>
     let tok = String.concat(label(t));
     let (form, sort) =
       switch (t.form, sort) {
-      | (Form.Compound(Ap), (Exp | Pat | Drv(Exp)) as s) => (
+      | (Form.Compound(Ap), (Exp | Pat | MPat | Drv(Exp)) as s) => (
           Form.Compound(ApEmpty),
           s,
+        )
+      | (
+          Form.Compound(Ap),
+          Typ | TPat | Rul | Mod | Sig | Hyp | Label | Any |
+          Drv(Jdmt | Ctx | Prop | Pat | Typ | TPat),
+        ) => (
+          Form.Tok(tok),
+          Sort.Any,
         )
       /* Non-application brackets (`()`, `[]`, `{}`) classify as atomic tokens;
          never let a missing sort row (such as `TPat` for `type(`) fall back to
          postfix `ApEmpty`. */
-      | _ =>
+      | (Form.Tok(_) | Form.TokInfix(_) | Form.Compound(_), _) =>
         switch (Form.classify_label(sort, [tok])) {
         | (Form.Compound(ApEmpty), _) => (Form.Tok(tok), Sort.Any)
         | fs => fs
