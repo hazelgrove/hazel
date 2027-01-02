@@ -10,50 +10,51 @@ open Poly;
 let is_in_user_code = (~info_map: Statics.Map.t, id: Id.t): bool =>
   Option.is_some(Statics.Map.lookup(id, info_map));
 
-/* Extract function info from an application ID by looking up in statics.
- *
- * Returns (name_opt, body_id_opt) where:
- * - name_opt: Display name for the function (None for unknown)
- * - body_id_opt: ID of the function body/definition for "go to definition"
- *
- * Note: Returns (None, None) for applications inside built-in function implementations
- * (e.g., recursive calls within `map`). These app_ids aren't in info_map because
- * statics only runs on user surface syntax, not internalized built-in code.
- */
-let get_fn_info =
-    (~info_map: Statics.Map.t, app_id: Id.t)
-    : (option(string), option(Id.t)) =>
-  switch (Statics.Map.lookup(app_id, info_map)) {
-  | Some(InfoExp({ user_term: { term: Ap(_, fn_exp, _), _ }, _ })) =>
-    let fn_id = Exp.rep_id(fn_exp);
-    switch (fn_exp.term) {
-    | Var(name) =>
-      /* Look up binding site for the variable.
-       * Skip for built-in names: their FixF patterns create context entries
-       * with fresh IDs that aren't navigable tiles in the user's zipper. */
-      let body_id: option(Id.t) =
-        if (Option.is_some(Environment.lookup(Builtins.env_init, name))) {
-          None;
-        } else {
-          Statics.Map.lookup(fn_id, info_map)
-          |> Option.bind(~f=Info.get_binding_site);
-        };
-      (Some(name), body_id);
-    | Constructor(name, _) =>
-      let body_id =
-        Statics.Map.lookup(fn_id, info_map)
-        |> Option.bind(~f=Info.get_binding_site);
-      (Some(name), body_id);
-    | Fun(_) =>
-      /* Anonymous function - the fn_exp itself is the body */
-      (Some({js|λ|js}), Some(fn_id))
-    | BuiltinFun(name) =>
-      /* Built-in functions have no user-visible body */
-      (Some(name), None)
-    | _ => (Some("fn"), None)
+let call_name = (~info_map, app_id) =>
+  Statics.Map.lookup(app_id, info_map)
+  |> Option.bind(~f=Sample.Focus.call_name);
+
+/* Prefer the definition used by Step Into. Frames without a definition
+   can still jump to a written parameter, constructor or anonymous function. */
+let body_target = (~measured, ~info_map, frame: CallStack.frame) => {
+  open Util.OptUtil.Syntax;
+  let* target =
+    switch (
+      ProbeTargets.step_target(
+        ~measured,
+        ~info_map,
+        frame.id,
+        frame.fn_def_id,
+      )
+    ) {
+    | Some(target) => Some(target.body_target)
+    /* A recorded but unreachable function has no local body button. */
+    | None when Option.is_some(frame.fn_def_id) => None
+    | None =>
+      let* info = Statics.Map.lookup(frame.id, info_map);
+      let* head = Sample.Focus.call_head(info);
+      let id = Exp.rep_id(head);
+      switch (head.term) {
+      /* A parameter has no defining expression. A let whose definition
+         failed resolution above must not send us back to its binder. */
+      | Var(_)
+          when
+            Option.is_some(
+              ProbeTargets.static_callee_body_id(info_map, info),
+            ) =>
+        None
+      | Var(_)
+      | Constructor(_, _) =>
+        Statics.Map.lookup(id, info_map)
+        |> Option.bind(~f=Info.get_binding_site)
+      | Fun(_) => Some(id)
+      /* Without a resolved definition only a direct binding or a literal supplies a local destination. Computed values need a recording. */
+      | _ => None
+      };
     };
-  | _ => (None, None)
-  };
+  let* _ = Measured.find_opt_by_id(target, measured);
+  Some(target);
+};
 
 /* Jump to syntax location */
 let jump_to = (~globals: Globals.t, id: Id.t, _) =>
@@ -98,69 +99,6 @@ let get_call_site_target =
     : find_nearest_user_app(~info_map, ~call_stack, ~from_index=index - 1);
 };
 
-/* Whether a call-stack name (possibly suffixed with "+") names a builtin. */
-let is_builtin_stack_name = (stack_name: option(string)): bool =>
-  Option.exists(stack_name, ~f=n =>
-    Option.is_some(
-      Environment.lookup(
-        Builtins.env_init,
-        String.chop_suffix_if_exists(n, ~suffix="+"),
-      ),
-    )
-  );
-
-/* Get the definition jump target for a breadcrumb entry.
- * Used for the "body" icon at the end of the bar.
- * Tier 1: body_id from statics. Tier 2: fn_def_id from Closure.
- * Skips built-in names (non-navigable IDs). */
-let get_definition_target =
-    (
-      ~info_map: Statics.Map.t,
-      ~app_id: Id.t,
-      ~fn_def_id: option(Id.t),
-      ~stack_name: option(string),
-    )
-    : option(Id.t) =>
-  if (is_builtin_stack_name(stack_name)) {
-    None;
-  } else {
-    let (_, body_id_opt) = get_fn_info(~info_map, app_id);
-    Option.first_some(body_id_opt, fn_def_id);
-  };
-
-/* Get the parameter pattern target for a breadcrumb's body icon.
- * Looks up the function literal in info_map and extracts the
- * parameter pattern ID from Fun(pat, _, _, _). */
-let get_param_target =
-    (
-      ~info_map: Statics.Map.t,
-      ~app_id: Id.t,
-      ~fn_def_id: option(Id.t),
-      ~stack_name: option(string),
-    )
-    : option(Id.t) =>
-  if (is_builtin_stack_name(stack_name)) {
-    None;
-  } else {
-    /* First, find the function definition ID */
-    let fn_id_opt =
-      switch (fn_def_id) {
-      | Some(_) => fn_def_id
-      | None =>
-        let (_, body_id_opt) = get_fn_info(~info_map, app_id);
-        body_id_opt;
-      };
-    switch (fn_id_opt) {
-    | None => None
-    | Some(fn_id) =>
-      switch (Statics.Map.lookup(fn_id, info_map)) {
-      | Some(InfoExp({ user_term: { term: Fun(pat, _, _, _), _ }, _ })) =>
-        Some(Pat.rep_id(pat))
-      | _ => None
-      }
-    };
-  };
-
 /* Windowed breadcrumb display: when the call stack has more entries than
  * fit in the available space, we show entry 0 (outermost call), a sliding
  * window around the focused entry, and ellipsis markers for collapsed ranges.
@@ -177,7 +115,7 @@ let resolve_display_name =
   switch (frame.name) {
   | Some(name) => name
   | None =>
-    let (name_opt, _) = get_fn_info(~info_map, frame.id);
+    let name_opt = call_name(~info_map, frame.id);
     Option.value(name_opt, ~default={js|λ|js});
   };
 
@@ -317,6 +255,7 @@ let view =
     (
       ~globals: Globals.t,
       ~refractors: Zipper.Refractor.t,
+      ~measured,
       ~info_map: Statics.Map.t,
       ~indicated_id as _: option(Id.t),
     )
@@ -377,7 +316,7 @@ let view =
         switch (frame.name) {
         | Some(_) => false
         | None =>
-          let (name_opt, _) = get_fn_info(~info_map, app_id);
+          let name_opt = call_name(~info_map, app_id);
           Option.is_none(name_opt);
         };
       let is_focused = i == index;
@@ -511,25 +450,7 @@ let view =
     let body_icon =
       switch (List.last(call_stack)) {
       | Some(last_frame) =>
-        let param_target =
-          get_param_target(
-            ~info_map,
-            ~app_id=last_frame.id,
-            ~fn_def_id=last_frame.fn_def_id,
-            ~stack_name=last_frame.name,
-          );
-        let def_target =
-          switch (param_target) {
-          | Some(_) => param_target
-          | None =>
-            get_definition_target(
-              ~info_map,
-              ~app_id=last_frame.id,
-              ~fn_def_id=last_frame.fn_def_id,
-              ~stack_name=last_frame.name,
-            )
-          };
-        switch (def_target) {
+        switch (body_target(~measured, ~info_map, last_frame)) {
         | Some(target_id) =>
           let on_body_click = evt => {
             FocusEffect.schedule_editor();
@@ -553,7 +474,7 @@ let view =
             ),
           ];
         | None => []
-        };
+        }
       | None => []
       };
 

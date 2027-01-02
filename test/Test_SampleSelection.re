@@ -917,6 +917,7 @@ let three_level_tests = [
       };
       /* Step 1: navigate to mid level. capture with [M1, F] */
       let mid_data: Sample.Capture.t = {
+        frame: None,
         probe_id: Id.invalid,
         call_stack: [m1, f_frame],
         time: 0.,
@@ -946,6 +947,7 @@ let three_level_tests = [
       );
       /* Step 2: navigate to top level. capture with [F] */
       let top_data: Sample.Capture.t = {
+        frame: None,
         probe_id: Id.invalid,
         call_stack: [f_frame],
         time: 0.,
@@ -1628,6 +1630,7 @@ let many_samples_tests = {
     id: Id.mk(),
     syntax: [],
     statics: statics ? statics_of("1") : None,
+    can_step_into: _ => false,
     dynamics:
       dynamics
         ? Some({

@@ -184,6 +184,7 @@ let tests = (
             {
               ...info,
               statics: None,
+              can_step_into: _ => false,
             },
           )),
         );
