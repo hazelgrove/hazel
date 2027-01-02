@@ -51,4 +51,4 @@ let table_preview:
 /* --- Table Parsing --- */
 
 type table_data = (list(option(string)), list(list(Exp.t)));
-let parse_table: Exp.t => option(table_data);
+let parse_table: (~ctx: Ctx.t=?, Exp.t) => option(table_data);

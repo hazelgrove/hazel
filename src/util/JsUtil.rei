@@ -57,14 +57,17 @@ module CodeScroll: {
   let scroll_by:
     (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), float) => unit;
 };
-/** How far to scroll on either axis to place an element inside a
-    viewport with up to 10% at each end. If the element cannot fit,
-    show its start. Repeating the request leaves the scroll alone. */
+type reveal =
+  | Minimal
+  | WithMargin;
+/** Scroll just enough to show the element. WithMargin reserves up to
+    10% at each end. If the element cannot fit, show its start. */
 let reveal_delta:
-  (~viewport: (float, float), ~element: (float, float)) => float;
+  (reveal, ~viewport: (float, float), ~element: (float, float)) => float;
 let caret_in_view: unit => bool;
 let connected: Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) => bool;
-let scroll_cursor_into_view_if_needed: unit => unit;
+let scroll_cursor_into_view_if_needed:
+  (~row_height: float, reveal, unit) => unit;
 let by_class:
   (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), string) =>
   Js_of_ocaml.Js.t(Js_of_ocaml.Dom.nodeList(Js_of_ocaml.Dom_html.element));

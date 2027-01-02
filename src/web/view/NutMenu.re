@@ -293,7 +293,7 @@ let editing = (~globals: Globals.t): section => {
         "Auto re-indent",
         globals.settings.core.auto_reindent,
         AutoReindent,
-        "Re-indent a form's contents when its delimiters complete (experimental)",
+        "Re-indent completed forms and align delimiters on other lines. When off, only the current line adjusts.",
       ),
       toggle(
         "Character-level mouse",
@@ -320,6 +320,12 @@ let developer = (~globals: Globals.t): section => {
         globals.settings.core.elaborate,
         Elaborate,
         "Show elaborated (internal) expressions",
+      ),
+      toggle(
+        "Incremental evaluation",
+        globals.settings.core.incremental_eval,
+        IncrementalEval,
+        "Turn off to evaluate from scratch",
       ),
       toggle(
         "Probe all",

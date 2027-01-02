@@ -615,6 +615,7 @@ module Local = {
         : {
           ...Zipper.unzip(next),
           refractors: z.refractors,
+          clamped_comments: z.clamped_comments,
         };
     };
 
@@ -905,8 +906,7 @@ module Local = {
             )
             : result(Zipper.t, Action.Failure.t) => {
       let code =
-        Token.trim_leading_code_whitespace(code)
-        |> Unicode.nfc_outside_strings;
+        Token.trim_leading_code_whitespace(code) |> Token.nfc_outside_strings;
       /* module-member chunks carry their `;` separator (insert_member:
          `;\n` ++ m / m ++ `;\n`); the wrap parse cannot take a bare
          separator, so it is split off here and spliced back as a tile

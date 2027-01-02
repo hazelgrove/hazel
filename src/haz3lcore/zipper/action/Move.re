@@ -60,24 +60,7 @@ let by_token = (d: Direction.t, z: t): option(t) =>
    moves) and selection resizing are exempt: click into indentation
    and movement is normal until the caret exits the run. */
 let in_skippable_indent = (z: t): bool =>
-  z.caret == Outer
-  && List.is_empty(z.selection.content)
-  && (
-    switch (z.relatives.siblings) {
-    | (l, [Piece.Secondary(w), ..._]) when Secondary.is_space(w) =>
-      let rec all_white = (ps: list(Piece.t)) =>
-        /* scanning right-to-left from the caret */
-        switch (ps) {
-        | [] => List.is_empty(z.relatives.ancestors) /* buffer start */
-        | [Piece.Secondary(s), ...rest] =>
-          Secondary.is_space(s)
-            ? all_white(rest) : Secondary.is_linebreak(s)
-        | _ => false
-        };
-      all_white(List.rev(l));
-    | _ => false
-    }
-  );
+  right_sibling_is_space(z) && in_leading_whitespace(z);
 
 let local = (chunkiness: Action.chunkiness, d: Direction.t, z: t): option(t) => {
   let z = unselect(z);
@@ -89,6 +72,56 @@ let local = (chunkiness: Action.chunkiness, d: Direction.t, z: t): option(t) => 
   | BySmart => by_char(d, z)
   };
 };
+
+/* A complete token cannot join a sibling. Cross it if its characters
+   advance on one row and its far edge reaches or falls short of the goal.
+   Grout and line breaks have no inner caret, even when a break spans
+   reserved rows. Leave any overshoot to ByChar. */
+let towards = (~measured, ~goal, d: Direction.t, z: t) => {
+  let before_goal = p =>
+    Piece.is_complete(p)
+    && (Option.is_some(Piece.token_of(p)) || Piece.is_grout(p))
+    && {
+      let Measured.{ origin, last } = Measured.find_p(p, measured);
+      (origin.row == last.row ? origin.col < last.col : Piece.is_linebreak(p))
+      && (
+        switch (d) {
+        | Left => Point.compare(goal, origin) <= 0
+        | Right => Point.compare(last, goal) <= 0
+        }
+      );
+    };
+  let (l, r) = z.relatives.siblings;
+  switch (z.caret, z.selection.content) {
+  | (Outer, []) =>
+    let (crossed, rest) =
+      List.split_while(d == Left ? List.rev(l) : r, ~f=before_goal);
+    switch (crossed) {
+    | [] => local(ByChar, d, z)
+    | [_, ..._] =>
+      let siblings =
+        d == Left
+          ? (List.rev(rest), List.rev_append(crossed, r))
+          : (l @ crossed, rest);
+      Some({
+        ...z,
+        relatives:
+          Relatives.reassemble({
+            ...z.relatives,
+            siblings,
+          }),
+      });
+    };
+  | (Inner(_), _)
+  | (Outer, [_, ..._]) => local(ByChar, d, z)
+  };
+};
+
+let to_point = (~measured: Measured.t, ~goal: Point.t, z: t): option(t) =>
+  Some(
+    do_towards_point(~measured, towards(~measured, ~goal), goal, z)
+    |> Option.value(~default=z),
+  );
 
 /* Do move_action until the indicated piece is such that piece_p is true,
    restarting from the beginning/end if not found in forward direction.
@@ -307,12 +340,6 @@ let vertical =
     };
   do_towards_point(~force_progress=true, ~measured, local(ByChar), goal, z);
 };
-
-let to_point = (~measured: Measured.t, ~goal: Point.t, z: t): option(t) =>
-  Some(
-    do_towards_point(~measured, local(ByChar), goal, z)
-    |> Option.value(~default=z),
-  );
 
 let to_start: t => t = do_to_extreme(local(ByToken, Left));
 
