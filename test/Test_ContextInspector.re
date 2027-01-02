@@ -131,8 +131,8 @@ let types_at =
       )
       |> H.unsafe_convert_exn
     ) {
-    | Element({ children, _ }) =>
-      List.map(children, ~f=row =>
+    | Element(_) as view =>
+      List.map(H.select(view, ~selector=".context-entry"), ~f=row =>
         text(row)
         |> String.substr_replace_all(~pattern="\u{200B}", ~with_="")
         |> String.strip

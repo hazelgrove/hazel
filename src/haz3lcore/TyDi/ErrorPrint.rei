@@ -8,7 +8,7 @@ let definition_context: (Language.Ctx.t, Language.Mark.t) => Language.Ctx.t;
 type part = Language.Message.part;
 /* [what] names the sort of member, e.g. "type member". */
 let member_not_found_parts:
-  (string, Language.Mark.member_not_found) => list(part);
+  (~all: bool=?, string, Language.Mark.member_not_found) => list(part);
 let type_member_mismatch_parts:
   (
     ~ctx: Language.Ctx.t,
@@ -24,15 +24,22 @@ let signature_hint:
   option(string);
 let hidden_type: Language.Mark.hidden_error => string;
 /* A labeled tuple, in a term or a type, lacking the label projected. */
-/* The first few of [names], and how many more there are. */
+/* The bar shows the first few and a count. The panel can ask for all. */
 let some_of:
-  (~sep: list(part)=?, ~as_part: string => part, list(string)) => list(part);
+  (
+    ~all: bool=?,
+    ~sep: list(part)=?,
+    ~as_part: string => part,
+    list(string)
+  ) =>
+  list(part);
 let label_not_found_parts: (string, list(string)) => list(part);
 let dot_requires_module_or_tuple_parts: list(part);
 /* The root of a type path (`N` in `N.T`). */
 let free_path_root_parts: string => list(part);
 /* For a name no type has: a module's says that it is one. */
-let free_type_parts: (~ctx: Language.Ctx.t, string) => option(list(part));
+let free_type_parts:
+  (~all: bool=?, ~ctx: Language.Ctx.t, string) => option(list(part));
 let sig_mark_string: Language.Mark.t => string;
 let dot_on_type_parts:
   (~ctx: Language.Ctx.t, Language.Typ.t, Language.Label.t) => list(part);

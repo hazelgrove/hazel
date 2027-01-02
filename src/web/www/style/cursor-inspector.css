@@ -60,7 +60,11 @@
 }
 
 #cursor-inspector .Exp .gamma {
-  background-color: var(--ci-icon-bkg);
+  background-color: var(--text-strong);
+}
+
+#cursor-inspector .Exp .gamma svg {
+  fill: var(--text-inverse);
 }
 
 #cursor-inspector .Pat .gamma,
@@ -109,6 +113,7 @@
   color: var(--warning-hole-stroke);
 }
 
+#cursor-inspector .ci-header .gamma:hover svg,
 #cursor-inspector .ci-header .gamma.visible svg {
   fill: var(--text-strong);
 }
@@ -407,29 +412,58 @@
   position: relative;
 }
 
+/* Exercise mode embeds declarations directly. The inspector also
+   groups its visible declarations under scope headings. */
 .context-inspector .context-entry {
   display: flex;
-  gap: 0.5em;
-  cursor: pointer;
-  padding-left: 0.3em;
-  padding-right: 0.9em;
-  border-bottom: 0.5px solid var(--border-soft);
+  align-items: baseline;
+  gap: .5em;
+  color: var(--text-default);
 }
-
-.context-inspector .context-entry:hover {
-  background-color: var(--menu-item-hover-bkg);
-}
-
-.context-inspector .context-entry:hover .name {
-  filter: brightness(0);
-}
-
 .context-inspector .context-entry .name {
   color: var(--menu-item-text);
+  white-space: pre;
 }
-
+.context-inspector .context-entry button.name {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+}
 .context-inspector .context-entry .seperator {
   color: var(--context-inspector-colon);
+}
+#context-search {
+  display: block;
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  font: inherit;
+  color: var(--text-default);
+  background: var(--surface-code);
+  width: min(38ch, 100%);
+  border: 1px solid var(--border-default);
+  border-radius: .3em;
+  padding: .28em .5em;
+  margin: 0 0 .45em;
+}
+.context-section + .context-section { margin-top: .45em; }
+#ci-expanded .context-entry button.name {
+  color: var(--token-pat);
+  padding: 0;
+}
+#ci-expanded .context-entry button.name:is(:hover,:focus-visible) {
+  text-decoration: underline;
+}
+.context-section > .fold-outline > .code-text > .fold-block > .fold-row > .fold-head,
+.context-section > .fold-outline > .code-text > .fold-row > .fold-head {
+  color: var(--text-strong);
+  font: bold 1em var(--ui-font);
+}
+.context-section .fold-row:empty { display: none; }
+.context-section .context-entry > .fold-outline {
+  padding-inline-start: 1ch;
 }
 
 /* A type variable shown in a type is a link to where it is bound */
@@ -465,7 +499,7 @@
   position: absolute;
   opacity: 0;
 }
-.fold-row > .code, .fold-head > .code, .fold-row > .with-definition {
+.fold-row > .code:not(.context-entry), .fold-head > .code, .fold-row > .with-definition {
   display: inline-block;
   vertical-align: top;
 }
@@ -574,7 +608,7 @@
 .ci-expanded-body .fold-row {
   line-height: 1.45;
 }
-.ci-expanded-body .fold-row > .code,
+.ci-expanded-body .fold-row > .code:not(.context-entry),
 .ci-expanded-body .fold-head > .code {
   line-height: inherit;
   vertical-align: baseline;

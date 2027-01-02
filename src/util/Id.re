@@ -228,6 +228,7 @@ module Set = {
 
   let mem = (s, id) => Core.Set.Tree.mem(~comparator=Key.comparator, s, id);
   let add = (s, id) => Core.Set.Tree.add(~comparator=Key.comparator, s, id);
+  let diff = (s, t) => Core.Set.Tree.diff(~comparator=Key.comparator, s, t);
   let is_subset = (s, ~of_) =>
     Core.Set.Tree.is_subset(~comparator=Key.comparator, s, ~of_);
   let is_empty = Core.Set.Tree.is_empty;

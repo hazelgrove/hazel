@@ -4,9 +4,8 @@ type choice =
   | Show(int);
 type folds;
 let no_folds: folds;
-/* True only after the user has opened the root. */
-let root_open: folds => bool;
 let change: (folds, string, choice) => folds;
+let closed: (folds, string) => bool;
 let count_note: (int, string) => string;
 let row_count: Segment.t => int;
 
@@ -84,4 +83,5 @@ and block('source) = {
 let closing_row: block('source) => option(string);
 let rows: out('source) => int;
 let layout:
-  (~width: int, ~rows: int, ~folds: folds, node('source)) => out('source);
+  (~width: int, ~rows: int, ~fit_rows: int=?, ~folds: folds, node('source)) =>
+  out('source);

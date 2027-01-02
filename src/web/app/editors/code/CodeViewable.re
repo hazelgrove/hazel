@@ -356,7 +356,7 @@ let view_typ =
         switch (outline) {
         | Some(TypeOutlineView.Comparison(_, _, _, side, _)) => side.marks
         | None
-        | Some(Bar | Context(_) | Probe(_) | Panel(_)) => Id.Set.empty
+        | Some(Bar | Context(_) | Probe(_) | Scope(_) | Panel(_)) => Id.Set.empty
         };
       let inline = (~ctx=ctx, ~activate=?, ~part, ~together, ~against, ty) =>
         view_typ_shown(
@@ -385,6 +385,7 @@ let view_typ =
             | Bar => None
             | Context(_)
             | Probe(_)
+            | Scope(_)
             | Panel(_)
             | Comparison(_) => Some(activate)
             };

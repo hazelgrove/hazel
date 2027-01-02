@@ -194,9 +194,15 @@ let codes = (names: list(Var.t)): list(part) =>
    inspector shows a message on one line. */
 let most_listed = 5;
 let some_of =
-    (~sep=[Text(", ")], ~as_part: string => part, names: list(string))
+    (
+      ~all=false,
+      ~sep=[Text(", ")],
+      ~as_part: string => part,
+      names: list(string),
+    )
     : list(part) => {
-  let (listed, others) = List.split_n(names, most_listed);
+  let (listed, others) =
+    all ? (names, []) : List.split_n(names, most_listed);
   List.concat_mapi(listed, ~f=(i, name) =>
     (i == 0 ? [] : sep) @ [as_part(name)]
   )
@@ -210,14 +216,15 @@ let some_of =
 
 /* [what] names the sort of member, e.g. "type member". */
 let member_not_found_parts =
-    (what: string, { name, members }: Mark.member_not_found): list(part) =>
+    (~all=false, what: string, { name, members }: Mark.member_not_found)
+    : list(part) =>
   [Text("Module has no " ++ what ++ " "), Member(name)]
   @ (
     switch (members) {
     | [] => []
     | [_, ..._] => [
         Text("; its " ++ what ++ "s are "),
-        ...some_of(~as_part=m => Member(m), members),
+        ...some_of(~all, ~as_part=m => Member(m), members),
       ]
     }
   );
@@ -295,7 +302,8 @@ let free_path_root_parts = (name: Var.t): list(part) => [
 
 /* A name nothing binds as a type: a module's says so, and which types it
    has. */
-let free_type_parts = (~ctx: Ctx.t, name: Var.t): option(list(part)) =>
+let free_type_parts =
+    (~all=false, ~ctx: Ctx.t, name: Var.t): option(list(part)) =>
   Ctx.lookup_var(ctx, name)
   |> Option.bind(~f=(entry: Ctx.var_entry) => Typ.head_sig(ctx, entry.typ))
   |> Option.map(~f=s => {
@@ -315,7 +323,7 @@ let free_type_parts = (~ctx: Ctx.t, name: Var.t): option(list(part)) =>
          | [] => []
          | [_, ..._] => [
              Text("; its types are "),
-             ...some_of(~as_part=t => Code(t), types),
+             ...some_of(~all, ~as_part=t => Code(t), types),
            ]
          }
        );

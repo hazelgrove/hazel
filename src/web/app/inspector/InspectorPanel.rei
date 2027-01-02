@@ -5,6 +5,6 @@ let view:
   (
     ~globals: Globals.t,
     ~details: (~width: int, ~rows: int) => list(Node.t),
-    ~context: (~width: int) => Node.t
+    ~context: (~width: int, ~rows: int) => Node.t
   ) =>
   Node.t;

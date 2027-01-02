@@ -1347,8 +1347,8 @@ let inspector_panel_interactions = () => {
                 [Virtual_dom.Vdom.Node.text("details-body")];
               },
             ~context=
-              (~width) => {
-                last_dims := Some((width, 0));
+              (~width, ~rows) => {
+                last_dims := Some((width, rows));
                 Virtual_dom.Vdom.Node.text("context-body");
               },
           ),
@@ -1660,6 +1660,40 @@ let cursor_inspector_expanded_view = () => {
   );
 };
 
+let type_member_heading = () => {
+  let int = Typ.fresh(Atom(Int));
+  let bool_ = Typ.fresh(Atom(Bool));
+  let heading = (expected, actual) =>
+    Web.TypeComparisonView.draw(
+      ~member="T",
+      ~place=Panel("test", 72, 5),
+      ~globals=Test_ContextInspector.globals,
+      ~ctx=Ctx.empty,
+      ~expected,
+      ~actual,
+      () =>
+      []
+    )
+    |> List.hd_exn
+    |> H.unsafe_convert_exn
+    |> texts(_, ".comparison-message");
+  Alcotest.check(
+    Alcotest.(list(string)),
+    "plain type member mismatch names the member",
+    ["Type mismatch at type T"],
+    heading(int, bool_),
+  );
+  let mk = t =>
+    Typ.fresh(Sig(Open([Sig.val_item("x", t)])))
+    |> TypeDecl.close(Ctx.empty);
+  Alcotest.check(
+    Alcotest.(list(string)),
+    "nested type member mismatch includes inner location",
+    ["Type mismatch at type T · x"],
+    heading(mk(int), mk(bool_)),
+  );
+};
+
 let tests = (
   "OutlineDifference",
   Alcotest.[
@@ -1709,6 +1743,7 @@ let tests = (
       `Quick,
       cursor_inspector_expanded_view,
     ),
+    test_case("type_member_heading", `Quick, type_member_heading),
   ]
   @ QuickAndSlow.law(~quick=2, ~count=40, "mismatch", examples, mismatch)
   @ QuickAndSlow.law(

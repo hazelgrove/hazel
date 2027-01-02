@@ -96,13 +96,13 @@ let rec leads_to = (reveal, ty: Typ.t) =>
     }
   );
 
-let rec make = (~compare, ~reveal, ~settings, ~ctx, ty: Typ.t) => {
+let rec make = (~compare, ~modules, ~reveal, ~settings, ~ctx, ty: Typ.t) => {
   let print = TypToSegment.named_to_segment(~settings);
-  let child = (~ctx=ctx, t) => make(~compare, ~reveal, ~settings, ~ctx, t);
+  let child = (~ctx=ctx, t) =>
+    make(~compare, ~modules, ~reveal, ~settings, ~ctx, t);
   let visible = leads_to(reveal, ty);
   let inline = limit =>
-    !(compare && Typ.is_sig(ty)) && Abbreviate.small_type(~limit, ty)
-      ? Some(text(print(ty))) : None;
+    Abbreviate.small_type(~limit, ty) ? Some(text(print(ty))) : None;
   let atom = () =>
     leaf(~reveal=visible, ~inline, width =>
       print(ty) |> PrettySegment.prettify(~width)
@@ -182,7 +182,7 @@ let rec make = (~compare, ~reveal, ~settings, ~ctx, ty: Typ.t) => {
     | Sig(s) when !List.is_empty(Sig.items(s)) =>
       group_by(
         ~reveal=visible,
-        ~inline,
+        ~inline=compare || modules ? _ => None : inline,
         ~opener="{",
         ~closer="}",
         ~separator=";",
@@ -263,8 +263,23 @@ let rec make = (~compare, ~reveal, ~settings, ~ctx, ty: Typ.t) => {
     };
   from((ctx, ty), node);
 };
-let make = (~compare=false, ~reveal=Id.Set.empty, ~settings, ~ctx, ty) =>
+let make =
+    (
+      ~compare=false,
+      ~modules=false,
+      ~reveal=Id.Set.empty,
+      ~settings,
+      ~ctx,
+      ty,
+    ) =>
   from(
     (ctx, ty),
-    make(~compare, ~reveal, ~settings, ~ctx, Typ.members_as_written(ty)),
+    make(
+      ~compare,
+      ~modules,
+      ~reveal,
+      ~settings,
+      ~ctx,
+      Typ.members_as_written(ty),
+    ),
   );

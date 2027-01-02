@@ -7,6 +7,14 @@ type place =
   | Bar
   | Context(Id.t)
   | Probe(Id.t)
+  | Scope({
+      key: string,
+      width: int,
+      rows: int,
+      budget: int,
+      modules: bool,
+      reveal: Id.Set.t,
+    })
   | Panel(string, int, int)
   | Comparison(string, int, int, OutlineDifference.side, Typ.t);
 type activate = (Ctx.t, Typ.t) => list(Attr.t);
@@ -69,6 +77,7 @@ let dimensions = (globals: Globals.t, place) => {
     )
   | Probe(id) => ("probe:" ++ Id.to_string(id), line, 8)
   | Comparison(key, width, rows, _, _)
+  | Scope({ key, width, rows, _ })
   | Panel(key, width, rows) => (key, width, rows)
   };
 };
@@ -88,16 +97,29 @@ let mk =
   let (compare, reveal, original) =
     switch (place) {
     | Comparison(_, _, _, side, root) => (true, side.reveal, root)
+    | Scope({ reveal, _ }) => (false, reveal, original)
     | Bar
     | Context(_)
     | Probe(_)
     | Panel(_) => (false, Id.Set.empty, original)
+    };
+  let (modules, fit_rows) =
+    switch (place) {
+    | Scope({ modules, budget, _ }) => (modules, budget)
+    /* Like a scope entry, a projector can open a full page from
+       a single line. It starts with the same reading as the bar. */
+    | Probe(_) => (false, 1)
+    | Bar
+    | Context(_)
+    | Panel(_)
+    | Comparison(_) => (false, rows)
     };
   let redraw = () => {
     switch (place) {
     | Probe(_) => incr(ProbeProj.Settings.version)
     | Bar
     | Context(_)
+    | Scope(_)
     | Panel(_)
     | Comparison(_) => ()
     };
@@ -159,19 +181,9 @@ let mk =
       ];
     };
     let view_inline = view_inline(~activate);
-    /* A type projector starts with the same one-line reading as the
-       bar. Its disclosure opens the extra rows in place. */
-    let rows =
-      switch (place) {
-      | Probe(_) => ValueOutline.root_open(state.folds) ? rows : 1
-      | Bar
-      | Context(_)
-      | Panel(_)
-      | Comparison(_) => rows
-      };
     let layout =
-      OutlineType.make(~compare, ~reveal, ~settings, ~ctx, ty)
-      |> ValueOutline.layout(~width, ~rows, ~folds=state.folds);
+      OutlineType.make(~compare, ~modules, ~reveal, ~settings, ~ctx, ty)
+      |> ValueOutline.layout(~width, ~rows, ~fit_rows, ~folds=state.folds);
     let main =
       switch (layout) {
       | Row("", _, Text(_, Some(t)), "") => view_inline(t)

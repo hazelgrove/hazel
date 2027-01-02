@@ -3,6 +3,7 @@ open Haz3lcore;
 
 let draw =
     (
+      ~member=?,
       ~place: TypeOutlineView.place,
       ~globals: Globals.t,
       ~ctx,
@@ -43,6 +44,14 @@ let draw =
         ],
       );
     let location = OutlineDifference.location(pair);
+    let location =
+      switch (member) {
+      | Some(name) =>
+        "type "
+        ++ name
+        ++ (String.is_empty(location) ? "" : " · " ++ location)
+      | None => location
+      };
     let note =
       String.is_empty(location)
         ? "Type mismatch" : "Type mismatch at " ++ location;
@@ -100,5 +109,6 @@ let draw =
   | Bar
   | Context(_)
   | Probe(_)
+  | Scope(_)
   | Comparison(_) => ordinary()
   };

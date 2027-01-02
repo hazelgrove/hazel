@@ -209,7 +209,7 @@ let view = (~globals: Globals.t, ~details, ~context) => {
         ),
       );
     let title = showing ? "Context" : "Cursor details";
-    let body = showing ? [context(~width)] : details(~width, ~rows);
+    let body = showing ? [context(~width, ~rows)] : details(~width, ~rows);
     let key = evt =>
       switch (Key.mk(KeyDown, evt).key) {
       | D("Escape") =>
