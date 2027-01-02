@@ -1715,6 +1715,35 @@ let tokens_of = (text): list(string) =>
      )
   |> List.map(~f=String.of_char_list);
 
+/* No quoted label or string: an edit in one is an edit of its quotes (see `at`). */
+let without_quotes = tree =>
+  text_of(tree)
+  |> String.substr_replace_all(~pattern="`a-b`", ~with_="c")
+  |> String.substr_replace_all(~pattern={|"b"|}, ~with_="b");
+
+/* A bracket, a constructor's or not, or a keyword typed into a module's body, also
+   into a word of it. */
+let gen_edit_of_member = (~size): QCheck.Gen.t((string, edit)) => {
+  open QCheck.Gen;
+  let* body = gen_tree(M, size) >|= without_quotes;
+  let* typed = oneof_list(["(", "+A(", " if", "case "]);
+  let+ i = int_bound(String.length(body));
+  let start = "module M = {";
+  (start ++ body ++ "} in 1", Type(String.length(start) + i, typed));
+};
+
+/* `case ` typed before its rules, or the space alone that makes it a word. */
+let gen_case_before_rules = (~size): QCheck.Gen.t((string, edit)) => {
+  open QCheck.Gen;
+  let part = kind => gen_tree(kind, size / 3) >|= without_quotes;
+  let* scrutinee = part(E);
+  let* pattern = part(P);
+  let* body = part(E);
+  let+ space_alone = bool;
+  let rest = scrutinee ++ " | " ++ pattern ++ " => " ++ body ++ " end";
+  space_alone ? ("case" ++ rest, Type(4, " ")) : (rest, Type(0, "case "));
+};
+
 /* A program with, more often than not, two of its delimiters swapped or one of
    them missing; then a form opened in it, or a part of it, whole tokens or not,
    wrapped, deleted, typed or pasted over, copied, or folded, with something done
@@ -1742,12 +1771,7 @@ let gen_local_edit = (~size): QCheck.Gen.t((string, edit)) => {
     };
   };
   let* tree = int_bound(size) >>= gen_tree(E);
-  /* No quoted label or string: an edit in one is an edit of its quotes (see `at`). */
-  let tokens =
-    text_of(tree)
-    |> String.substr_replace_all(~pattern="`a-b`", ~with_="c")
-    |> String.substr_replace_all(~pattern={|"b"|}, ~with_="b")
-    |> tokens_of;
+  let tokens = tokens_of(without_quotes(tree));
   let* times = int_bound(2);
   let* tokens =
     List.fold(List.range(0, times), ~init=return(tokens), ~f=(tokens, _) =>
@@ -1905,7 +1929,12 @@ let gen_edit = (~size) => {
       Key(Util.Direction.equal(side, Left) ? at + 1 : at, side),
     );
   };
-  oneof_weighted([(24, gen_local_edit(~size)), (1, after_annotation)]);
+  oneof_weighted([
+    (38, gen_local_edit(~size)),
+    (2, after_annotation),
+    (5, gen_edit_of_member(~size)),
+    (5, gen_case_before_rules(~size)),
+  ]);
 };
 
 /* A later edit can change a tile before the caret. Start some runs
@@ -2269,7 +2298,7 @@ let single_edits = {
   let tally = tally();
   let cases = size => QCheck.make(gen_edit(~size), ~print=show_edit);
   QuickAndSlow.law(
-    ~quick=3,
+    ~quick=4,
     ~count=5000,
     ~aims=aims(tally),
     ~slow_cases=cases(6),
@@ -3328,6 +3357,8 @@ let edits_of_delimiters = [
   ("let x = 1 in y in 2", Key(12, Right)),
   ("if a then b then c else d", Key(7, Left)),
   ("if a ten b then c else d", Type(6, "h")),
+  ("case end | c => 1", Over(Typed, 5, 8, "x")),
+  ("caseof_alfa_exp val 1 end end | 1 => 2 end", Type(4, " ")),
 ];
 
 /* A decimal after a word is a decimal once it is no longer the word's. */
@@ -3362,6 +3393,7 @@ let edits_of_members = [
   ("module M = { foo } in 1", Type(13, "f(")),
   ("module M = { type T = Int } in 1", Type(25, " if")),
   ("type T = Int in 1", Type(12, " if")),
+  ("module M = {let x = 1 in c} in 1", Type(20, "+")),
 ];
 
 /* A key typed into symbols, or into a number, cuts all that touches it as typed
