@@ -4660,6 +4660,7 @@ let ids_of_typ = (t: Typ.t): list(Id.t) => {
   found^;
 };
 
+let embed = e => Typ.fresh(Unknown(Hole(MultiHole([Exp(e)]))));
 let id_refresh_tests = {
   module F = IdTagged.FreshGrammar;
   let id_list = list(testable_id);
@@ -4719,19 +4720,102 @@ let id_refresh_tests = {
           );
         },
       ),
-      /* (a=Int) -> (a=Int), one singleton product twice, its = holding the
+      test_case(
+        "show_vars_in gives each occurrence of an embedded expression its own ids",
+        `Quick,
+        () => {
+          let p = embed(F.Exp.tuple([F.Exp.var("a"), F.Exp.var("b")]));
+          let ty = F.Typ.arrow(p, p);
+          let (shown, _) = Typ.show_vars_in([ty], ty);
+          let ids = ids_of_typ(shown);
+          check(int, "all nine nodes", 9, List.length(ids));
+          check(
+            int,
+            "distinct ids",
+            9,
+            List.length(List.dedup_and_sort(ids, ~compare=Id.compare)),
+          );
+          let original = [Typ.rep_id(ty), ...ids_of_typ(p)];
+          check(
+            list(int),
+            "every original id appears once",
+            List.map(original, ~f=_ => 1),
+            List.map(original, ~f=id => List.count(ids, ~f=Id.equal(id))),
+          );
+        },
+      ),
+      test_case(
+        "a singleton tuple inside a type hole owns its own =, also in a pattern",
+        `Quick,
+        () => {
+          let ann = IdTagged.IdTag.fresh();
+          let pat =
+            F.Pat.(tuple_entries(~ann, [labeled(~ann, "a", var("x"))]));
+          let exp =
+            F.Exp.(tuple_entries(~ann, [labeled(~ann, "a", var("y"))]));
+          let proof = embed(F.Exp.let_(pat, exp, F.Exp.var("x")));
+          let (shown, repeats) = Typ.uniquify_ids(proof);
+          let owns = (node, entries) =>
+            check(
+              id_list,
+              "the tuple and its =",
+              IdTagged.ids(node),
+              TupleEntry.eq_ids(entries),
+            );
+          switch (shown.term) {
+          | Unknown(
+              Hole(
+                MultiHole([
+                  Exp({
+                    term:
+                      Let(
+                        { term: Tuple(ps), _ } as p,
+                        { term: Tuple(es), _ } as e,
+                        _,
+                      ),
+                    _,
+                  }),
+                ]),
+              ),
+            ) =>
+            owns(p, ps);
+            owns(e, es);
+            check(
+              bool,
+              "the two tuples apart",
+              false,
+              Id.equal(IdTagged.rep_id(p), IdTagged.rep_id(e)),
+            );
+            check(int, "only one id replaced", 1, Id.Map.length(repeats));
+          /* Fixture embeds a let with two tuples in a hole; renaming preserves its constructors. */
+          | _ => fail("expected an expression with two tuples")
+          };
+        },
+      ),
+      /* (a=(b=Int, c=Int)) twice, its outer = holding the
          product's ids as a printed singleton's does */
       test_case(
         "uniquify_ids keeps a singleton product's = on its product's ids",
         `Quick,
         () => {
           let tag = IdTagged.IdTag.fresh();
-          let single = () =>
+          let single = () => {
+            let inner =
+              F.Typ.(
+                prod_entries([labeled("b", int()), labeled("c", int())])
+              );
             F.Typ.prod_entries(
               ~ann=tag,
-              [F.Typ.labeled(~ann=tag, "a", F.Typ.int())],
+              [F.Typ.labeled(~ann=tag, "a", inner)],
             );
+          };
           let (ty, _) = Typ.uniquify_ids(F.Typ.arrow(single(), single()));
+          check(
+            int,
+            "only the two outer pairs repeat",
+            4,
+            List.length(repeated_ids(ty)),
+          );
           let eq_owned =
             switch (ty.term) {
             | Arrow(t1, t2) =>
@@ -5470,6 +5554,140 @@ let is_syn_switch_tests = {
           syn,
         ),
         false,
+      ),
+    ],
+  );
+};
+
+/* A type that holds a node of each module sort: a hole holding
+   `module M : { let x } = { let x = 1 } in true`. */
+let temp_ids_tests = {
+  let x = Pat.fresh(Var("x"));
+  let ty: Typ.t =
+    embed(
+      ModuleExp(
+        Asc(
+          MPat.fresh(Var("M")),
+          Typ.fresh(Sig(Open([Sig.fresh(SigLet(x))]))),
+        )
+        |> MPat.fresh,
+        Module([Mod.fresh(ModLet(x, Exp.fresh(Atom(Int(Bigint.one)))))])
+        |> Exp.fresh,
+        Exp.fresh(Atom(Bool(true))),
+      )
+      |> Exp.fresh,
+    );
+  /* Whether each node's id is the temporary one. */
+  let temporary = (ty: Typ.t): list(bool) => {
+    let found = ref([]);
+    let see = ({ ids, _ }: IdTagged.IdTag.t) =>
+      found := List.map(ids, ~f=Id.equal(Id.invalid)) @ found^;
+    ignore(Grammar.map_typ_annotation(see, ty));
+    List.dedup_and_sort(found^, ~compare=Bool.compare);
+  };
+  (
+    "Typ.all_ids_temp",
+    [
+      test_case(
+        "A module name is still a module name after its id changes",
+        `Quick,
+        () => {
+          let p = MPat.to_pat(MPat.fresh(Var("m")));
+          let ty = Typ.fresh(Unknown(Hole(MultiHole([Pat(p)]))));
+          let marked = (t: Typ.t) =>
+            switch (t.term) {
+            | Unknown(Hole(MultiHole([Pat(p)]))) => MPat.names_module(p)
+            /* Fixture wraps one pattern in a type hole; renaming preserves that shape. */
+            | _ => fail("lost pattern")
+            };
+          let temp = Typ.all_ids_temp(ty);
+          check(bool, "copy", true, marked(Exp.replace_all_ids_typ(ty)));
+          check(bool, "temporary", true, marked(temp));
+          check(bool, "restored", true, marked(Typ.replace_temp(temp)));
+          switch (
+            Typ.term_of(fst(Typ.uniquify_ids(Typ.fresh(Arrow(ty, ty)))))
+          ) {
+          | Arrow(a, b) =>
+            check(bool, "both occurrences", true, marked(a) && marked(b))
+          /* Input is an Arrow directly; uniquify_ids must preserve the outer constructor. */
+          | _ => fail("lost arrow")
+          };
+        },
+      ),
+      test_case(
+        "A signature hole has one filling site through every change of id",
+        `Quick,
+        () => {
+          let item = Sig.fresh(EmptyHole);
+          let sig_ = Typ.fresh(Sig(Open([item])));
+          let check_site = (name, ~temp=false, ty: Typ.t) =>
+            switch (ty.term) {
+            | Sig(Open([hole])) =>
+              check(
+                bool,
+                name ++ " has temporary id",
+                temp,
+                IdTagged.is_temp(hole),
+              );
+              check(
+                bool,
+                name ++ " site",
+                true,
+                Option.equal(
+                  Id.equal,
+                  Some(Sig.rep_id(item)),
+                  IdTagged.place(hole),
+                ),
+              );
+              check(
+                bool,
+                name ++ " occurrence",
+                false,
+                List.mem(
+                  IdTagged.own_ids(IdTagged.ids(hole)),
+                  Sig.rep_id(item),
+                  ~equal=Id.equal,
+                ),
+              );
+              Sig.rep_id(hole);
+            /* sig_ is an open signature with one hole; every ID operation must preserve it. */
+            | _ => fail("lost signature hole")
+            };
+          let temp = Typ.all_ids_temp(sig_);
+          ignore(check_site("temporary", ~temp=true, temp): Id.t);
+          let restored = Typ.replace_temp(temp);
+          let first = check_site("restored", restored);
+          let pair = Typ.fresh(Arrow(restored, restored));
+          switch (Typ.term_of(fst(Typ.uniquify_ids(pair)))) {
+          | Arrow(left, right) =>
+            let a = check_site("left", left);
+            let b = check_site("right", right);
+            check(bool, "distinct", false, Id.equal(a, b));
+            check(
+              bool,
+              "kept one",
+              true,
+              Id.equal(first, a) || Id.equal(first, b),
+            );
+          /* pair is an Arrow directly; uniquify_ids must preserve the outer constructor. */
+          | _ => fail("lost arrow")
+          };
+        },
+      ),
+      test_case(
+        "reaches modules, signatures and module patterns, as replace_temp does",
+        `Quick,
+        () => {
+          check(list(bool), "none at first", [false], temporary(ty));
+          let temp = Typ.all_ids_temp(ty);
+          check(list(bool), "then all", [true], temporary(temp));
+          check(
+            list(bool),
+            "and none again",
+            [false],
+            temporary(Typ.replace_temp(temp)),
+          );
+        },
       ),
     ],
   );
@@ -6456,6 +6674,7 @@ module G : S -> S = fun m -> m in let x : ? = ? in x|},
 };
 
 let tests = [
+  temp_ids_tests,
   explicit_unlabel_tests,
   id_refresh_tests,
   binder_property_tests,

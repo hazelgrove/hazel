@@ -3973,7 +3973,7 @@ and uexp_to_info_map_core =
               fn.probe_targets,
               arg.probe_targets,
             ]);
-          Id.is_nullary_ap_flag(IdTagged.ids(arg.user_term))
+          IdTagged.IdTag.is_nullary_ap(arg.user_term.annotation)
           && !Typ.is_consistent(ctx, ty_in, Prod([]) |> Typ.temp)
             ? add(
                 ~elab_term,
@@ -5001,7 +5001,7 @@ and uexp_to_info_map_core =
       let add_item =
           (~ctx, ~marks=[], ~ty, ~co_ctx, ~scope_co_ctx, item: Mod.t, m) =>
         add_info(
-          IdTagged.ids(item),
+          IdTagged.(own_ids(ids(item))),
           InfoMod({
             id: Mod.rep_id(item),
             user_term: item,
@@ -9504,7 +9504,7 @@ and mod_to_info_map =
     : (CoCtx.t, Any.t, Map.t) => {
   /* NOTE: This function is only used for module parts that are not properly positioned in modules.
      Properly positioned module parts are handled in the module cases of exp_to_info_map. */
-  let ids = IdTagged.ids(m_term);
+  let ids = IdTagged.(own_ids(ids(m_term)));
   let cls = Cls.Mod(Mod.cls_of_term(m_term.term));
   let add_mod_info = m =>
     add_info(
@@ -9877,7 +9877,7 @@ and mpat_to_info_map =
       | Var(_) => m
       };
     add_info(
-      IdTagged.ids(mp),
+      IdTagged.(own_ids(ids(mp))),
       InfoMPat({
         in_signature,
         id: IdTagged.rep_id(mp),
@@ -10098,7 +10098,8 @@ let mk_uncached = ((ana, ctx, e, probe_ids)) => {
   let (_, elab, m) =
     uexp_to_info_map(~ana, ~ctx, ~ancestors=[], ~probe_ids, e, Id.Map.empty);
   /* Some syntax nodes carry multiple equivalent ids (e.g. shard ids).
-     Ensure they all resolve to the same info entry for cursor features. */
+     Only the node's own tiles are aliases. A copied binder also
+     remembers its source, which has no tile here. */
   let m_ref = ref(m);
   Exp.each_tag(
     ({ ids, _ }) =>
@@ -10106,10 +10107,15 @@ let mk_uncached = ((ana, ctx, e, probe_ids)) => {
       | []
       | [_] => ()
       | [_, _, ..._] =>
-        List.find_map(ids, ~f=Id.Map.find(m_ref^))
-        |> Option.iter(~f=info =>
-             m_ref := add_missing_info(ids, info, m_ref^)
-           )
+        switch (IdTagged.own_ids(ids)) {
+        | []
+        | [_] => ()
+        | [_, _, ..._] as ids =>
+          List.find_map(ids, ~f=Id.Map.find(m_ref^))
+          |> Option.iter(~f=info =>
+               m_ref := add_missing_info(ids, info, m_ref^)
+             )
+        }
       },
     e,
   );

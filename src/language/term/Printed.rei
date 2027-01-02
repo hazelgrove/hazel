@@ -7,7 +7,7 @@
 let form: Any.t => Any.t;
 
 /* The parts of an annotation preserved by printing. */
-let annotation_key: IdTagged.IdTag.t => (option(string), bool);
+let annotation_key: IdTagged.IdTag.t => option(string);
 
 /* Equal up to what a correct print loses: whether two terms have the same
    `form`. A printer that loses more makes a term differ from its print read

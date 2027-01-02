@@ -932,7 +932,163 @@ let applied_tests = [
   ),
 ];
 
+let shown_text = ty => {
+  let show = Typ.show_vars_in([ty]);
+  let (seg, _) = TypToSegment.typ_to_segment_shown(~settings, ~show, ty);
+  Printer.of_segment(~holes="?", seg);
+};
+
+/* The payload is complete. Omit one or two closers, including a list
+   whose only closing bracket belongs to the inner list. */
+let unfinished_types = {
+  open QCheck.Gen;
+  let gen = {
+    let* opener = oneof_list(["+ A(", "+ A((", "+ A + B(", "(", "(x=", "["]);
+    let+ ty = quick_types.gen;
+    "[" ++ opener ++ QCheck_Util.show_core_typ(ty) ++ "]";
+  };
+  QCheck.make(~print=Fn.id, gen);
+};
+
+let unfinished = text =>
+  switch (AtOnce.exp("1 : " ++ text).term) {
+  | Asc(_, t) => t
+  /* Input wraps text in `1 : …`; any other outer form means parsing failed to expose the type. */
+  | _ => QCheck.Test.fail_report("expected an ascription")
+  };
+
+let pair_text = (a, b) =>
+  shown_text(Typ.fresh(Prod([Unlabeled(a), Unlabeled(b)])));
+
+/* A shared type must print just as two independent parses do. */
+let same_as_independent = (text, ty, actual) => {
+  let expected = pair_text(ty, unfinished(text));
+  String.equal(expected, actual)
+  || QCheck.Test.fail_reportf(
+       "Independent copies printed %s, shared copies %s",
+       expected,
+       actual,
+     );
+};
+
+/* Each missing closer in the input must still be missing twice in the pair.
+   Balanced grouping added or removed by the printer cancels out. */
+let missing_twice = (text, actual) =>
+  List.for_all(
+    [('(', ')'), ('[', ']')],
+    ~f=((left, right)) => {
+      let unclosed = s =>
+        String.count(s, ~f=Char.equal(left))
+        - String.count(s, ~f=Char.equal(right));
+      unclosed(actual) == 2
+      * unclosed(text)
+      || QCheck.Test.fail_reportf(
+           "Missing %c twice: %s became %s",
+           right,
+           text,
+           actual,
+         );
+    },
+  );
+
+let shown_twice =
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=500,
+    "Shared copies print independently with both sets of missing delimiters",
+    unfinished_types,
+    text => {
+      let ty = unfinished(text);
+      let actual = pair_text(ty, ty);
+      missing_twice(text, actual) && same_as_independent(text, ty, actual);
+    },
+  );
+
+let unfinished_examples =
+  List.map(
+    [
+      ("let p : [(Int] = ? in (p, p)", "([(Int], [(Int])"),
+      ("let p : [+ A(Int] = ? in (p, p)", "([+ A(Int], [+ A(Int])"),
+      ("let p : [+ A(Int] = ? in (p, p) + 1", "([+ A(Int], [+ A(Int])"),
+      ("let p : [+ A((Int] = ? in (p, p)", "([+ A((Int], [+ A((Int])"),
+    ],
+    ~f=((src, expected)) =>
+    test_case(
+      src,
+      `Quick,
+      () => {
+        let e = AtOnce.exp(src);
+        let ty =
+          switch (e.term) {
+          | Let(_, _, { term: BinOp(_, pair, _), _ }) =>
+            let info =
+              Statics.Map.lookup_exp(
+                Exp.rep_id(pair),
+                Test_Statics_Prelude.statics(e),
+              )
+              |> Option.value_exn;
+            info.syn_ty;
+          /* Other examples display the entire result. */
+          | _ => Test_Statics_Prelude.type_of(e) |> Option.value_exn
+          };
+        check(string, src, expected, shown_text(ty));
+      },
+    )
+  );
+
 let shown_var_tests = [
+  test_case(
+    "A shared type hole keeps empty calls distinct from unit arguments",
+    `Quick,
+    () => {
+      let empty =
+        Typ.fresh(Unknown(Hole(MultiHole([Exp(AtOnce.exp("f()"))]))));
+      let unit_ =
+        Typ.fresh(Unknown(Hole(MultiHole([Exp(AtOnce.exp("f(())"))]))));
+      check(
+        string,
+        "shared empty call prints identically on both sides",
+        pair_text(
+          empty,
+          Typ.fresh(Unknown(Hole(MultiHole([Exp(AtOnce.exp("f()"))])))),
+        ),
+        pair_text(empty, empty),
+      );
+      check(
+        string,
+        "shared empty call survives all_ids_temp",
+        pair_text(empty, empty),
+        pair_text(Typ.all_ids_temp(empty), Typ.all_ids_temp(empty)),
+      );
+      check(
+        bool,
+        "empty call and unit argument stay distinct when displayed twice",
+        false,
+        String.equal(pair_text(empty, empty), pair_text(unit_, unit_)),
+      );
+    },
+  ),
+  test_case(
+    "An open parenthesis around a hole is not a closed tuple entry",
+    `Quick,
+    () => {
+      let ty = unfinished("[(?]");
+      check(string, "both openings", "([(?], [(?])", pair_text(ty, ty));
+    },
+  ),
+  test_case(
+    "An open outer list keeps its line break in a pair",
+    `Quick,
+    () => {
+      let ty = unfinished("[[Int]");
+      check(
+        string,
+        "two open lists",
+        "[[Int]\n\n, [[Int]",
+        pair_text(ty, ty),
+      );
+    },
+  ),
   test_case(
     "a signature's member is tagged at each of its uses",
     `Quick,
@@ -1351,7 +1507,10 @@ let tests = [
   ("TypToSegment.Regions", region_tests),
   ("TypToSegment.Applied", applied_tests),
   ("TypToSegment.Parens", parens_tests),
-  ("TypToSegment.ShownVars", shown_var_tests),
+  (
+    "TypToSegment.ShownVars",
+    shown_var_tests @ unfinished_examples @ shown_twice,
+  ),
   (
     "TypToSegment.Ids",
     count_tests

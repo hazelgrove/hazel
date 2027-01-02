@@ -499,7 +499,7 @@ let completed =
 };
 
 let finish = (~env, e: DHExp.t): Exp.t =>
-  e |> Substitution.in_exp(env) |> Exp.replace_all_ids;
+  e |> Substitution.with_fresh_ids(env);
 
 /* Shared setup for all evaluation entry points: the (unstarted) evaluation
  * trampoline, and its final state, to be asked for once that has run. */

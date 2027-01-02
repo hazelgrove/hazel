@@ -258,7 +258,10 @@ let nodes_test = () => {
 /* The type of an annotated variable is part of what is compared to reuse an
    expression that reads it. An evaluation compares it once, so the nodes are
    49, 6 for each constructor of the type and 5 for each read: 389 on
-   2026-12-25. When each read compared it, it was 19,529. */
+   2026-12-25. When each read compared it, it was 19,529.
+   Freshening the result also visits the cached constructor type once.
+   Its arrow, sum and 40 constructor names add 42 nodes. Its payloads
+   are shared with the list type and add none. */
 let annotated_reads_test = () => {
   let constructors =
     List.init(40, ~f=i => Printf.sprintf("C%d(Int, String, [Int])", i))
@@ -280,7 +283,7 @@ let annotated_reads_test = () => {
   within_budget(
     "nodes: re-run with an annotated variable read 20 times",
     ~what=Nodes,
-    ~budget=428,
+    ~budget=431,
     rerun,
   );
 };

@@ -27,9 +27,9 @@
    - Maps, by [once]: Typ.all_ids_temp, replace_temp, forget_tokens,
      apply_written_abs, as_shown, resolve_vars (once under each binder, as it names
      binders apart from those around them), TyDiForms.normalize_unknowns.
+     A walk by it: Exp.each_tag.
    - Maps of a term's types, by [once_in_term]: Exp.replace_all_ids,
      DHExp.ty_subst and embedded_ty_vars, ExpToSegment.collect_shard_masks.
-     A walk by it: Exp.each_tag.
    - Recursions, by [visits]: Typ.subst, normalize, usage,
      has_fun_up_to_aliases, Kinding.kind_of_typ and erase_kind_errors, Equality,
      with annotations and without, and Typ.match_synswitch

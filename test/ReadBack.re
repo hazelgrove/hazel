@@ -490,7 +490,7 @@ let same_outside_excused =
       };
     let e' = normalize(mark_it ? mark(e') : e');
     Grammar.sexp_of_any_t(
-      Tuple2.sexp_of_t(Option.sexp_of_t(String.sexp_of_t), Bool.sexp_of_t),
+      Option.sexp_of_t(String.sexp_of_t),
       Grammar.map_any_annotation(
         Printed.annotation_key,
         Printed.form(Exp(e')),
