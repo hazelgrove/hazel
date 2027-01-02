@@ -418,7 +418,7 @@ let tests = (
     ...law(
          ~quick=1,
          ~parts=20,
-         ~cases=histories_of(~max_blocks=6, ()),
+         ~cases=histories_of(~min_blocks=2, ~max_blocks=6, ()),
          ~slow_cases=histories,
          ~start,
          ~kinds=["history"],
