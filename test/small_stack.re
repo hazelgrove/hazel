@@ -909,9 +909,19 @@ let depth = () => {
     calculate(
       ~queue_worker=Some(_ => raise(Stack_overflow)),
       request,
-      short,
+      {
+        ...short,
+        theorems: {
+          ...short.theorems,
+          thms: Calculated([Id.mk()]),
+        },
+      },
     );
   stage(Evaluation, failed);
+  check_true(
+    "no theorem of the program before",
+    List.is_empty(Util.Calc.get_saved([], failed.theorems.thms)),
+  );
   stage(
     Evaluation,
     calculate(

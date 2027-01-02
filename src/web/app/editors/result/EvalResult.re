@@ -600,7 +600,8 @@ module Update = {
 
   /* Preparing the request or displaying the answer can exhaust the
      stack here as well as in the worker. Keep the keys so the same
-     program is not retried on every update, and drop the stream. */
+     program is not retried on every update, and drop the stream. The proofs
+     stay, but not the list of theorems shown: it is of the program before. */
   let calculate =
       (
         ~settings,
@@ -613,7 +614,10 @@ module Update = {
     try(calculate(~settings, ~queue_worker, ~is_edited, statics, model)) {
     | exn when Util.JsUtil.is_stack_overflow(exn) => {
         ...Model.init,
-        theorems: model.theorems,
+        theorems: {
+          ...model.theorems,
+          thms: Calc.Pending,
+        },
         cached_settings: Calculated(settings),
         cached_targets: Calculated(statics.targets),
         elab: Calculated(statics.elaborated),
