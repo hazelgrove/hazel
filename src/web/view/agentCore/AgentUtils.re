@@ -142,7 +142,7 @@ let update_context =
      statics, probe values and the agent's collapse state: the same (physically
      identical) inputs give the same strings, and a reply's tools followed
      by its send ask several times for one program */
-  let (agent_editor_view_string, static_errors_info_string) =
+  let (agent_view, agent_editor_view_string, static_errors_info_string) =
     switch (context_memo^) {
     | Some((z, info, dyn, view, printed, errs))
         when
@@ -150,14 +150,15 @@ let update_context =
           && phys_equal(info, editor.statics.info_map)
           && phys_equal(dyn, editor.dynamics)
           && view == curr_chat.agent_view => (
+        view,
         printed,
         errs,
       )
     | _ =>
       /* the statics the editor already computed for this program */
       let info_map = editor.statics.info_map;
-      let printed =
-        CompositionView.Public.print(
+      let (printed, view) =
+        CompositionView.Public.print_with_view(
           ~probe_map=editor.dynamics,
           ~info_map,
           editor.editor,
@@ -169,13 +170,28 @@ let update_context =
           editor.editor.state.zipper,
           editor.statics.info_map,
           editor.dynamics,
-          curr_chat.agent_view,
+          view,
           printed,
           errs,
         ));
-      (printed, errs);
+      (view, printed, errs);
     };
   let test_results_info_string = test_results_for_context(test_results);
+  /* A deferred or empty statics cache cannot establish that a path is gone. */
+  let chat_system =
+    if (Option.is_some(editor.statics.catch_up)
+        || Id.Map.is_empty(editor.statics.info_map)
+        || agent_view == curr_chat.agent_view) {
+      model.chat_system;
+    } else {
+      ChatSystem.Utils.update_chat(
+        {
+          ...curr_chat,
+          agent_view,
+        },
+        model.chat_system,
+      );
+    };
   let chat_system =
     ChatSystem.Update.update(
       ChatSystem.Update.Action.ChatAction(
@@ -187,7 +203,7 @@ let update_context =
         ),
         chat_id,
       ),
-      model.chat_system,
+      chat_system,
     );
   switch (chat_system) {
   | Ok(chat_system) => {
