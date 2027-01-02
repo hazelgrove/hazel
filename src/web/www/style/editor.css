@@ -155,18 +155,27 @@
   font-weight: bold;
 }
 
-/* For emoji rendering in code */
-.code .grapheme-cell {
+/* Reserve the measured advance. Keep tall glyphs in the line box. */
+.code .grapheme-cell:not(.invisible-cell) {
+  display: inline-block;
+  width: var(--grapheme-width);
+  overflow-x: clip;
+}
+
+.code .grapheme-cell > span {
+  display: inline-block;
+  width: max-content;
+  transform-origin: left;
+}
+
+/* Invisible characters render as a codepoint-labeled box */
+.code .invisible-cell {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
   vertical-align: baseline;
   white-space: pre;
-}
-
-/* Invisible characters render as a codepoint-labeled box */
-.code .invisible-cell {
   font-size: 0.38em;
   font-weight: bold;
   letter-spacing: -0.03em;

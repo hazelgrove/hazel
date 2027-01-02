@@ -926,6 +926,59 @@ async function editorMenu(page) {
   await editor.evaluate(e => e.style.removeProperty("isolation"));
 }
 
+// Read-only code relies on native selection, including at cell boundaries.
+function selectedToken(cell) {
+  const view = document.createElement("div");
+  view.className = "code";
+  const token = cell.closest(".token").cloneNode(true);
+  view.append(token);
+  document.body.append(view);
+  const selection = window.getSelection();
+  selection.selectAllChildren(token);
+  const text = selection.toString();
+  selection.removeAllRanges();
+  view.remove();
+  return text;
+}
+
+// The shaped run must fit inside its original one or two columns.
+async function checkCells(cells, clusters) {
+  const measured = await cells.evaluateAll(nodes =>
+    nodes.map(cell => {
+      const bounds = cell.getBoundingClientRect();
+      const range = new Range();
+      range.selectNodeContents(cell);
+      const glyphs = range.getBoundingClientRect();
+      range.setStart(cell.nextSibling, 0);
+      range.setEnd(cell.nextSibling, 1);
+      const column = range.getBoundingClientRect().width;
+      return {cluster: cell.textContent, width: bounds.width, column,
+        advance: glyphs.width, left: glyphs.left - bounds.left, right: glyphs.right - bounds.right,
+        top: glyphs.top - bounds.top, bottom: glyphs.bottom - bounds.bottom,
+        height: bounds.height, line: parseFloat(getComputedStyle(cell).lineHeight)};
+    }));
+  for (const {cluster, width, column, advance, left, right, top, bottom, height, line} of measured) {
+    assert(advance > 0 && advance <= width + 0.02, `${cluster} advances ${advance}px in ${width}px`);
+    assert(left >= -1 && right <= 1, `${cluster} exceeds its columns (${left}, ${right})`);
+    assert(top >= -1 && bottom <= 1, `${cluster} exceeds its row (${top}, ${bottom})`);
+    near(height, line, cluster + " line height");
+    near(width, column * (cluster === "❤‍🚀" ? 1 : 2), cluster + " grid width");
+  }
+  assert.deepEqual(measured.map(c => c.cluster), clusters);
+}
+
+async function graphemesFit(page) {
+  const clusters = ["🐱‍🚀", "🐱‍🚀‍🐶", "👩‍🔬", "🇫🇷", "心", "❤‍🚀", "❤️", "😀"];
+  const token = '"' + clusters.join("b") + 'b"';
+  await scratch(page, token + " + 1", "1");
+  const cells = code(page).locator(".grapheme-cell");
+  assert.equal(await cells.first().evaluate(selectedToken), token);
+  await checkCells(cells, clusters);
+  await page.evaluate(() => document.documentElement.style.setProperty("--base-font-size", "16pt"));
+  await settle(page);
+  await checkCells(cells, clusters);
+}
+
 async function run(url, check) {
   const browser = await chromium.launch({executablePath: process.env.CHROMIUM || "/usr/bin/chromium"});
   try {
@@ -948,6 +1001,7 @@ async function run(url, check) {
       await firstFit(h, true);
       await pageEnd(h.page);
       await menuAtPointer(h.page);
+      await graphemesFit(h.page);
       await tinyPane(h);
     }
     const stats = await h.page.evaluate(() => {

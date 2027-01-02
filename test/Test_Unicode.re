@@ -28,6 +28,8 @@ let reference_graphemes = (s: string): list(string) =>
   |> Array.map(~f=Js.to_string)
   |> Array.to_list;
 
+let narrow_join = "\xe2\x9d\xa4\xe2\x80\x8d\xf0\x9f\x9a\x80"; /* ❤‍🚀 */
+
 let corpus = [
   ("empty", ""),
   ("ascii", "let x = 1 in"),
@@ -48,6 +50,11 @@ let corpus = [
     "zwj family",
     "\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7",
   ),
+  (
+    "joined emoji with no shared glyph",
+    "\xf0\x9f\x90\xb1\xe2\x80\x8d\xf0\x9f\x9a\x80",
+  ),
+  ("join after a narrow base", narrow_join),
   ("regional indicator flag", "\xf0\x9f\x87\xba\xf0\x9f\x87\xb8"), /* 🇺🇸 */
   ("hangul syllable", "\xed\x95\x9c\xea\xb5\xad"), /* 한국 */
   ("hangul jamo", "\xe1\x84\x92\xe1\x85\xa1\xe1\x86\xab"), /* ᄒ + ᅡ + ᆫ */
@@ -783,6 +790,14 @@ let invisible_tests = [
       /* VS16 attached to a visible base leaves the cluster visible. */
       visible("heart + VS16", "\xe2\x9d\xa4\xef\xb8\x8f");
     },
+  ),
+  test_case("a join after a narrow base gets one column", `Quick, () =>
+    switch (Web.GraphemeView.segments_for_token("a" ++ narrow_join ++ "b")) {
+    | [Text("a"), Grapheme(cluster, One), Text("b")] =>
+      check(string, "whole cluster", narrow_join, cluster)
+    /* Any other split or width moves the following text off the grid. */
+    | _ => fail("expected a single one-column cell between a and b")
+    }
   ),
   test_case(
     "invisible clusters get their own labeled segment",

@@ -409,18 +409,25 @@ module Width = {
   let is_wide_cp = (cp: int): bool =>
     in_ranges(wide_ranges, cp) || regional_indicator(cp);
 
-  let rec has_vs16 = (cluster: string, i: int): bool =>
-    i >= String.length(cluster)
-      ? false
-      : codepoint_at(cluster, i) == emoji_presentation_selector
-          ? true : has_vs16(cluster, next_offset(cluster, i));
+  let rec has_codepoint = (cp, cluster, i) =>
+    i < String.length(cluster)
+    && (
+      codepoint_at(cluster, i) == cp
+      || has_codepoint(cp, cluster, next_offset(cluster, i))
+    );
+
+  let has_zwj = cluster => has_codepoint(0x200D, cluster, 0);
 
   let classify_cluster = (cluster: string): t =>
     if (String.equal(cluster, "") || is_simple_ascii(cluster)) {
       One;
     } else if (is_wide_cp(codepoint_at(cluster, 0))) {
       Two;
-    } else if (has_vs16(cluster, next_offset(cluster, 0))) {
+    } else if (has_codepoint(
+                 emoji_presentation_selector,
+                 cluster,
+                 next_offset(cluster, 0),
+               )) {
       Two;
     } else {
       One;
