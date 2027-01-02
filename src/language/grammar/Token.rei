@@ -120,7 +120,6 @@ let is_implicit_hole_marker: string => bool;
 let concave_hole_marker: string;
 let is_concave_hole_marker: string => bool;
 let is_llm_hole: string => bool;
-let is_hole: string => bool;
 let of_projector_invoke: t => option(t);
 let split_invoke_opt: t => (t, option(t));
 let of_projector_invoke_base: t => option(t);

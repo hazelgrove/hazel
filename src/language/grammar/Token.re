@@ -717,8 +717,6 @@ let concave_hole_marker = "\xe2\xa7\x96"; /* ⧖ U+29D6 WHITE HOURGLASS */
 let is_concave_hole_marker = t => String.equal(t, concave_hole_marker);
 let is_llm_hole = t =>
   String.equal(t, llm_hole) || String.equal(t, llm_advanced_reasoning_hole);
-let is_hole = t =>
-  is_explicit_hole(t) || is_llm_hole(t) || is_implicit_hole_marker(t);
 
 /* Projector invocation textual syntax */
 let projector_invoke_prefix = "^^";

@@ -152,13 +152,12 @@ let keep_inside = (z: t): t =>
 /* Finish an edit or a reassociation. Either can displace a delimiter,
  * and its new mold decides whether it can stand on its own. */
 let settle = (~grout_id=?, ~was, ~settled=[], ~root, ~d: Direction.t, z: t): t => {
-  let relatives =
-    Relatives.release_empty_definitions(z.relatives)
-    |> Option.value(~default=z.relatives);
-  let relatives = Relatives.settle(~was, ~settled, ~root, relatives);
+  let relatives = Relatives.settle(~was, ~settled, ~root, z.relatives);
   /* What can stand where the delimiter is, the molds say. */
   let relatives =
-    switch (Relatives.set_free(~root, relatives)) {
+    switch (
+      Relatives.set_free(~was, ~is_probed=has_manual(z), ~root, relatives)
+    ) {
     | None => relatives
     | Some(freed) =>
       Relatives.settle(~was=Relatives.zip(relatives), ~root, freed)

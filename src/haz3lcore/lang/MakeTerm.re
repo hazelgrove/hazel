@@ -954,8 +954,10 @@ let item_op = (tm: unsorted): option(Token.t) =>
 
 let is_hole_label = (t: string) =>
   String.equal(t, " ")
-  || Token.is_hole(t)
-  || Token.is_concave_hole_marker(t);
+  || Token.is_explicit_hole(t)
+  || Token.is_implicit_hole_marker(t)
+  || Token.is_concave_hole_marker(t)
+  || Token.is_llm_hole(t);
 
 /* Whether a form belongs to `guest` and not to `host`. A single keyword
    (`let` or `module` in a signature) needs its form just as several delimiters

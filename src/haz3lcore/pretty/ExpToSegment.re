@@ -142,7 +142,12 @@ let wrap_with_secondary =
    never misprint. */
 let hole_lexeme = (ann: IdTagged.IdTag.t): option(string) =>
   switch (ann.lexeme) {
-  | Some(l) when Token.is_hole(l) => Some(l)
+  | Some(l)
+      when
+        Token.is_explicit_hole(l)
+        || Token.is_llm_hole(l)
+        || Token.is_implicit_hole_marker(l) =>
+    Some(l)
   | _ => None
   };
 
