@@ -98,6 +98,7 @@ type probe =
   | ToggleStatics
   | StepInto(Language.CallStack.t, Language.CallStack.frame)
   | Pin(Language.CallStack.t, Util.Id.t)
+  | Remove(Util.Id.t)
   | RemoveAll;
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type destruct =

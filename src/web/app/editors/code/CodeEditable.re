@@ -99,12 +99,38 @@ module Update = {
    * waits for. */
   let reads_term_info = (action: Action.t): bool =>
     switch (action) {
-    | Probe(ToggleManual | ToggleAuto | ToggleStatics | StepInto(_) | Pin(_))
+    | Probe(
+        ToggleManual | ToggleAuto | ToggleStatics | StepInto(_) | Pin(_) |
+        Remove(_),
+      )
     | Introduce
     | Select(Term(Current) | Smart(_))
     | Move(Goal(BindingSiteOfIndicatedVar))
     | Buffer(Set(TyDi)) => true
-    | _ => false
+    | Probe(RemoveAll)
+    | Select(
+        All | Resize(_) | Term(Id(_)) | Tile(_) | ToggleFocus | SetFocus(_) |
+        PointToPoint(_),
+      )
+    | Move(
+        Start | End | Line(_) | Local(_) | Vertical(_) | Point(_) |
+        Goal(Hole(_) | NextProblem(_) | TileId(_) | AtToken(_)),
+      )
+    | Buffer(Set(LLM(_)) | Clear | Accept)
+    | Reparse
+    | Paste(_)
+    | Copy
+    | Cut
+    | Project(_)
+    | Unselect
+    | Destruct(_)
+    | Insert(_)
+    | Put_down
+    | ApplyCompletion(_)
+    | Format(_)
+    | AdjustIndent(_)
+    | ToggleLineComment
+    | Structural(_) => false
     };
 
   let with_current_statics = (model: Model.t): Model.t => {
@@ -152,7 +178,8 @@ module Update = {
                  Point(_),
                )
              | Probe(
-                 ToggleManual | ToggleAuto | ToggleStatics | Pin(_) | RemoveAll,
+                 ToggleManual | ToggleAuto | ToggleStatics | Pin(_) | Remove(_) |
+                 RemoveAll,
                )
              | Select(_)
              | Destruct(_)
@@ -226,7 +253,8 @@ module Update = {
              | Unselect
              | Structural(_)
              | Probe(
-                 ToggleManual | ToggleAuto | ToggleStatics | Pin(_) | RemoveAll,
+                 ToggleManual | ToggleAuto | ToggleStatics | Pin(_) | Remove(_) |
+                 RemoveAll,
                ) =>
                Never
              };
@@ -384,7 +412,19 @@ module Selection = {
            ~action=action(Project(SetIndicated(Specific(Fold)))),
            Fold,
          ),
-         of_shortcut(~action=action(Probe(ToggleManual)), Probe),
+         /* When a probe holds focus, the Probe shortcut removes that probe
+            regardless of what sits beside the editor's caret. */
+         of_shortcut(
+           ~action=
+             Ui_effect.bind(
+               Ui_effect.of_sync_fun(JsUtil.focused_probe_id, ()),
+               ~f=
+                 fun
+                 | Some(id) => action(Probe(Remove(id)))
+                 | None => action(Probe(ToggleManual)),
+             ),
+           Probe,
+         ),
          of_shortcut(~action=action(Probe(ToggleStatics)), Statics),
          of_shortcut(
            ~action=action(Project(SetIndicated(ChooseLivelit))),

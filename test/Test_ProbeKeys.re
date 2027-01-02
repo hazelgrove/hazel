@@ -369,6 +369,574 @@ let works_in_probe_classification = () => {
   );
 };
 
+/* A focused .live-offside[tabindex] element carrying data-probe-id. */
+let focused_probe_elem = (id: Id.t): Js.Unsafe.any => {
+  let el_ref = ref(Js.Unsafe.obj([||]));
+  let closest = selector =>
+    String.equal(Js.to_string(selector), ".live-offside[tabindex]")
+      ? Js.some(el_ref^) : Js.null;
+  let get_attr = name =>
+    String.equal(Js.to_string(name), "data-probe-id")
+      ? Js.some(Js.string(Id.to_string(id))) : Js.null;
+  let el =
+    Js.Unsafe.obj([|
+      ("closest", Js.Unsafe.inject(Js.wrap_callback(closest))),
+      ("getAttribute", Js.Unsafe.inject(Js.wrap_callback(get_attr))),
+    |]);
+  el_ref := el;
+  el;
+};
+
+let calc_editor =
+    (
+      ~autoprobe_mode=AutoProbe.Off,
+      ~is_edited=true,
+      model: Web.CodeEditable.Model.t,
+    )
+    : Web.CodeEditable.Model.t =>
+  Web.CodeEditable.Update.calculate(
+    ~settings=Language.CoreSettings.on,
+    ~autoprobe_mode,
+    ~is_edited,
+    ~stitch=Fn.id,
+    ~dynamics=Language.Dynamics.Map.empty,
+    ~is_dynamic_term=true,
+    model,
+  );
+
+let mk_editor =
+    (~autoprobe_mode=AutoProbe.Off, source: string): Web.CodeEditable.Model.t => {
+  let z = Parser.to_zipper(~root=Exp, source) |> Option.value_exn;
+  Web.CodeEditable.Model.mk(Editor.Model.mk(z, ~root=Exp))
+  |> calc_editor(~autoprobe_mode);
+};
+
+let step_editor =
+    (
+      ~autoprobe_mode=AutoProbe.Off,
+      action: Web.CodeEditable.Update.t,
+      model: Web.CodeEditable.Model.t,
+    )
+    : Web.CodeEditable.Model.t => {
+  let settings = {
+    ...Web.Settings.Model.init,
+    core: Language.CoreSettings.on,
+    autoprobe_mode,
+  };
+  let updated = Web.CodeEditable.Update.update(~settings, action, model);
+  calc_editor(~autoprobe_mode, ~is_edited=updated.is_edit, updated.model);
+};
+
+let active_probe_ids = (model: Web.CodeEditable.Model.t): list(Id.t) => {
+  let r = model.editor.state.zipper.refractors;
+  let manual_probes =
+    List.filter_map(r.manuals, ~f=((id, entry: Refractors.entry)) =>
+      ProjectorCore.Kind.equal(entry.kind, Probe) ? Some(id) : None
+    );
+  let ephemerals = Id.Map.keys(r.multis.ephemerals);
+  List.dedup_and_sort(~compare=Id.compare, manual_probes @ ephemerals);
+};
+
+/* Run the palette's contextual action bound to [hotkey] while [active] holds
+   DOM focus (None for the code editor). */
+let press_palette_key =
+    (
+      ~overrides=[],
+      ~autoprobe_mode=AutoProbe.Off,
+      ~active: option(Js.Unsafe.any),
+      hotkey: string,
+      model: Web.CodeEditable.Model.t,
+    )
+    : (Web.CodeEditable.Model.t, option(FocusEffect.target)) => {
+  let dispatched = ref([]);
+  let cursor =
+    Web.CodeEditable.Selection.get_cursor_info(
+      ~inject=
+        u =>
+          Ui_effect.of_sync_fun(() => dispatched := dispatched^ @ [u], ()),
+      ~selection=(),
+      model,
+    );
+  let target =
+    Option.value(
+      active,
+      ~default=Test_PaletteHotkeys.target(~in_probe=false),
+    );
+  let evt = Js.Unsafe.obj([|("target", target)|]);
+  let active_prop =
+    switch (active) {
+    | Some(el) => el
+    | None => Js.Unsafe.inject(Js.null)
+    };
+  FocusEffect.scheduled := None;
+  FakePage.with_props(
+    FakePage.document(), [("activeElement", active_prop)], () =>
+    cursor.contextual_actions
+    |> List.map(~f=Web.NinjaKeys.apply_override(~overrides))
+    |> List.filter(~f=(a: Web.ContextualAction.t) =>
+         Option.equal(String.equal, a.hotkey, Some(hotkey))
+         && Web.NinjaKeys.accepts(a.id, evt)
+       )
+    |> List.filter_map(~f=(a: Web.ContextualAction.t) => a.update_action)
+    |> List.iter(~f=Virtual_dom.Vdom.Effect.Expert.handle_non_dom_event_exn)
+  );
+  let model =
+    List.fold_left(dispatched^, ~init=model, ~f=(m, u) =>
+      step_editor(~autoprobe_mode, u, m)
+    );
+  let focus_after = FocusEffect.scheduled^;
+  FocusEffect.scheduled := None;
+  (model, focus_after);
+};
+
+/* Focus [target_id]'s probe sample, then press the active shortcut for
+   [hotkey] (defaulting to the active Probe shortcut) through the palette's
+   action list. */
+let focus_and_press =
+    (
+      ~overrides=[],
+      ~autoprobe_mode=AutoProbe.Off,
+      ~hotkey=?,
+      target_id: Id.t,
+      model: Web.CodeEditable.Model.t,
+    )
+    : (Web.CodeEditable.Model.t, option(FocusEffect.target)) => {
+  let z = model.editor.state.zipper;
+  let idx =
+    ProjectorPerform.refractor_list(z)
+    |> List.findi(~f=(_, id) => Id.equal(id, target_id))
+    |> Option.value_exn(~message="target probe missing from refractor_list")
+    |> fst;
+  FocusEffect.scheduled := None;
+  let model =
+    step_editor(
+      ~autoprobe_mode,
+      Perform(Project(Focus(idx, Probe, None))),
+      model,
+    );
+  let focused_id =
+    switch (FocusEffect.scheduled^) {
+    | Some(Probe(id)) => id
+    | Some(
+        Editor | Cell | TextArea(_) | TextAreaEdge(_) | EditorIfMissing(_) |
+        Stay(_),
+      )
+    | None => fail("Focus did not schedule DOM focus on the probe")
+    };
+  let key =
+    switch (hotkey) {
+    | Some(k) => k
+    | None => A.hotkey(~overrides, Probe) |> Option.value_exn
+    };
+  press_palette_key(
+    ~overrides,
+    ~autoprobe_mode,
+    ~active=Some(focused_probe_elem(focused_id)),
+    key,
+    model,
+  );
+};
+
+let add_probe_on =
+    (id: Id.t, model: Web.CodeEditable.Model.t): Web.CodeEditable.Model.t => {
+  let z = Zipper.add_manual(id, Probe, model.editor.state.zipper);
+  {
+    ...model,
+    editor: {
+      ...model.editor,
+      state: {
+        ...model.editor.state,
+        zipper: z,
+      },
+    },
+  }
+  |> calc_editor(~is_edited=false);
+};
+
+let exp_id_of_root = (model: Web.CodeEditable.Model.t): Id.t => {
+  let seg = model.editor.syntax.segment;
+  Segment.root_id(Segment.skel(seg), seg);
+};
+
+/* Focusing a probe's sample and pressing the Probe key removes exactly that
+   probe and adds no other. */
+let probe_key_removes_only_focused_probe =
+    (
+      ~overrides=[],
+      ~autoprobe_mode=AutoProbe.Off,
+      target_id: Id.t,
+      model: Web.CodeEditable.Model.t,
+    )
+    : bool => {
+  let before = active_probe_ids(model);
+  let expected = List.filter(before, ~f=id => !Id.equal(id, target_id));
+  let (after_model, focus_after) =
+    focus_and_press(~overrides, ~autoprobe_mode, target_id, model);
+  let after = active_probe_ids(after_model);
+  List.equal(Id.equal, expected, after)
+  && (
+    switch (focus_after) {
+    | Some(Editor) => true
+    | Some(
+        Cell | Probe(_) | TextArea(_) | TextAreaEdge(_) | EditorIfMissing(_) |
+        Stay(_),
+      )
+    | None => false
+    }
+  );
+};
+
+let focused_binop_without_spaces = () => {
+  let model = mk_editor("1+2");
+  let plus_id = exp_id_of_root(model);
+  let model = add_probe_on(plus_id, model);
+  let focused =
+    step_editor(Perform(Project(Focus(0, Probe, None))), model);
+  check(
+    bool,
+    "focusing 1+2 leaves caret indicating 1 rather than +",
+    false,
+    Option.equal(
+      Id.equal,
+      Indicated.index(focused.editor.state.zipper),
+      Some(plus_id),
+    ),
+  );
+  let (after, focus_after) = focus_and_press(plus_id, model);
+  check(
+    list(string),
+    "probe on 1+2 is removed and no probe on 1 is added",
+    [],
+    List.map(active_probe_ids(after), ~f=Id.to_string),
+  );
+  check(
+    bool,
+    "focus returns to the editor",
+    true,
+    switch (focus_after) {
+    | Some(Editor) => true
+    | Some(
+        Cell | Probe(_) | TextArea(_) | TextAreaEdge(_) | EditorIfMissing(_) |
+        Stay(_),
+      )
+    | None => false
+    },
+  );
+};
+
+let focused_binop_rebound_shortcut = () => {
+  let overrides = [(A.label(Probe), Some("ctrl+j"))];
+  let model = mk_editor("1+2");
+  let plus_id = exp_id_of_root(model);
+  let model = add_probe_on(plus_id, model);
+  let (unchanged, _) =
+    focus_and_press(~overrides, ~hotkey="ctrl+p", plus_id, model);
+  check(
+    int,
+    "old key leaves probe intact",
+    1,
+    List.length(active_probe_ids(unchanged)),
+  );
+  let (after, _) =
+    focus_and_press(~overrides, ~hotkey="ctrl+j", plus_id, model);
+  check(
+    int,
+    "rebound key removes focused probe",
+    0,
+    List.length(active_probe_ids(after)),
+  );
+};
+
+let root_exp = (model: Web.CodeEditable.Model.t): Language.Exp.t =>
+  MakeTerm.from_zip_for_sem(model.editor.state.zipper, ~root=Exp).term;
+
+let exp_ids =
+    (info_map: Language.Statics.Map.t, pred: Id.t => bool): list(Id.t) =>
+  Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
+    switch (info) {
+    | Language.Info.InfoExp(_) when pred(id) => [id, ...acc]
+    | InfoExp(_)
+    | InfoDrv(_)
+    | InfoPat(_)
+    | InfoTyp(_)
+    | InfoTPat(_)
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoHyp(_)
+    | InfoMPat(_)
+    | InfoLabel(_)
+    | Secondary(_) => acc
+    }
+  );
+
+let focused_probe_keeps_other_probes = () => {
+  let model = mk_editor("1+2;\n3+4");
+  let (first, second) =
+    switch (root_exp(model).term) {
+    | Seq(e1, e2) => (Language.Exp.rep_id(e1), Language.Exp.rep_id(e2))
+    /* Fixed literal above always parses to Seq. */
+    | _ => fail("expected Seq")
+    };
+  let model = model |> add_probe_on(first) |> add_probe_on(second);
+  let (after, _) = focus_and_press(first, model);
+  check(
+    list(string),
+    "only the focused probe is removed",
+    [Id.to_string(second)],
+    List.map(active_probe_ids(after), ~f=Id.to_string),
+  );
+};
+
+let focused_ephemeral_probe = () => {
+  let model = mk_editor(~autoprobe_mode=AutoProbe.All, "1+2");
+  let plus_id = exp_id_of_root(model);
+  check(
+    list(string),
+    "autoprobe places ephemeral on 1+2",
+    [Id.to_string(plus_id)],
+    List.map(active_probe_ids(model), ~f=Id.to_string),
+  );
+  let (after, _) =
+    focus_and_press(~autoprobe_mode=AutoProbe.All, plus_id, model);
+  check(
+    list(string),
+    "focused ephemeral probe is hidden and stays hidden",
+    [],
+    List.map(active_probe_ids(after), ~f=Id.to_string),
+  );
+};
+
+let focused_let_probe_does_not_drill = () => {
+  let model = mk_editor("let a = let b = 1 in b in a");
+  let inner_let_id =
+    switch (root_exp(model).term) {
+    | Let(_, def, _) => Language.Exp.rep_id(def)
+    /* Fixed literal above always parses to Let. */
+    | _ => fail("expected Let")
+    };
+  let model = add_probe_on(inner_let_id, model);
+  let (after, _) = focus_and_press(inner_let_id, model);
+  check(
+    list(string),
+    "focused probe on inner let is removed without adding a multi-probe",
+    [],
+    List.map(active_probe_ids(after), ~f=Id.to_string),
+  );
+  check(
+    bool,
+    "no multi-probe anchor added",
+    true,
+    Id.Map.is_empty(after.editor.state.zipper.refractors.multis.ids),
+  );
+};
+
+let probe_key_without_probe_focus_toggles_at_caret = () => {
+  let key = A.hotkey(~overrides=[], Probe) |> Option.value_exn;
+  let model = mk_editor("1");
+  let (added, _) = press_palette_key(~active=None, key, model);
+  check(
+    int,
+    "adds probe at caret",
+    1,
+    List.length(active_probe_ids(added)),
+  );
+  let (removed, _) = press_palette_key(~active=None, key, added);
+  check(
+    int,
+    "removes probe at caret",
+    0,
+    List.length(active_probe_ids(removed)),
+  );
+};
+
+let pin_targets_focused_probe_despite_caret = () => {
+  let model = mk_editor("let f = fun x -> x+1 in\nf(1)");
+  let ap_id =
+    switch (root_exp(model).term) {
+    | Let(_, _, body) => Language.Exp.rep_id(body)
+    /* Fixed literal above always parses to Let. */
+    | _ => fail("expected Let")
+    };
+  let model =
+    model |> add_probe_on(ap_id) |> step_editor(Perform(Move(Start)));
+  check(
+    bool,
+    "caret is not indicating f(1)",
+    false,
+    Option.equal(
+      Id.equal,
+      Indicated.index(model.editor.state.zipper),
+      Some(ap_id),
+    ),
+  );
+  let sample: Language.Sample.t = {
+    id: 0,
+    syntax_id: ap_id,
+    value: Language.IdTagged.FreshGrammar.Exp.int(2),
+    env: Language.Sample.Env.empty,
+    call_stack: [],
+    args: None,
+    time: 0.,
+    seq: 0,
+    step_start: 0,
+    step_end: 1,
+    origin: Probe,
+    frame: None,
+  };
+  let p_info =
+    ProjectorInfo.mk_info(
+      ~show_implicit_quantifiers=true,
+      ProjectorCore.mk(
+        ~id=ap_id,
+        Probe,
+        CachedSyntax.refractor_syntax_piece(
+          ap_id,
+          model.editor.syntax.term_data,
+        ),
+        "",
+      ),
+      ~sample_focus=Language.Sample.Focus.init,
+      ~statics=model.statics.info_map,
+      ~dynamics=Id.Map.singleton(ap_id, [sample]),
+      ~elaborated=None,
+    );
+  let dispatched = ref([]);
+  let ctx: ProbeProj.probe_ctx = {
+    id: ap_id,
+    ap_id: Some(ap_id),
+    statics: Option.value_exn(p_info.statics),
+    settings: ProbeProj.Settings.init,
+    dynamics: Option.value_exn(p_info.dynamics),
+    utility: p_info.utility,
+    parent: a =>
+      Ui_effect.of_sync_fun(() => dispatched := dispatched^ @ [a], ()),
+    local: _ => Ui_effect.Ignore,
+    sort: Exp,
+    active_renderer_id: None,
+    auto_rich_ready: false,
+    rich_model: None,
+    auto_rich_on: false,
+    auto_unbounded: false,
+    editor_active: true,
+    p_info,
+  };
+  let probe_node =
+    node([
+      Virtual_dom.Vdom.Attr.on_keydown_js_of_ocaml(
+        ProbeProj.key_handler(
+          ctx,
+          ~id=ap_id,
+          ~drawer_mode_active=false,
+          ctx.local,
+        ),
+      ),
+    ]);
+  ignore(press(probe_node, "p"));
+  let pin_action =
+    switch (dispatched^) {
+    | [ProjectorBase.Probe(Pin(_, target_ap) as a)] =>
+      check(
+        bool,
+        "Pin targets f(1)'s ap_id rather than caret",
+        true,
+        Id.equal(target_ap, ap_id),
+      );
+      a;
+    | []
+    | [_, _, ..._]
+    | [
+        Probe(
+          ToggleManual | ToggleAuto | ToggleStatics | StepInto(_) | Remove(_) |
+          RemoveAll,
+        ) |
+        SampleFocus(_) |
+        Remove |
+        Escape(_) |
+        EscapeToLineEnd(_) |
+        SetSyntax(_) |
+        JoinTextLines(_) |
+        FocusById(_),
+      ] =>
+      fail("expected Probe(Pin) action")
+    };
+  let pinned = step_editor(Perform(Probe(pin_action)), model);
+  check(
+    bool,
+    "Pin pins f(1)'s call stack",
+    true,
+    switch (pinned.editor.state.zipper.refractors.sample_focus.pinned_stack) {
+    | Some([{ id: pinned_id, _ }, ..._]) => Id.equal(pinned_id, ap_id)
+    | Some([])
+    | None => false
+    },
+  );
+};
+
+/* Small programs (both compact like `1+2` and spaced) for fast probing laws. */
+let small_program_with_probe = {
+  open QCheck.Gen;
+  let atom = oneof_list(["1", "2", "true", "false", "x", "\"a\""]);
+  let op = oneof_list(["+", "-", "*", "==", "++"]);
+  let sp = bool |> map(b => b ? " " : "");
+  let rec expr = depth =>
+    if (depth <= 0) {
+      atom;
+    } else {
+      let sub = delay(() => expr(depth - 1));
+      oneof([
+        atom,
+        map4((a, s, o, b) => a ++ s ++ o ++ s ++ b, sub, sp, op, sub),
+        map3((a, s, b) => "(" ++ a ++ "," ++ s ++ b ++ ")", sub, sp, sub),
+        map3((a, s, b) => "[" ++ a ++ "," ++ s ++ b ++ "]", sub, sp, sub),
+        map3((a, s, b) => a ++ ";" ++ s ++ b, sub, sp, sub),
+        map2((s, a) => "let x" ++ s ++ "=" ++ s ++ a ++ " in x", sp, sub),
+        map(a => "(fun x -> " ++ a ++ ")(1)", sub),
+        map2((a, b) => "if true then " ++ a ++ " else " ++ b, sub, sub),
+      ]);
+    };
+  let gen_src =
+    int_range(1, 2)
+    >>= (d => pair(expr(d), option(expr(1))))
+    |> map(((a, b)) =>
+         switch (b) {
+         | None => a
+         | Some(b) => a ++ ";\n" ++ b
+         }
+       );
+  QCheck.make(
+    ~print=((src, idx)) => Printf.sprintf("%s [probe #%d]", src, idx),
+    pair(gen_src, int_range(0, 100)),
+  );
+};
+
+let focused_probe_key_law =
+  QuickAndSlow.law(
+    ~quick=40,
+    ~count=300,
+    "probe_key_removes_only_focused_probe",
+    small_program_with_probe,
+    ((source, choice)) => {
+      let model = mk_editor(source);
+      let candidates =
+        exp_ids(model.statics.info_map, id =>
+          ProbePerform.can_probe(id, model.statics.info_map)
+          && Id.Map.mem(model.editor.syntax.term_data, id)
+        );
+      switch (candidates) {
+      | [] => true
+      | [_, ..._] =>
+        let target_id =
+          List.nth_exn(candidates, choice mod List.length(candidates));
+        let model = add_probe_on(target_id, model);
+        switch (active_probe_ids(model)) {
+        | [probe_id, ..._] =>
+          probe_key_removes_only_focused_probe(probe_id, model)
+        | [] => true
+        };
+      };
+    },
+  );
+
 let tests = [
   (
     "ProbeKeys",
@@ -408,6 +976,42 @@ let tests = [
         `Quick,
         works_in_probe_classification,
       ),
-    ],
+      test_case(
+        "Probe key removes focused probe on 1+2 without spaces",
+        `Quick,
+        focused_binop_without_spaces,
+      ),
+      test_case(
+        "rebound Probe key removes focused probe",
+        `Quick,
+        focused_binop_rebound_shortcut,
+      ),
+      test_case(
+        "Probe key removes only the focused probe",
+        `Quick,
+        focused_probe_keeps_other_probes,
+      ),
+      test_case(
+        "Probe key hides focused ephemeral probe",
+        `Quick,
+        focused_ephemeral_probe,
+      ),
+      test_case(
+        "Probe key removes focused let probe without drilling",
+        `Quick,
+        focused_let_probe_does_not_drill,
+      ),
+      test_case(
+        "Probe key without probe focus toggles at caret",
+        `Quick,
+        probe_key_without_probe_focus_toggles_at_caret,
+      ),
+      test_case(
+        "Pin targets focused probe despite caret neighbour",
+        `Quick,
+        pin_targets_focused_probe_despite_caret,
+      ),
+    ]
+    @ focused_probe_key_law,
   ),
 ];

@@ -787,6 +787,43 @@ let toggle_target =
     |> Option.map(~f=id => (id, Move.unselect_at_focus(z)))
   };
 
+/* Remove or hide the specific probe [id] — e.g. the probe that currently
+   holds keyboard focus — without consulting the caret or re-deriving targets
+   from syntax (which could drill into subterms or pick a caret neighbour). */
+let remove_probe =
+    (~syntax: CachedSyntax.t, ~info_map: Statics.Map.t, id: Id.t, z: Zipper.t)
+    : Zipper.t =>
+  switch (List.Assoc.find(z.refractors.manuals, id, ~equal=Id.equal)) {
+  | Some(entry) when ProjectorCore.Kind.equal(entry.kind, Probe) =>
+    let z = rm_manual([id], z);
+    Id.Map.is_empty(z.refractors.multis.ids) ? z : add_suppression([id], z);
+  | Some(_)
+  | None =>
+    if (Id.Map.mem(z.refractors.multis.ephemerals, id)) {
+      let is_single_user_multi =
+        Id.Map.mem(z.refractors.multis.ids, id)
+        && !List.mem(z.refractors.autoprobe_target, id, ~equal=Id.equal)
+        && (
+          switch (ids_from_term(~syntax, ~info_map, id)) {
+          | [only] => Id.equal(only, id)
+          | []
+          | [_, _, ..._] => false
+          }
+        );
+      if (is_single_user_multi) {
+        rm_multi(~drill=false, ~syntax, ~info_map, id, z);
+      } else {
+        z
+        |> add_suppression([id])
+        |> Zipper.update_ephemerals(Id.Map.remove(_, id))
+        |> maybe_rm_pin([id])
+        |> maybe_reset_cursor;
+      };
+    } else {
+      z;
+    }
+  };
+
 let go =
     (
       ~statics as { info_map, _ }: CachedStatics.t,
@@ -829,6 +866,10 @@ let go =
     /* Pin actions carry no sample (the pinned CALL may not itself be
      * probed); the span ref comes from stack decomposition, opened=None. */
     SampleFocusPerform.toggle_pin_call(z, call_stack);
+  | Remove(id) =>
+    FocusEffect.expect_blur();
+    FocusEffect.schedule_editor();
+    remove_probe(~syntax, ~info_map, id, z);
   | RemoveAll =>
     z
     |> Zipper.update_manuals(_ => [])

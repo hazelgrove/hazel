@@ -1064,6 +1064,25 @@ let from = (selector: string, evt: Js.t(#Dom_html.event)): bool =>
 
 let from_probe = evt => from(probe_selector, evt);
 
+let probe_id_attr = (el: Js.t(Dom_html.element)): option(Id.t) =>
+  el##getAttribute(Js.string("data-probe-id"))
+  |> Js.Opt.to_option
+  |> Option.bind(~f=s => Id.of_string(Js.to_string(s)));
+
+/* The id of the probe that currently holds DOM focus, if any. */
+let focused_probe_id = (): option(Id.t) =>
+  /* Tests may run without a document. */
+  switch (Js.Optdef.to_option(Js.Unsafe.global##.document)) {
+  | None => None
+  | Some(document) =>
+    open OptUtil.Syntax;
+    let* (active: Js.t(Dom_html.element)) =
+      Js.Opt.to_option(document##.activeElement);
+    let* probe =
+      Js.Opt.to_option(active##closest(Js.string(probe_selector)));
+    probe_id_attr(probe);
+  };
+
 /* A color's text field: what is typed there is in the program only once it is
    entered. */
 let color_text_selector = ".cp-text";
@@ -1184,9 +1203,7 @@ let navigate_probes =
       Js.Unsafe.obj([|("preventScroll", Js.Unsafe.inject(Js._true))|]),
     );
     scroll_vertically_into_view_ancestors(Js.Unsafe.coerce(el));
-    let probe_id_str =
-      el##getAttribute(Js.string("data-probe-id")) |> Js.Opt.to_option;
-    Option.bind(probe_id_str, ~f=s => Id.of_string(Js.to_string(s)));
+    probe_id_attr(Js.Unsafe.coerce(el));
   | None => None
   };
 };
