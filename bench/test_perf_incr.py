@@ -246,10 +246,22 @@ class PerfWork(unittest.TestCase):
             for name, n in first.items():
                 with self.subTest(name=name):
                     self.assertAlmostEqual(n, data["blocks"][name], delta=n * 0.05)
-            # A filtered-out eval-bench must not consume ids.
-            rich, error = perf_report.run_json(cmd + ["--filter", "rich"], out, timeout)
-            self.assertIsNone(error)
-            self.assertEqual(rich["blocks"], {k: v for k, v in first.items() if k.startswith("rich/")})
+            # A filtered-out eval-bench must not consume ids or change counts.
+            for name in ("rich/cold", "rich/tydi"):
+                with self.subTest(filtered=name):
+                    part, error = perf_report.run_json(cmd + ["--filter", name], out, timeout)
+                    self.assertIsNone(error)
+                    self.assertEqual(
+                        part["blocks"],
+                        {k: v for k, v in first.items() if k.startswith(name + "/")},
+                    )
+            # Isolated type-name/int and type-name/bool start on the same id
+            # counter and memo tables, so their single-letter O/completion
+            # stages match exactly.
+            self.assertEqual(
+                first["type-name/int/O/completion"],
+                first["type-name/bool/O/completion"],
+            )
         for name in ["rich/cold/statics", "rich/tydi/completion"]:
             self.assertGreater(first[name], 100, name)
 

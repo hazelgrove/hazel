@@ -24,7 +24,11 @@ import subprocess
 import sys
 import time
 
-# See docs/performance.md for the calibration.
+# See docs/performance.md for the calibration. Once hazel_bench.re aligns
+# Id.mk's counter and block_runs isolates every benchmark in its own process,
+# same-build runs and unrelated changes (unused functions in src/web or
+# src/haz3lcore, a live module-init Id.mk shift, #2628, #2764) move 0 blocks
+# across all 111 stages, so no floor beyond 1% is needed.
 BLOCK_PCT = 1
 COUNTER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scaling", "count_work.js")
 WORK_PCT = 1.0
@@ -108,19 +112,26 @@ def block_runs(js, scratch, side, timeout, eval_bench, families):
 
     # Read the program names from a small benchmark we already run. Older
     # PR heads have just the two let chains and no list in their output.
+    # Run every benchmark in its own process so none inherits another's
+    # bounded memo tables (e.g. CanonicalCompletion.for_editor) or ids.
     if families is None:
-        family, data, failure = measure("rich")
+        family, data, failure = measure("rich/cold")
         yield family, data, failure
         programs = data.get("editor_programs", ["let100", "let500"])
         # Each worker needs its own filter and output file.
-        reserved = {"rich", "eval-bench", "type-name", "paste-list", "paste-tuple"}
+        reserved = {"rich", "eval-bench", "type-name", "paste", "paste-list", "paste-tuple"}
         if (not isinstance(programs, list) or not programs
                 or not all(isinstance(p, str) and p and "/" not in p and "\0" not in p
                            for p in programs)
                 or len(set(programs) - reserved) != len(programs)):
             yield family, None, {"kind": "invalid", "last_line": "invalid editor program list"}
             return
-        families = (*programs, "type-name", "paste/list", "paste/tuple")
+        families = (
+            "rich/tydi",
+            *(f"{p}/{kind}" for p in programs for kind in ("cold", "move", "edit")),
+            "type-name/alone", "type-name/int", "type-name/bool",
+            "paste/list64", "paste/list256", "paste/tuple64", "paste/tuple256",
+        )
     if eval_bench:
         families = ("eval-bench", *families)
     # Like scaling/run.js, overlap independent counters only.
@@ -129,7 +140,7 @@ def block_runs(js, scratch, side, timeout, eval_bench, families):
 
 
 def measure_blocks(js, scratch, side, timeout, eval_bench=None, families=None):
-    """A fresh memo table and pinned ids for every family, as in scaling/run.js."""
+    """A fresh memo table and pinned ids for every benchmark, as in scaling/run.js."""
     blocks, heap, skipped = {}, {}, {}
     measured = []
     for family, data, failure in block_runs(js, scratch, side, timeout, eval_bench, families):

@@ -294,9 +294,18 @@ class BlockFailure(unittest.TestCase):
         with mock.patch.object(pr, "run_json", return_value=(data, None)) as run:
             self.assertEqual(pr.measure_blocks("a.js", "scratch", "base", 1)["status"], "ok")
             commands = [call.args[0] for call in run.call_args_list]
-            self.assertCountEqual([cmd[cmd.index("--filter") + 1] for cmd in commands],
-                                  ["let100", "let500", "rich", "type-name", "paste/list", "paste/tuple"])
-            for names in ([], "oops", [None], ["x", "x"], ["eval-bench"], ["type-name"], ["paste-list"]):
+            self.assertCountEqual(
+                [cmd[cmd.index("--filter") + 1] for cmd in commands],
+                [
+                    "rich/cold", "rich/tydi",
+                    "let100/cold", "let100/move", "let100/edit",
+                    "let500/cold", "let500/move", "let500/edit",
+                    "type-name/alone", "type-name/int", "type-name/bool",
+                    "paste/list64", "paste/list256", "paste/tuple64", "paste/tuple256",
+                ],
+            )
+            for names in ([], "oops", [None], ["x", "x"], ["eval-bench"],
+                          ["type-name"], ["paste"], ["paste-list"]):
                 data["editor_programs"] = names
                 self.assertEqual(pr.measure_blocks("a.js", "scratch", "head", 1)["status"], "failed")
 
@@ -482,6 +491,60 @@ class BlockCoverage(unittest.TestCase):
                     if change == "same":
                         self.assertEqual(pr.summary(rep), "")
                         self.assertNotRegex(pr.render(rep), "Worse|Better|⚠️")
+
+    def test_benchmarks_do_not_share_memo_tables(self):
+        """A tighter bounded cache must not cause eviction work in a later
+        benchmark of the same family (the #2628 / type-name/bool regression)."""
+        fixture = """
+const args = process.argv.slice(2);
+const filter = args[args.indexOf('--filter') + 1];
+const bound = Number(process.argv[1].endsWith('tight.js') ? 4 : 64);
+const cache = [];
+function runOne(name) {
+  let work = 0;
+  for (let i = 0; i < 3; i++) {
+    takeWork();
+    cache.push(name + i);
+    if (cache.length > bound) {
+      cache.shift();
+      for (let j = 0; j < 200; j++) work += j;
+    }
+    work = takeWork();
+  }
+  return work;
+}
+const all = ['type-name/alone', 'type-name/int', 'type-name/bool'];
+const selected = all.filter(n => n.includes(filter));
+const blocks = {};
+for (const name of selected) blocks[name + '/completion'] = runOne(name);
+require('fs').writeFileSync(args[args.indexOf('--out') + 1],
+  JSON.stringify({editor_programs: ['let100'], blocks}));
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            loose = Path(tmp) / "loose.js"
+            tight = Path(tmp) / "tight.js"
+            loose.write_text(fixture)
+            tight.write_text(fixture)
+            # In one shared process (--filter type-name), the tighter bound
+            # evicts earlier benchmarks' entries and flags type-name/bool.
+            shared_b = pr.measure_blocks(str(loose), tmp, "sb", 10, families=("type-name",))
+            shared_h = pr.measure_blocks(str(tight), tmp, "sh", 10, families=("type-name",))
+            self.assertTrue(pr.compare_blocks(shared_b, shared_h)["significant"])
+            # Separated per benchmark (the default), each starts empty.
+            sep_b = pr.measure_blocks(str(loose), tmp, "b", 10)
+            sep_h = pr.measure_blocks(str(tight), tmp, "h", 10)
+            self.assertEqual(sep_b["status"], "ok")
+            self.assertEqual(sep_h["status"], "ok")
+            self.assertEqual(
+                set(sep_b["blocks"]),
+                {
+                    "type-name/alone/completion",
+                    "type-name/int/completion",
+                    "type-name/bool/completion",
+                },
+            )
+            self.assertFalse(pr.compare_blocks(sep_b, sep_h)["significant"])
+            self.assertEqual(sep_b["blocks"], sep_h["blocks"])
 
 
 class CompareWork(unittest.TestCase):

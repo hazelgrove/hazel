@@ -98,13 +98,19 @@ inside the bundle. A recursive function compiled to a loop might have just
 one entry. Counting blocks also sees the work inside that loop.
 
 As in the scaling check, the optimizing compilers and bytecode flushing are
-off and the random seed for syntax ids is fixed. Each editor program, `rich`,
-list pastes, tuple pastes, `type-name` and `eval-bench` get separate processes
-so their memo tables cannot affect one another. Up to three counters run at once.
+off and the random seed for syntax ids is fixed. Every benchmark (`cold`,
+`move`, `edit` of each editor program, `rich/cold`, `rich/tydi`, each
+`type-name` case, each paste size and `eval-bench`) gets its own process so
+bounded memo tables (such as `CanonicalCompletion.for_editor`) cannot carry
+entries from one benchmark to the next. Up to three counters run at once.
 Each benchmark first runs once uncounted. That run does the work that is done
 once for all programs, such as what is found of the builtins' types when a
 program first needs it, so a count does not depend on which benchmarks ran
-before. Warm-up runs skip coverage snapshots and heap samples. The counted run
+before. Warm-up runs skip coverage snapshots and heap samples. Before warm-up,
+before the counted run and before each counted stage, `hazel_bench.re`
+advances `Id.mk`'s counter to a fixed multiple (`65_536`) so module-init or
+earlier-stage id allocations do not shift where subsequent ids wrap at 256
+and perturb `Id.Map` tree shapes or hashes across revisions. The counted run
 reads its program anew, with fresh ids, so its own work is still cold. Use the
 same Node version and compiler flags on both sides.
 
@@ -154,7 +160,10 @@ of the build with itself gave no flags.
 All 41 block counts matched exactly. Changing a diagnostic and passing
 the zipper through an opaque identity left the counts unchanged on
 `let100`, `let500` and `rich`. The 1% threshold allows for small changes to
-generated code. It applies before rounding, with no minimum block count.
+generated code. It applies before rounding, with no minimum block count:
+with per-benchmark processes and aligned `Id.mk` counters, same-build runs
+and unrelated changes (unused functions in `src/web` or `src/haz3lcore`, and
+a live module-init `Id.mk` shift) move 0 blocks across all 111 stages.
 
 Running statics twice added 3.09–4.47% to cold statics,
 4.18–4.67% after an edit and 51.21–51.36% after a move. Even the smallest
