@@ -26,7 +26,6 @@ let send: Virtual_dom.Vdom.Node.t;
 let add: Virtual_dom.Vdom.Node.t;
 let history: Virtual_dom.Vdom.Node.t;
 let delete: Virtual_dom.Vdom.Node.t;
-let hazelnut_agent: Virtual_dom.Vdom.Node.t;
 let new_buffer: Virtual_dom.Vdom.Node.t;
 let rename: Virtual_dom.Vdom.Node.t;
 let microscope2: Virtual_dom.Vdom.Node.t;
