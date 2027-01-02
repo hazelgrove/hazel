@@ -10,6 +10,7 @@ let programs = [|
   "f(abc, \"st\")",
   "let y = ^^fold(ab) in\n(y, 12)",
   "fun xy -> [xy, 10]",
+  "#abc#",
 |];
 
 let inner_caret = (z: Zipper.t): option(int) =>
@@ -245,6 +246,688 @@ let delete_suffix =
     },
   );
 
+let select_digit = (z, col, d) => {
+  let point: Util.Point.t = {
+    row: 0,
+    col,
+  };
+  Test_Editing.perform(
+    z,
+    [
+      Select(All),
+      Probe(ToggleManual),
+      Move(Point(point, None)),
+      Select(Resize(Local(d, ByChar))),
+    ],
+  );
+};
+
+/* Editing part of a probed number keeps the probe on the remaining number. */
+let keeps_probe = ((n, left)) => {
+  let z =
+    select_digit(
+      AtOnce.zipper(string_of_int(11 + n)),
+      1,
+      left ? Left : Right,
+    );
+  let id = Piece.id(List.hd_exn(Zipper.zip(z)));
+  let probed = z =>
+    Zipper.has_manual(z, id)
+    && Id.equal(Piece.id(List.hd_exn(Zipper.zip(z))), id);
+  !Selection.is_empty(z.selection)
+  && Zipper.has_char_selection(z)
+  && probed(z)
+  && List.for_all(
+       [
+         (Action.Cut, ""),
+         (Destruct(Local(Left, ByChar)), ""),
+         (Insert("3"), "3"),
+         (Paste("4"), "4"),
+       ],
+       ~f=((a, replacement)) => {
+         let after = Test_Editing.perform(z, [a]);
+         let kept = without_selection(z);
+         let expected = left ? replacement ++ kept : kept ++ replacement;
+         probed(after)
+         && String.equal(text(after), expected)
+         || QCheck.Test.fail_reportf(
+              "keeps_probe: %s gave %S",
+              Action.show(a),
+              text(after),
+            );
+       },
+     );
+};
+
+let probe_law =
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=20,
+    "keeps_probe",
+    QCheck.pair(QCheck.int_bound(88), QCheck.bool),
+    keeps_probe,
+  );
+
+let sum_probe =
+  Alcotest.test_case(
+    "retyping a selected digit preserves the sum probe",
+    `Quick,
+    () => {
+      let start = select_digit(AtOnce.zipper("1.+.1.2"), 5, Left);
+      let (id, _) = List.hd_exn(start.refractors.manuals);
+      let cut =
+        Test_Editing.perform(start, [Destruct(Local(Left, ByChar))]);
+      Alcotest.(check(string))("cut", "1.+..2", text(cut));
+      let after = Test_Editing.perform(cut, [Insert("1")]);
+      Alcotest.(check(bool))("probe", true, Zipper.has_manual(after, id));
+      Alcotest.(check(option(string)))(
+        "probed term",
+        Some("1.+.1.2"),
+        Option.map(
+          TermData.segment(id, CachedSyntax.init(after).term_data),
+          ~f=print,
+        ),
+      );
+    },
+  );
+
+let literal_edits = {
+  open Test_EditSequence;
+  open QCheck.Gen;
+  let* comment = bool;
+  let delim = comment ? "#" : "\"";
+  let* prefix = oneof_list(["", "a", "12"]);
+  let* suffix = oneof_list(["", "d", "34"]);
+  /* A tab keeps the accent separate. On x it stays attached, even
+     after NFC normalization when pasting a comment. */
+  let* (prefix, middle) =
+    oneof_list([
+      (prefix, "bc"),
+      (prefix, "x"),
+      (prefix, " "),
+      (prefix, " \t"),
+      (prefix, "'"),
+      (prefix, "`"),
+      ("\t", "́b"),
+      ("\t", "̈b"),
+      (prefix, "x́b"),
+      ("a", "b\t"),
+      ("\t", "̈b\t"),
+      (prefix, comment ? "b\nc" : "23"),
+    ]);
+  /* The final tab keeps an unselected accent separate until replacement. */
+  let trailing_mark = String.is_suffix(middle, ~suffix="\t");
+  let suffix = trailing_mark ? "́" ++ suffix : suffix;
+  let* backwards = bool;
+  /* The literal's own delimiter can split it. Test that separately. */
+  let other = comment ? "\"" : "#";
+  let* key = oneof_list([other, ...Token.to_list("()[]{}'`<$x")]);
+  let+ twice = bool;
+  let left = at(1 + String.length(prefix));
+  let right =
+    switch (String.split(middle, ~on='\n')) {
+    | [_, line] => Util.Point.mk(~row=1, ~col=String.length(line))
+    | _ => at(left.col + Token.length(middle))
+    };
+  let span = backwards ? (right, left) : (left, right);
+  /* Only a successful wrap leaves a selection for the second key. */
+  let keys =
+    twice
+    && !trailing_mark
+    && !String.equal(prefix, "\t")
+    && !String.is_empty(String.strip(middle))
+      ? ["(", key] : [key];
+  Test_TextField.literal_history(
+    delim ++ prefix ++ middle ++ suffix ++ delim,
+    span,
+    keys,
+  );
+};
+
+/* Text and both selection ends agree with a text field after each edit, undo and redo. */
+let wraps_inside = keys =>
+  switch (
+    Test_EditSequence.check(
+      ~start=Test_TextField.start,
+      ~attempt=_ => (),
+      keys,
+    )
+  ) {
+  | None => true
+  | Some(((kind, key), _, details)) =>
+    QCheck.Test.fail_reportf("wraps_inside: %s at %s, %s", kind, key, details)
+  };
+
+let wrap_law =
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=60,
+    "wraps_inside",
+    QCheck.make(~print=Test_EditSequence.show, literal_edits),
+    wraps_inside,
+  );
+
+/* Cross every directed selection with the same keys and clipboards. */
+let literal_actions =
+  List.map(Token.to_list("\"#`'()[]{}x\n"), ~f=c => Action.Insert(c))
+  @ [
+    Action.Destruct(Local(Left, ByChar)),
+    Destruct(Local(Right, ByChar)),
+  ]
+  @ List.map(
+      [
+        "x",
+        "é",
+        "́",
+        "\"",
+        "#",
+        "`",
+        "\"x\"",
+        "# x #",
+        "x\ny",
+        "\nx",
+        "x\n",
+        "x\n\ny",
+        "é\ny",
+        "x\n#",
+        "x\n\"",
+      ],
+      ~f=s =>
+      Action.Paste(s)
+    );
+
+let literal_cases = ["#abc#", "\"abc\"", "`abc`"];
+
+let edge = (src, i) => i == 0 || i == String.length(src);
+let partial = (src, a, b) =>
+  Token.is_string_or_comment(src) && !(edge(src, a) && edge(src, b));
+
+/* A label cannot become a text area, nor can an outer string anchor
+   or a clipboard with a quote inside a multiline string. */
+let refuses_lines = (src, a, b, action) =>
+  partial(src, a, b)
+  && (
+    switch (action) {
+    | Action.Insert("\n") =>
+      Token.is_quoted_label(src)
+      && !edge(src, b)
+      || Token.is_string(src)
+      && edge(src, a)
+    | Paste(s) when String.contains(s, '\n') =>
+      Token.is_quoted_label(src)
+      || Token.is_string(src)
+      && (edge(src, a) || String.contains(s, '"'))
+    /* This predicate only models line breaks in typed or pasted text.
+       All other edits use the ordinary selection checks. */
+    | _ => false
+    }
+  );
+
+/* Compare a text area's contents with the string it replaced. */
+let literal_text = z =>
+  switch (Zipper.generalized_neighbor(Right, z)) {
+  | Some(Projector(_)) =>
+    Token.string_quote(Test_StringEnterProjector.content(z))
+  | None
+  | Some(Tile(_) | Secondary(_) | Grout(_)) => text(z)
+  };
+
+let marked_literal =
+  Printer.of_zipper(
+    ~holes="",
+    ~concave_holes="",
+    ~caret="¦",
+    ~selection_anchor="§",
+  );
+
+/* Both sides survive, including a suffix that typing an unmatched quote closes again. */
+let outside_unchanged = (src, l, r, action, z) => {
+  let prefix = String.prefix(src, l);
+  let suffix = String.drop_prefix(src, r);
+  let got = literal_text(z);
+  let left = String.prefix(src, max(1, l));
+  let right = String.drop_prefix(src, min(String.length(src) - 1, r));
+  let same = (expected, actual) =>
+    Alcotest.(check(string))("outside_unchanged", expected, actual);
+  switch (action) {
+  | Action.Insert(c)
+      when
+        partial(src, l, r)
+        && (edge(src, l) || edge(src, r))
+        && Token.is_string_or_comment_delim(c)
+        && !Char.equal(src.[0], c.[0]) =>
+    same(left ++ c ++ "¦" ++ right, marked_literal(z))
+  | Insert("x") when partial(src, l, r) => same(left ++ "x" ++ right, got)
+  | Destruct(_) when partial(src, l, r) => same(left ++ right, got)
+  | Paste(s) when partial(src, l, r) =>
+    let input = Token.is_string(src) ? s : Token.nfc_outside_strings(s);
+    let source = left ++ input ++ right;
+    same(
+      String.contains(s, src.[0])
+        ? text(Test_Editing.parse_text(source)) : source,
+      got,
+    );
+  /* Every edit must preserve the unselected sides, even when its
+     replacement text depends on pairing or the surrounding code. */
+  | _ =>
+    if (!(
+          String.is_prefix(got, ~prefix)
+          && String.is_suffix(got, ~suffix)
+          && String.length(got) >= String.length(prefix)
+          + String.length(suffix)
+        )) {
+      Alcotest.failf(
+        "outside_unchanged: expected %S ... %S, got %S",
+        prefix,
+        suffix,
+        got,
+      );
+    }
+  };
+};
+
+/* Typing the printed characters reconstructs both the text and the term. */
+let reads_back = z => {
+  let source = text(z);
+  Alcotest.(check(string))(
+    "reads_back",
+    source,
+    text(Test_Editing.parse_text(source)),
+  );
+  Test_Editing.check_reads_as(source, z);
+};
+
+/* Undo restores the source and both ends of the directed selection. */
+let restores_selection = (before, after) => {
+  Test_EditSequence.(
+    Alcotest.(check(string))(
+      "restores_selection",
+      before,
+      Test_Editing.printer(zipper(step(ref(""), after, Undo))),
+    )
+  );
+};
+
+/* A refused edit preserves the selection. An accepted one preserves the
+   outside characters, reads back as typed, and undoes in one step. */
+let literal_edit = (src, a, b, model, change) => {
+  open Test_EditSequence;
+  let selected = Test_Editing.printer(zipper(model));
+  let edited = step(ref(""), model, Edit(change));
+  let z = zipper(edited);
+  if (refuses_lines(src, a, b, change)) {
+    Alcotest.(check(string))(
+      "refuses_lines",
+      selected,
+      Test_Editing.printer(z),
+    );
+  } else {
+    outside_unchanged(src, min(a, b), max(a, b), change, z);
+    reads_back(z);
+    restores_selection(selected, edited);
+  };
+};
+
+let literal_row = (src, a, b, actions) => {
+  open Test_EditSequence;
+  let observe = (_, key, _, model) =>
+    switch (key) {
+    | Edit(Select(_)) =>
+      let z = zipper(model);
+      let mark = (s, i, c) =>
+        String.prefix(s, i) ++ c ++ String.drop_prefix(s, i);
+      let expected =
+        a < b
+          ? mark(mark(src, b, "¦"), a, "§")
+          : mark(mark(src, a, "§"), b, "¦");
+      Alcotest.(check(string))(
+        "directed selection",
+        expected,
+        marked_literal(z),
+      );
+      List.iter(
+        actions,
+        ~f=action => {
+          Printf.printf("%S %d to %d %s\n", src, a, b, Action.show(action));
+          literal_edit(src, a, b, model, action);
+        },
+      );
+    /* Only the selection supplies the model used for each edit.
+       Other keys build the source before that snapshot. */
+    | _ => ()
+    };
+  run(
+    ~observe,
+    ~attempt=_ => (),
+    [Edit(Paste(src)), Edit(Select(PointToPoint((at(a), at(b)))))],
+  );
+};
+
+let literal_law =
+  List.concat_map(literal_cases, ~f=literal =>
+    List.map(
+      [false, true],
+      ~f=cross => {
+        let src =
+          !cross
+            ? literal
+            : Token.is_comment(literal)
+                ? "1 " ++ literal ++ " 2" : "1+" ++ literal ++ "+2";
+        let inside = i => i >= 2 && i <= 2 + String.length(literal);
+        Alcotest.test_case("literal " ++ src, `Slow, () => {
+          for (a in 0 to String.length(src)) {
+            for (b in 0 to String.length(src)) {
+              if (a != b && (!cross || !Bool.equal(inside(a), inside(b)))) {
+                literal_row(src, a, b, literal_actions);
+              };
+            };
+          }
+        });
+      },
+    )
+  );
+
+let literal_examples =
+  Alcotest.test_case(
+    "literal boundary replacements",
+    `Quick,
+    () => {
+      literal_row("#abc#", 0, 2, [Insert("\""), Paste("́")]);
+      literal_row("\"abc\"", 2, 0, [Insert("#"), Paste("x\ny")]);
+      literal_row("`abc`", 4, 5, [Insert("\"")]);
+      literal_row("\"azb\"", 2, 3, [Paste("é"), Insert("\"")]);
+    },
+  );
+
+let literal_span = {
+  open QCheck.Gen;
+  let* delim = oneof_list(["#", "\""]);
+  let* body = oneof_list(["ab\t́c", "ẍb\t́c", "\ẗb\t́c"]);
+  let source = delim ++ body ++ delim;
+  let n = Token.length(source);
+  let* l = int_range(0, n - 1);
+  let* r = int_range(l + 1, l == 0 ? n - 1 : n);
+  let* (l, r) = oneof_list([(0, 4), (2, 4), (l, r)]);
+  let+ backwards = bool;
+  (source, l, r, backwards);
+};
+
+let replacements = {
+  open QCheck.Gen;
+  let* (source, l, r, backwards) = literal_span;
+  let delim = String.prefix(source, 1);
+  let* paste = bool;
+  let key = oneof_array(Test_RoundtripFuzz.chars);
+  /* A clipboard that exposes the suffix as code can reformat it.
+     paste_in_order below checks that case against the parser. */
+  let gen =
+    map(c => Char.equal(c, delim.[0]) ? 'x' : c, char_range(' ', '~'));
+  let clip = string_size(~gen, int_range(1, 6));
+  let+ input =
+    paste
+      ? oneof([return("x"), return(delim ++ "x" ++ delim), clip])
+      : oneof([return(delim), return("("), key]);
+  (source, l, r, backwards, paste, input);
+};
+
+/* Unselected text stays on its original side of the typed or pasted text. */
+let keeps_both_sides = ((source, l, r, backwards, paste, input)) => {
+  let at = Test_EditSequence.at;
+  let span = backwards ? (at(r), at(l)) : (at(l), at(r));
+  let edit = paste ? Action.Paste(input) : Insert(input);
+  let z =
+    Test_Editing.perform(
+      Test_Editing.parse_text(source),
+      [Select(PointToPoint(span))],
+    );
+  let before = fst(Token.split_nth(source, l));
+  let after = snd(Token.split_nth(source, r));
+  let got = text(Test_Editing.perform(z, [edit]));
+  let rest = String.drop_prefix(got, String.length(before));
+  let middle = String.drop_suffix(rest, String.length(after));
+  Zipper.has_char_selection(z)
+  && String.equal(text(z), source)
+  && String.is_prefix(got, ~prefix=before)
+  && String.is_suffix(got, ~suffix=after)
+  && String.is_substring(middle, ~substring=input)
+  || QCheck.Test.fail_reportf(
+       "keeps_both_sides: %S [%d,%d] backwards=%b %s gave %S",
+       source,
+       l,
+       r,
+       backwards,
+       Action.show(edit),
+       got,
+     );
+};
+
+let multiline_replacements = {
+  open QCheck.Gen;
+  let* (source, l, r, backwards) = literal_span;
+  let+ clip =
+    oneof_list([
+      "x\ny",
+      "\n",
+      "\nx",
+      "x\n",
+      "x\ny\nz",
+      "\nx\n\n",
+      "  x\n    y",
+    ]);
+  (source, l, r, backwards, clip);
+};
+
+let observe_multiline = (clip, expected, refused) => {
+  open Test_EditSequence;
+  let selected = ref("");
+  (_, key, _, model) => {
+    let z = zipper(model);
+    switch (key) {
+    | Edit(Select(_)) =>
+      Alcotest.(check(bool))(
+        "partial selection",
+        true,
+        Zipper.has_char_selection(z),
+      );
+      selected := Test_Editing.printer(z);
+    | Edit(Paste(s)) when refused && String.equal(s, clip) =>
+      Alcotest.(check(string))(
+        "refused paste",
+        selected^,
+        Test_Editing.printer(z),
+      )
+    | Edit(Paste(s)) when String.equal(s, clip) =>
+      let got =
+        Char.equal(expected.[0], '#')
+          ? text(z)
+          : Token.string_quote(Test_StringEnterProjector.content(z));
+      Alcotest.(check(string))("multiline_in_order", expected, got);
+    | Undo =>
+      Alcotest.(check(string))(
+        "undo multiline paste",
+        selected^,
+        Test_Editing.printer(z),
+      )
+    /* Only the selection, target paste and Undo define this law. Any
+       other key sets up the source, which we snapshot at selection. */
+    | _ => ()
+    };
+  };
+};
+
+/* A multiline paste replaces exactly the selected body. Undo restores the range. */
+let multiline_in_order = ((src, l, r, backwards, clip)) => {
+  open Test_EditSequence;
+  let src = Token.nfc_outside_strings(src);
+  let span = backwards ? (at(r), at(l)) : (at(l), at(r));
+  let prefix = fst(Token.split_nth(src, max(1, l)));
+  let suffix = snd(Token.split_nth(src, min(Token.length(src) - 1, r)));
+  /* As on dev, a string selection anchored outside refuses the paste. */
+  let refused =
+    Char.equal(src.[0], '"') && (backwards ? r == Token.length(src) : l == 0);
+  let observe = observe_multiline(clip, prefix ++ clip ++ suffix, refused);
+  let keys = [
+    Edit(Paste(src)),
+    Edit(Select(PointToPoint(span))),
+    Edit(Paste(clip)),
+  ];
+  run(~observe, ~attempt=_ => (), refused ? keys : keys @ [Undo]);
+  true;
+};
+
+let multiline_law =
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=60,
+    "multiline_in_order",
+    QCheck.make(multiline_replacements),
+    multiline_in_order,
+  );
+
+let multiline_example =
+  Alcotest.test_case("Multiline paste up to the opening quote", `Quick, () =>
+    Alcotest.(check(bool))(
+      "multiline_in_order",
+      true,
+      multiline_in_order(("\"abc\"", 0, 3, true, "x\ny")),
+    )
+  );
+
+let replacement_examples =
+  Alcotest.test_case(
+    "A following accent stays after a bracket, paste or quote split",
+    `Quick,
+    () => {
+      let comment = "#ab\t́c#";
+      let string = "\"ab\t́c\"";
+      List.iter(
+        [
+          (comment, 0, 4, false, false, "("),
+          (comment, 2, 4, false, true, "x"),
+          (string, 2, 4, false, false, "\""),
+        ],
+        ~f=example =>
+        Alcotest.(check(bool))(
+          "keeps_both_sides",
+          true,
+          keeps_both_sides(example),
+        )
+      );
+    },
+  );
+
+let replacement_law =
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=120,
+    "keeps_both_sides",
+    QCheck.make(replacements),
+    keeps_both_sides,
+  );
+
+let paste_suffix = (clip, n, trigger) =>
+  switch (clip) {
+  | {|"(|} => ")\""
+  | {|"^^probe(|}
+  | {|"^^statics(|} => string_of_int(n) ++ ")\""
+  | _ => (trigger ? " ^^probe(1)" : n == 0 ? "b" : string_of_int(n)) ++ "\""
+  };
+
+/* Pasting in a string keeps the suffix immediately to the right of the caret. */
+let paste_in_order = ((n, clip, selected, trigger)) => {
+  let rest = paste_suffix(clip, n, trigger);
+  let start = "\"a" ++ (selected ? "§z¦" : "¦") ++ rest;
+  let after =
+    Test_Editing.perform(Test_Editing.parse_zipper(start), [Paste(clip)]);
+  /* An unmatched quote exposes code, including triggers and auto-pairs. */
+  let read = s =>
+    String.is_suffix(clip, ~suffix="(") || String.equal(clip, "\"")
+      ? text(Test_Editing.parse_text(s)) : s;
+  let expected = read("\"a" ++ clip ++ "!" ++ rest);
+  let got = text(Test_Editing.perform(after, [Insert("!")]));
+  String.equal(text(after), read("\"a" ++ clip ++ rest))
+  && String.equal(got, expected)
+  || QCheck.Test.fail_reportf(
+       "paste_in_order: %S gave %S instead of %S",
+       start,
+       got,
+       expected,
+     );
+};
+
+let paste_law =
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=30,
+    "paste_in_order",
+    QCheck.quad(
+      QCheck.int_bound(89),
+      QCheck.oneof_list([
+        {|"(|},
+        {|"^^probe(|},
+        {|"^^statics(|},
+        "\"",
+        {|"x"|},
+        {|#"x"#|},
+        "#x#",
+      ]),
+      QCheck.bool,
+      QCheck.bool,
+    ),
+    paste_in_order,
+  );
+
+let paste_before_probe =
+  Alcotest.test_case(
+    "paste a quote before a probe",
+    `Quick,
+    () => {
+      let z = Test_Editing.parse_zipper({|"a¦ ^^probe(1)"|});
+      let after = Test_Editing.perform(z, [Paste("\"")]);
+      Alcotest.(check(int))(
+        "one probe",
+        1,
+        List.length(after.refractors.manuals),
+      );
+      Alcotest.(check(option(string)))(
+        "after the closed string",
+        Some({|"a"|}),
+        Zipper.neighbor_token(Left, after),
+      );
+      Alcotest.(check(bool))(
+        "outside",
+        true,
+        Option.is_none(inner_caret(after)),
+      );
+    },
+  );
+
+let paste_opens_probe =
+  Alcotest.test_case(
+    "paste opens a probe closed by the suffix",
+    `Quick,
+    () => {
+      let z = Test_Editing.parse_zipper({|"a¦1)"|});
+      let after = Test_Editing.perform(z, [Paste({|"^^probe(|})]);
+      Alcotest.(check(option(string)))(
+        "before the argument",
+        Some("1"),
+        Zipper.neighbor_token(Right, after),
+      );
+      let (id, _) = List.hd_exn(after.refractors.manuals);
+      Alcotest.(check(bool))(
+        "probe on argument",
+        true,
+        Id.equal(
+          id,
+          Piece.id(
+            Option.value_exn(Zipper.generalized_neighbor(Right, after)),
+          ),
+        ),
+      );
+    },
+  );
+
 let tests = (
   "Editing.Selections",
   [
@@ -254,7 +937,147 @@ let tests = (
       probe_follows_projector,
     ),
     delete_suffix,
-    ...law,
+    sum_probe,
+    paste_before_probe,
+    paste_opens_probe,
+    Alcotest.test_case(
+      "Typing a quote across the edge of a comment replaces the selection",
+      `Quick,
+      () => {
+        let at = Test_EditSequence.at;
+        let check = (a, b, expected) => {
+          let after =
+            Test_Editing.perform(
+              Test_Editing.parse_text("1 #abc# 2"),
+              [Select(PointToPoint((at(a), at(b)))), Insert("\"")],
+            );
+          Alcotest.(check(string))("replacement", expected, text(after));
+        };
+        check(1, 4, {|1""#bc# 2|});
+        check(8, 5, {|1 #ab#""2|});
+      },
+    ),
+    Alcotest.test_case(
+      "A paste starting in a string normalizes only the code",
+      `Quick,
+      () => {
+        let accent = "e\xcc\x81";
+        let paste = (source, clip, expected) => {
+          let z = Test_Editing.parse_zipper(source);
+          let after = Test_Editing.perform(z, [Paste(clip)]);
+          Alcotest.(check(string))(source, expected, text(after));
+        };
+        let expected = Token.string_quote("a" ++ accent ++ "b");
+        paste({|"a§z¦b"|}, accent, expected);
+        paste({|"a¦b"|}, accent, expected);
+        let trailing_slash = {|" ++ "a\" ++ "|};
+        paste(
+          {|"a§z¦b"|},
+          trailing_slash ++ accent,
+          {|"a|} ++ trailing_slash ++ accent ++ {|b"|},
+        );
+        let keycap = {|" ++ #️⃣ ++ "|};
+        paste(
+          {|"a§z¦b"|},
+          keycap ++ accent,
+          {|"a|} ++ keycap ++ accent ++ {|b"|},
+        );
+        let accented_vs16 = "\" ++ #\xcc\x81\xef\xb8\x8f ++ \"";
+        paste(
+          {|"a§z¦b"|},
+          accented_vs16 ++ accent,
+          {|"a|} ++ accented_vs16 ++ accent ++ {|b"|},
+        );
+        let quoted_comment = {|" ++ # " # "|};
+        paste(
+          {|"a§z¦b"|},
+          quoted_comment ++ accent,
+          {|"a|} ++ quoted_comment ++ accent ++ {|b"|},
+        );
+        paste(
+          {|"a§z¦b"|},
+          {|" ++ # " # |} ++ accent ++ {| ++ "|},
+          {|"a" ++ # " # é ++ "b"|},
+        );
+        paste(
+          "#a§z¦b#",
+          {|"#"|} ++ accent ++ {|"#|},
+          {|#a"#"|} ++ accent ++ {|"#b#|},
+        );
+        paste(
+          {|"a§z¦b"|},
+          accent ++ Token.string_quote(accent) ++ accent,
+          Token.string_quote("a" ++ accent)
+          ++ "é"
+          ++ Token.string_quote(accent ++ "b"),
+        );
+      },
+    ),
+    replacement_examples,
+    multiline_example,
+    Alcotest.test_case(
+      "Multiline paste through a quote snaps a cut inside a newline escape",
+      `Quick,
+      () => {
+        let check = (source, expected) => {
+          let z = Test_Editing.parse_zipper(source);
+          let after = Test_Editing.perform(z, [Paste("x\ny")]);
+          Alcotest.(check(string))(
+            source,
+            expected,
+            Test_StringEnterProjector.content(after),
+          );
+        };
+        check({|"a\§nb"¦|}, "a\nx\ny");
+        check({|¦"a\§nb"|}, "x\nyb");
+      },
+    ),
+    Alcotest.test_case(
+      "Multiline paste after an accented opening quote",
+      `Quick,
+      () => {
+        open Test_EditSequence;
+        /* Deleting the tab joins the accent to the opening quote. */
+        let clip = "x\ny";
+        let observe = observe_multiline(clip, "\"́x\nyc\"", false);
+        run(
+          ~observe,
+          ~attempt=_ => (),
+          [
+            Edit(Paste("\"\t́abc\"")),
+            Edit(Select(PointToPoint((at(1), at(2))))),
+            backspace,
+            Edit(Select(PointToPoint((at(1), at(3))))),
+            Edit(Paste(clip)),
+            Undo,
+          ],
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "Pasting through a delimiter keeps indentation",
+      `Quick,
+      () => {
+        let clip = "  x\n    y";
+        List.iter(
+          [
+            ("\"abc\"", 0, 3, true, clip),
+            ("\"abc\"", 2, 5, false, clip),
+            ("#abc#", 0, 3, true, clip),
+          ],
+          ~f=example =>
+          ignore(multiline_in_order(example))
+        );
+      },
+    ),
+    ...literal_law
+       @ [literal_examples]
+       @ multiline_law
+       @ probe_law
+       @ replacement_law
+       @ wrap_law
+       @ paste_law
+       @ law,
   ]
   @ [
     Alcotest.test_case("select by token past an inner anchor", `Quick, () =>
