@@ -978,6 +978,103 @@ let test_releasing_a_chat_drops_its_stream = () => {
   );
 };
 
+/* Exercise the two real response handlers without making network requests.
+   Complete the model turn before delivering the name to the same chat. */
+let test_naming_dispatch = () => {
+  module Js = Js_of_ocaml.Js;
+  let xhr =
+    Js.Unsafe.eval_string(
+      {|(class FakeRequest {
+    open() {}
+    setRequestHeader() {}
+    send(body) {
+      if (JSON.parse(body).stream) FakeRequest.main = this;
+      else FakeRequest.nameRequest = this;
+    }
+    reply(text) {
+      this.status = 200;
+      this.responseText = text;
+      this.readyState = 4;
+      this.onreadystatechange();
+    }
+    static finish() {
+      FakeRequest.main.reply('data: {"choices":[{"delta":{"content":"Done"}}]}\n\n');
+      FakeRequest.nameRequest.reply('{"choices":[{"message":{"content":"Addition"}}]}');
+    }
+  })|},
+    );
+  let agent = Agent.Utils.init();
+  let id = agent.chat_system.current;
+  let queued = ref([]);
+  let pending =
+    run_update(
+      SendMessage(Message.Utils.mk_user_message("Add two numbers"), id),
+      agent,
+      queued,
+    );
+  let dispatch = List.hd_exn(queued^);
+  queued := [];
+  let settings = Settings.Model.init;
+  let settings = {
+    ...settings,
+    agent_globals: {
+      ...settings.agent_globals,
+      api_key: Some("test"),
+      active_llm:
+        Some({
+          id: "test",
+          name: "test",
+          pricing: {
+            prompt: "0",
+            completion: "0",
+          },
+          context_length: None,
+          supports_reasoning: false,
+        }),
+    },
+  };
+  let waiting =
+    FakePage.with_props(
+      FakePage.window,
+      [("XMLHttpRequest", Js.Unsafe.inject(xhr))],
+      () => {
+        let (waiting, _) =
+          Agent.Update.update(dispatch, pending, cell_editor(), settings, a =>
+            queued := queued^ @ [a]
+          );
+        let _: unit = Js.Unsafe.meth_call(xhr, "finish", [||]);
+        waiting;
+      },
+    );
+  check(
+    bool,
+    "title belongs to the scheduled send",
+    true,
+    List.mem(
+      queued^,
+      Agent.Update.Action.HandleChatNamingResponse(
+        "Addition",
+        id,
+        pending.main_llm_seq,
+      ),
+      ~equal=Poly.equal,
+    ),
+  );
+  let named = drain_scheduled(waiting, queued, ~max_rounds=4);
+  check(
+    bool,
+    "model reply finished",
+    true,
+    Option.is_none(named.awaiting_response),
+  );
+  check(
+    string,
+    "title accepted",
+    "Addition",
+    ChatSystem.Utils.find_chat(id, named.chat_system).title,
+  );
+};
+
 let tests = [
   (
     "AgentControlFlow",
@@ -1041,6 +1138,11 @@ let tests = [
         "Send while busy enqueues into pending_send_queue",
         `Quick,
         test_send_while_busy_enqueues,
+      ),
+      test_case(
+        "the dispatched chat name arrives after the main reply",
+        `Quick,
+        test_naming_dispatch,
       ),
       test_case(
         "SendMessage phase 1: user message appended before deferred dispatch",
