@@ -1038,7 +1038,12 @@ let cut_runs = (~is_probed, ~caret: place, tokens: Segment.t): joined => {
       let token = Tile.token(t, i);
       !Token.is_string_or_comment(token)
       && !(Tile.has_end(Left, t) && is_probed(t.id))
-      && !starts_invocation(token, rest);
+      && !(
+           String.length(token) > 2
+           && Char.equal(token.[0], '^')
+           && Char.equal(token.[1], '^')
+           && starts_invocation(token, rest)
+         );
     | [Grout(g), ..._] => g.spaces == 0 && !is_probed(g.id)
     | [Tile(_) | Secondary(_) | Projector(_), ..._]
     | [] => false
@@ -1046,7 +1051,8 @@ let cut_runs = (~is_probed, ~caret: place, tokens: Segment.t): joined => {
   let rec take = (rev, pieces) =>
     switch (pieces) {
     | [p, ...rest] when free(pieces) => take([p, ...rev], rest)
-    | _ => (List.rev(rev), pieces)
+    | []
+    | [_, ..._] => (List.rev(rev), pieces)
     };
   let rec go = (start, before, caret: place, changed, rest: Segment.t) =>
     switch (rest) {
@@ -1055,8 +1061,9 @@ let cut_runs = (~is_probed, ~caret: place, tokens: Segment.t): joined => {
         caret,
         is_changed: changed,
       }
-    | [Tile(t), ...tail] when free(rest) && free(tail) =>
-      let (run, rest) = take([], rest);
+    | [Tile(t) as p, ...[q, ...after] as tail]
+        when free(rest) && free(tail) =>
+      let (run, rest) = take([q, p], after);
       let tiles = Segment.tiles(run);
       let olds = List.map(tiles, ~f=word);
       let news = cut(String.concat(olds));
