@@ -146,6 +146,34 @@ let is_arrow = (ctx, ty) =>
   | Hidden(_) => false
   };
 
+/* Fast-path concrete heads without building a Definition scope; delegate
+   named or recursive heads to Definition, which handles cyclic `poly`
+   definitions. */
+let rec function_form = (ctx, ty) =>
+  if (is_own_head(ty)) {
+    switch (view(ctx, ty)) {
+    | Unknown(_) => Some(`Unknown)
+    | Arrow(_) => Some(`Arrow)
+    | Poly(tp, body) => function_form(bind_apart(ctx, tp), body)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Label(_)
+    | List(_)
+    | Prod(_)
+    | Sum(_)
+    | TypAbs(_)
+    | Sig(_)
+    | TypTuple(_)
+    | Variable(_)
+    | Hidden(_) => None
+    };
+  } else {
+    let s = Definition.scope(ctx);
+    Definition.function_form(s, Definition.of_typ(s, ty));
+  };
+
+let is_function = (ctx, ty) => Option.is_some(function_form(ctx, ty));
+
 let tuple_type = (ctx, ty) =>
   switch (view(ctx, ty)) {
   | Prod(entries) => Entries(entries)

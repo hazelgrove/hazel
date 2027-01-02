@@ -54,11 +54,6 @@ let labels_end = (ctx, ty) => {
   let s = Definition.scope(ctx);
   Definition.labels_end(s, Definition.of_typ(s, ty));
 };
-let function_form = (ctx, ty) => {
-  let s = Definition.scope(ctx);
-  Definition.function_form(s, Definition.of_typ(s, ty));
-};
-let is_function = (ctx, ty) => Option.is_some(function_form(ctx, ty));
 let grows = (ctx, ty) => {
   let s = Definition.scope(ctx);
   Question.grows(s, Definition.of_typ(s, ty));
