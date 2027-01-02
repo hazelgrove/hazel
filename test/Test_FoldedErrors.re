@@ -11,12 +11,21 @@ module Code = Web.CodeWithStatics.Model;
 let site = (info: Info.t) =>
   switch (info) {
   | InfoTyp({ user_term, _ }) => Typ.rep_id(Typ.strip_wrappers(user_term))
-  | _ => Info.id_of(info)
+  | InfoExp(_)
+  | InfoPat(_)
+  | InfoTPat(_)
+  | InfoDrv(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoHyp(_)
+  | InfoMPat(_)
+  | InfoLabel(_)
+  | Secondary(_) => Info.id_of(info)
   };
 
 /* A disagreement between branches names each branch by its root id.
    If that branch was folded, the new projector now stands at its root. */
-let original_sources = (selected, fold, mark: Mark.t): Mark.t =>
+let rec original_sources = (selected, fold, mark: Mark.t): Mark.t =>
   switch (mark) {
   | NoMeet(kind, sources) =>
     NoMeet(
@@ -30,7 +39,56 @@ let original_sources = (selected, fold, mark: Mark.t): Mark.t =>
           : s
       ),
     )
-  | _ => mark
+  | InexhaustiveMatch(ty, marks, ex) =>
+    InexhaustiveMatch(
+      ty,
+      List.map(marks, ~f=original_sources(selected, fold)),
+      ex,
+    )
+  | BuiltinError(_)
+  | Free(_)
+  | IsBadPartialAp(_)
+  | InvalidUseMode(_)
+  | BadTrivAp(_)
+  | DotOperatorRequiresTuple
+  | TupleExtensionRequiresTuples
+  | LabelNotFound(_)
+  | BadOperator(_)
+  | BadLivelitModel(_)
+  | IsLivelitName(_)
+  | ExpectationMismatch(_)
+  | BadToken(_)
+  | BadLabel(_)
+  | InvalidLabel(_)
+  | UnexpectedLabelSort(_)
+  | TPatShadowsType(_)
+  | TPatNotAVar(_)
+  | TPatParamNotAtAliasHead(_)
+  | TypFreeTypeVariable(_)
+  | TypVariableCalled(_)
+  | TypKindMismatch(_)
+  | TypParamApplyNonArrowKind(_)
+  | TypParamApplyArityMismatch(_)
+  | TypFunApplyArityMismatch(_)
+  | TypDuplicateConstructor(_)
+  | TypWantTypeFoundAp
+  | TypWantProduct(_)
+  | TypEntryDependsOnItself(_)
+  | TypWantConstructorFoundType(_)
+  | TypWantConstructorFoundAp
+  | TypParseFailure
+  | IsDeferral(_)
+  | FreeConstructor(_)
+  | CtrPatMissingArg(_)
+  | CompareFun(_)
+  | Redundant
+  | ExpectedConstructor
+  | ExpectedSignatureName
+  | ExpectedTheoremName
+  | ExpectedStringLiteral
+  | IsMulti
+  | DuplicateLabel(_)
+  | DuplicateVar(_) => mark
   };
 
 let same = (normalize, a, b) =>
@@ -50,9 +108,13 @@ let errors = ({ statics, editor, _ }: Code.t) =>
   |> ProblemCollection.collect_all_problems
   |> List.filter_map(~f=(p: ProblemCollection.problem) =>
        switch (p.category, p.source) {
-       | (Hole | Warning, _) => None
-       | (_, FromInfo(info)) => Some(info)
-       | (_, Structural(message) | FromProjector(_, { message })) =>
+       | (Hole | Warning, Structural(_) | FromInfo(_) | FromProjector(_)) =>
+         None
+       | (Syntax | Static | Projector, FromInfo(info)) => Some(info)
+       | (
+           Syntax | Static | Projector,
+           Structural(message) | FromProjector(_, { message }),
+         ) =>
          QCheck.Test.fail_reportf(
            "folding_preserves_errors: unexpected problem %s",
            message,
@@ -83,7 +145,15 @@ let root = (info: Info.t) =>
   switch (info) {
   | InfoExp({ user_term, _ }) => Exp.rep_id(Exp.strip_wrappers(user_term))
   | InfoPat({ user_term, _ }) => Pat.rep_id(Pat.strip_wrappers(user_term))
-  | _ => site(info)
+  | InfoTyp(_)
+  | InfoTPat(_)
+  | InfoDrv(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoHyp(_)
+  | InfoMPat(_)
+  | InfoLabel(_)
+  | Secondary(_) => site(info)
   };
 
 let show = infos =>
@@ -202,16 +272,20 @@ let fold = ({ editor, statics, _ }: Code.t, was: Zipper.t) => {
   let side = Util.Direction.toggle(was.selection.focus);
   let added =
     switch (Siblings.neighbor(side, z.relatives.siblings)) {
-    | Some(Projector({ kind: Fold, id, _ }))
-        when !Id.Map.mem(syntax.projectors, id) => id
-    | _ => QCheck.Test.fail_report("the selection was not folded")
+    | Some(Projector({ kind, id, _ }))
+        when
+          ProjectorCore.Kind.equal(kind, Fold)
+          && !Id.Map.mem(syntax.projectors, id) => id
+    | Some(Projector(_) | Tile(_) | Grout(_) | Secondary(_))
+    | None => QCheck.Test.fail_report("the selection was not folded")
     };
   let after =
     editor_model(Move.jump_to_id_indicated(z, added) |> Option.value_exn);
   switch (Indicated.for_decoration(after.editor.state.zipper)) {
-  | Some({ piece: Projector({ id, kind: Fold, _ }), _ })
-      when Id.equal(id, added) => after
-  | _ => QCheck.Test.fail_report("expected the new fold at the caret")
+  | Some({ piece: Projector({ id, kind, _ }), _ })
+      when ProjectorCore.Kind.equal(kind, Fold) && Id.equal(id, added) => after
+  | Some({ piece: Projector(_) | Tile(_) | Grout(_) | Secondary(_), _ })
+  | None => QCheck.Test.fail_report("expected the new fold at the caret")
   };
 };
 
@@ -225,7 +299,12 @@ let select = ({ editor, _ }: Code.t, n) => {
          switch (Id.Map.find(syntax.terms, id)) {
          | Some((Exp(_) | Pat(_) | Typ(_)) as t) =>
            Id.equal(Any.rep_id(t), id) && !Id.Map.mem(syntax.projectors, id)
-         | _ => false
+         | Some(
+             TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) | Hyp(_) | MPat(_) |
+             Label(_) |
+             Any(_),
+           )
+         | None => false
          }
        );
   if (List.is_empty(ids)) {
@@ -254,7 +333,13 @@ let in_member = (syntax: CachedSyntax.t, info) =>
   List.exists(Info.all_ancestors_of(info), ~f=id =>
     switch (Id.Map.find(syntax.terms, id)) {
     | Some(Mod(_)) => true
-    | _ => false
+    | Some(
+        Exp(_) | Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Sig(_) | Hyp(_) |
+        MPat(_) |
+        Label(_) |
+        Any(_),
+      )
+    | None => false
     }
   );
 
