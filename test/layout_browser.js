@@ -4,7 +4,14 @@
 // Each part runs in a fresh browser context. Read positions only after counting layouts.
 "use strict";
 const assert = require("node:assert/strict");
-const { launchBrowser, reportFailures, selectParts, shortcut } = require("./run_browser.js");
+const {
+  handleMainError,
+  launchBrowser,
+  reportFailures,
+  runParts,
+  selectParts,
+  shortcut,
+} = require("./run_browser.js");
 
 const frames = page => page.evaluate(() => new Promise(resolve =>
   requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
@@ -803,7 +810,7 @@ async function resultSpace(page, main) {
 // A one-line program already starts near the top, so its range is at most
 // the cell's own top padding.
 async function pageEnd(page) {
-  // firstFit can leave the sample bar open. Start with the normal Scratch height.
+  // Start with the normal Scratch height before toggling the sample bar.
   const bar = page.locator("#sample-focus-bar");
   const main = page.locator("#main");
   const programs = [
@@ -978,10 +985,9 @@ async function run(url, check, names = []) {
     const scrolls = {};
     const errors = [];
     const stats = {passes: 0, frames: 0, displays: 0, bar: 0, outside: 0, duplicate: 0};
-    const failures = [];
     const prefix = check ? "" : "dev/";
-    for (const part of selected) {
-      if (!check && part.checkOnly) continue;
+    const parts = selected.filter(part => check || !part.checkOnly);
+    const failures = await runParts(parts, async part => {
       let h = null;
       let partError = null;
       try {
@@ -1016,14 +1022,8 @@ async function run(url, check, names = []) {
           await h.context.close();
         }
       }
-      if (partError) {
-        const message = partError.message || String(partError);
-        failures.push({name: prefix + part.name, message});
-        console.error("FAIL", prefix + part.name + ":", message);
-      } else {
-        console.log("PASS", prefix + part.name);
-      }
-    }
+      if (partError) throw partError;
+    }, {prefix});
     console.log(check ? "branch" : "dev", browser.version(),
       JSON.stringify({counts, scroll: scrolls, stats, errors}));
     if (check && !names.length) {
@@ -1087,5 +1087,5 @@ async function main() {
 module.exports = { PARTS };
 
 if (require.main === module) {
-  main().catch(e => { console.error(e); process.exitCode = 1; });
+  main().catch(handleMainError);
 }

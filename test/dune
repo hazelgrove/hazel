@@ -221,6 +221,7 @@
  (deps
   (alias test-linkage)
   (alias test-run-node)
+  (alias test-browser-runner)
   (alias test_slow_parse)))
 
 (alias
@@ -261,6 +262,20 @@
      RUNNER_STANDIN_JS
      %{dep:runner_standin.bc.js}
      (run node --test --test-reporter=dot %{dep:test_run_node.js}))))))
+
+; Offline unit tests for test/run_browser.js (static server, suite/part
+; selection, missing-browser reporting, and failure collection).
+
+(rule
+ (alias test-browser-runner)
+ (deps
+  run_browser.js
+  layout_browser.js
+  fold_browser.js
+  %{bin:node}
+  (env_var NODE_OPTIONS))
+ (action
+  (run node --test --test-reporter=dot %{dep:test_browser_runner.js})))
 
 (alias
  (name runtest)

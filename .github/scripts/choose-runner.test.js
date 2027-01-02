@@ -20,17 +20,19 @@ function workflowJob(file, name) {
 }
 
 // Evaluate the workflow expressions whose operators are shared with JS.
-// Actions folds case for string functions and allows hyphens in output names.
-function workflowValue(text, key, github, plan, vars) {
+// Actions folds case for string functions and allows hyphens in output/input names.
+function workflowValue(text, key, github, plan, vars, inputs, isCancelled = false) {
   const match = text.match(new RegExp(`^ +${key}: (?:>-\\s+)?\\$\\{\\{([\\s\\S]*?)\\}\\}`, 'm'));
   assert.ok(match, `missing expression for ${key}`);
-  const expression = match[1].replace(/\.outputs\.([\w-]+)/g, ".outputs['$1']");
-  const evaluate = new Function('github', 'needs', 'vars', 'startsWith', 'contains',
+  const expression = match[1]
+    .replace(/\.outputs\.([\w-]+)/g, ".outputs['$1']")
+    .replace(/\binputs\.([\w-]+)/g, "inputs['$1']");
+  const evaluate = new Function('github', 'needs', 'vars', 'inputs', 'startsWith', 'contains',
     'always', 'cancelled', 'format', `return (${expression})`);
-  return evaluate(github, { plan }, vars,
+  return evaluate(github, { plan }, vars, inputs,
     (text, start) => text.toLowerCase().startsWith(start.toLowerCase()),
     (text, part) => text.toLowerCase().includes(part.toLowerCase()),
-    () => true, () => false, (pattern, id) => pattern.replace('{0}', id));
+    () => true, () => isCancelled, (pattern, id) => pattern.replace('{0}', id));
 }
 
 module.exports = { workflow, workflowJob, workflowValue };

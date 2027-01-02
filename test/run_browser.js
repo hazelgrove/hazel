@@ -6,17 +6,56 @@ const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
-const { chromium } = require("playwright-core");
 
 // Cmd on macOS, Ctrl elsewhere. Tests that intentionally send Ctrl on every
 // platform (e.g., Ctrl+click or Emacs line navigation) pass "Control+..." directly.
 const primaryModifier = process.platform === "darwin" ? "Meta" : "Control";
 const shortcut = key => primaryModifier + "+" + key;
 
+function missingBrowserError(message) {
+  const err = new Error("Browser tests not run: " + message);
+  err.code = "BROWSER_MISSING";
+  return err;
+}
+
+// Loaded lazily so offline unit tests can require this module without node_modules.
+function loadPlaywright(requireFn = require) {
+  try {
+    return requireFn("playwright-core");
+  } catch (e) {
+    if (e && e.code === "MODULE_NOT_FOUND") {
+      throw missingBrowserError("playwright-core is not installed (run `npm ci` first).");
+    }
+    throw e;
+  }
+}
+
+function findBrowser({ env = process.env, existsSync = fs.existsSync, load = loadPlaywright } = {}) {
+  if (env.CHROMIUM) {
+    if (!existsSync(env.CHROMIUM)) {
+      throw missingBrowserError(
+        "Chromium executable not found at " + env.CHROMIUM + " (from CHROMIUM)."
+      );
+    }
+    load();
+    return env.CHROMIUM;
+  }
+  const { chromium } = load();
+  const executablePath = chromium.executablePath();
+  if (!executablePath || !existsSync(executablePath)) {
+    throw missingBrowserError(
+      "Chromium is not installed" +
+      (executablePath ? " at " + executablePath : "") +
+      " (set CHROMIUM or run `npx playwright-core install chromium`)."
+    );
+  }
+  return executablePath;
+}
+
 function launchBrowser() {
-  return chromium.launch(
-    process.env.CHROMIUM ? {executablePath: process.env.CHROMIUM} : {}
-  );
+  const executablePath = findBrowser();
+  const { chromium } = loadPlaywright();
+  return chromium.launch({ executablePath });
 }
 
 function selectParts(parts, names) {
@@ -30,11 +69,40 @@ function selectParts(parts, names) {
   return names.map(n => byName.get(n));
 }
 
-function reportFailures(failures) {
-  if (!failures.length) return;
-  console.error("\nFailed (" + failures.length + "):");
-  for (const f of failures) console.error("  - " + f.name + ": " + f.message);
-  process.exitCode = 1;
+async function runParts(parts, runOne, { prefix = "", log = console.log, error = console.error } = {}) {
+  const failures = [];
+  for (const part of parts) {
+    try {
+      await runOne(part);
+      log("PASS", prefix + part.name);
+    } catch (e) {
+      const message = e && e.message ? e.message : String(e);
+      failures.push({name: prefix + part.name, message});
+      error("FAIL", prefix + part.name + ":", message);
+    }
+  }
+  return failures;
+}
+
+function reportFailures(
+  failures,
+  { error = console.error, onFail = () => { process.exitCode = 1; } } = {}
+) {
+  if (!failures.length) return false;
+  error("\nFailed (" + failures.length + "):");
+  for (const f of failures) error("  - " + f.name + ": " + f.message);
+  onFail();
+  return true;
+}
+
+function handleMainError(e, { error = console.error, setExitCode = code => { process.exitCode = code; } } = {}) {
+  if (e && e.code === "BROWSER_MISSING") {
+    error(e.message);
+    setExitCode(2);
+    return;
+  }
+  error(e);
+  setExitCode(1);
 }
 
 const MIME = {
@@ -145,11 +213,15 @@ function runScript(scriptPath, args) {
   });
 }
 
-function selectSuites(args) {
-  const layoutParts = new Set(require("./layout_browser.js").PARTS.map(p => p.name));
-  const foldParts = new Set(require("./fold_browser.js").PARTS.map(p => p.name));
+function selectSuites(args, {
+  layoutParts = require("./layout_browser.js").PARTS,
+  foldParts = require("./fold_browser.js").PARTS,
+  log = console.log,
+} = {}) {
+  const layoutNames = new Set(layoutParts.map(p => p.name));
+  const foldNames = new Set(foldParts.map(p => p.name));
   if (args.includes("--list")) {
-    console.log([...layoutParts, ...foldParts].join("\n"));
+    log([...layoutNames, ...foldNames].join("\n"));
     return null;
   }
   if (!args.length) {
@@ -158,14 +230,14 @@ function selectSuites(args) {
       {name: "test/fold_browser.js", path: path.join(__dirname, "fold_browser.js"), needsServer: false, args: []},
     ];
   }
-  const unknown = args.filter(a => !layoutParts.has(a) && !foldParts.has(a));
+  const unknown = args.filter(a => !layoutNames.has(a) && !foldNames.has(a));
   if (unknown.length) {
     throw new Error("Unknown part(s): " + unknown.join(", ") +
-      ". Available: " + [...layoutParts, ...foldParts].join(", "));
+      ". Available: " + [...layoutNames, ...foldNames].join(", "));
   }
   const suites = [];
-  const chosenLayout = args.filter(a => layoutParts.has(a));
-  const chosenFold = args.filter(a => foldParts.has(a));
+  const chosenLayout = args.filter(a => layoutNames.has(a));
+  const chosenFold = args.filter(a => foldNames.has(a));
   if (chosenLayout.length) {
     suites.push({
       name: "test/layout_browser.js",
@@ -189,6 +261,7 @@ async function main() {
   const args = process.argv.slice(2);
   const suites = selectSuites(args);
   if (!suites) return;
+  findBrowser();
   const wwwDir = process.env.HAZEL_WWW_DIR ||
     path.resolve(__dirname, "../_build/default/src/web/www");
   const server = suites.some(s => s.needsServer) ? await serveDir(wwwDir) : null;
@@ -217,8 +290,19 @@ async function main() {
   }
 }
 
-module.exports = { launchBrowser, reportFailures, selectParts, serveDir, shortcut };
+module.exports = {
+  findBrowser,
+  handleMainError,
+  launchBrowser,
+  loadPlaywright,
+  reportFailures,
+  runParts,
+  selectParts,
+  selectSuites,
+  serveDir,
+  shortcut,
+};
 
 if (require.main === module) {
-  main().catch(e => { console.error(e); process.exitCode = 1; });
+  main().catch(handleMainError);
 }

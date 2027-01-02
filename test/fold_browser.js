@@ -3,7 +3,13 @@
 "use strict";
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const { launchBrowser, reportFailures, selectParts } = require("./run_browser.js");
+const {
+  handleMainError,
+  launchBrowser,
+  reportFailures,
+  runParts,
+  selectParts,
+} = require("./run_browser.js");
 
 async function check(page) {
   await page.goto(require("node:url").pathToFileURL(__filename).href);
@@ -47,21 +53,16 @@ async function main() {
   }
   const selected = selectParts(PARTS, args);
   const browser = await launchBrowser();
-  const failures = [];
+  let failures;
   try {
-    for (const part of selected) {
+    failures = await runParts(selected, async part => {
       const context = await browser.newContext();
       try {
         await part.run(await context.newPage());
-        console.log("PASS", part.name);
-      } catch (e) {
-        const message = e.message || String(e);
-        failures.push({name: part.name, message});
-        console.error("FAIL", part.name + ":", message);
       } finally {
         await context.close();
       }
-    }
+    });
   } finally {
     await browser.close();
   }
@@ -71,5 +72,5 @@ async function main() {
 module.exports = { PARTS };
 
 if (require.main === module) {
-  main().catch(e => { console.error(e); process.exitCode = 1; });
+  main().catch(handleMainError);
 }
