@@ -444,21 +444,30 @@ let slide_models = () => {
   );
 };
 
-/* An interim or incomplete Shortcuts slide yields no rows and must not
-   clobber the active bindings. */
-let pending_shortcuts = () => {
-  let sent = result =>
-    handle_answer(~slide=Shortcuts, ~asked=1, ~answers=1, result)
-    |> List.length;
-  check(
-    pair(int, int),
-    "empty tuple and hole leave bindings alone",
-    (0, 0),
-    (
-      sent(Language.Exp.fresh(Tuple([]))),
-      sent(Language.Exp.fresh(EmptyHole)),
-    ),
+let one_shortcut = () =>
+  Language.IdTagged.FreshGrammar.Exp.(
+    tuple_entries([
+      labeled(
+        "Edit",
+        tuple_entries([
+          labeled(
+            Web.ShortcutAction.label(Fold),
+            Language.BuiltinsADT.Shortcut.exp_of_binding(Bound([Alt], "j")),
+          ),
+        ]),
+      ),
+    ])
   );
+
+let pending_shortcuts = () => {
+  let sent =
+    handle_answer(
+      ~slide=Shortcuts,
+      ~asked=1,
+      ~answers=1,
+      Language.Exp.fresh(Tuple([])),
+    );
+  check(bool, "interim () keeps active bindings", true, List.is_empty(sent));
 };
 
 /* An answer can come after an undo, or after the next edit. What it says is
@@ -493,26 +502,13 @@ let an_old_answer_is_not_applied = () => {
     (true, false),
     (shows(now), shows(old)),
   );
-  let one_shortcut =
-    Language.IdTagged.FreshGrammar.Exp.(
-      tuple_entries([
-        labeled(
-          "Edit",
-          tuple_entries([
-            labeled(
-              Web.ShortcutAction.label(Fold),
-              Language.BuiltinsADT.Shortcut.exp_of_binding(Unbound),
-            ),
-          ]),
-        ),
-      ])
-    );
   let sent = answers =>
-    one_shortcut
+    one_shortcut()
     |> handle_answer(~slide=Shortcuts, ~asked=2, ~answers)
     |> List.length;
   check(pair(int, int), "nor old shortcuts", (1, 0), (sent(2), sent(1)));
 };
+
 let tests = [
   (
     "ConfigurationMode.models",

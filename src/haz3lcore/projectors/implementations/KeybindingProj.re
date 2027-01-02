@@ -109,13 +109,6 @@ module M: Projector = {
     | Shift => "Shift"
     };
 
-  /* Canonical order, so the same chord always reads the same way. */
-  let ordered_mods = (mods: list(S.key_mod)): list(S.key_mod) =>
-    List.filter(
-      ~f=m => List.mem(mods, m, ~equal=S.equal_key_mod),
-      S.all_key_mods,
-    );
-
   /* One description of the caps, so the rendered widget and the width the
      editor reserves for it cannot disagree — they did, and a 3-character cap
      like F12 pushed the clear button onto a second line. */
@@ -125,7 +118,7 @@ module M: Projector = {
     | Bound(mods, key) =>
       List.map(
         ~f=m => (mod_symbol(m), "kbd-mod", mod_tooltip(m)),
-        ordered_mods(mods),
+        S.ordered_mods(mods),
       )
       @ [(S.symbol(key), "", "")]
     };
@@ -208,41 +201,6 @@ module M: Projector = {
       SetSyntax(info.utility.exp_to_seg(~inline=true, S.exp_of_binding(b))),
     );
 
-  /* The physical key, normalised to what hotkeys-js expects. Modifier-only
-     presses yield None so holding ⌘ alone does not commit a binding. On macOS,
-     Option replaces KeyboardEvent.key with a composed character (or "Dead" for
-     accent keys), which hotkeys-js cannot match by keyCode; recover the base
-     key name from KeyboardEvent.code instead. */
-  let key_name_of = (key: Key.t): option(string) => {
-    let raw =
-      switch (key.key) {
-      | D(k) => k
-      | U(k) => k
-      };
-    switch (raw) {
-    | "Control"
-    | "Shift"
-    | "Alt"
-    | "Meta" => None
-    | "ArrowUp" => Some("up")
-    | "ArrowDown" => Some("down")
-    | "ArrowLeft" => Some("left")
-    | "ArrowRight" => Some("right")
-    | " " => Some("space")
-    | k =>
-      switch (key.sys, key.alt) {
-      | (Mac, Down) =>
-        switch (Key.name_of_code(key.code)) {
-        | Some(name) => Some(name)
-        | None => String.equal(k, "Dead") ? None : Some(String.lowercase(k))
-        }
-      | (Mac, Up)
-      | (PC, Up | Down) =>
-        String.equal(k, "Dead") ? None : Some(String.lowercase(k))
-      }
-    };
-  };
-
   /* What the widget currently shows: a capture in progress wins over what
      the syntax holds, since the syntax is not written until capture ends. */
   let shown_binding = (model, info): S.binding =>
@@ -271,13 +229,9 @@ module M: Projector = {
         Prevent_default,
       ])
     | _ =>
-      switch (key_name_of(key)) {
-      | Some(name) =>
-        Many([
-          local(Captured(S.Bound(Key.mods(key), name))),
-          Stop_propagation,
-          Prevent_default,
-        ])
+      switch (S.binding_of_key(key)) {
+      | Some(binding) =>
+        Many([local(Captured(binding)), Stop_propagation, Prevent_default])
       /* A bare modifier: swallow it so it neither escapes to the editor nor
          clears what is already shown. */
       | None => Many([Stop_propagation, Prevent_default])

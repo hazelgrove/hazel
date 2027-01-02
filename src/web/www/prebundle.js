@@ -25,6 +25,9 @@ NinjaKeys.prototype.close = function (...args) {
   return result;
 };
 
+// One keydown belongs to the palette or to one action, even across listeners.
+const handledShortcuts = new WeakSet();
+
 // This is the default behavior for the hotkeys module but I'm overriding it for the
 // ninja-keys command palette (which lives inside a shadow DOM).
 hotkeys.filter = event => {
@@ -45,16 +48,23 @@ hotkeys.filter = event => {
   // the arrow/enter keys navigate it.
   const inNinjaKeys = path.some(el => el && el.tagName === 'NINJA-KEYS');
   if (inNinjaKeys) {
+    // Enter can close the palette before the action listeners see this event.
+    handledShortcuts.add(event);
     return ['Escape', 'Enter', 'ArrowUp', 'ArrowDown', 'Backspace', 'Tab'].includes(event.key);
   }
+
+  // ninja-keys opens the palette by key code, even when KeyK types л.
+  // Reserve that event before the wildcard can run a literal shortcut.
+  const opensPalette = Boolean(event.metaKey) !== Boolean(event.ctrlKey)
+    && !event.shiftKey && !event.altKey
+    && (event.keyCode || event.which || event.charCode) === 75;
+  if (opensPalette) handledShortcuts.add(event);
 
   // The user's keys for Undo and Redo work in the text of a projector and on a
   // dropdown (NinjaKeys.accepts), but the key that opens the palette does not:
   // Ctrl+K edits text on a Mac. The classes here are those of
   // JsUtil.text_projector_selector.
   if (target.closest?.('.text-projector-input, .cp-text, select')) {
-    const opensPalette = (event.metaKey || event.ctrlKey)
-      && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'k';
     return !opensPalette;
   }
 
@@ -70,9 +80,10 @@ hotkeys.filter = event => {
   return flag;
   };
 
-// Different key names in a hand-written slide (e.g. Enter and Return)
-// can match the same native event even after resolving duplicate chords.
-const handledShortcuts = new WeakSet();
+// hotkeys-js parses some symbols as patterns and guesses keyCode from
+// character codes for others (e.g. ! becomes PageUp). Match symbols and
+// non-ASCII characters literally. ⇪ is the library's named CapsLock alias.
+const literalKey = /[^a-zA-Z0-9⇪]$/u;
 
 // ninja-keys binds a hotkeys-js handler for every hotkeyed action each time
 // `data` is set, which is on every render, and never releases it (#2586).
@@ -85,15 +96,33 @@ NinjaKeys.prototype.update = function (changedProperties) {
     this._flatData = this._flattern(this.data);
     if (!this.disableHotkeys) {
       this._boundKeys ??= new Set();
-      for (const hotkey of this._flatData.flatMap(a => [a.hotkey, a.alias])) {
+      const keys = this._flatData.flatMap(a => [a.hotkey, a.alias])
+        .map(key => literalKey.test(key) ? '*' : key);
+      if (this.data.mac) keys.push('*');
+      for (const hotkey of keys) {
         if (!hotkey || this._boundKeys.has(hotkey)) continue;
         this._boundKeys.add(hotkey);
         hotkeys(hotkey, (event) => {
           // The palette's own keys go through hotkeys.filter while it is
           // open, and one of them, Shift+Tab, is also an action's hotkey.
           if (this.visible || handledShortcuts.has(event)) return;
+          let chord = hotkey;
+          if (hotkey === '*') {
+            const option = this.data.mac && event.altKey;
+            if (!option && !literalKey.test(event.key)) return;
+            chord = this.data.characterChord(event);
+            if (!chord) return;
+            // The wildcard runs first. An Option character must never
+            // fall through to an unrelated keyCode on a different layout.
+            if (option) handledShortcuts.add(event);
+          }
           for (const action of this._flatData) {
-            if ((action.hotkey !== hotkey && action.alias !== hotkey) || !action.accepts(event)) continue;
+            // Match the recorder's String.lowercase and the resolver's
+            // String.Caseless: only ASCII folds. В and в are distinct keys.
+            const matches = action.hotkey === chord || (hotkey === '*'
+              ? action.hotkey?.replace(/[A-Z]/g, c => c.toLowerCase()) === chord
+              : action.alias === chord);
+            if (!matches || !action.accepts(event)) continue;
             handledShortcuts.add(event);
             event.preventDefault();
             if (action.handler) action.handler(action);

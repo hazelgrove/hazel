@@ -1049,6 +1049,11 @@ module View = {
     let log_count = LogCount.get();
     let globals = {
       ...globals,
+      has_shortcut:
+        NinjaKeys.has_shortcut(
+          ~overrides=globals.settings.shortcut_overrides,
+          cursor.contextual_actions,
+        ),
       inject_global: x => inject(Globals(x)),
       export_submission: Store.export_submission(~get_log_and, model),
       get_log_count: _ =>

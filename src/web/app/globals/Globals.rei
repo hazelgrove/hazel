@@ -68,6 +68,8 @@ module Model: {
     settings: Settings.t,
     live: Live.t,
     color_highlights: option(ColorSteps.colorMap),
+    /* The shortcuts offered by the current cursor, supplied by Page.View. */
+    has_shortcut: string => bool,
     inject_global: Action.t => Ui_effect.t(unit),
     get_log_count: (int => unit) => unit,
     export_submission: (~filename: string) => unit,

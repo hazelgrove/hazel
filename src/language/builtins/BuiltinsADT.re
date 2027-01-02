@@ -759,6 +759,34 @@ module Shortcut = {
 
   /* ---- Resolution: the ONLY place the platform is consulted ---- */
 
+  /* Recording, yielding a character in the editor and dispatching it must
+     agree. Option can compose a different character or a dead key. Use the
+     physical name where known and the reported character elsewhere. */
+  let binding_of_key = (key: Util.Key.t): option(binding) => {
+    let bind = name => Some(Bound(Util.Key.mods(key), name));
+    switch (key.key) {
+    | U(_)
+    | D("Control" | "Shift" | "Alt" | "Meta") => None
+    | D("ArrowUp") => bind("up")
+    | D("ArrowDown") => bind("down")
+    | D("ArrowLeft") => bind("left")
+    | D("ArrowRight") => bind("right")
+    | D(" ") => bind("space")
+    | D(raw) =>
+      let physical =
+        switch (key.sys, key.alt) {
+        | (Mac, Down) => Util.Key.name_of_code(key.code)
+        | (Mac, Up)
+        | (PC, Up | Down) => None
+        };
+      switch (physical) {
+      | Some(name) => bind(name)
+      | None =>
+        String.equal(raw, "Dead") ? None : bind(String.lowercase(raw))
+      };
+    };
+  };
+
   let string_of_key_mod = (m: key_mod): string =>
     switch (m) {
     | Meta => Util.Os.is_mac^ ? "cmd" : "ctrl"
@@ -768,19 +796,21 @@ module Shortcut = {
     | Alt => "alt"
     };
 
-  /* Canonical modifier order so a rendered chord is stable; hotkeys-js
-     compares sorted key codes, so the order is display only. */
-  let string_of_chord = (mods: list(key_mod), key: string): string => {
-    let ordered =
-      List.filter(
-        ~f=m => List.mem(mods, m, ~equal=equal_key_mod),
-        all_key_mods,
-      );
+  /* Two portable and literal modifiers may resolve to the same key. Keep
+     the portable one for the widget's tooltip without rewriting the slide. */
+  let ordered_mods = (mods: list(key_mod)): list(key_mod) =>
+    List.filter_map(["cmd", "ctrl", "alt", "shift"], ~f=name =>
+      List.find(all_key_mods, ~f=m =>
+        String.equal(name, string_of_key_mod(m))
+        && List.mem(mods, m, ~equal=equal_key_mod)
+      )
+    );
+
+  let string_of_chord = (mods: list(key_mod), key: string): string =>
     String.concat(
       ~sep="+",
-      List.map(~f=string_of_key_mod, ordered) @ [key],
+      List.map(~f=string_of_key_mod, ordered_mods(mods)) @ [key],
     );
-  };
 
   let string_of_binding = (b: binding): option(string) =>
     switch (b) {

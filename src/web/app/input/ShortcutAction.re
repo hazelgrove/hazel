@@ -504,12 +504,38 @@ let default_hotkey = (a: t): option(string) =>
 /* A slide can be incomplete. Give its first explicit assignment priority
    over later rows and over defaults for missing rows. Ignore unknown names. */
 let known = List.map(all, ~f=label) |> Set.of_list((module String));
-let explicit_owner = (~overrides, key) =>
+/* The named keys with two spellings in hotkeys-js. Compare both before
+   registration, so the order in which the listeners were installed is immaterial. */
+let alias = chord => {
+  let (prefix, key) =
+    switch (String.rsplit2(chord, ~on='+')) {
+    | None => ("", chord)
+    | Some((mods, key)) => (mods ++ "+", key)
+    };
+  List.find_map(
+    [
+      ("enter", "return"),
+      ("escape", "esc"),
+      ("delete", "del"),
+      ("insert", "ins"),
+      ("capslock", {js|⇪|js}),
+    ],
+    ~f=((name, other)) =>
+    String.Caseless.equal(name, key)
+      ? Some(prefix ++ other)
+      : String.Caseless.equal(other, key) ? Some(prefix ++ name) : None
+  );
+};
+let explicit_owner = (~overrides, key) => {
+  let other = alias(key);
+  let matches = k =>
+    String.Caseless.equal(key, k)
+    || Option.exists(other, ~f=String.Caseless.equal(k));
   List.find_map(overrides, ~f=((name, binding)) =>
-    Option.exists(binding, ~f=String.Caseless.equal(key))
-    && Set.mem(known, name)
+    Option.exists(binding, ~f=matches) && Set.mem(known, name)
       ? Some(name) : None
   );
+};
 
 let resolve = (~overrides, a) => {
   let name = label(a);

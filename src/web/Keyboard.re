@@ -23,24 +23,16 @@ let mouse_modifier_chunk =
 let kbd_default_chunk: Action.chunkiness = ByChar;
 let kbd_modifier_chunk: Action.chunkiness = BySmart;
 
-let is_configured_option_shortcut = (~overrides, ~code, mods, key) => {
-  let names = [key] @ Option.to_list(Key.name_of_code(code));
-  let chords = List.map(~f=ShortcutAction.S.string_of_chord(mods), names);
-  List.exists(ShortcutAction.all, ~f=action =>
-    ShortcutAction.hotkey(~overrides, action)
-    |> Option.exists(~f=hotkey =>
-         List.exists(chords, ~f=String.Caseless.equal(hotkey))
-       )
-  );
-};
+let is_reserved_option_shortcut = (~has_shortcut, key: Key.t): bool =>
+  ShortcutAction.S.binding_of_key(key)
+  |> Option.bind(~f=ShortcutAction.S.string_of_binding)
+  |> Option.exists(~f=has_shortcut);
 
 /* Keys fixed in the code editor. One handled here never reaches the command
    palette's hotkeys, so an action whose key the user can rebind must not have
    that key here: ShortcutAction and the Shortcuts slide would no longer
    decide it. */
-let handle_key_event =
-    (~overrides: list((string, option(string)))=[], k: Key.t)
-    : option(Action.t) => {
+let handle_key_event = (~has_shortcut=_ => false, k: Key.t): option(Action.t) => {
   let now = (a: Action.t) => Some(a);
   let def = kbd_default_chunk;
   let modif = kbd_modifier_chunk;
@@ -122,15 +114,17 @@ let handle_key_event =
   | (Mac, Some(([Alt, Shift], "ArrowDown")))
   | (PC, Some(([Meta, Shift], "ArrowDown"))) =>
     now(Select(Resize(Vertical(Down, modif))))
-  | (Mac, Some((([Alt] | [Alt, Shift]) as mods, key)))
-      when is_configured_option_shortcut(~overrides, ~code=k.code, mods, key) =>
+  | (Mac, Some(([Alt] | [Alt, Shift], _)))
+      when is_reserved_option_shortcut(~has_shortcut, k) =>
     None
   | _ when Key.types_character(k) =>
-    /* Preserve the original grapheme, unless Option names a configured action. */
+    /* Preserve the original grapheme, unless Option names an offered shortcut. */
     switch (k.key) {
     | D(text) => now(Insert(text))
     | U(_) => None
     }
+  /* The editor claims only the chords above. Every other one, and every
+     key-up, must go on to the page and the palette's hotkeys. */
   | _ => None
   };
 };

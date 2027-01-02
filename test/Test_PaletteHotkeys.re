@@ -50,15 +50,39 @@ let harness =
 |};
 
 /* An element with the focus, as JsUtil.from_probe sees it */
-let target = (~in_probe: bool): Js.Unsafe.any => {
+let target_with_id = (~in_probe: bool, id): Js.Unsafe.any => {
+  let get_attribute = name =>
+    String.equal(Js.to_string(name), "data-probe-id")
+      ? Js.Opt.option(
+          Option.map(id, ~f=id => Js.string(Util.Id.to_string(id))),
+        )
+      : Js.null;
+  let sample =
+    Js.Unsafe.obj([|
+      ("getAttribute", Js.Unsafe.inject(Js.wrap_callback(get_attribute))),
+    |]);
   let closest = selector =>
     in_probe
     && String.equal(Js.to_string(selector), ".live-offside[tabindex]")
-      ? Js.some(Js.Unsafe.obj([||])) : Js.null;
+      ? Js.some(sample) : Js.null;
   Js.Unsafe.obj([|
     ("closest", Js.Unsafe.inject(Js.wrap_callback(closest))),
   |]);
 };
+
+let target = (~in_probe) => target_with_id(~in_probe, None);
+
+let load = () => Test_BrowserCheck.run_prebundle(harness);
+let set_data = (js, data): unit =>
+  Js.Unsafe.meth_call(js, "refresh", [|data|]);
+let send = (js, key, target) =>
+  Js.to_bool(
+    Js.Unsafe.meth_call(
+      js,
+      "press",
+      [|Js.Unsafe.inject(Js.string(key)), target|],
+    ),
+  );
 
 type palette = {
   /* Gives it these actions, each with its key */
@@ -71,9 +95,8 @@ type palette = {
 };
 
 let mk_palette = (): palette => {
-  let js = Test_BrowserCheck.run_prebundle(harness);
+  let js = load();
   let ran = ref([]);
-  let call = (name, args) => Js.Unsafe.meth_call(js, name, args);
   let refreshes = ref(0);
   {
     refresh: actions => {
@@ -90,21 +113,15 @@ let mk_palette = (): palette => {
         );
       let overrides =
         List.map(~f=((a, key)) => (A.label(a), key), actions);
-      call(
-        "refresh",
-        [|Web.NinjaKeys.data(~overrides, List.map(~f=item, actions))|],
+      set_data(
+        js,
+        Web.NinjaKeys.data(~overrides, List.map(~f=item, actions)),
       );
     },
-    records: () => call("records", [||]),
+    records: () => Js.Unsafe.meth_call(js, "records", [||]),
     press: (~in_probe=false, key) => {
       ran := [];
-      let kept =
-        Js.to_bool(
-          call(
-            "press",
-            [|Js.Unsafe.inject(Js.string(key)), target(~in_probe)|],
-          ),
-        );
+      let kept = send(js, key, target(~in_probe));
       (ran^, kept);
     },
   };

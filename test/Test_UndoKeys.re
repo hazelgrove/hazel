@@ -108,6 +108,7 @@ let hotkeys_hear = () => {
         Js.Unsafe.obj([|
           ("target", target(part)),
           ("key", Js.Unsafe.inject(Js.string(key))),
+          ("keyCode", Js.Unsafe.inject(String.equal(key, "u") ? 85 : 75)),
           ("ctrlKey", Js.Unsafe.inject(Js._true)),
         |]),
       |],
@@ -118,6 +119,12 @@ let hotkeys_hear = () => {
     ~f=part => {
       check(bool, part ++ ", Ctrl+U", true, hears(part, "u"));
       check(bool, part ++ ", Ctrl+K", false, hears(part, "k"));
+      check(
+        bool,
+        part ++ ", Ctrl+K on Cyrillic",
+        false,
+        hears(part, {js|л|js}),
+      );
     },
   );
   check(bool, "another text field", false, hears(".chat-input", "u"));

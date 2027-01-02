@@ -1710,6 +1710,7 @@ let key_handler =
     Many([
       local(ResetSettings),
       parent(SampleFocus(Reset)),
+      Stop_propagation,
       Prevent_default,
     ]);
   | (_, Some(([], "Escape"))) when drawer_mode_active =>
@@ -2110,6 +2111,11 @@ let live_offside_view =
         is_cursor_aligned ? "true" : "false",
       ),
       Attr.tabindex(0),
+      /* Tab can reach another cell without a pointer or arrow event.
+         Select its editor before the palette handles the next key. */
+      Attr.on_focus_js_of_ocaml(_ =>
+        ctx.editor_active ? Effect.Ignore : ctx.parent(FocusById(id))
+      ),
       Attr.on_keydown_js_of_ocaml(
         key_handler(ctx, ~id, ~drawer_mode_active, local),
       ),
