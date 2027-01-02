@@ -62,6 +62,7 @@ module Set: {
 
   let mem: (t, Key.t) => bool;
   let add: (t, Key.t) => t;
+  let diff: (t, t) => t;
   let is_subset: (t, ~of_: t) => bool;
   let is_empty: t => bool;
   let to_list: t => list(Key.t);

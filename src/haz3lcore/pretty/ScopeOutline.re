@@ -47,31 +47,27 @@ let is_module = (ctx, entry: Ctx.entry) =>
    matching module itself retains its entire subtree for later disclosure.
    Two modules can share one signature, and what each keeps names the types
    of that module by its own path. So only a signature proven to have no
-   match without cutting off an enclosing cycle is remembered. */
+   match without cutting off an enclosing cycle is remembered. With what is
+   found, [inside] gives the enclosing sites at which it was cut off. */
 let search = (~reveal=?, ~ctx, ~query) => {
   let query = String.lowercase(query);
   let matches = s =>
     String.is_substring(String.lowercase(s), ~substring=query);
   let results = ObjectTable.create();
   let unmatched = ObjectTable.create();
-  let rec inside = (parents, self, typ: Typ.t): (option(Typ.t), list(Id.t)) =>
+  let rec inside = (parents, self, typ: Typ.t): (option(Typ.t), Id.Set.t) =>
     switch (signature(ctx, typ)) {
-    | None => (None, [])
+    | None => (None, Id.Set.empty)
     | Some(s) when Option.is_some(ObjectTable.find(unmatched, s)) => (
         None,
-        [],
+        Id.Set.empty,
       )
     | Some(s) =>
       let head = Typ.is_sig(typ) ? None : Typ.recursive_site(ctx, typ);
       let repeated =
         Option.exists(head, ~f=h => List.mem(parents, h, ~equal=Id.equal));
       let parents = Option.to_list(head) @ parents;
-      let cut = ref(repeated ? Option.to_list(head) : []);
-      let add_cut = ids =>
-        cut :=
-          List.fold(ids, ~init=cut^, ~f=(acc, id) =>
-            List.mem(acc, id, ~equal=Id.equal) ? acc : [id, ...acc]
-          );
+      let cut = ref(Id.Set.empty);
       let select = item =>
         switch (Sig.declared_by(item)) {
         | Some((name, _)) when matches(name) => Some(item)
@@ -80,7 +76,7 @@ let search = (~reveal=?, ~ctx, ~query) => {
           Sig.typ_of_item(item)
           |> Option.bind(~f=child => {
                let (found, child_cut) = inside(parents, path, child);
-               add_cut(child_cut);
+               cut := Id.Set.union_list([cut^, child_cut]);
                found;
              })
           |> Option.map(~f=t => Sig.map_typ(_ => t, item));
@@ -94,13 +90,11 @@ let search = (~reveal=?, ~ctx, ~query) => {
         };
       switch (List.filter_map(items, ~f=select)) {
       | [] =>
-        let outside =
-          switch (repeated, head) {
-          | (false, Some(h)) => List.filter(cut^, ~f=id => !Id.equal(id, h))
-          | (true, Some(_) | None)
-          | (false, None) => cut^
-          };
-        if (List.is_empty(outside)) {
+        /* A site is searched whole where it first occurs, so a cut at
+           the same site further in leaves nothing out of it. */
+        let here = Id.Set.of_list(Option.to_list(head));
+        let outside = repeated ? here : Id.Set.diff(cut^, here);
+        if (Id.Set.is_empty(outside)) {
           ObjectTable.set(unmatched, s, ());
         };
         (None, outside);
@@ -109,7 +103,7 @@ let search = (~reveal=?, ~ctx, ~query) => {
         Option.iter(reveal, ~f=ids =>
           ids := Id.Set.add(ids^, Typ.rep_id(filtered))
         );
-        (Some(filtered), []);
+        (Some(filtered), Id.Set.empty);
       };
     };
   entries =>
