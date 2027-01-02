@@ -688,7 +688,7 @@ let rec get_num_of_functions = (e: t) =>
     };
   };
 
-let (replace_all_ids, replace_all_ids_typ) = {
+let (replace_all_ids, replace_all_ids_typ, freshen_pattern) = {
   /* fresh ids, implicit nodes staying implicit (Id.derive_implicit);
      keep the lexeme (hole flavor, unknown-op tokens) and a type's names,
      so re-idded results still display faithfully. Secondary and
@@ -828,6 +828,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
         ~f_eq=fresh,
         ty,
       ),
+    pat => Pat.map_term(~f_pat=fresh_pat, ~f_typ=(_, ty) => ty, pat),
   );
 };
 
