@@ -51,6 +51,7 @@ let implicit_unit_arg = (): t => {
 let is_implicit_unit_arg = (ty: t) =>
   switch (ty.term) {
   | Prod([]) => Id.is_nullary_ap_flag(IdTagged.ids(ty))
+  /* Only an empty product can carry the nullary application marker. */
   | _ => false
   };
 
