@@ -1851,6 +1851,30 @@ let definition_openers = {
       test_case("delete empty let after if-else matches fresh", `Quick, () =>
         deleted_opener_in(~prefix="if a then 1 else ", "let", " = in")
       ),
+      test_case("delete empty let before case rule matches fresh", `Quick, () =>
+        deleted_opener_in(
+          ~prefix="case x | 1 => ",
+          "let",
+          " = in | 2 => 2 end",
+        )
+      ),
+      test_case("delete empty let without equals matches fresh", `Quick, () =>
+        deleted_opener("let", " in")
+      ),
+      test_case(
+        "delete empty let without equals after binary plus matches fresh",
+        `Quick,
+        () =>
+        deleted_opener_in(~prefix="1 + ", "let", " in")
+      ),
+      test_case("restore occupied let without equals", `Quick, () =>
+        check(
+          string_testable,
+          "offer let and equals",
+          "let+=",
+          probe_ins(delete_keyword("let", " x in")),
+        )
+      ),
       test_case(
         "delete empty let in labeled tuple entry matches fresh", `Quick, () =>
         deleted_opener_in(~prefix="(a = ", "let", " = in)")
@@ -1982,6 +2006,7 @@ let definition_openers = {
           ("let", " = ^^fold(?; 1) in"),
           ("let", " = ^^fold(let x = 1 in x) in"),
           ("let", " = ^^fold(fun x -> ?) in"),
+          ("let", " ^^fold(1) = in"),
           ("let", " = let a = 1 in ? in"),
           ("let", " = in let a = 1 in a"),
           ("let", " x : ? = in"),
