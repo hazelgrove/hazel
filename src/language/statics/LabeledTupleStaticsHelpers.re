@@ -139,7 +139,12 @@ let asks_for_labels = (ctx: Ctx.t, ana: Typ.t): bool => {
         !Typ.is_open_entry(entry) || go(TupleEntry.value(entry))
       )
     | List(ty) => go(ty)
-    | Arrow(ty_in, ty_out) => go(ty_in) || go(ty_out)
+    | Arrow(ty_in, ty_out) =>
+      switch (TypWalk.parameter(ty_in)) {
+      | None => go(ty_in) || go(ty_out)
+      | Some((x, node, input)) =>
+        go(input) || go_in(Typ.under_argument(ctx, x, node, input), ty_out)
+      }
     | Poly(tpat, body)
     | TypAbs(tpat, body) => under(tpat, body)
     | Sum(m) =>

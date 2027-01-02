@@ -2442,6 +2442,27 @@ let partial_application_labels =
     )
   );
 
+let dependent_result_asks_for_labels =
+  Alcotest.(
+    test_case(
+      "a dependent arrow result exposing labels still asks for labels",
+      `Quick,
+      () => {
+        let src = "let apply : ((m : { type T = (x = Int, y = Int) }) -> m.T, Int) -> ? = fun (f, _) -> f in apply(_, 0)";
+        let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
+        let (_, elab) = StandaloneProgram.statics_and_elab(exp);
+        let has_cast =
+          switch (elab.term) {
+          | Let(_, _, { term: Asc({ term: DeferredAp(_), _ }, _), _ }) =>
+            true
+          /* Without asks_for_labels seeing m.T, the partial application is uncast. */
+          | _ => false
+          };
+        check(bool, src, true, has_cast);
+      },
+    )
+  );
+
 /* A cast is only for what a pattern binds, so where it binds nothing the
    elaboration has none, and none is missing. */
 let parameter_binding_nothing =
@@ -2570,6 +2591,7 @@ let tests = (
     missing_cast_in_fixpoint,
     label_from_the_type,
     partial_application_labels,
+    dependent_result_asks_for_labels,
     labels_of_the_type_only,
     unfolded_beside_an_entry,
     members_left_out,
