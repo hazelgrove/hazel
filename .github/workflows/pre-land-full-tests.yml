@@ -13,9 +13,43 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Our machines take the four parts if four of them are idle. A trial merge of
+  # the landing queue may hold code of a fork unless its name says own-.
+  # Re-runs use GitHub's machines.
+  plan:
+    name: Choose machines
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      runs-on: ${{ steps.pick.outputs.runs-on }}
+    steps:
+      - name: Checkout the scripts
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Choose runner
+        id: pick
+        if: >-
+          ${{ github.run_attempt == 1 && github.ref != 'refs/heads/dev' &&
+              (!startsWith(github.ref, 'refs/heads/mm/queue/') || startsWith(github.ref, 'refs/heads/mm/queue/own-')) }}
+        continue-on-error: true
+        uses: actions/github-script@v7
+        env:
+          RUNNER_CHECK_TOKEN: ${{ secrets.RUNNER_CHECK_TOKEN }}
+        with:
+          script: |
+            await require('./.github/scripts/choose-runner.js').run({ context, core, kind: 'full', needed: 4 });
+
   checks:
+    needs: plan
+    if: ${{ !cancelled() }}
     uses: ./.github/workflows/checks.yml
     with:
+      full-runs-on: ${{ needs.plan.outputs.runs-on || '["ubuntu-24.04-arm"]' }}
       run-static: false
       run-fast: false
       run-full: true
