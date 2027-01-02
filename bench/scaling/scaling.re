@@ -161,9 +161,6 @@ let known: list(exception_) = {
     hold(2., Parse, ["nested derivations"]),
     /* Each T_i is looked up through the whole chain of aliases before it. */
     hold(2., Statics, ["type chain"]),
-    /* Checking a match for exhaustive and redundant rules goes through all of
-       them for each constructor (Coverage.check_matrix). */
-    hold(2., Statics, ["sum type"]),
     /* The source has n² dots. The labels offered at them, and the shape
        of the product, are shared by all the uses of its name. */
     hold(
@@ -744,6 +741,29 @@ let nested_members = n => {
   [nest(n, token(Exp, "1")), space(), token(Exp, "+"), space(), bracket];
 };
 
+/* Check coverage alone. In whole-program statics, other work can hide a
+   quadratic walk. Each C_i occurs twice, and all the branches must share
+   the same second column's table. */
+let coverage_work = n => {
+  let names = List.init(n, i => "C" ++ string_of_int(i));
+  let arg = Some(Typ.temp(Atom(Bool)));
+  let variant = c =>
+    ConstructorMap.Variant(c, ConstructorMap.empty_variant_ann, arg);
+  let sum = Typ.temp(Sum(List.map(variant, names)));
+  let pair = Typ.temp(Prod([Unlabeled(sum), Unlabeled(sum)]));
+  let arms =
+    List.concat_map(
+      c => {
+        open Coverage.Constraint;
+        let arm = b => Tuple([Ap(c, Some(b)), Ap(c, Some(Truth))]);
+        [arm(true_), arm(false_)];
+      },
+      names,
+    );
+  skip_uncounted();
+  snd(count(() => Coverage.check(arms, pair)));
+};
+
 /* Moving between a list and the next row must cost at most a linear
    pass in either direction. Keep the semantic and drawing work outside. */
 let list_clicks = (~parse, ~sep, n) => {
@@ -1046,6 +1066,8 @@ let export_work = (~signed, n) => {
 
 let () =
   switch (List.tl(Array.to_list(Sys.argv))) {
+  | ["--coverage", n] =>
+    Printf.printf("%s %.0f\n", n, coverage_work(int_of_string(n)))
   | ["--list"] =>
     self_test();
     /* The graph module must take the batch path. Typing its characters
@@ -1094,6 +1116,10 @@ let () =
       [("exported_names", false, 8.), ("pattern expectations", true, 5.)],
     );
     check_constant("Finding the first occurrence in a proof", proof_work);
+    check_linear(
+      "Checking pairs of constructors",
+      List.map(coverage_work, [64, 128, 256]),
+    );
     check_read(
       "unfinished definitions",
       open_definitions,
@@ -1107,6 +1133,8 @@ let () =
   | [name] => check(~verbose=false, name)
   | []
   | [_, _, ..._] =>
-    prerr_endline("usage: scaling.bc.js --list | [--verbose] FAMILY");
+    prerr_endline(
+      "usage: scaling.bc.js --list | --coverage N | [--verbose] FAMILY",
+    );
     exit(2);
   };

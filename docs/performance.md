@@ -319,6 +319,13 @@ The same limit applies to saving and looking up the first occurrence of
 And reading `n` definitions that all lack their `in`, as after an edit, must
 grow like `n`: the families hold finished programs only.
 
+The runner also isolates pattern coverage from the rest of statics. For
+each of `n` constructors it checks two arms, `(Ci(true), Ci(_))` and
+`(Ci(false), Ci(_))`. Rebuilding the second column's table for every
+first constructor would make this quadratic.
+To print the block count for one size after building the scaling bundle, run
+`node -r ./bench/scaling/count_work.js _build/default/bench/scaling/scaling.bc.js --coverage 128`.
+
 **The growth rate** is the `k` for which `a + b * n^k` passes through the last
 three sizes. Including the fixed cost `a` lets small programs show their growth.
 The fit compares successive increases. A final increase of at most 1% counts

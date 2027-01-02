@@ -2425,6 +2425,34 @@ let float_ctr_decoding_tests = [
   ),
 ];
 
+/* Although Void has no values, the checker keeps the first A arm and
+   marks the repeated A arm. Together A and B cover a later wildcard. */
+let empty_argument_redundant = {
+  open Coverage;
+  let variant = (ctr, arg) =>
+    ConstructorMap.Variant(ctr, ConstructorMap.empty_variant_ann, arg);
+  let void = Typ.temp(Sum([]));
+  let typ = Typ.temp(Sum([variant("A", Some(void)), variant("B", None)]));
+  let a = Constraint.Ap("A", Some(Truth));
+  let b = Constraint.Ap("B", None);
+  let redundant = (name, pats, expected) =>
+    Alcotest.check(
+      list(int),
+      name,
+      expected,
+      Coverage.check(pats, typ).redundant_rows,
+    );
+  test_case(
+    "Redundant rules for a constructor of an empty type",
+    `Quick,
+    () => {
+      redundant("A, A, B", [a, a, b], [1]);
+      redundant("B, A, A", [b, a, a], [2]);
+      redundant("A, B, _", [a, b, Truth], [2]);
+    },
+  );
+};
+
 /* With no arms, use the type alone to name a missing pattern. */
 let empty_case_tests = {
   open IdTagged.FreshGrammar.Pat;
@@ -2643,6 +2671,7 @@ let tests = (
     parameterized_recursive_self_ref_exhaustive,
     missing_case_of_recursive_types,
     regression_2074_tuplabel_emptyhole_label,
+    empty_argument_redundant,
   ]
   @ unknown_scrutinee_tests
   @ float_ctr_decoding_tests
