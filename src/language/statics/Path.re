@@ -1454,9 +1454,17 @@ type ending = {
 };
 
 let result =
-    (~ctx, ~only_type, ~ana, ~expected, ~typ as typ_of_all, k: Known.t)
+    (
+      ~ctx,
+      ~inner=ctx,
+      ~only_type,
+      ~ana,
+      ~expected,
+      ~typ as typ_of_all,
+      k: Known.t,
+    )
     : ending => {
-  let from_inside = from_inside(ctx, ~ana);
+  let from_inside = from_inside(inner, ~ana);
   let own_in = tys =>
     List.concat_map(tys, ~f=TypWalk.hidden_in) |> names |> from_inside;
   let typ = (~left=?, ty) => {
