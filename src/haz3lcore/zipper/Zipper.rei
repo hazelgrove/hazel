@@ -10,6 +10,8 @@ let hole_markers:
   (~protect: Util.Id.t => bool, ~added: Util.Id.t => bool=?, unit) =>
   (Piece.t => Piece.t, t => t);
 let has_manual: (t, Util.Id.t) => bool;
+let restore_pinned_hole: (t, Util.Id.t, Segment.t) => Segment.t;
+let regrout_segment: (Refractors.t, Segment.t) => Segment.t;
 let regrout: (~grout_id: Util.Id.t=?, Util.Direction.t, t) => t;
 let remold: (t, ~root: Sort.t) => t;
 let remold_regrout: (Util.Direction.t, t, ~root: Sort.t) => t;
@@ -33,9 +35,10 @@ let has_char_selection: t => bool;
 let place: (t, ~root: Sort.t) => Form.Expansion.place;
 let typed_piece: (~id: Util.Id.t, Token.t, t, ~root: Sort.t) => Piece.t;
 let split_char_selection:
-  (t, ~root: Sort.t) => (Segment.t, Segment.t, Segment.t);
+  (t, ~root: Sort.t) => option((Segment.t, Segment.t, Segment.t));
 let normalize_char_selection: (t, ~root: Sort.t) => t;
-let normalize_and_destroy_selection: (t, ~root: Sort.t) => t;
+let normalize_and_destroy_selection:
+  (t, ~replacement: string, ~root: Sort.t) => (t, option((string, string)));
 let unselect_and_zip: (~erase_buffer: bool=?, t) => Segment.t;
 let replace_selection: (Util.Direction.t, Segment.t, t) => t;
 let grow_selection: t => option(t);

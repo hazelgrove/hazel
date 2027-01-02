@@ -90,6 +90,11 @@ let has_manual = (z: t, id) =>
     },
   );
 
+/* A trigger name or delimiter prefix may have filled a pinned hole.
+   When the token disappears, give the pin its operand back. */
+let restore_pinned_hole = (z, id, pieces): Segment.t =>
+  has_manual(z, id) ? [Grout(Grout.mk(~id, Convex)), ...pieces] : pieces;
+
 /* The i in "let x = ^^probe() in x" briefly occupies the same operand
    position as the hole. Leave a missing operator between them until the
    rest of the delimiter arrives. */
@@ -100,6 +105,17 @@ let keep_probed_holes = (f, z: t) =>
     let (mark, restore) = hole_markers(~protect=has_manual(z), ());
     MapPiece.go(p => [mark(p)], z) |> f |> restore;
   };
+
+/* Joining pieces regrouts the entire segment, including children. */
+let regrout_segment = (refractors, seg) => {
+  let regrout = Segment.regrout(Nib.Shape.(concave(), concave()));
+  let z = {
+    ...unzip(~direction=Left, seg),
+    refractors,
+  };
+  keep_probed_holes(update_siblings(((l, r)) => (l, regrout(r))), z)
+  |> zip;
+};
 
 let regrout = (~grout_id=?, d: Direction.t, z: t): t => {
   assert(Selection.is_empty(z.selection));
@@ -478,8 +494,8 @@ let selected_pieces = (z: t) => {
   (left, content, right);
 };
 
-/* Splitting a string/comment literal would strand its delimiters, so those
- * boundary tokens are kept whole; everything else splits on the offset. */
+/* Splitting a string/comment literal would strand its delimiters, so
+ * Insert handles brackets inside a literal as plain text. */
 let splittable_token = (p: Piece.t): option(Token.t) =>
   switch (Piece.token_of(p)) {
   | Some(tok) when !Token.is_string_or_comment(tok) => Some(tok)
@@ -489,10 +505,11 @@ let splittable_token = (p: Piece.t): option(Token.t) =>
 /* (unselected head, selected pieces, unselected tail). Nothing is deleted or
  * placed — callers decide where the remainders go, unlike
  * normalize_char_selection, which drops the selection and rejoins them.
- * Returns `([], content, [])` when nothing is partially selected. */
-let split_char_selection = (z: t, ~root): (Segment.t, Segment.t, Segment.t) =>
+ * Returns None when a boundary cuts through a literal. */
+let split_char_selection =
+    (z: t, ~root): option((Segment.t, Segment.t, Segment.t)) =>
   if (!has_char_selection(z)) {
-    ([], z.selection.content, []);
+    Some(([], z.selection.content, []));
   } else {
     let (left_offset, content, right_offset) = selected_pieces(z);
     /* What a token leaves can be several: the `..a` of `1...a` is `..` and `a`.
@@ -504,12 +521,12 @@ let split_char_selection = (z: t, ~root): (Segment.t, Segment.t, Segment.t) =>
     let cut = (tok: Token.t, n: int) =>
       Token.split_nth(tok, max(0, min(n, Token.length(tok))));
     switch (content) {
-    | [] => ([], content, [])
+    | [] => None
     | [p] =>
       /* Both boundaries in one token: head and tail are separated by the
        * selection, so unlike deletion they never need rejoining. */
       switch (splittable_token(p)) {
-      | None => ([], content, [])
+      | None => None
       | Some(tok) =>
         let len = Token.length(tok);
         let lo = Option.value_map(left_offset, ~default=0, ~f=n => n + 1);
@@ -518,26 +535,36 @@ let split_char_selection = (z: t, ~root): (Segment.t, Segment.t, Segment.t) =>
         let hi = max(lo, min(hi, len));
         let (head, rest) = cut(tok, lo);
         let (mid, tail) = cut(rest, hi - lo);
-        (seg(head), seg(mid), seg(tail));
+        Some((seg(head), seg(mid), seg(tail)));
       }
     | [first, ...rest] =>
       let (middle, last) = ListUtil.split_last(rest);
-      let (left_rem, first_sel) =
+      let* (left_rem, first_sel) =
         switch (left_offset, splittable_token(first)) {
         | (Some(n), Some(tok)) =>
           let (head, sel) = cut(tok, n + 1);
-          (seg(head), seg(sel));
-        | _ => ([], [first])
+          Some((seg(head), seg(sel)));
+        | (Some(_), None) => None
+        | (None, _) => Some(([], [first]))
         };
-      let (last_sel, right_rem) =
+      let+ (last_sel, right_rem) =
         switch (right_offset, splittable_token(last)) {
         | (Some(n), Some(tok)) =>
           let (sel, tail) = cut(tok, n + 1);
-          (seg(sel), seg(tail));
-        | _ => ([last], [])
+          Some((seg(sel), seg(tail)));
+        | (Some(_), None) => None
+        | (None, _) => Some(([last], []))
         };
       (left_rem, first_sel @ middle @ last_sel, right_rem);
     };
+  };
+
+/* Only a single-shard tile can give its id to a replacement without
+   leaving a partner elsewhere with the same id. */
+let monotile_id = (piece: option(Piece.t)) =>
+  switch (piece) {
+  | Some(Tile(t)) when Tile.arity(t) == 1 => Some(t.id)
+  | _ => None
   };
 
 /* Normalize a char-level selection before destruction.
@@ -545,9 +572,9 @@ let split_char_selection = (z: t, ~root): (Segment.t, Segment.t, Segment.t) =>
  * portions, setting caret appropriately. Must be called explicitly
  * by top-level actions (Destruct, Insert) — NOT from internal helpers
  * like replace_shard which set Inner caret for other purposes. */
-let normalize_char_selection = (z: t, ~root): t =>
+let normalize_selection = (z: t, ~replacement, ~root) =>
   if (!has_char_selection(z)) {
-    z;
+    (z, None);
   } else {
     let (left_offset, content, right_offset) = selected_pieces(z);
 
@@ -610,13 +637,29 @@ let normalize_char_selection = (z: t, ~root): t =>
         );
       };
 
-    let mk_remainder_piece = tok => typed_piece(~id=Id.mk(), tok, z, ~root);
     let left_str = Option.value(left_remainder, ~default="");
     let right_str = Option.value(right_remainder, ~default="");
     let is_single_piece = List.length(content) == 1;
+    /* Within one token the same term survives. A cut across terms can
+       carry the probe away with the copied fragment. */
+    let mk_remainder_piece = tok => {
+      let old = is_single_piece ? monotile_id(List.hd(content)) : None;
+      let id = Option.value_or_thunk(old, ~default=Id.mk);
+      typed_piece(~id, tok, z, ~root);
+    };
 
+    /* A following mark can attach to the left fragment. Keep the original
+       literal under the caret until its replacement is ready to be read. */
+    let parts =
+      switch (content) {
+      | [p] when !String.is_empty(replacement) && Option.is_some(delims(p)) =>
+        Some((left_str, right_str))
+      | _ => None
+      };
     let (left, right, caret): (Segment.t, Segment.t, caret) =
-      if (is_single_piece) {
+      if (Option.is_some(parts)) {
+        ([], content, Inner(Token.length(left_str) - 1));
+      } else if (is_single_piece) {
         /* Single-piece: combine remainders into one token to avoid
          * creating two adjacent pieces that would need grout between them.
          * Caret is set to Inner at the seam position so callers (like
@@ -670,7 +713,7 @@ let normalize_char_selection = (z: t, ~root): t =>
              );
         (left, right, Outer);
       };
-    {
+    let z = {
       ...z,
       caret,
       selection: Selection.empty,
@@ -680,16 +723,25 @@ let normalize_char_selection = (z: t, ~root): t =>
         |> Relatives.prepend(Right, right)
         |> Relatives.reassemble,
     };
+    (z, parts);
   };
 
-/* Typing or pasting over a selection: keep the unselected characters of a
- * char-level selection, then delete the selected pieces. Shared by Insert
- * and Perform's Paste so the two stay in step. */
-let normalize_and_destroy_selection = (z: t, ~root): t =>
-  normalize_char_selection(z, ~root)
-  |> destroy_selection
-  /* The next token reads the sort of the new seam. */
-  |> remold(~root);
+let normalize_char_selection = (z, ~root) =>
+  fst(normalize_selection(z, ~replacement="", ~root));
+
+/* For a partial literal replacement the two sides must be read with the
+   incoming text between them. Other selections leave an ordinary caret. */
+let normalize_and_destroy_selection = (z: t, ~replacement, ~root) => {
+  let (z, parts) = normalize_selection(z, ~replacement, ~root);
+  let z =
+    Selection.is_empty(z.selection)
+      ? z
+      : destroy_selection({
+          ...z,
+          caret: Outer,
+        });
+  (remold(z, ~root), parts);
+};
 
 let unselect_and_zip = (~erase_buffer=false, z: t): Segment.t =>
   z |> unselect(~erase_buffer) |> zip;
@@ -1002,13 +1054,7 @@ let delete = (d: Direction.t, z: t): option(t) =>
   z |> select(d) |> Option.map(~f=destroy_selection);
 
 let adjacent_monotile_id = (d: Direction.t, z: t): option(Id.t) =>
-  switch (Siblings.neighbors(z.relatives.siblings)) {
-  | (Some(Tile({ id, _ } as t)), _) when d == Left && Tile.arity(t) == 1 =>
-    Some(id)
-  | (_, Some(Tile({ id, _ } as t))) when d == Right && Tile.arity(t) == 1 =>
-    Some(id)
-  | _ => None
-  };
+  monotile_id(Siblings.neighbor(d, z.relatives.siblings));
 
 let adjacent_monotile_or_new_id = (d, z) =>
   Option.value_or_thunk(adjacent_monotile_id(d, z), ~default=Id.mk);
