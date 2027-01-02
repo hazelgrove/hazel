@@ -201,10 +201,29 @@ let chips_at_caret =
                      let (ln, _) = Mold.nibs(~index=shard, Tile.mold(t));
                      switch (rn.shape, ln.shape) {
                      | (Concave(_), Concave(_)) => !fuses_empty(l, d.text)
-                     | _ => false
+                     | (Convex, Convex | Concave(_))
+                     | (Concave(_), Convex) => false
                      };
                    | (Some((_, _)), Some((_, _, Piece.Tile(_)))) => false
-                   | _ => d.leading_hole
+                   | (
+                       None,
+                       Some((
+                         _,
+                         _,
+                         Piece.Tile(_) | Grout(_) | Secondary(_) | Projector(_),
+                       )) |
+                       None,
+                     )
+                   | (
+                       Some(_),
+                       Some((
+                         _,
+                         _,
+                         Piece.Grout(_) | Secondary(_) | Projector(_),
+                       )) |
+                       None,
+                     ) =>
+                     d.leading_hole
                    }
                  | _ => d.leading_hole
                  };
@@ -290,7 +309,8 @@ let accepts_right_hole = (z: Zipper.t): bool =>
       | Concave(_) => true
       | Convex => false
       };
-    | _ => false
+    | Some((_, _, Tile(_) | Grout(_) | Secondary(_) | Projector(_)))
+    | None => false
     };
   | _ => false
   };
