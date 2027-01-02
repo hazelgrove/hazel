@@ -83,7 +83,9 @@ let record = (~from, page, history) =>
       back: push(origin, history.back),
       forward: [],
     }
-  | _ => history
+  | (Some(_), Some(_))
+  | (Some(_), None)
+  | (None, Some(_) | None) => history
   };
 
 /* Resolve against the live cell before switching. A removed cell must not
@@ -106,37 +108,69 @@ let on_slide =
       );
     (make(hydrated), Editors.Update.Scratch(SwitchSlide(current)));
   };
-  switch (slide, editors) {
-  | (Scratchpad(id), Scratch(m)) =>
-    scratch("scratch", m => Editors.Model.Scratch(m), m, id)
-  | (Scratchpad(id), Documentation(m)) =>
-    scratch("doc", m => Editors.Model.Documentation(m), m, id)
-  | (Lesson(current), Tutorial(m)) when current < List.length(m.exercises) =>
-    Some((
-      Tutorial({
-        ...m,
-        current,
-      }),
-      Tutorial(SwitchExercise(current)),
-    ))
-  | (Exercise(current), Exercises(m))
-      when current < List.length(m.exercises) =>
-    Some((
-      Exercises({
-        ...m,
-        current,
-      }),
-      Exercises(SwitchExercise(current)),
-    ))
-  | (Config(current), Config(m)) when current < List.length(m.configs) =>
-    Some((
-      Config({
-        ...m,
-        current,
-      }),
-      Configuration(SwitchConfig(current)),
-    ))
-  | _ => None
+  switch (editors) {
+  | Scratch(m) =>
+    switch (slide) {
+    | Scratchpad(id) =>
+      scratch("scratch", m => Editors.Model.Scratch(m), m, id)
+    | Lesson(_)
+    | Exercise(_)
+    | Config(_) => None
+    }
+  | Documentation(m) =>
+    switch (slide) {
+    | Scratchpad(id) =>
+      scratch("doc", m => Editors.Model.Documentation(m), m, id)
+    | Lesson(_)
+    | Exercise(_)
+    | Config(_) => None
+    }
+  | Tutorial(m) =>
+    switch (slide) {
+    | Lesson(current) when current >= 0 && current < List.length(m.exercises) =>
+      Some((
+        Tutorial({
+          ...m,
+          current,
+        }),
+        Tutorial(SwitchExercise(current)),
+      ))
+    | Lesson(_)
+    | Scratchpad(_)
+    | Exercise(_)
+    | Config(_) => None
+    }
+  | Exercises(m) =>
+    switch (slide) {
+    | Exercise(current)
+        when current >= 0 && current < List.length(m.exercises) =>
+      Some((
+        Exercises({
+          ...m,
+          current,
+        }),
+        Exercises(SwitchExercise(current)),
+      ))
+    | Exercise(_)
+    | Scratchpad(_)
+    | Lesson(_)
+    | Config(_) => None
+    }
+  | Config(m) =>
+    switch (slide) {
+    | Config(current) when current >= 0 && current < List.length(m.configs) =>
+      Some((
+        Config({
+          ...m,
+          current,
+        }),
+        Configuration(SwitchConfig(current)),
+      ))
+    | Config(_)
+    | Scratchpad(_)
+    | Lesson(_)
+    | Exercise(_) => None
+    }
   };
 };
 
