@@ -317,14 +317,6 @@ let same_path =
   };
 };
 
-/* What a claim says of the label, None if it is open. `_` is no label. */
-let says = (c: TupleEntry.claim) =>
-  switch (c) {
-  | Open => None
-  | Closed => Some(Label.NoLabel)
-  | Written(_, l) => Some(Label.status(l))
-  };
-
 /* What two heads ask of their parts, None if they differ. [next]: how many
    variables were made for binders. */
 let rec parts =
@@ -455,7 +447,11 @@ and entries = (s, judgment, xs, ys) => {
           | Some((eq, l)) => Written(eq, l)
           | None => x.closed || y.closed ? Closed : Open
           };
-        Option.equal(Label.equal_status, says(claim(x)), says(both));
+        Option.equal(
+          Label.equal_status,
+          TupleEntry.claim_status(claim(x)),
+          TupleEntry.claim_status(both),
+        );
       },
     );
   switch (
@@ -469,7 +465,11 @@ and entries = (s, judgment, xs, ys) => {
     when_(says_all(slots), []) |> Option.map(~f=_ => questions())
   | (Fit(_) | MayFit(_), Equal) =>
     let same = (c, d) =>
-      Option.equal(Label.equal_status, says(c), says(d));
+      Option.equal(
+        Label.equal_status,
+        TupleEntry.claim_status(c),
+        TupleEntry.claim_status(d),
+      );
     List.equal(same, claims1, claims2) ? Some(questions()) : None;
   };
 }
