@@ -6,12 +6,14 @@ let after_display:
     ~editor_key: string,
     ~cells: list(Haz3lcore.Id.Map.t(int)),
     ~editor: Haz3lcore.Editor.t,
-    ~reveal: bool,
+    ~reveal: option(Util.JsUtil.reveal),
     ~restore: option(unit => unit),
     ~animate: bool,
     ~follow_rows: Util.AfterLayout.read
   ) =>
   unit;
 
-/* Register once, then pass the displayed editor key after each render. */
-let follow_caret_on_resize: (~restoring: unit => bool, string) => unit;
+/* Register once, then pass the row height and the displayed editor key after
+   each render. */
+let follow_caret_on_resize:
+  (~restoring: unit => bool, ~row_height: float, string) => unit;

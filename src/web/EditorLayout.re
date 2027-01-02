@@ -53,7 +53,14 @@ let after_display =
     editor_key,
     switch (restore) {
     | Some(_) => restore
-    | None => reveal ? Some(JsUtil.scroll_cursor_into_view_if_needed) : None
+    | None =>
+      Option.map(
+        reveal,
+        ~f=
+          JsUtil.scroll_cursor_into_view_if_needed(
+            ~row_height=font_metrics.row_height,
+          ),
+      )
     },
   );
   /* Step-into can request focus. Moving a focused node during a
@@ -94,6 +101,7 @@ let follow_caret_on_resize = (~restoring) => {
       IntersectionObserver.empty_intersection_observer_options(),
     );
   let height = ref(Dom_html.window##.innerHeight);
+  let line = ref(0.);
   let resize = _ => {
     let now = Dom_html.window##.innerHeight;
     if (now < height^ && visible^ && !restoring()) {
@@ -101,7 +109,11 @@ let follow_caret_on_resize = (~restoring) => {
       AfterLayout.scroll(
         () =>
           if (phys_equal(before, owner^)) {
-            JsUtil.scroll_cursor_into_view_if_needed();
+            JsUtil.scroll_cursor_into_view_if_needed(
+              ~row_height=line^,
+              Minimal,
+              (),
+            );
           },
         (),
       );
@@ -117,7 +129,8 @@ let follow_caret_on_resize = (~restoring) => {
       Js._false,
     ),
   );
-  editor_key => {
+  (~row_height, editor_key) => {
+    line := row_height;
     let current =
       Option.map(JsUtil.get_elem_by_id_opt("caret"), ~f=caret =>
         (editor_key, caret)
