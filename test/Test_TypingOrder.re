@@ -5544,6 +5544,78 @@ let tests = [
           check_dir(Test_Editing.mv_r(1), Right);
         },
       ),
+      Alcotest.test_case(
+        "paste and space deletion extend a preserved fraction",
+        `Quick,
+        () => {
+          let text = "x!=1.2";
+          let z0 = Option.value_exn(Parser.to_zipper(~root=Exp, text));
+          let before = Zipper.zip(z0);
+          let tokens = reading(before).tokens;
+          let neighbor =
+            List.find_exn(tokens, ~f=t => String.equal(t.word, "!="));
+          let old =
+            List.find_exn(tokens, ~f=t => String.equal(t.word, "1.2"));
+          let cut = z =>
+            Test_Editing.perform(
+              move_to(~side=Left, old.at + 1, z),
+              [Action.Destruct(Local(Left, ByChar))],
+            );
+          let check_paste = pasted => {
+            let run = z =>
+              Test_Editing.perform(
+                cut(z),
+                Test_Editing.mv_r(2) @ [Action.Paste(pasted)],
+              );
+            let bare = run(z0);
+            let probed = run(Zipper.add_manual(neighbor.tile, Probe, z0));
+            Alcotest.(check(bool))(
+              "neighbor keeps id and probe on paste",
+              true,
+              same_neighbor(neighbor, probed),
+            );
+            Alcotest.(check(bool))(
+              "pasting extends the fraction without a hole",
+              true,
+              with_remainder(before, old.tile, ".2" ++ pasted, bare)
+              && with_remainder(before, old.tile, ".2" ++ pasted, probed),
+            );
+          };
+          check_paste("1");
+          check_paste("12");
+          let z1 = Option.value_exn(Parser.to_zipper(~root=Exp, "x!=1.2 1"));
+          let neighbor1 =
+            List.find_exn(reading(Zipper.zip(z1)).tokens, ~f=t =>
+              String.equal(t.word, "!=")
+            );
+          let run_merge = z =>
+            Test_Editing.perform(
+              cut(z),
+              Test_Editing.mv_r(3) @ [Action.Destruct(Local(Left, ByChar))],
+            );
+          let merged = run_merge(z1);
+          let merged_probed =
+            run_merge(Zipper.add_manual(neighbor1.tile, Probe, z1));
+          let words =
+            reading(Zipper.zip(merged)).tokens
+            |> List.map(~f=(t: Reading.token) => t.word);
+          Alcotest.(check(list(string)))(
+            "deleting the space merges into one fraction",
+            ["x", "!=", ".21"],
+            words,
+          );
+          Alcotest.(check(int))(
+            "merged fraction leaves no holes",
+            0,
+            List.length(Segment.holes(Zipper.zip(merged))),
+          );
+          Alcotest.(check(bool))(
+            "neighbor keeps id and probe when merging fraction",
+            true,
+            same_neighbor(neighbor1, merged_probed),
+          );
+        },
+      ),
     ]
     /* A projection already had its own dot. Deleting its receiver
        is a different edit from exposing the point of a number. */

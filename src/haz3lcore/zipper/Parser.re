@@ -51,7 +51,7 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
       );
     let left =
       Option.exists(Zipper.neighbor_token(Left, z), ~f=t =>
-        Form.is_potential_token(Token.append(t, first_char))
+        Form.extends_token(t, Token.append(t, first_char))
       );
     let right =
       Option.exists(Zipper.neighbor_token(Right, z), ~f=t =>
