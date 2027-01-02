@@ -1106,6 +1106,48 @@ let literal_edit_tests = [
   /* The two results are the same, but a comparison of literals that takes NaN
      as unequal to itself, as IEEE equality does, reports a disagreement. */
   literal_edit_test("beside a NaN after a literal edit", "(0, nan)", ~from=0),
+  /* A cast that goes into a value keeps the value's id. Evaluated again with
+     the cast, `f` replaced the cache entry of its definition, so after an edit
+     every use of `f` had the cast of the one: `5` became `5 : Bool`. */
+  test_case(
+    "Incremental eval agrees with fresh eval where one use of a value is cast",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        (
+          "let f = fun y -> y in ((? : (Bool -> Bool) -> Int)(f), (fun z -> (f(z), 6))(5))",
+          [0, 1],
+        ),
+        (
+          "let x = case ? | 1 => fun _:((x=(), (), ())) -> 0 end in x(_, x, 0)(0)",
+          [0, 1, 2, 3],
+        ),
+      ],
+      ~f=((program, literal_indices)) => {
+        let exp = parse_exp(program);
+        List.iter(
+          literal_indices,
+          ~f=literal_index => {
+            let edited =
+              ProgramEdits.apply(Number(literal_index, false), exp);
+            check(
+              bool,
+              program ++ " is edited",
+              true,
+              !Exp.fast_equal_with_annotations(exp, edited),
+            );
+            check_incremental_against_fresh(
+              ~msg=program,
+              ~require_comparison=true,
+              exp,
+              edited,
+            );
+          },
+        );
+      },
+    )
+  ),
 ];
 
 let rec finish_yielding = (~remaining_slices: int, evaluation) => {
