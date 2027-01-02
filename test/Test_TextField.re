@@ -519,12 +519,13 @@ let gestures = {
   [Edit(Paste(s)), ...edits] @ [Undo, Redo];
 };
 
+let word = QCheck.Gen.oneof_list(["abc", "numbers", "xy", "x", "42", "123"]);
+
 /* Each clicked row holds one expression, or one statement ending
    in the clicked semicolon. The field can find either by scanning
    to the line breaks, without asking the editor for a term. */
 let clicks = {
   open QCheck.Gen;
-  let word = oneof_list(["abc", "numbers", "xy", "x", "42", "123"]);
   let* l = word;
   let* op = oneof_list(["+", "*"]);
   let* r = word;
@@ -562,6 +563,40 @@ let lines = {
     backspace,
     Undo,
     Redo,
+  ];
+};
+
+/* An empty row forces a vertical move to remember the column. Trailing
+   spaces distinguish End from Shift+End and a row from the document. */
+let through_blank = {
+  open QCheck.Gen;
+  let* a = word
+  and* b = word
+  and* spaces = int_range(1, 4)
+  and* down = bool;
+  let pad = String.make(spaces, ' ');
+  let s = a ++ ";" ++ pad ++ "\n\n" ++ b ++ pad;
+  let+ col = int_range(1, min(String.length(a), String.length(b)));
+  let here = click(Point.mk(~row=down ? 0 : 2, ~col));
+  let by_line = Action.Vertical(down ? Down : Up, ByChar);
+  [
+    Edit(Paste(s)),
+    here,
+    Edit(Move(Line(Left))),
+    Edit(Move(Line(Right))),
+    shift(Line(Right)),
+    shift(Line(Left)),
+    here,
+    Edit(Move(by_line)),
+    Edit(Move(by_line)),
+    here,
+    shift(by_line),
+    shift(by_line),
+    here,
+    shift(Start),
+    shift(End),
+    Edit(Move(Start)),
+    Edit(Move(End)),
   ];
 };
 
@@ -618,5 +653,13 @@ let tests = (
          ~kinds=["text", "selection"],
          "Edits, selections and history agree with a text field",
        ),
-  ],
+  ]
+  @ law(
+      ~cases=through_blank,
+      ~quick=6,
+      ~count=100,
+      ~start,
+      ~kinds=["text", "selection"],
+      "Line and document jumps and vertical moves across a blank row agree with a text field",
+    ),
 );
