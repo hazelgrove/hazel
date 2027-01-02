@@ -506,7 +506,7 @@ module DeckHistory = {
       let pending = [|[], []|];
       let closed = [|false, false|];
       /* A page hidden before autosave stays open with its unsaved edit. */
-      let unsaved = [|None, None|];
+      let unsaved: array(option(SlideDeck.t)) = [|None, None|];
       let record = (i, f) => pending[i] = [f, ...pending[i]];
       let check = i => {
         /* The saves of a page still open come before the reader's. */
@@ -569,7 +569,24 @@ module DeckHistory = {
         /* In the test process the two pages share the editor's last-save
            gates. Reinstall this page's gates from its own synchronous view. */
         let stored = deck();
-        let from = Option.value(unsaved[i], ~default=stored);
+        /* Only the slide on a hidden page has an edit. The gates are those of
+           the others as just loaded. */
+        let from =
+          switch (unsaved[i]) {
+          | None => stored
+          | Some(page) => {
+              ...page,
+              slides:
+                List.mapi(page.slides, ~f=(j, s: Slide.t) =>
+                  j == page.current
+                    ? s
+                    : List.find(stored.slides, ~f=(t: Slide.t) =>
+                        String.equal(t.name, s.name)
+                      )
+                      |> Option.value(~default=s)
+                ),
+            }
+          };
         switch (action) {
         | Add
         | AddNamed
@@ -844,6 +861,10 @@ module DeckHistory = {
       test(
         "two edits on a page hidden while another tab opens",
         [(0, EditAndHide), (1, Commit), (0, EditAndHide)],
+      ),
+      test(
+        "a hidden page deletes its slide and leaves the other as it was",
+        [(1, Rename), (1, EditAndHide), (1, Delete), (0, EditAndHide)],
       ),
       test(
         "a refused open leaves a recoverable save",
@@ -2180,8 +2201,8 @@ module TwoTabLifecycle = {
             ~actual_name=aft_sel,
           );
         };
-        /* An earlier switch can still be queued if this one wrote nothing. */
-        if (!String.equal(bef_sel, aft_sel)
+        /* While more is queued, this can be an earlier switch to the slide. */
+        if (opens_count(i) == 0
             && String.equal(aft_sel, slide_names[p.selected])) {
           p.sel_committed = true;
         };
