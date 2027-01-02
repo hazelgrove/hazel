@@ -852,6 +852,27 @@ let g : b -> a -> ? = f in g|},
             ~f=String.is_suffix(_, ~suffix="inconsistent type S(a) -> K(a)"),
           ),
         );
+        /* Copy/read-back keeps an outer implicit `poly` beside a nameless
+           variable that appears only inside a signature. */
+        let nameless_in_sig = {|module M : { let p : { let item : c } -> c -> Int } = { let p = fun x -> fun _ -> let f = fun (y : a) -> x in let g = f in 1 } in M|};
+        let f_info = find_exp_info(nameless_in_sig, ~f=is_var("f"));
+        let copied =
+          TypToSegment.typ_to_segment(
+            ~settings=
+              ProjectorInfo.seg_settings(
+                ~inline=true,
+                ~show_implicit_quantifiers=false,
+              ),
+            ~ctx=f_info.typ_ctx,
+            f_info.syn_ty,
+          )
+          |> Printer.of_segment(~holes="?");
+        check(
+          string,
+          "keeps poly beside nameless variable inside a signature",
+          "poly a -> a -> { let item:c }",
+          copied,
+        );
         /* The context panel, of `id` where the program names it */
         let panel = src => {
           let ctx = find_exp_info(src, ~f=is_var("id")).ctx;
