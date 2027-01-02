@@ -1353,6 +1353,97 @@ let initial_placeholders = () =>
     );
   });
 
+/* Adopting a disk name from another tab's commit must respect the same
+   storage-key uniqueness rule as parse_index (e.g. "Scratchpad 3" vs
+   "Scratchpad 3:agent"). */
+let sync_names_key_collision = () =>
+  DB.run(() => {
+    let named = name => {
+      ...Work.make(2, 1),
+      name,
+    };
+    let s1 = named("Scratchpad 1");
+    let other = named("Other");
+    let save = (current, slides) =>
+      SlideStore.save_current(
+        ~autosave=true,
+        Scratch,
+        {
+          current,
+          slides,
+        },
+      );
+    save(0, [s1, other]);
+    DB.drain();
+    /* Tab 0 adds and commits "Scratchpad 2". */
+    another_tab(() => {
+      let deck0 = DeckHistory.deck();
+      let s2 = named("Scratchpad 2");
+      SlideStore.save_left(
+        Scratch,
+        ~from=deck0,
+        SlideDeck.append(deck0, s2),
+      );
+      DB.drain();
+    });
+    /* Tab 1 (still on ["Scratchpad 1", "Other"]) adds and commits
+       "Scratchpad 2", so disk assigns its id "Scratchpad 3" while local
+       cache still calls it "Scratchpad 2". */
+    let mine = named("Scratchpad 2");
+    let base: SlideDeck.t = {
+      current: 0,
+      slides: [s1, other],
+    };
+    let added = SlideDeck.append(base, mine);
+    SlideStore.save_left(Scratch, ~from=base, added);
+    DB.drain();
+    /* Before sync_names runs, Tab 1 renames "Other" to "Scratchpad 3:agent"
+       (locally valid because Tab 1 has not adopted "Scratchpad 3" yet). */
+    let renamed_other = {
+      ...other,
+      name: "Scratchpad 3:agent",
+    };
+    let renamed: SlideDeck.t = {
+      current: 1,
+      slides: [s1, renamed_other, mine],
+    };
+    SlideStore.save_left(Scratch, ~from=added, renamed);
+    let synced = SlideStore.sync_names(Scratch, renamed);
+    Alcotest.(
+      check(
+        list(string),
+        "keeps local names when adopting would collide on :agent key",
+        ["Scratchpad 1", "Scratchpad 3:agent", "Scratchpad 2"],
+        SlideDeck.names(synced),
+      )
+    );
+    let meta =
+      switch (SlideStore.load_meta(Scratch)) {
+      | Some(meta) => meta
+      | None => Alcotest.fail("sync_names wrote an unreadable index")
+      };
+    Alcotest.(
+      check(
+        list(string),
+        "stored index remains readable",
+        ["Scratchpad 1", "Scratchpad 3:agent", "Scratchpad 2"],
+        meta.names,
+      )
+    );
+    DB.drain();
+    another_tab(() => {
+      let reloaded = DeckHistory.deck();
+      Alcotest.(
+        check(
+          int,
+          "reloaded deck keeps all slides",
+          4,
+          List.length(reloaded.slides),
+        )
+      );
+    });
+  });
+
 let tests = (
   "SlideTabs",
   [
@@ -1449,6 +1540,11 @@ let tests = (
       "the first journal keeps unopened documentation",
       `Quick,
       initial_placeholders,
+    ),
+    Alcotest.test_case(
+      "adopting a disk name skips colliding :agent keys",
+      `Quick,
+      sync_names_key_collision,
     ),
   ]
   @ history
