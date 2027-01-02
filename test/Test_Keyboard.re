@@ -43,6 +43,7 @@ let press = (m: Editor.Model.t, k: Key.t) => {
     | Cut => Some(Cut)
     | Paste => Some(Paste("xyz"))
     | Copy
+    | NothingSelected
     | Ignore
     | Escape(_)
     | Action(_) => None
