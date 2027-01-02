@@ -34,7 +34,7 @@ module Model: {
     | CostOutput(cost_output)
     | CreditsOutput(credits_output)
     | UsageOutput(usage_output)
-    | KeyOutput(string)
+    | KeyOutput(Util.ApiKey.hint)
     | HelpOutput(help_output)
     | Notice(string)
     | SlashError(string);

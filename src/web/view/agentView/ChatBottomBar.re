@@ -213,7 +213,7 @@ let view =
       StringUtil.sanitize_filename(current_chat.title)
       ++ "_openrouter_"
       ++ string_of_float(current_chat.created_at);
-    download_json(filename, messages_json);
+    download_json(filename, ExportFormat.write(messages_json));
     Effect.Stop_propagation;
   };
 

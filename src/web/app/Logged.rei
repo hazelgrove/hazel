@@ -17,7 +17,7 @@ module Update: {
   type t = History.Update.t;
   let update:
     (
-      ~import_log: string => unit,
+      ~prepare_log: (string, unit) => unit,
       ~get_log_and: (string => unit) => unit,
       ~schedule_action: t => unit,
       t,

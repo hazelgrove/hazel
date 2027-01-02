@@ -1364,7 +1364,7 @@ let tests = (
         let after =
           List.fold_left(actions^, ~init=page, ~f=(m, a) =>
             Page.Update.update(
-              ~import_log=_ => (),
+              ~prepare_log=(_, ()) => (),
               ~get_log_and=_ => (),
               ~schedule_action=_ => (),
               a,

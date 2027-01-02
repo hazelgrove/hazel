@@ -27,7 +27,7 @@ let apply_one =
   let schedule_action = Queue.enqueue(page.scheduled);
   let updated =
     CrashHandling.Update.update(
-      ~import_log=_ => (),
+      ~prepare_log=(_, ()) => (),
       ~get_log_and=_ => (),
       ~schedule_action,
       action,

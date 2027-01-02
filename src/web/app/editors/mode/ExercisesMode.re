@@ -1,5 +1,4 @@
 open Util;
-open Poly;
 
 /* This file handles the pagenation of Exercise Mode, and switching between
    exercises. CodeExerciseMode.re / DerivationExerciseMode.re /
@@ -189,7 +188,7 @@ module StoreExerciseKey =
   });
 
 module Store = {
-  let save_exercise = (exercise: Model.exercise) => {
+  let prepare_exercise = (exercise: Model.exercise) => {
     let key = Model.get_exercise_id(exercise);
     let value = Model.persist_exercise(exercise);
     module S =
@@ -199,8 +198,10 @@ module Store = {
         let default = () => failwith("default should not be used in save");
         let key = Store.Exercise(key);
       });
-    S.save(value);
+    () => S.save(value);
   };
+
+  let save_exercise = exercise => prepare_exercise(exercise, ());
 
   let init_exercise = (~settings, spec, ~instructor_mode) => {
     let key = Model.id_of_spec(spec);
@@ -299,25 +300,18 @@ module Store = {
     |> Sexplib.Sexp.to_string;
   };
 
-  let import = (data, ~exercise_specs, ~settings, ~instructor_mode) => {
+  let prepare_import = (data, ~exercise_specs, ~settings, ~instructor_mode) => {
     let exercise_export =
       data |> Sexplib.Sexp.of_string |> exercise_export_of_sexp;
-    StoreExerciseKey.save(exercise_export.cur_exercise);
-    List.iter(
-      ~f=
-        ((key, value)) => {
-          let n =
-            List.findi(exercise_specs, ~f=(_, spec) =>
-              Model.id_of_spec(spec) == key
-            )
-            |> Option.value_exn
-            |> fst;
-          let spec = List.nth_exn(exercise_specs, n);
-          save_exercise(
-            value
-            |> Model.unpersist_exercise(~settings, ~instructor_mode, spec),
-          );
-        },
+    Store.prepare_items(
+      ~items=exercise_specs,
+      ~id=Model.id_of_spec,
+      ~prepare=
+        (spec, value) =>
+          Model.unpersist_exercise(~settings, ~instructor_mode, spec, value)
+          |> prepare_exercise,
+      ~save_selection=StoreExerciseKey.save,
+      exercise_export.cur_exercise,
       exercise_export.exercise_data,
     );
   };
@@ -356,9 +350,8 @@ module Update = {
       )
         ? "UnnamedExerciseModule" : exercise |> Model.get_exercise_module_name;
     let filename = module_name ++ ".ml";
-    let content_type = "text/plain";
     let contents = Model.export_exercise_module(exercise);
-    JsUtil.download_string_file(~filename, ~content_type, ~contents);
+    ExportFormat.download_source(~filename, ~contents);
   };
 
   let export_transitionary = (exercises: Model.t) => {
@@ -370,9 +363,8 @@ module Update = {
         ? "UnnamedExerciseModule" : exercise |> Model.get_exercise_module_name;
     // .ml files because show uses OCaml syntax (dune handles seamlessly)
     let filename = module_name ++ ".ml";
-    let content_type = "text/plain";
     let contents = Model.export_transitionary_module(exercise);
-    JsUtil.download_string_file(~filename, ~content_type, ~contents);
+    ExportFormat.download_source(~filename, ~contents);
   };
 
   let update =

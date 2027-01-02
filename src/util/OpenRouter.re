@@ -2,6 +2,11 @@ open API;
 open OptUtil.Syntax;
 open Ppx_yojson_conv_lib.Yojson_conv;
 
+let authorization = (key: ApiKey.t): (string, string) => (
+  "Authorization",
+  "Bearer " ++ ApiKey.reveal(key),
+);
+
 module Reply = {
   module Model = {
     [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -447,16 +452,13 @@ module Model = {
 
 module Utils = {
   let chat =
-      (~key: string, ~body: Json.t, ~handler: option(Json.t) => unit): unit => {
+      (~key: ApiKey.t, ~body: Json.t, ~handler: option(Json.t) => unit): unit => {
     request(
       ~debug=false,
       ~with_credentials=false,
       ~method=POST,
       ~url="https://openrouter.ai/api/v1/chat/completions",
-      ~headers=[
-        ("Content-Type", "application/json"),
-        ("Authorization", "Bearer " ++ key),
-      ],
+      ~headers=[("Content-Type", "application/json"), authorization(key)],
       ~body,
       handler,
     );
@@ -465,7 +467,7 @@ module Utils = {
   let start_chat =
       (
         ~payload: Payload.Model.t,
-        ~key: string,
+        ~key: ApiKey.t,
         ~handler: option(Json.t) => unit,
       )
       : unit => {
@@ -986,7 +988,7 @@ module Utils = {
   let start_streaming_chat =
       (
         ~payload: Payload.Model.t,
-        ~key: string,
+        ~key: ApiKey.t,
         ~on_chunk: Json.t => unit,
         ~on_done: unit => unit,
       )
@@ -1003,7 +1005,7 @@ module Utils = {
       ~headers=[
         ("Content-Type", "application/json"),
         ("Accept", "text/event-stream"),
-        ("Authorization", "Bearer " ++ key),
+        authorization(key),
       ],
       ~body,
       ~on_chunk,
@@ -1058,14 +1060,11 @@ module AvailableLLMs = {
     StringUtil.match(StringUtil.regexp("free"), info.name);
 
   module Utils = {
-    let get_models = (~key: string, ~handler: option(Json.t) => unit): unit => {
+    let get_models = (~key: ApiKey.t, ~handler: option(Json.t) => unit): unit => {
       request(
         ~method=GET,
         ~url="https://openrouter.ai/api/v1/models",
-        ~headers=[
-          ("Content-Type", "application/json"),
-          ("Authorization", "Bearer " ++ key),
-        ],
+        ~headers=[("Content-Type", "application/json"), authorization(key)],
         ~body=`Null,
         handler,
       );
@@ -1230,14 +1229,12 @@ module Credits = {
   };
 
   module Utils = {
-    let get_credits = (~key: string, ~handler: option(Json.t) => unit): unit => {
+    let get_credits =
+        (~key: ApiKey.t, ~handler: option(Json.t) => unit): unit => {
       request(
         ~method=GET,
         ~url="https://openrouter.ai/api/v1/credits",
-        ~headers=[
-          ("Content-Type", "application/json"),
-          ("Authorization", "Bearer " ++ key),
-        ],
+        ~headers=[("Content-Type", "application/json"), authorization(key)],
         ~body=`Null,
         handler,
       );
@@ -1283,14 +1280,11 @@ module KeyInfo = {
   };
 
   module Utils = {
-    let get_key = (~key: string, ~handler: option(Json.t) => unit): unit => {
+    let get_key = (~key: ApiKey.t, ~handler: option(Json.t) => unit): unit => {
       request(
         ~method=GET,
         ~url="https://openrouter.ai/api/v1/key",
-        ~headers=[
-          ("Content-Type", "application/json"),
-          ("Authorization", "Bearer " ++ key),
-        ],
+        ~headers=[("Content-Type", "application/json"), authorization(key)],
         ~body=`Null,
         handler,
       );

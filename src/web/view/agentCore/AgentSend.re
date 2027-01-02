@@ -97,7 +97,7 @@ let chat_naming_model_id = "google/gemini-3.1-flash-lite";
 
 let request_chat_name =
     (
-      ~api_key: string,
+      ~api_key: ApiKey.t,
       ~user_message: string,
       ~schedule_action: Action.t => unit,
       ~chat_id: Id.t,
@@ -129,7 +129,7 @@ let request_chat_name =
 
 let send_llm_request =
     (
-      ~api_key: string,
+      ~api_key: ApiKey.t,
       ~payload: OpenRouter.Payload.Model.t,
       ~schedule_action: Action.t => unit,
       ~chat_id: Id.t,
@@ -239,7 +239,7 @@ let enqueue_while_busy =
     fires the request — no append here. */
 let dispatch_send =
     (
-      ~api_key: option(string),
+      ~api_key: ApiKey.slot,
       ~llm_id: option(string),
       ~reasoning_effort: option(OpenRouter.Payload.Model.effort_level),
       ~session_mode: AgentGlobals.Model.session_mode,

@@ -61,8 +61,9 @@ let examples =
       with_reply((page, _, value) => {
         let saved =
           CellEditor.Model.persist(cell(page))
-          |> CellEditor.Model.sexp_of_persistent
-          |> Sexplib.Sexp.to_string;
+          |> CellEditor.Model.yojson_of_persistent
+          |> ExportFormat.write
+          |> Yojson.Safe.to_string;
         act(page, Editors(Scratch(ResetCurrent)));
         unchanged(page, value);
         fire_timer(page);

@@ -322,11 +322,17 @@ let db_name_for_branch: string => string;
 let kv_save: (string, string) => unit;
 let kv_get: string => option(string);
 let kv_clear: (~callback: unit => unit=?, unit) => unit;
-let kv_load_all: (list((string, string)) => unit) => unit;
+/* Has no result: nothing needs all that is saved, which includes the API key
+   (ApiKeyStore). A blocked request resumes automatically. version_changed
+   runs once if a later upgrade retires this tab's connection. */
+let kv_load_all:
+  (~blocked: unit => unit=?, ~version_changed: unit => unit=?, unit => unit) =>
+  unit;
 /* Runs `save` (which calls kv_save) with its writes going to the journal,
    after those still on their way to the database. */
 let kv_journal: (unit => unit) => unit;
-/* The in-memory key-value cache; exposed so tests can reset it. */
+/* The connection and in-memory cache, exposed so tests can simulate a reload. */
+let forget_connection_for_tests: unit => unit;
 let cache: ref(Util.Maps.StringMap.t(string));
 /* What the database holds, as far as this tab knows; exposed so tests can
    reset it. */
@@ -338,6 +344,7 @@ let pending_clears: ref(int);
 let saves_suspended: ref(bool);
 /* The unload journal: localStorage entries, scoped to this build's
    database, for saves made while the page unloads. */
+let previous_prefix: string;
 let journal_prefix: string;
 let journaling: ref(bool);
 /* Journaled values by key */
@@ -350,6 +357,7 @@ let kv_cleared: unit => unit;
 /* Moves a previous page's journal into the cache and the database. */
 let recover_journal: unit => unit;
 let log_add: (string, string) => unit;
-let log_get_all: (list(string) => unit) => unit;
+let log_get_all: (~unavailable: unit => unit, list(string) => unit) => unit;
+let log_count: (int => unit) => unit;
 let log_clear: (~callback: unit => unit=?, unit) => unit;
 let clear_all: (~callback: unit => unit=?, unit) => unit;

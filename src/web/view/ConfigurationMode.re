@@ -181,6 +181,7 @@ module StoreConfig =
   Store.F({
     [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = Model.persistent;
+    let t_of_sexp = sexp => t_of_sexp(sexp) |> Store.check_selection;
     let key = Store.Configuration;
     /* Every slide untouched, i.e. None, the same shape `Model.persist`
        gives an unedited config. Storing the built-in source as Some(..)

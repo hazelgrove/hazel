@@ -51,6 +51,22 @@ module Model = {
         },
       };
 
+  let with_agent_globals = (agent_globals, page: t): t => {
+    let globals = page.globals;
+    phys_equal(agent_globals, globals.settings.agent_globals)
+      ? page
+      : {
+        ...page,
+        globals: {
+          ...globals,
+          settings: {
+            ...globals.settings,
+            agent_globals,
+          },
+        },
+      };
+  };
+
   /* Keep what belongs to the live page when replacing the whole model — on
      undo/redo, import, log import, or crash recovery. The culling range is
      the one exception: it belongs to the live editor, so it is kept only
@@ -59,7 +75,14 @@ module Model = {
      Page.Update.update_model does on a slide or mode switch. Without
      [live_rows] the new state keeps its own range: an import or a crash
      recovery can change what the same editor holds. */
-  let keep_environment = (~live_rows=true, ~from: t, state: t): t => {
+  let keep_environment =
+      (~live_rows=true, ~importing=false, ~from: t, state: t): t => {
+    /* A snapshot may still hold a key the user removed. Imports instead
+       load fresh settings (or reset everything for log replay). */
+    let state =
+      importing
+        ? state
+        : with_agent_globals(from.globals.settings.agent_globals, state);
     let visible_rows =
       if (!live_rows) {
         state.globals.live.visible_rows;
@@ -266,7 +289,7 @@ module Update = {
 
   let update_global =
       (
-        ~import_log,
+        ~prepare_log,
         ~schedule_action: t => unit,
         ~globals: Globals.Model.t,
         action: Globals.Update.t,
@@ -319,17 +342,9 @@ module Update = {
           agent_globals_action, model.globals.settings.agent_globals, action =>
           schedule_action(Globals(SetAgentGlobals(action)))
         );
-      {
-        ...model,
-        globals: {
-          ...model.globals,
-          settings: {
-            ...model.globals.settings,
-            agent_globals,
-          },
-        },
-      }
-      |> Updated.return(~scroll=Never);
+      /* Keep agent settings out of undo and the log, but still autosave. */
+      Model.with_agent_globals(agent_globals, model)
+      |> Updated.return(~scroll=Never, ~historic=false, ~logged=false);
     | JumpToTile(id) => jump_to_tile(id)
     | JumpToTileInActiveEditor(id) =>
       let cursor_info =
@@ -391,33 +406,34 @@ module Update = {
       |> return_quiet
     | FinishImportAll(None) => model |> return_quiet
     | FinishImportAll(Some(data)) =>
+      let apply_import =
+        Export.read(
+          data,
+          Export.prepare_import(
+            ~prepare_log,
+            ~exercise_specs=ExerciseSettings.exercises,
+            ~tutorial_lessons=TutorialSettings.lessons,
+          ),
+        );
       /* A file need not replace everything that is open. */
       Store.save(model);
-      switch (
-        Export.import_all(
-          ~import_log,
-          data,
-          ~exercise_specs=ExerciseSettings.exercises,
-          ~tutorial_lessons=TutorialSettings.lessons,
-        )
-      ) {
-      | exception (Settings.Store.Unsupported_format(message)) =>
-        Dom_html.window##alert(Js.string(message));
-        return_quiet(model);
-      | () =>
-        /* the imported color scheme: the theme is applied at startup, not
-           by whichever mode is open */
-        ConfigurationMode.apply_theme_at_startup();
-        /* Not the live culling range: the imported program may be shorter,
-           and the range would hide its probes until the scroll position
-           caught up. */
-        let imported = Store.load();
-        /* Only a successful import replaces the page. */
-        WorkerClient.cancel();
-        imported
-        |> Model.keep_environment(~live_rows=false, ~from=model)
-        |> return;
-      };
+      apply_import();
+      /* the imported color scheme: the theme is applied at startup, not
+         by whichever mode is open */
+      ConfigurationMode.apply_theme_at_startup();
+      /* Not the live culling range: the imported program may be shorter,
+         and the range would hide its probes until the scroll position
+         caught up. */
+      let imported = Store.load();
+      /* Only a successful import replaces the page. */
+      WorkerClient.cancel();
+      imported
+      |> Model.keep_environment(
+           ~live_rows=false,
+           ~importing=true,
+           ~from=model,
+         )
+      |> return;
     | ExportForInit =>
       let (filename, contents) =
         switch (model.editors) {
@@ -473,11 +489,7 @@ module Update = {
           let contents = ExercisesMode.Model.export_exercise_module(current);
           (filename, contents);
         };
-      JsUtil.download_string_file(
-        ~filename,
-        ~content_type="text/plain",
-        ~contents,
-      );
+      ExportFormat.download_source(~filename, ~contents);
       model |> return_quiet;
     | ActiveEditor(action) =>
       let cursor_info =
@@ -510,7 +522,7 @@ module Update = {
 
   let update_model =
       (
-        ~import_log,
+        ~prepare_log,
         ~get_log_and,
         ~schedule_action: t => unit,
         action: t,
@@ -522,7 +534,7 @@ module Update = {
     };
     switch (action) {
     | Globals(action) =>
-      update_global(~globals, ~import_log, ~schedule_action, action, model)
+      update_global(~globals, ~prepare_log, ~schedule_action, action, model)
     | Editors(action) =>
       let* updated =
         update_editors(~globals, ~schedule_action, action, model);
@@ -569,10 +581,10 @@ module Update = {
     };
   };
 
-  let update = (~import_log, ~get_log_and, ~schedule_action, action, model) => {
+  let update = (~prepare_log, ~get_log_and, ~schedule_action, action, model) => {
     let* model =
       update_model(
-        ~import_log,
+        ~prepare_log,
         ~get_log_and,
         ~schedule_action,
         action,

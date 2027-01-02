@@ -87,7 +87,7 @@ module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   let update =
       (
-        ~import_log,
+        ~prepare_log,
         ~get_log_and,
         ~schedule_action: t => unit,
         action: t,
@@ -103,7 +103,7 @@ module Update = {
     | action =>
       let updated =
         Page.Update.update(
-          ~import_log,
+          ~prepare_log,
           ~get_log_and,
           ~schedule_action,
           action,
@@ -149,6 +149,8 @@ module Update = {
             undo_stack,
             redo_stack: [],
           };
+        } else if (phys_equal(current, model.current)) {
+          model;
         } else {
           {
             ...model,

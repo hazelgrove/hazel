@@ -649,7 +649,7 @@ let chat_messages_scroll_stamp =
             mix(int_of_float(p.usage_total *. 1000.));
           | KeyOutput(k) =>
             mix(96);
-            mix(String.length(k));
+            mix(String.length(ApiKey.hint_to_string(k)));
           | HelpOutput(p) =>
             mix(94);
             mix(List.length(p.help_entries));

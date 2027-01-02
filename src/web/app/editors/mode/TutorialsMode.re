@@ -99,7 +99,7 @@ module StoreTutorialKey =
     let key = Store.CurrentTutorial;
   });
 module Store = {
-  let save_exercise = (exercise: TutorialMode.Model.t) => {
+  let prepare_exercise = (exercise: TutorialMode.Model.t) => {
     let key = Tutorial.id_of(exercise.editors);
     let value = TutorialMode.Model.persist(exercise);
     module S =
@@ -109,8 +109,10 @@ module Store = {
         let default = () => failwith("default should not be used in save");
         let key = Store.Tutorial(key);
       });
-    S.save(value);
+    () => S.save(value);
   };
+
+  let save_exercise = exercise => prepare_exercise(exercise, ());
   let init_exercise = (~settings, spec, ~instructor_mode) => {
     let key = Tutorial.id_of(spec);
     let exercise =
@@ -192,27 +194,23 @@ module Store = {
     |> sexp_of_exercise_export
     |> Sexplib.Sexp.to_string;
 
-  let import = (~settings, data, ~tutorial_lessons, ~instructor_mode) => {
+  let prepare_import = (~settings, data, ~tutorial_lessons, ~instructor_mode) => {
     let exercise_export =
       data |> Sexplib.Sexp.of_string |> exercise_export_of_sexp;
-    StoreTutorialKey.save(exercise_export.cur_exercise);
-    List.iter(
-      ~f=
-        ((key, value)) => {
-          let lesson =
-            List.find_exn(tutorial_lessons, ~f=(l: TutorialText.lesson) =>
-              l.id == key
-            );
-          save_exercise(
-            value
-            |> TutorialMode.Model.unpersist(
-                 ~settings,
-                 ~instructor_mode,
-                 _,
-                 Lazy.force(lesson.spec),
-               ),
-          );
-        },
+    Store.prepare_items(
+      ~items=tutorial_lessons,
+      ~id=(lesson: TutorialText.lesson) => lesson.id,
+      ~prepare=
+        (lesson, value) =>
+          TutorialMode.Model.unpersist(
+            ~settings,
+            ~instructor_mode,
+            value,
+            Lazy.force(lesson.spec),
+          )
+          |> prepare_exercise,
+      ~save_selection=StoreTutorialKey.save,
+      exercise_export.cur_exercise,
       exercise_export.exercise_data,
     );
   };
@@ -246,23 +244,21 @@ module Update = {
     let exercise = Model.get_current(exercises);
     let module_name = exercise.editors.module_name;
     let filename = exercise.editors.module_name ++ ".ml";
-    let content_type = "text/plain";
     let contents =
       Tutorial.export_module(module_name, { eds: exercise.editors });
-    JsUtil.download_string_file(~filename, ~content_type, ~contents);
+    ExportFormat.download_source(~filename, ~contents);
   };
   let export_transitionary = (exercises: Model.t) => {
     let exercise = Model.get_current(exercises);
     // .ml files because show uses OCaml syntax (dune handles seamlessly)
     let module_name = exercise.editors.module_name;
     let filename = exercise.editors.module_name ++ ".ml";
-    let content_type = "text/plain";
     let contents =
       Tutorial.export_transitionary_module(
         module_name,
         { eds: exercise.editors },
       );
-    JsUtil.download_string_file(~filename, ~content_type, ~contents);
+    ExportFormat.download_source(~filename, ~contents);
   };
 
   let update =
