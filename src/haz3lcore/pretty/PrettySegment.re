@@ -105,7 +105,7 @@ let rec piece_width = (p: Piece.t): int =>
        For complete tiles this is the full label; for single-shard
        pieces from decomposition it's just the shard's token. */
     let label_w =
-      List.sum((module Int), Tile.effective_label(t), ~f=Token.length);
+      List.sum((module Int), Tile.effective_label(t), ~f=Token.columns);
     let children_w =
       List.sum((module Int), t.children, ~f=segment_flat_width);
     label_w + children_w;
@@ -116,8 +116,8 @@ let rec piece_width = (p: Piece.t): int =>
     /* Only the first row shares this line. Counting indentation added
        to later rows by follow_comments can change the next layout. */
     switch (String.lsplit2(Secondary.get_string(s.content), ~on='\n')) {
-    | Some((first, _)) => Token.length(first)
-    | None => Secondary.length(s)
+    | Some((first, _)) => Token.columns(first)
+    | None => Secondary.columns(s)
     }
   | Projector(_) => 10
   }
@@ -679,10 +679,20 @@ let is_unclosed = (p: Piece.t): bool =>
   | Projector(_) => false
   };
 
-/* Split pieces at the first comma. Returns None if no comma found.
-   Commas bind more loosely than compound prefixes (fun, if, let),
-   so we scan ahead to ensure commas split the segment before
-   compound prefixes absorb past them. */
+/* As in Skel, an incoming comma ends a tighter prefix (if, fun),
+   but stays inside a looser one (let). */
+let takes_comma = (p: Piece.t) =>
+  switch (p) {
+  | Tile(t) =>
+    Nib.Shape.right_takes_operand(
+      ~right=Precedence.comma,
+      snd(Tile.shapes(t)),
+    )
+  | Secondary(_)
+  | Grout(_)
+  | Projector(_) => false
+  };
+
 let split_at_comma =
     (pieces: list(Piece.t))
     : option((list(Piece.t), Piece.t, list(Piece.t))) => {
@@ -694,6 +704,7 @@ let split_at_comma =
     | [p, ..._] when is_unclosed(p) => None
     | [p, ...rest] when Piece.is_comma(p) =>
       Some((List.rev(before_rev), p, rest))
+    | [p, ..._] when takes_comma(p) => None
     | [p, ...rest] => go([p, ...before_rev], rest)
     };
   go([], pieces);
@@ -806,9 +817,7 @@ and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
   /* Build the body doc (content after the tile in the segment).
      For binding forms (let/type/theorem/in, filter/use-in) we always
      HardBreak before the body so the expression after a trailing `in`
-     lands on its own line. For non-binding prefixes, commas take priority
-     since they bind more loosely in MakeTerm. Trailing holes get the same
-     HardBreak treatment even in non-binding positions. */
+     lands on its own line. seg_loop already separated outer commas. */
   let body_doc = (is_binding): doc =>
     switch (rest) {
     | [] => Empty
@@ -832,20 +841,7 @@ and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
           Group(segment_to_doc(s, rest_after)),
         ])
       };
-    | _ =>
-      switch (split_at_comma(rest)) {
-      | Some((before, comma, after)) =>
-        let bd = Group(cats([Break, Group(segment_to_doc(s, before))]));
-        cats([
-          bd,
-          piece_doc(comma),
-          switch (after) {
-          | [] => Empty
-          | _ => cats([Break, segment_to_doc(s, after)])
-          },
-        ]);
-      | None => Group(cats([Break, Group(segment_to_doc(s, rest))]))
-      }
+    | _ => Group(cats([Break, Group(segment_to_doc(s, rest))]))
     };
 
   /* Try hanging delimiter: when content is a single paren/bracket,
@@ -883,23 +879,8 @@ and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
     | _ => None
     };
 
-  /* Attach semi and rest after a tile doc. Used by case/end, test/end,
-     hint/test/end, and other operand forms ending in "end". */
   let tile_with_rest = (tile_doc: doc): doc =>
     switch (rest) {
-    | [semi, ...rest2] when Piece.is_semi(semi) =>
-      cats([
-        tile_doc,
-        piece_doc(semi),
-        switch (rest2) {
-        | [] => Empty
-        | _ =>
-          cats([
-            s.settings.soft_semis ? Break : HardBreak,
-            semi_tail_doc(s, rest2),
-          ])
-        },
-      ])
     | [] => tile_doc
     | _ =>
       cats([
@@ -1067,22 +1048,18 @@ and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
             Nest(indent_unit, cats([HardBreak, piece_doc(p)])),
           ])
         | _ =>
-          switch (split_at_comma(rest)) {
-          | Some(_) => cats([Group(header), body_doc(false)])
+          switch (try_hanging_delim(rest, ())) {
+          | Some(hanging) => Group(cats([Group(header), Space, hanging]))
           | None =>
-            switch (try_hanging_delim(rest, ())) {
-            | Some(hanging) => Group(cats([Group(header), Space, hanging]))
-            | None =>
-              Group(
-                cats([
-                  Group(header),
-                  Nest(
-                    indent_unit,
-                    cats([Break, Group(segment_to_doc(s, rest))]),
-                  ),
-                ]),
-              )
-            }
+            Group(
+              cats([
+                Group(header),
+                Nest(
+                  indent_unit,
+                  cats([Break, Group(segment_to_doc(s, rest))]),
+                ),
+              ]),
+            )
           }
         };
       };
@@ -1138,7 +1115,18 @@ and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
   | Form.Compound(Case) =>
     switch (triples) {
     | [(_, body_child, _)] =>
-      let inner = child_doc(s, body_child);
+      /* A rule starts a line regardless of how the scrutinee ends. */
+      let inner =
+        switch (split_at_next_rule(body_child)) {
+        | (_, [])
+        | ([], _) => child_doc(s, body_child)
+        | (scrutinee, rules) =>
+          cats([
+            Group(child_doc(s, scrutinee)),
+            HardBreak,
+            child_doc(s, rules),
+          ])
+        };
       let tile_doc =
         Group(
           cats([shard(0), Space, inner, Break, shard(last_shard_idx)]),
@@ -1334,6 +1322,17 @@ and segment_to_doc = (s: doc_context, pieces: list(Piece.t)): doc =>
 and seg_finish = (acc_rev: list(doc), last: doc): doc =>
   List.fold_left(~f=(acc, d) => Cat(d, acc), ~init=last, acc_rev)
 
+/* Keep the comma and its trailing comments with the preceding item.
+   Leave the tail in this group so the tuple breaks as a whole. */
+and after_comma = (s, acc_rev, item, comma, rest) => {
+  let (comments, rest) = absorb_comments(s.trailing, rest);
+  let left = Cat(item, piece_with_comments(comma, comments));
+  switch (rest) {
+  | [] => seg_finish(acc_rev, left)
+  | _ => seg_loop(s, [Cat(left, Break), ...acc_rev], rest)
+  };
+}
+
 and seg_loop =
     (s: doc_context, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
   switch (pieces) {
@@ -1345,13 +1344,6 @@ and seg_loop =
       seg_finish(acc_rev, build_tile_doc(s, t, []))
     | _ => seg_finish(acc_rev, piece_doc(p))
     }
-
-  /* Tile with children followed by semicolon: decompose the tile.
-     build_tile_doc handlers (test/end, case/end, etc.) handle the semi
-     in rest, so the tile gets proper Group wrapping for layout. */
-  | [Tile(t), semi, ...rest]
-      when !List.is_empty(t.children) && Piece.is_semi(semi) =>
-    seg_finish(acc_rev, build_tile_doc(s, t, [semi, ...rest]))
 
   /* Semicolon sequence with a multi-piece item: the item is an
      independent layout group, so hard breaks after later semis can't
@@ -1380,7 +1372,7 @@ and seg_loop =
      tail gets its own Group (semi_tail_doc, inlined to keep the semi
      chain tail-recursive). */
   | [p, semi, ...rest] when Piece.is_semi(semi) =>
-    let left = cats([piece_doc(p), piece_doc(semi)]);
+    let left = cats([segment_to_doc(s, [p]), piece_doc(semi)]);
     let brk = s.settings.soft_semis ? Break : HardBreak;
     switch (rest) {
     | [] => seg_finish(acc_rev, left)
@@ -1400,23 +1392,8 @@ and seg_loop =
       cats([piece_doc(p), HardBreak, Group(segment_to_doc(s, rest))]),
     )
 
-  /* Piece followed by comma: keep comma with left operand, break after.
-     Trailing comments after comma stay on the same line.
-     All-or-nothing: no Group wrapper on rest.
-     First piece via segment_to_doc(s, [p]) (not piece_doc) so a
-     tile-with-children decomposes into a Group, like rest_after below. */
   | [p, comma, ...rest] when Piece.is_comma(comma) =>
-    let (comments, rest_after) = absorb_comments(s.trailing, rest);
-    let left =
-      List.fold_left(
-        ~f=(acc, c) => Cat(acc, cats([Space, piece_doc(c)])),
-        ~init=cats([segment_to_doc(s, [p]), piece_doc(comma)]),
-        comments,
-      );
-    switch (rest_after) {
-    | [] => seg_finish(acc_rev, left)
-    | _ => seg_loop(s, [Cat(left, Break), ...acc_rev], rest_after)
-    };
+    after_comma(s, acc_rev, segment_to_doc(s, [p]), comma, rest)
 
   /* Case rule (|...=>): group rule with its body, HardBreak between rules
      so case rules always appear on separate lines */
@@ -1428,7 +1405,8 @@ and seg_loop =
       | _ =>
         Nest(indent_unit, cats([Break, Group(segment_to_doc(s, body))]))
       };
-    let rule_doc = Group(cats([piece_doc(p), body_doc]));
+    let header = Group(segment_to_doc(s, [p]));
+    let rule_doc = Group(cats([header, body_doc]));
     switch (remaining) {
     | [] => seg_finish(acc_rev, rule_doc)
     | _ => seg_loop(s, [Cat(rule_doc, HardBreak), ...acc_rev], remaining)
@@ -1448,9 +1426,12 @@ and seg_loop =
      Find the loosest operator, split the whole expression there,
      and wrap each operand in a Group so tight sub-expressions stay flat. */
   | [p, op, ...rest] when is_infix(op) && Piece.is_complete(p) =>
-    /* In `xs |> map(a, b`, keep the comma with the unfinished call.
-       Only operators before it can split the outer chain. */
-    let (chain, tail) = List.split_while(pieces, ~f=Piece.is_complete);
+    /* Neither an unfinished call nor a looser binding lets its commas
+       split the surrounding chain, even after a label's equals sign. */
+    let (chain, tail) =
+      List.split_while(pieces, ~f=p =>
+        Piece.is_complete(p) && (Piece.is_comma(p) || !takes_comma(p))
+      );
     let chain_doc =
       switch (find_loosest_prec(chain)) {
       | Some(prec) =>
@@ -1470,8 +1451,13 @@ and seg_loop =
     seg_finish(acc_rev, chain_doc);
 
   /* Tile with children: decompose on-demand */
-  | [Tile(t), ...rest] when !List.is_empty(t.children) =>
-    seg_finish(acc_rev, build_tile_doc(s, t, rest))
+  | [Tile(t) as p, ...rest] when !List.is_empty(t.children) =>
+    let split = is_compound_prefix(p) ? split_at_comma(pieces) : None;
+    switch (split) {
+    | None => seg_finish(acc_rev, build_tile_doc(s, t, rest))
+    | Some((item, comma, after)) =>
+      after_comma(s, acc_rev, segment_to_doc(s, item), comma, after)
+    };
 
   /* The sign hugs the digits in a number. */
   | [minus, number, ...rest]

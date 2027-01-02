@@ -17,44 +17,42 @@ let trim_non_content: Segment.t => Segment.t =
       | p => Some(p),
   );
 
-/* Context (effective_prev, next, effective_next) per piece, one pass;
- * the effective_* fields skip linebreaks. Convex grout counts as
- * content: a hole filling a branch must anchor the next line's indent
- * exactly as a literal would, else the incrementor/child rules re-fire
- * and every hole-bearing line drifts deeper. */
-let compute_context =
-    (seg: Segment.t)
-    : list((option(Piece.t), option(Piece.t), option(Piece.t))) => {
-  /* Find next non-linebreak piece by scanning ahead */
+/* A trailing comment cannot hide the preceding operator or arrow.
+   Remember whether a break already followed it, so comment-only lines
+   inherit that indentation. A comment ahead still needs its own line.
+   Convex grout counts as content just like a literal. */
+let compute_context = (seg: Segment.t) => {
   let rec find_effective_next = (xs: list(Piece.t)): option(Piece.t) =>
     switch (xs) {
     | [] => None
-    | [Secondary(s), ...rest] when Secondary.is_linebreak(s) =>
-      find_effective_next(rest)
+    | [p, ...rest] when Piece.is_linebreak(p) => find_effective_next(rest)
     | [x, ..._] => Some(x)
     };
 
-  let rec go =
-          (acc, xs: list(Piece.t), last_contentful: option(Piece.t))
-          : list((option(Piece.t), option(Piece.t), option(Piece.t))) =>
+  let rec go = (acc, xs: Segment.t, prev, seen_break) =>
     switch (xs) {
     | [] => List.rev(acc)
     | [x, ...rest] =>
-      let effective_prev = last_contentful;
-      let next = List.hd(rest);
-      let effective_next = find_effective_next(rest);
-      let new_last_contentful =
-        switch (x) {
-        | Secondary(s) when Secondary.is_linebreak(s) => last_contentful /* Skip linebreaks */
-        | _ => Some(x) /* Update for contentful pieces (incl. grout) */
-        };
-      go(
-        [(effective_prev, next, effective_next), ...acc],
-        rest,
-        new_last_contentful,
+      let ctx = (
+        prev,
+        List.hd(rest),
+        find_effective_next(rest),
+        seen_break,
       );
+      switch (x) {
+      | Secondary(w) =>
+        go(
+          [ctx, ...acc],
+          rest,
+          prev,
+          seen_break || Secondary.is_linebreak(w),
+        )
+      | Tile(_)
+      | Grout(_)
+      | Projector(_) => go([ctx, ...acc], rest, Some(x), false)
+      };
     };
-  go([], seg, None);
+  go([], seg, None, false);
 };
 
 /* This does not strictly 'complete' a segment but rather does a
@@ -178,9 +176,10 @@ let first_row_limit = (part: Segment.t): int => {
    layout-intent reading that decides what the surfaced completion
    absorbs — so indent suggestions agree with the completion about
    which lines belong to an unclosed construct. Lines with content
-   partition by their actual layout; a contentless line is no evidence
-   (~absorb_empty_lines): the fresh line Enter just made stays inside
-   the open construct, where typing will land. Within a partition the
+   partition by their actual layout. At the top a fresh empty line stays
+   inside the open construct, where typing will land. At the end of a
+   child the next shard is already there. Its old indentation is no
+   evidence that it belongs to an unfinished form. Within a partition the
    walk keeps its shallow absorb-reading rather than the completed
    geometry: an owed closer's position is flexible, so it is not a
    wall for next-line typing. */
@@ -197,7 +196,12 @@ let rec go =
           seg: Segment.t,
         )
         : Id.Map.t(int) => {
-  CanonicalCompletion.partition_segment(~absorb_empty_lines=true, seg)
+  /* Read the closing line as flush even if Enter left spaces on it.
+     Only the partitioner sees this view. The break keeps its ID. */
+  let seg =
+    not_top && Option.exists(List.last(seg), ~f=Piece.is_space)
+      ? List.rev(seg) |> List.drop_while(~f=Piece.is_space) |> List.rev : seg;
+  CanonicalCompletion.partition_segment(~absorb_empty_lines=!not_top, seg)
   |> List.fold_left(
        ~init=(into, None),
        ~f=((into, boundary), (part, incomplete)) => {
@@ -233,32 +237,11 @@ and go_part =
   let trimmed = trim_non_content(seg);
   let complete_trimmed_seg = shallow_complete_segment(trimmed);
   let context = compute_context(complete_trimmed_seg);
-  /* Mark pieces whose immediate predecessor (in the trimmed segment)
-     is a linebreak: a run of linebreaks must share one indent, not
-     staircase (each one's EFFECTIVE prev is still the incrementor) */
-  let prev_is_lb = {
-    let is_lb = (pc: Piece.t) =>
-      switch (pc) {
-      | Secondary(w) => Secondary.is_linebreak(w)
-      | _ => false
-      };
-    let rec mark = (acc, flag, xs) =>
-      switch (xs) {
-      | [] => List.rev(acc)
-      | [x, ...rest] => mark([flag, ...acc], is_lb(x), rest)
-      };
-    mark([], false, complete_trimmed_seg);
-  };
-  /* stack-safe zip (List.combine is not tail-recursive) */
-  let context =
-    List.rev(
-      List.rev_map2_exn(context, prev_is_lb, ~f=(ctx, lb) => (ctx, lb)),
-    );
   let (_, map) =
     List.fold2_exn(
       ~f=
         ((level: int, map: Id.Map.t(int)), p: Piece.t, ctx) => {
-          let ((prev, next, effective_next), prev_is_lb) = ctx;
+          let (prev, next, effective_next, seen_break) = ctx;
           switch (p) {
           | Secondary(w) when Secondary.is_linebreak(w) =>
             let indent =
@@ -278,7 +261,7 @@ and go_part =
               /* only the FIRST linebreak after an incrementor takes
                  the +2; consecutive linebreaks inherit its level */
               | (Some(prev), _) when is_incrementor(prev) =>
-                prev_is_lb ? level : level + 2
+                seen_break ? level : level + 2
               | (None, _) when not_top => base + 2
               /* Check effective_next (skipping linebreaks) for case rule */
               | _
@@ -417,37 +400,47 @@ let is_multiline_comment = (w: Secondary.t): bool =>
   && String.contains(Secondary.get_string(w.content), '\n');
 
 /* Walk pieces in textual order tracking the column; at each multiline
-   comment, on_comment(w, col) gives the text to continue from. `restart`
-   resets the column (once) at the first piece it accepts. Grout and
-   projectors count as one column: callers only compare walks. */
+   comment, on_comment(w, col) gives the text to continue from. A pasted
+   shard can have an old id. Subtract the insertion column at the first
+   new token, so any such shards still count. A new hole can appear
+   before the pasted text when the surrounding pieces settle. */
 let walk_columns =
     (
-      ~restart: Piece.t => bool=_ => false,
+      ~grout_width: Grout.t => int=_ => 1,
+      ~paste: option((int, Piece.t => bool))=?,
       ~on_comment: (Secondary.t, int) => string,
       seg: Segment.t,
     )
-    : unit => {
+    : int => {
   let col = ref(0);
-  let restarted = ref(false);
+  /* A newline in a token resets the column just like a linebreak piece. */
+  let advance = text =>
+    switch (String.rsplit2(text, ~on='\n')) {
+    | Some((_, last)) => col := Token.columns(last)
+    | None => col := col^ + Token.columns(text)
+    };
+  let paste = ref(paste);
   let rec go_seg = (seg: Segment.t) => List.iter(seg, ~f=go_piece)
   and go_piece = (p: Piece.t) => {
-    if (! restarted^ && restart(p)) {
-      restarted := true;
-      col := 0;
+    switch (paste^) {
+    | Some((column, fresh)) when !Piece.is_grout(p) && fresh(p) =>
+      paste := None;
+      col := col^ - column;
+    | Some(_)
+    | None => ()
     };
     switch (p) {
     | Secondary(w) when Secondary.is_linebreak(w) => col := 0
     | Secondary(w) when is_multiline_comment(w) =>
-      let text = on_comment(w, col^);
-      col := Token.columns(List.last_exn(String.split(text, ~on='\n')));
+      advance(on_comment(w, col^))
     | Secondary(w) => col := col^ + Secondary.columns(w)
-    | Grout(_)
+    | Grout(g) => col := col^ + grout_width(g)
     | Projector(_) => col := col^ + 1
     | Tile(t) =>
       List.iteri(
         t.shards,
         ~f=(i, shard) => {
-          col := col^ + Token.columns(Tile.token(t, shard));
+          advance(Tile.token(t, shard));
           switch (List.nth(t.children, i)) {
           | Some(child) => go_seg(child)
           | None => ()
@@ -457,20 +450,41 @@ let walk_columns =
     };
   };
   go_seg(seg);
+  col^;
 };
 
 /* Column of each multiline comment's opening `#` */
 let comment_columns =
-    (~restart: option(Piece.t => bool)=?, seg: Segment.t): Id.Map.t(int) => {
+    (~paste: option((Segment.t, Piece.t => bool))=?, seg: Segment.t)
+    : Id.Map.t(int) => {
+  /* A paste can fill a hole or create one. Measure both the prefix and
+     the clipboard in source columns, where a hole stands for its owed
+     spaces. On screen a hole always occupies one column. */
+  let grout_width = (g: Grout.t) => Option.is_some(paste) ? g.spaces : 1;
+  let paste =
+    Option.map(
+      paste,
+      ~f=((prefix, fresh)) => {
+        let column =
+          walk_columns(
+            ~grout_width,
+            ~on_comment=(w, _) => Secondary.get_string(w.content),
+            prefix,
+          );
+        (column, fresh);
+      },
+    );
   let cols = ref(Id.Map.empty);
   walk_columns(
-    ~restart?,
+    ~grout_width,
+    ~paste?,
     seg,
     ~on_comment=(w, col) => {
       cols := Id.Map.set(cols^, ~key=w.id, ~data=col);
       Secondary.get_string(w.content);
     },
-  );
+  )
+  |> ignore;
   cols^;
 };
 
@@ -492,7 +506,8 @@ let realigned_comments =
       | _ => text
       };
     },
-  );
+  )
+  |> ignore;
   texts^;
 };
 

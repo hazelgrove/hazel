@@ -12,7 +12,10 @@ let next_keys: (Zipper.t, list(string)) => (list(string), list(string));
    string opens the next one. And in a file, so is a trigger after a name. */
 let is_apart: (~loading: bool, ~last: string, Zipper.t, list(string)) => bool;
 /* What the pastes below leave is not settled: see Settle. */
-let try_segment_paste: (string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
+/* Keep the copied segment with its new ids so layout can measure it
+   before the paste joins it to its neighbors. */
+let try_segment_paste:
+  (string, Zipper.t, ~root: Sort.t) => option((Zipper.t, Segment.t));
 /* Type the text. It is settled, also before if `was` is given: the settled code
    that `zipper_init` was made of. When continuing a read, `last` is the previous key. */
 let to_zipper:
