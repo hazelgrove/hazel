@@ -520,6 +520,23 @@ let rec type_of =
       at(e, Types([actual, expected]));
     };
   };
+  /* An operator, a condition and a test look at what they are given themselves, so
+     there `?` needs no cast. A type that never fits is no operand, but as in
+     [check_arg] a step can reveal one in a program that is not complete. */
+  let takes = (operand: Exp.t, cls: Atom.cls) => {
+    let expected = Atom(cls) |> temp;
+    let must_fit =
+      switch (stage) {
+      | Residual(complete) => complete
+      | Exact
+      | Elaboration(_) => true
+      };
+    Option.iter(go(operand), ~f=actual =>
+      if (must_fit && !Typ.is_consistent(Ctx.empty, actual, expected)) {
+        at(e, Types([actual, expected]));
+      }
+    );
+  };
   let indet = gradual ? Some(unknown) : None;
   let custom = (fn: Exp.t) =>
     switch (fn.term) {
@@ -663,7 +680,7 @@ let rec type_of =
       let ty2 = go(e2);
       one([Some(List(ty) |> temp), ty1, ty2]);
     | If(e0, e1, e2) =>
-      ignore(go(e0));
+      takes(e0, Bool);
       let ty1 = go(e1);
       let ty2 = go(e2);
       one(~branches=true, [ty1, ty2]);
@@ -988,22 +1005,32 @@ let rec type_of =
       ignore(go(e1));
       go(e2);
     | BinOp(op, e1, e2) =>
-      ignore(go(e1));
-      ignore(go(e2));
       switch (Operators.semantics_of_bin_op(op)) {
-      | Defined(_, _, out, _) => Some(Atom(Atom.cls_of_kind(out)) |> temp)
-      | DefinedPoly(_) => Some(Atom(Bool) |> temp)
-      | Undefined(_) => indet
-      };
-    | UnOp(op, e) =>
-      ignore(go(e));
+      | Defined(in1, in2, out, _) =>
+        takes(e1, Atom.cls_of_kind(in1));
+        takes(e2, Atom.cls_of_kind(in2));
+        Some(Atom(Atom.cls_of_kind(out)) |> temp);
+      | DefinedPoly(_) =>
+        ignore(go(e1));
+        ignore(go(e2));
+        Some(Atom(Bool) |> temp);
+      | Undefined(_) =>
+        ignore(go(e1));
+        ignore(go(e2));
+        indet;
+      }
+    | UnOp(op, e') =>
       switch (Operators.semantics_of_un_op(op)) {
-      | Defined(_, out, _) => Some(Atom(Atom.cls_of_kind(out)) |> temp)
-      | Undefined(_) => indet
-      };
-    | Test(e)
-    | HintedTest(e, _) =>
-      ignore(go(e));
+      | Defined(operand, out, _) =>
+        takes(e', Atom.cls_of_kind(operand));
+        Some(Atom(Atom.cls_of_kind(out)) |> temp);
+      | Undefined(_) =>
+        ignore(go(e'));
+        indet;
+      }
+    | Test(e')
+    | HintedTest(e', _) =>
+      takes(e', Bool);
       Some(Prod([]) |> temp);
     | Closure(_, e)
     | Filter(_, e) => go(e)

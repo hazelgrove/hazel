@@ -2,13 +2,12 @@ open Alcotest;
 open Language;
 open Test_Statics_Prelude;
 
-/* Extract the set of variable names that have UnusedVar warnings */
+/* The names called unused, each by [key], as often as it is said. */
 let unused_by = (key, s: Statics.Map.t) =>
-  Id.Map.fold(s, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
-    switch (Info.warnings_of(info)) {
-    | [Pat(UnusedVar(name))] => [key(id, name), ...acc]
-    | _ => acc
-    }
+  List.concat_map(Test_CursorInspector.infos_in(s), ~f=info =>
+    List.map(Info.warnings_of(info), ~f=(Warning.Pat(UnusedVar(name))) =>
+      key(Info.id_of(info), name)
+    )
   );
 let unused_warnings = s =>
   unused_by((_, name) => name, s) |> List.sort(~compare=String.compare);
@@ -367,6 +366,126 @@ module Mentions = {
         || QCheck.Test.fail_reportf("referred to: %s", show(actual));
       },
     );
+};
+
+/* A binding, and the names that are to be called unused in it */
+type binding_case = {
+  src: string,
+  expected_unused: list(string),
+};
+
+/* For each form vary the spelling, the use and the presence of a hole.
+   A theorem name never binds a variable. */
+let binding_cases: list(binding_case) = {
+  let ( let* ) = (options, f) => List.concat_map(options, ~f);
+  let* var = ["x", "_x"];
+  let* used = [true, false];
+  let* has_hole = [true, false];
+  let body_for = var =>
+    switch (used, has_hole) {
+    | (true, true) => Printf.sprintf("(%s, ?)", var)
+    | (true, false) => var
+    | (false, true) => "(1, ?)"
+    | (false, false) => "1"
+    };
+  let body = body_for(var);
+  let is_warned = !used && !has_hole;
+  let unused = is_warned && !String.is_prefix(var, ~prefix="_") ? [var] : [];
+  let binds = src => {
+    src,
+    expected_unused: unused,
+  };
+  [
+    binds(Printf.sprintf("let %s = 1 in %s", var, body)),
+    binds(Printf.sprintf("let %s : (a=Int) = (a=1) in %s", var, body)),
+    /* A parameter that is called as the label of its type is lifted into the
+       tuple. */
+    binds(
+      Printf.sprintf(
+        "let _ : (%s=Int) -> ? = fun %s -> %s in 0",
+        var,
+        var,
+        body,
+      ),
+    ),
+    /* Only the next parameter's type can use the lifted binding. */
+    binds(
+      Printf.sprintf(
+        "let _ : ((%s={type T=Int}), Int) -> ? = fun (%s, y : %s) -> %s in 0",
+        var,
+        var,
+        used ? var ++ ".T" : "Int",
+        has_hole ? "(y, ?)" : "y",
+      ),
+    ),
+    binds(Printf.sprintf("let %s(p)(q) : Int = p + q in %s", var, body)),
+    binds(Printf.sprintf("module N = { let n(%s) = %s } in N", var, body)),
+    binds(Printf.sprintf("case 1 | _ => 0 | %s => %s end", var, body)),
+    {
+      /* The head of an application is no variable, but it has one inside. */
+      src:
+        Printf.sprintf(
+          "case 1 | %s(p) => %s | _ => 0 end",
+          var,
+          body_for("p"),
+        ),
+      expected_unused: is_warned ? ["p"] : [],
+    },
+    {
+      /* The name of a theorem need not be used. */
+      src: Printf.sprintf("theorem %s = true in %s", var, body),
+      expected_unused: [],
+    },
+    {
+      src: Printf.sprintf("theorem %s(p) = true in %s", var, body_for("p")),
+      expected_unused: [],
+    },
+  ];
+};
+
+let bindings_are_warned_of =
+  List.chunks_of(binding_cases, ~length=24)
+  |> List.mapi(~f=(i, cases) =>
+       test_case(
+         Printf.sprintf(
+           "only unused bindings are warned about, once each (%d)",
+           i + 1,
+         ),
+         `Quick,
+         () =>
+         List.iter(cases, ~f=({ src, expected_unused }) =>
+           check(
+             list(string),
+             src,
+             expected_unused,
+             unused_warnings(statics(AtOnce.exp(src))),
+           )
+         )
+       )
+     );
+
+let lifted = {
+  open QCheck.Gen;
+  let* name = MenhirParser.AST.gen_ident(~minimal_idents=true);
+  let* depth = int_range(1, 6);
+  let+ used = bool;
+  let label = Printf.sprintf("(%s=%s)", name);
+  let ty = Fn.apply_n_times(~n=depth, label, "{type T=Int}");
+  let parameter = used ? name ++ ".T" : "Int";
+  let bind =
+    Printf.sprintf("let _ : (%s, Int) -> Int = fun (%s, z : %s) -> z in 0");
+  let source = bind(ty, name, parameter);
+  (source, used ? [] : [(true, name)]);
+};
+
+/* A sibling type uses the lifted parameter, otherwise its written binder gets one warning. */
+let lifted_warning = ((source, expected)) => {
+  let program = AtOnce.exp(source);
+  let written = Test_Statics_Messages.ids_of(program);
+  let map = statics(program);
+  let at_site = (id, name) => (Id.Set.mem(written, id), name);
+  List.is_empty(errors(map))
+  && Poly.equal(expected, unused_by(at_site, map));
 };
 
 /* A hole can still use x, but only the written, unbound name is free. */
@@ -863,7 +982,15 @@ let tests = (
       {|let y = 1 in select_labels((x=2), ?)|},
       [],
     ),
+    ...bindings_are_warned_of,
   ]
   @ [Mentions.shadowed]
-  @ Mentions.law,
+  @ Mentions.law
+  @ QuickAndSlow.law(
+      ~quick=2,
+      ~count=200,
+      "lifted_warning",
+      QCheck.make(~print=fst, lifted),
+      lifted_warning,
+    ),
 );

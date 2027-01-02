@@ -1277,7 +1277,25 @@ let shown_together = {
 
 let tests = (
   "TypWalk",
-  programs
+  [
+    at_once(~count=looks, ~n=5, "type argument hints on shared pairs", n =>
+      check(
+        bool,
+        "a single Int fits every occurrence",
+        true,
+        Option.is_some(
+          ImplicitQuantification.type_arguments_message(
+            ctx,
+            Exp.fresh(Var("f")),
+            ~with_subject=true,
+            ~syn=t(Poly(binder, doubled(n, var()))),
+            ~ana=doubled(n, int_ty()),
+          ),
+        ),
+      )
+    ),
+  ]
+  @ programs
   @ shown_together
   @ resolved
   @ shared
