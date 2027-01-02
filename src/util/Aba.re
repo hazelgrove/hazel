@@ -5,7 +5,13 @@ open Ppx_yojson_conv_lib.Yojson_conv;
 type t('a, 'b) = (list('a), list('b));
 
 let mk = (as_: list('a), bs: list('b)): t('a, 'b) => {
-  assert(List.length(as_) == List.length(bs) + 1);
+  /* A tile with one shard and no children is already in the right shape. */
+  assert(
+    switch (as_, bs) {
+    | ([_], []) => true
+    | _ => List.length(as_) == List.length(bs) + 1
+    },
+  );
   (as_, bs);
 };
 
@@ -94,8 +100,12 @@ let join = (f_a: 'a => 'c, f_b: 'b => 'c, aba: t('a, 'b)): list('c) => {
 let fold_left =
     (f_a: 'a => 'acc, f_ba: ('acc, 'b, 'a) => 'acc, (as_, bs): t('a, 'b))
     : 'acc => {
-  let (a, as_) = ListUtil.split_first(as_);
-  List.fold2_exn(~f=f_ba, ~init=f_a(a), bs, as_);
+  switch (as_, bs) {
+  | ([a], []) => f_a(a)
+  | _ =>
+    let (a, as_) = ListUtil.split_first(as_);
+    List.fold2_exn(~f=f_ba, ~init=f_a(a), bs, as_);
+  };
 };
 let fold_right =
     (f_ab: ('a, 'b, 'c) => 'c, f_a: 'a => 'c, (as_, bs): t('a, 'b)) => {
