@@ -173,10 +173,14 @@ A query is not part of a filename. A network-path reference is external.
   $ mv README.bak README.md
 
 Escaped punctuation is literal, including an unmatched closing parenthesis.
+Character references in destinations are decoded once, while escaped ampersands
+stay literal.
 
   $ cp README.md README.bak
-  $ touch 'x(1).md' 'x).md' 'x>.md'
-  $ printf '%s\n' '[inline](x\(1\).md) [close](x\).md) [angle](<x\).md>)' '' '[ref]: x\(1\).md' '[angle]: <x\>.md>' > README.md
+  $ touch 'x(1).md' 'x).md' 'x>.md' 'a&amp;b.md'
+  $ printf '%s\n' '[inline](x\(1\).md) [close](x\).md) [angle](<x\).md>)' \
+  >   '[entity](docs/topic&#46;md) [angle-ent](<docs/topic&#46;md>) [lit](a\&amp;b.md)' '' \
+  >   '[ref]: x\(1\).md' '[angle]: <x\>.md>' '[ent]: docs/topic&#46;md' > README.md
   $ ./check_docs.exe .
   $ mv README.bak README.md
 

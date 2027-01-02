@@ -632,6 +632,16 @@ let unescape s =
   loop 0;
   Buffer.contents buf
 
+(* Decode CommonMark backslash escapes and HTML character references once,
+   using Omd so inline links and reference definitions match wrapped links. *)
+let decode_destination ~angle raw =
+  let wrapped = if angle then "[x](<" ^ raw ^ ">)" else "[x](" ^ raw ^ ")" in
+  match Omd.of_string wrapped with
+  | [ Omd.Paragraph (_, Omd.Link (_, link)) ] -> link.destination
+  (* Only a single link parsed from the synthetic wrapper carries an
+     Omd-decoded destination; any other parse falls back to unescaping. *)
+  | _ -> unescape raw
+
 let first_hspace s =
   let n = String.length s in
   let rec loop i =
@@ -700,7 +710,8 @@ let extract_links lines =
                 match angle_end line (start + 1) with
                 | Some stop ->
                     let dest =
-                      unescape (String.sub line (start + 1) (stop - start - 1))
+                      decode_destination ~angle:true
+                        (String.sub line (start + 1) (stop - start - 1))
                     in
                     links := (lineno, dest) :: !links;
                     loop (stop + 1)
@@ -709,7 +720,8 @@ let extract_links lines =
                 match read_dest start 1 with
                 | Some stop ->
                     let dest =
-                      unescape (String.sub line start (stop - start))
+                      decode_destination ~angle:false
+                        (String.sub line start (stop - start))
                     in
                     if dest <> "" then links := (lineno, dest) :: !links;
                     loop (stop + 1)
@@ -740,11 +752,15 @@ let extract_links lines =
               let dest =
                 if rest.[0] = '<' then
                   match angle_end rest 1 with
-                  | Some stop -> String.sub rest 1 (stop - 1)
+                  | Some stop ->
+                      decode_destination ~angle:true
+                        (String.sub rest 1 (stop - 1))
                   | None -> ""
-                else String.sub rest 0 (first_hspace rest)
+                else
+                  decode_destination ~angle:false
+                    (String.sub rest 0 (first_hspace rest))
               in
-              if dest <> "" then links := (lineno, unescape dest) :: !links
+              if dest <> "" then links := (lineno, dest) :: !links
         | Some _ | None -> ()
     in
     Array.iteri
