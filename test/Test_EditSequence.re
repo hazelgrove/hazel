@@ -1999,9 +1999,14 @@ let shows_ended_constructors =
   );
 
 /* Every projector, including one hidden in a fold, accepts what the
-   page will give it to display. */
+   page will give it to display (or explicitly reports an error). */
 let projectors_fit = (m: History.Model.t) => {
   let syntax = Page.Update.get_editor(m.current).editor.syntax;
+  let elaborated =
+    Option.value(
+      syntax.shape_elaborated,
+      ~default=CachedStatics.empty.elaborated,
+    );
   Util.Id.Map.iter(
     syntax.projectors,
     ~f=(p: Base.projector) => {
@@ -2015,13 +2020,9 @@ let projectors_fit = (m: History.Model.t) => {
           ~dynamics=syntax.shape_dyn_map,
           ~elaborated=syntax.shape_elaborated,
         );
-      let operand = info.utility.seg_to_term(info.syntax);
       let accepted =
-        switch (p.kind, operand, info.elaborated) {
-        | (Csv, Some(Exp({ term: ListLit(_), _ })), _) => true
-        | (_, _, Some(e)) => P.init(Exp(e)) |> Option.is_some
-        | (_, _, None) => Option.is_some(Option.bind(operand, ~f=P.init))
-        };
+        Option.is_some(P.error(p.model, info))
+        || ProjectorPerform.can_show(p.kind, info.syntax, ~elaborated);
       if (!accepted) {
         wrong(
           "projector",
