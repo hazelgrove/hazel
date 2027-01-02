@@ -1274,20 +1274,28 @@ let has_type = (d: DHExp.t, t: Typ.t): bool =>
    cast keeps its id, which a probe may be on, and no cast below it is touched,
    for the same reason. A guard on a module says what a hole may still change, so
    a cast on it takes a step of its own, once the guard is a value. */
-let join = (e: DHExp.t, t: Typ.t): option(DHExp.t) =>
-  switch (DHExp.term_of(e), Typ.term_of(head_of(t))) {
-  | (Asc(_), _) when Option.is_some(guarded(e)) => None
-  | (Asc(_), Unknown(_)) => Some(e)
-  /* What goes through a signature with a hole item forgets members there, and
-     the two together would not say so: the inner one runs first. Repeating
-     precisely the same view waits on the same filling. */
-  | (Asc(_, t'), _) when Typ.has_hole_item(t') =>
-    Option.some_if(same_cast(t', t), e)
-  // This is only necessary because sometimes we add two ascriptions and aren't marking it as a non-value
-  | (Asc(e', _), _) when says_nothing_new(e', t) => Some(e)
-  | (Asc(e', t'), _) =>
-    let+ one = meet_for_good(t, t');
-    IdTagged.fast_copy(DHExp.rep_id(e), Asc(e', one) |> DHExp.fresh);
+let join = (~t_head=?, e: DHExp.t, t: Typ.t): option(DHExp.t) =>
+  switch (DHExp.term_of(e)) {
+  | Asc(_) when Option.is_some(guarded(e)) => None
+  | Asc(e', t') =>
+    let t_head =
+      switch (t_head) {
+      | Some(t_head) => t_head
+      | None => head_of(t)
+      };
+    switch (Typ.term_of(t_head)) {
+    | Unknown(_) => Some(e)
+    /* What goes through a signature with a hole item forgets members there, and
+       the two together would not say so: the inner one runs first. Repeating
+       precisely the same view waits on the same filling. */
+    | _ when Typ.has_hole_item(t') => Option.some_if(same_cast(t', t), e)
+    // This is only necessary because sometimes we add two ascriptions and aren't marking it as a non-value
+    | _ when says_nothing_new(e', t) => Some(e)
+    /* Any other type joins only when it meets the inner cast for good. */
+    | _ =>
+      let+ one = meet_for_good(t, t');
+      IdTagged.fast_copy(DHExp.rep_id(e), Asc(e', one) |> DHExp.fresh);
+    };
   /* Only a cast joins one. */
   | _ => None
   };
@@ -1301,28 +1309,28 @@ let push_cast = (d: DHExp.t, t: Typ.t): DHExp.t =>
   | None => Asc(d, t) |> DHExp.fresh
   };
 
-let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
-  let recur = (d: DHExp.t): DHExp.t =>
-    if (recursive) {
-      transition(~recursive, d) |> Option.value(~default=d);
-    } else {
-      d;
-    };
-  /* A part of a value under its part of the cast, as [cast] does it. */
-  let cast_part = (d: DHExp.t, t: Typ.t): DHExp.t =>
-    if (!recursive) {
-      push_cast(d, t);
-    } else if (has_type(d, t)) {
-      d;
-    } else {
-      recur(Asc(d, t) |> DHExp.fresh);
-    };
+let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) =>
   switch (DHExp.term_of(d)) {
   /* A fixpoint can carry the marker for synthesis on its body.
      It requests no cast, even if substitution has already exposed a
      module. Only a real unknown can make the module forget members. */
   | Asc(e, { term: Unknown(SynSwitch), _ }) => Some(e)
   | Asc(e, t) =>
+    let recur = (d: DHExp.t): DHExp.t =>
+      if (recursive) {
+        transition(~recursive, d) |> Option.value(~default=d);
+      } else {
+        d;
+      };
+    /* A part of a value under its part of the cast, as [cast] does it. */
+    let cast_part = (d: DHExp.t, t: Typ.t): DHExp.t =>
+      if (!recursive) {
+        push_cast(d, t);
+      } else if (has_type(d, t)) {
+        d;
+      } else {
+        recur(Asc(d, t) |> DHExp.fresh);
+      };
     let t_head = head_of(t);
     switch (DHExp.term_of(e), Typ.term_of(t_head)) {
     /* The tuple is new, and the value keeps its id as the entry's. */
@@ -1366,7 +1374,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
        failed holds no two casts to one type, and none in a row that agree. A
        hole keeps the demands it may still fail, but no three to one type. */
     | (Asc(e', t'), _) =>
-      switch (join(e, t)) {
+      switch (join(~t_head, e, t)) {
       | Some(joined) => Some(phys_equal(joined, e) ? e : recur(joined))
       /* The hole in the inner signature has to be filled first. */
       | None when !recursive || Typ.has_hole_item(t') => None
@@ -1677,7 +1685,6 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
   /* This is the step of an ascription; no other form is one. */
   | _ => None
   };
-};
 
 let rec transition_multiple = (d: DHExp.t): DHExp.t => {
   switch (transition(~recursive=true, d)) {
