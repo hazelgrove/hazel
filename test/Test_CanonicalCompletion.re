@@ -1851,6 +1851,218 @@ let definition_openers = {
       test_case("delete empty let after if-else matches fresh", `Quick, () =>
         deleted_opener_in(~prefix="if a then 1 else ", "let", " = in")
       ),
+      test_case("delete empty let before case rule matches fresh", `Quick, () =>
+        deleted_opener_in(
+          ~prefix="case x | 1 => ",
+          "let",
+          " = in | 2 => 2 end",
+        )
+      ),
+      test_case("delete empty let without equals matches fresh", `Quick, () =>
+        deleted_opener("let", " in")
+      ),
+      test_case(
+        "delete empty let without equals after binary plus matches fresh",
+        `Quick,
+        () =>
+        deleted_opener_in(~prefix="1 + ", "let", " in")
+      ),
+      test_case("restore occupied let without equals", `Quick, () =>
+        check(
+          string_testable,
+          "offer let and equals",
+          "let+=",
+          probe_ins(delete_keyword("let", " x in")),
+        )
+      ),
+      test_case(
+        "delete empty let in labeled tuple entry matches fresh", `Quick, () =>
+        deleted_opener_in(~prefix="(a = ", "let", " = in)")
+      ),
+      test_case(
+        "delete empty type after non-tpat tuple element matches fresh",
+        `Quick,
+        () =>
+        deleted_opener_in(~prefix="1, ", "type", " = in")
+      ),
+      test_case(
+        "delete empty let after binder-compatible comma element matches fresh",
+        `Quick,
+        () =>
+        deleted_opener_in(~prefix="a, ", "let", " = in")
+      ),
+      test_case(
+        "delete empty let after binder-compatible cons element matches fresh",
+        `Quick,
+        () =>
+        deleted_opener_in(~prefix="1 :: ", "let", " = in")
+      ),
+      test_case("delete empty let in derivation matches fresh", `Quick, () =>
+        deleted_opener_in(~prefix="of_prop ", "let", " = in end")
+      ),
+      test_case(
+        "delete empty let without in in derivation matches fresh", `Quick, () =>
+        deleted_opener_in(~prefix="of_prop ", "let", " = end")
+      ),
+      test_case(
+        "delete empty let before judgment arrow in derivation matches fresh",
+        `Quick,
+        () =>
+        deleted_opener_in(~prefix="of_jdmt ", "let", " = in => Int end")
+      ),
+      test_case("restore occupied let in derivation", `Quick, () => {
+        List.iter(
+          [
+            " x = in end",
+            " = 1 in end",
+            " = in x end",
+            " x : Int -> ? = in end",
+          ],
+          ~f=rest => {
+            let deleted =
+              complete_zipper(
+                delete_keyword_in(~prefix="of_prop ", "let", rest),
+              );
+            check(
+              list(string),
+              "offer let for of_prop let" ++ rest,
+              ["let"],
+              insertion_texts(deleted),
+            );
+          },
+        )
+      }),
+      test_case(
+        "delete empty let char-by-char matches fresh",
+        `Quick,
+        () => {
+          let fresh =
+            complete_acts(Test_Editing.string_to_ltr_actions(" = in"));
+          let deleted =
+            complete_acts([
+              Action.Paste("let = in"),
+              Move(Start),
+              Move(Local(Right, ByToken)),
+              destruct_l,
+              destruct_l,
+              destruct_l,
+            ]);
+          check(
+            list(string),
+            "same insertions as fresh text",
+            insertion_texts(fresh),
+            insertion_texts(deleted),
+          );
+          check(
+            string_testable,
+            "same sorts outside folds",
+            sorts_outside_folds(fresh.completed_seg),
+            sorts_outside_folds(deleted.completed_seg),
+          );
+        },
+      ),
+      test_case("delete occupied let char-by-char restores let", `Quick, () =>
+        check(
+          string_testable,
+          "offer let",
+          "let",
+          probe_ins(
+            Test_Editing.mk("let¦ x = 1 in x")
+            @ [destruct_l, destruct_l, destruct_l],
+          ),
+        )
+      ),
+      test_case(
+        "select and delete opener together with sole binder matches fresh",
+        `Quick,
+        () => {
+          let fresh =
+            complete_acts(Test_Editing.string_to_ltr_actions(" = in"));
+          let deleted =
+            complete_acts([
+              Action.Paste("let x = in"),
+              Move(Start),
+              Select(Resize(Local(Right, ByToken))),
+              Select(Resize(Local(Right, ByToken))),
+              Select(Resize(Local(Right, ByToken))),
+              Destruct(Local(Left, ByChar)),
+            ]);
+          check(
+            list(string),
+            "same insertions as fresh text",
+            insertion_texts(fresh),
+            insertion_texts(deleted),
+          );
+        },
+      ),
+      test_case(
+        "delete both lets when outer has only body and inner is empty",
+        `Quick,
+        () => {
+          let deleted =
+            Test_Editing.perform(
+              Zipper.init(),
+              [Action.Paste("let = let = in in x"), Move(Start)],
+            )
+            |> delete_next_keyword("let")
+            |> delete_next_keyword("let")
+            |> complete_zipper;
+          check(
+            list(string),
+            "only the outer occupied let is offered",
+            ["let"],
+            insertion_texts(deleted),
+          );
+        },
+      ),
+      test_case(
+        "delete both lets when outer is occupied and inner is empty",
+        `Quick,
+        () => {
+          let deleted =
+            Test_Editing.perform(
+              Zipper.init(),
+              [Action.Paste("let x = let = in in"), Move(Start)],
+            )
+            |> delete_next_keyword("let")
+            |> delete_next_keyword("let")
+            |> complete_zipper;
+          check(
+            list(string),
+            "only the outer occupied let is offered",
+            ["let"],
+            insertion_texts(deleted),
+          );
+        },
+      ),
+      test_case(
+        "delete two nested empty lets matches fresh",
+        `Quick,
+        () => {
+          let fresh =
+            complete_acts(Test_Editing.string_to_ltr_actions(" =  = in in"));
+          let deleted =
+            Test_Editing.perform(
+              Zipper.init(),
+              [Action.Paste("let = let = in in"), Move(Start)],
+            )
+            |> delete_next_keyword("let")
+            |> delete_next_keyword("let")
+            |> complete_zipper;
+          check(
+            list(string),
+            "same insertions as fresh text",
+            insertion_texts(fresh),
+            insertion_texts(deleted),
+          );
+          check(
+            string_testable,
+            "same sorts outside folds",
+            sorts_outside_folds(fresh.completed_seg),
+            sorts_outside_folds(deleted.completed_seg),
+          );
+        },
+      ),
       test_case(
         "delete two adjacent empty lets matches fresh",
         `Quick,
@@ -1895,11 +2107,29 @@ let definition_openers = {
           ("let", " = ^^fold(?; 1) in"),
           ("let", " = ^^fold(let x = 1 in x) in"),
           ("let", " = ^^fold(fun x -> ?) in"),
+          ("let", " ^^fold(1) = in"),
           ("let", " = let a = 1 in ? in"),
           ("let", " = in let a = 1 in a"),
           ("let", " x : ? = in"),
           ("let", " x : Int -> ? = in"),
           ("let", " x : ? -> ? = in"),
+          ("let", " a, = in"),
+          ("let", " 1 :: = in"),
+          ("let", " (a = ?) = in"),
+          ("type", " T, ? = in"),
+          ("let", " = fun ? -> ? in"),
+          ("let", " = if ? then ? else ? in"),
+          ("let", " = ?() in"),
+          ("let", " = ?(?) in"),
+          ("let", " = ?@<?> in"),
+          ("let", " = ? + ? in"),
+          ("let", " = ! ? in"),
+          ("let", " = in fun ? -> ?"),
+          ("let", " = ^^fold(fun ? -> ?) in"),
+          ("let", " ?() = in"),
+          ("type", " = ? -> ? in"),
+          ("type", " = rec ? -> ? in"),
+          ("type", " = poly ? -> ? in"),
         ],
         ~f=((keyword, rest)) =>
         test_case("restore " ++ keyword ++ rest, `Quick, () =>
@@ -1918,49 +2148,126 @@ let definition_openers = {
   let def_case_gen = {
     open QCheck.Gen;
     let kw_gen = oneof_list(["let", "type", "module", "theorem"]);
-    let ctx_gen =
+    let exp_ctx_gen =
       oneof_list([
         ("", ""),
         ("1 + ", ""),
+        ("1 - ", ""),
+        ("1, ", ""),
+        ("a, ", ""),
+        ("1 :: ", ""),
+        ("(a = ", ")"),
         ("fun x -> ", ""),
         ("if a then ", ""),
         ("if a then 1 else ", ""),
+        ("case x | 1 => ", " | 2 => 2 end"),
         ("", "; 1"),
         ("{ ", "; let y = 1 }"),
       ]);
+    let drv_ctx_gen =
+      oneof_list([("of_prop ", " end"), ("of_jdmt ", " => Int end")]);
     let empty_slot = oneof_list(["", " ", " ? ", " #c# ", " ^^fold(?) "]);
+    let drv_empty_slot = oneof_list(["", " ", " ? ", " #c# "]);
     let occupied_slot = (kw, slot_idx) =>
       switch (kw, slot_idx) {
-      | ("type", 0) => oneof_list([" T ", " T(a) "])
-      | ("type", 1) => oneof_list([" Int ", " rec t -> ? ", " poly t -> ? "])
+      | ("type", 0) => oneof_list([" T ", " T(a) ", " T, ? "])
+      | ("type", 1) =>
+        oneof_list([
+          " Int ",
+          " ? -> ? ",
+          " rec ? -> ? ",
+          " poly ? -> ? ",
+          " rec t -> ? ",
+          " poly t -> ? ",
+        ])
       | ("module", 0) => oneof_list([" M ", " M : ? "])
-      | ("let", 0) => oneof_list([" x ", " x : ? ", " x : Int -> ? "])
+      | ("let", 0) =>
+        oneof_list([
+          " x ",
+          " x : ? ",
+          " x : Int -> ? ",
+          " (a = ?) ",
+          " a, ",
+          " 1 :: ",
+          " ?() ",
+          " ^^fold(1) ",
+        ])
       | (_, 0) => return(" x ")
       | (_, 1) =>
         oneof_list([
           " 1 ",
+          " fun ? -> ? ",
           " fun x -> ? ",
+          " if ? then ? else ? ",
           " if a then ? else ? ",
-          " ?(1) ",
+          " ?() ",
+          " ?(?) ",
+          " ?@<?> ",
+          " ? + ? ",
+          " ! ? ",
           " ^^fold(?; 1) ",
+          " ^^fold(fun ? -> ?) ",
           " let a = 1 in ? ",
         ])
-      | (_, _) => oneof_list([" x ", " let a = 1 in a "])
+      | (_, _) =>
+        oneof_list([
+          " x ",
+          " fun ? -> ? ",
+          " ? + ? ",
+          " ^^fold(1) ",
+          " let a = 1 in a ",
+        ])
       };
-    let* kw = kw_gen;
-    let* (prefix, suffix) = ctx_gen;
+    let drv_occupied_slot = slot_idx =>
+      switch (slot_idx) {
+      | 0 => oneof_list([" x ", " x : Int -> ? ", " ?() "])
+      | 1 => oneof_list([" 1 ", " fun ? -> ? ", " ? + ? ", " ?() "])
+      | _ => oneof_list([" x ", " fun ? -> ? ", " ? + ? "])
+      };
+    let* in_drv = oneof_list([false, false, false, true]);
     let* occupied = bool;
-    let* (b, v, body) =
-      if (!occupied) {
-        triple(empty_slot, empty_slot, empty_slot);
-      } else {
-        let* slot = int_bound(2);
-        let* b = slot == 0 ? occupied_slot(kw, 0) : empty_slot;
-        let* v = slot == 1 ? occupied_slot(kw, 1) : empty_slot;
-        let* body = slot == 2 ? occupied_slot(kw, 2) : empty_slot;
-        return((b, v, body));
-      };
-    return((occupied, prefix, kw, b ++ "=" ++ v ++ "in" ++ body ++ suffix));
+    if (in_drv) {
+      let* (prefix, suffix) = drv_ctx_gen;
+      let* has_in = occupied ? return(true) : bool;
+      let* (b, v, body) =
+        if (!occupied) {
+          triple(drv_empty_slot, drv_empty_slot, drv_empty_slot);
+        } else {
+          let* slot = int_bound(2);
+          let* b = slot == 0 ? drv_occupied_slot(0) : drv_empty_slot;
+          let* v = slot == 1 ? drv_occupied_slot(1) : drv_empty_slot;
+          let* body = slot == 2 ? drv_occupied_slot(2) : drv_empty_slot;
+          return((b, v, body));
+        };
+      let rest =
+        has_in
+          ? b ++ "=" ++ v ++ "in" ++ body ++ suffix : b ++ "=" ++ v ++ suffix;
+      return((occupied, prefix, "let", rest));
+    } else {
+      let* kw = kw_gen;
+      let* (prefix, suffix) = exp_ctx_gen;
+      let* has_eq = oneof_list([true, true, true, false]);
+      let* (b, v, body) =
+        if (!occupied) {
+          triple(empty_slot, empty_slot, empty_slot);
+        } else if (has_eq) {
+          let* slot = int_bound(2);
+          let* b = slot == 0 ? occupied_slot(kw, 0) : empty_slot;
+          let* v = slot == 1 ? occupied_slot(kw, 1) : empty_slot;
+          let* body = slot == 2 ? occupied_slot(kw, 2) : empty_slot;
+          return((b, v, body));
+        } else {
+          let* slot = oneof_list([0, 2]);
+          let* b = slot == 0 ? occupied_slot(kw, 0) : empty_slot;
+          let* body = slot == 2 ? occupied_slot(kw, 2) : empty_slot;
+          return((b, "", body));
+        };
+      let rest =
+        has_eq
+          ? b ++ "=" ++ v ++ "in" ++ body ++ suffix
+          : (String.equal(b, "") ? " " : b) ++ "in" ++ body ++ suffix;
+      return((occupied, prefix, kw, rest));
+    };
   };
   let def_case_arb =
     QCheck.make(
@@ -2016,7 +2323,7 @@ let definition_openers = {
          );
     if (!ok) {
       QCheck.Test.fail_reportf(
-        "fresh ins=%s vis=%S sorts=%s\ndeleted ins=%s vis=%S sorts=%s",
+        "empty_definition_matches_fresh:\nfresh ins=%s vis=%S sorts=%s\ndeleted ins=%s vis=%S sorts=%s",
         String.concat(~sep=",", insertion_texts(fresh)),
         visible(fresh.completed_seg),
         sorts_outside_folds(fresh.completed_seg),
@@ -2031,11 +2338,20 @@ let definition_openers = {
      that opening keyword. */
   let occupied_definition_restores_opener = (prefix, kw, rest) => {
     let deleted = complete_zipper(delete_keyword_in(~prefix, kw, rest));
-    List.exists(deleted.insertions, ~f=(i: CanonicalCompletion.insertion) =>
-      List.exists(i.delimiters, ~f=(d: CanonicalCompletion.delimiter_info) =>
-        String.equal(d.text, kw)
-      )
-    );
+    let ok =
+      List.exists(deleted.insertions, ~f=(i: CanonicalCompletion.insertion) =>
+        List.exists(i.delimiters, ~f=(d: CanonicalCompletion.delimiter_info) =>
+          String.equal(d.text, kw)
+        )
+      );
+    if (!ok) {
+      QCheck.Test.fail_reportf(
+        "occupied_definition_restores_opener: expected %S in [%s]",
+        kw,
+        String.concat(~sep=",", insertion_texts(deleted)),
+      );
+    };
+    ok;
   };
   let definition_opener_law = ((occupied, prefix, kw, rest)) =>
     occupied

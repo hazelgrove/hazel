@@ -2598,7 +2598,7 @@ and complete_deep =
       seg: Segment.t,
     )
     : completion_result => {
-  let seg = Segment.take_back(~sort, seg);
+  let seg = Segment.take_back(seg);
   let seg =
     Sort.equal(sort, Mod) || Sort.equal(sort, Sig)
       ? item_lines(~only_tile, sort, seg) : seg;
