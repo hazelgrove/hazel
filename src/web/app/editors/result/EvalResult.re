@@ -717,6 +717,7 @@ module View = {
         ~f=
           (editor: CodeSelectable.Model.t) =>
             CodeSelectable.View.view(
+              ~label="Evaluation result",
               ~signal=
                 fun
                 | MakeActive => signal(MakeActive(Evaluation())),

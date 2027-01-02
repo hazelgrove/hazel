@@ -154,6 +154,7 @@ module View: {
       ~globals: Globals.t,
       ~signal: event => Ui_effect.t(unit),
       ~edit_mode: EditMode.t(Update.t, unit),
+      ~label: string,
       ~overlays: list(Virtual_dom.Vdom.Node.t)=?,
       ~lines: bool,
       ~gutter: bool=?,

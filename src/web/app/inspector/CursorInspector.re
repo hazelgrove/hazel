@@ -8,6 +8,85 @@ module Readings = Haz3lcore.TypeReadings;
 let errc = "error";
 let warnc = "warning";
 let okc = "ok";
+
+/* Keep the region mounted and initially empty. Only navigation writes to
+   it, after the bottom bar for the new position has been displayed. */
+let status_id = "cursor-status";
+let status =
+  div(
+    ~attrs=[
+      Attr.id(status_id),
+      Attr.create("role", "status"),
+      Attr.create("aria-live", "polite"),
+      Attr.create("aria-atomic", "true"),
+    ],
+    [],
+  );
+
+let write_status = message => {
+  Js_of_ocaml.(
+    Option.iter(Util.JsUtil.get_elem_by_id_opt(status_id), ~f=el =>
+      el##.textContent := Js.some(Js.string(message))
+    )
+  );
+};
+
+/* A tile can span several tokens. At a sibling we face its near
+   edge, while inside a parent the zipper knows the adjacent shard. */
+let indicated_token = (cursor: Cursor.cursor(_)) => {
+  open Haz3lcore;
+  open Util.OptUtil.Syntax;
+  let* editor = cursor.editor;
+  let z = editor.state.zipper;
+  let* { piece, side, relation } = Indicated.for_decoration(z);
+  switch (relation, side) {
+  | (Sibling, Left) => Piece.token_of(Piece.r_shard_of(piece))
+  | (Sibling, Right) => Piece.token_of(Piece.l_shard_of(piece))
+  | (Parent, Left | Right) => Zipper.neighbor_token(side, z)
+  };
+};
+
+/* innerText preserves the gaps between flex items and skips hidden content.
+   Read it with the other layout reads, only on navigation. */
+let status_text = cursor => {
+  open Js_of_ocaml;
+  let token = indicated_token(cursor);
+  let summary =
+    Util.JsUtil.get_elem_by_id_opt("cursor-inspector")
+    |> Option.map(~f=el => Js.to_string(el##.innerText));
+  List.filter_opt([token, summary]) |> String.concat(~sep=", ");
+};
+
+/* Moving within one token can repeat a message. Tab between the two errors
+   in true + true must still publish the second, identically worded error.
+   Remember only what made it to the page, not intermediate moves. */
+let announcer = () => {
+  let last = ref(None: option(_));
+  let announce = (~editor_key, cursor: Cursor.cursor(_), ()) => {
+    let id = Cursor.indicated_id(cursor);
+    let text = status_text(cursor);
+    () =>
+      switch (last^) {
+      | Some((key, term, message))
+          when
+            String.equal(key, editor_key)
+            && Option.equal(Util.Id.equal, term, id)
+            && String.equal(message, text) =>
+        ()
+      | None
+      | Some(_) =>
+        write_status(text);
+        last := Some((editor_key, id, text));
+      };
+  };
+  let clear = () =>
+    if (Option.is_some(last^)) {
+      write_status("");
+      last := None;
+    };
+  (announce, clear);
+};
+
 let div_err = div(~attrs=[clss(["status", errc])]);
 let div_ok = div(~attrs=[clss(["status", okc])]);
 /* Unmarked, but what is written does not fit what is expected: the error is
