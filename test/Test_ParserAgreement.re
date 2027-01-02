@@ -179,7 +179,8 @@ let rec token_positions_match = (reported, expected) =>
 /* The position reported for every term's tokens equals their place in the
    source text, whatever marks stand around them. */
 let positions_match_source = (~dropped, ~text, ~loaded) => {
-  let measured = PersistentZipper.source_positions(~dropped, text, loaded);
+  let measured =
+    PersistentZipper.source_positions(~dropped=Some(dropped), text, loaded);
   switch (reported_tokens(measured, segment(loaded))) {
   | Some(reported) => token_positions_match(reported, source_tokens(text))
   | None => false

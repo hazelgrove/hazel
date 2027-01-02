@@ -150,14 +150,14 @@ let fast_load = (~root, text) =>
    around projectors and probes. Measure that text for CLI excerpts and
    position checks. */
 let source_positions =
-    (~dropped=?, source: string, zipper: Zipper.t): Measured.t => {
+    (~dropped, source: string, zipper: Zipper.t): Measured.t => {
   let refractors = zipper.refractors.manuals;
   let expanded =
     Zipper.unselect_and_zip(~erase_buffer=true, zipper)
     |> Printer.invocations(~refractors);
   let segment =
     List.is_empty(refractors)
-      ? expanded : FastParse.with_source_gaps(~dropped?, source, expanded);
+      ? expanded : FastParse.with_source_gaps(~dropped, source, expanded);
   Measured.of_segment(segment, ProjectorCore.Shape.Map.empty, Id.Map.empty);
 };
 
@@ -204,7 +204,7 @@ let parse_with_positions =
     (~source: string, ~root, text: string): option((Zipper.t, Measured.t)) =>
   parse_text_with_dropped(~source, ~root, text)
   |> Option.map(~f=((zipper, dropped)) =>
-       (zipper, source_positions(~dropped?, text, zipper))
+       (zipper, source_positions(~dropped, text, zipper))
      );
 
 /* Persistence never hard-fails: boot has no error channel, and one

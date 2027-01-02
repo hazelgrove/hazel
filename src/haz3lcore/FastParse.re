@@ -780,7 +780,7 @@ let weave =
    indices recorded during collection, and take the gaps from the file.
    Recovering parses need not match the lexer, in which case keep their best
    available positions. */
-let with_source_gaps = (~dropped=?, text, segment) =>
+let with_source_gaps = (~dropped, text, segment) =>
   switch (lex_with_gaps(StringUtil.unix_linebreaks(text))) {
   | None => segment
   | Some({ toks, trailing_gap, _ }) =>
