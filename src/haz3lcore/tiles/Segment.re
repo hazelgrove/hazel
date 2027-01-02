@@ -2747,19 +2747,158 @@ let settle_reading =
 let settle = (~was, ~settled=?, ~keep_tokens=?, ~joined=?, seg, s) =>
   fst(settle_reading(~was, ~settled?, ~keep_tokens?, ~joined?, seg, s));
 
+/* Deep search for the piece with the given id: its containing segment,
+   its index within that segment, and the piece itself */
+let rec find_ctx = (seg: t, id: Id.t): option((t, int, Piece.t)) => {
+  let rec go = (i, ps: t): option((t, int, Piece.t)) =>
+    switch (ps) {
+    | [] => None
+    | [p, ...rest] =>
+      TypingWork.add(1);
+      if (Id.equal(Piece.id(p), id)) {
+        Some((seg, i, p));
+      } else {
+        let deeper =
+          switch ((p: Piece.t)) {
+          | Tile(t) => List.find_map(t.children, ~f=ch => find_ctx(ch, id))
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => None
+          };
+        switch (deeper) {
+        | Some(r) => Some(r)
+        | None => go(i + 1, rest)
+        };
+      };
+    };
+  go(0, seg);
+};
+
+/* Whether a definition tile as it stood before the edit held only blanks,
+   comments, and unprobed holes in its children and body up to the end of
+   the definition (a fold is judged by what it holds). */
+let definition_is_empty =
+    (~is_probed: Id.t => bool, ~sort: Sort.t, orig: Tile.t, after: t): bool => {
+  let rec is_empty_piece = (p: Piece.t): bool =>
+    switch (p) {
+    | Secondary(_) => true
+    | Grout({ id, _ }) => !is_probed(id)
+    | Projector({ id, kind: Fold, syntax, _ }) =>
+      !is_probed(id)
+      && List.for_all(Piece.unparenthesize(syntax), ~f=is_empty_piece)
+    | Projector({
+        kind:
+          Probe | Statics | Checkbox | Slider | SliderF | Card | Livelit |
+          TextArea |
+          Table |
+          Csv |
+          Keybinding |
+          Color,
+        _,
+      }) =>
+      false
+    | Tile(t) =>
+      !is_probed(t.id)
+      && Option.exists(Tile.single_token(t), ~f=w =>
+           Token.is_explicit_hole(w)
+           || Token.is_llm_hole(w)
+           || Token.is_implicit_hole_marker(w)
+         )
+    };
+  let rec body_is_empty =
+    fun
+    | [] => true
+    | [Piece.Grout({ shape: Concave, _ }), ..._]
+        when Sort.equal(sort, Mod) || Sort.equal(sort, Sig) =>
+      true
+    | [p, ...rest] =>
+      switch (Piece.shapes(p)) {
+      | Some((Concave(prec), _))
+          when
+            !
+              Precedence.right_takes_operand(
+                ~left=Precedence.let_,
+                ~right=prec,
+              ) =>
+        true
+      | Some((Concave(_) | Convex, _))
+      | None => is_empty_piece(p) && body_is_empty(rest)
+      };
+  !is_probed(orig.id)
+  && List.for_all(orig.children, ~f=List.for_all(~f=is_empty_piece))
+  && body_is_empty(after);
+};
+
+/* Release every remaining shard of a tile as a standalone token at [sort],
+   preserving its children in place. [settle] remolds them next. */
+let release_all_shards = (sort: Sort.t, t: Tile.t): t =>
+  Tile.disassemble(t)
+  |> List.map(
+       ~f=
+         fun
+         | Piece.Tile(s) when Id.equal(s.id, t.id) => {
+             let (form, sort) =
+               Form.classify_label(sort, [Tile.token(s, Tile.l_shard(s))]);
+             Piece.Tile({
+               id: Tile.has_end(Right, s) ? t.id : Id.mk(),
+               form,
+               sort,
+               shards: [0],
+               children: [],
+             });
+           }
+         | (Tile(_) | Grout(_) | Secondary(_) | Projector(_)) as p => p,
+     );
+
 /* A delimiter whose form has lost its first token, and which is a form by
  * itself where it stands (the `=` of a label, the `->` in a type, `>`), is that
  * again, as reading the text anew makes it: the `=` that a `let` took is a
  * label's once the word is `letter`. Should the word be a `let` again, `rescan`
- * finds the `=` by its text. `opened` has the forms around that have their
- * first token, and `sort` is that of the place. The molds are to be right. */
-let set_free = (~opened: list(Id.t), seg: t, sort: Sort.t): t => {
+ * finds the `=` by its text. When a definition (`let`/`type`/`module`/
+ * `theorem`) that held no content before the edit loses its first word, all
+ * of its remaining shards become ordinary text. `opened` has the forms around
+ * that have their first token, and `sort` is that of the place. The molds are
+ * to be right. */
+let set_free =
+    (
+      ~was: t,
+      ~is_probed: Id.t => bool,
+      ~opened: list(Id.t),
+      seg: t,
+      sort: Sort.t,
+    )
+    : t => {
   let is_lost = (opened, t: Tile.t) =>
     !Tile.has_end(Left, t) && !List.mem(opened, t.id, ~equal=Id.equal);
+  let empty_definition_lost_opener = (sort: Sort.t, t: Tile.t): bool =>
+    Tile.is_definition_form(t)
+    && Option.exists(find_ctx(was, t.id), ~f=((enclosing, _, _))
+         /* Selection zipping can leave a tile's shards adjacent rather than
+            merged, so reassemble its level and search again in case an
+            enclosing form absorbed [t] into one of its children. */
+         =>
+           switch (find_ctx(reassemble(enclosing), t.id)) {
+           | Some((enclosing', idx, Tile(orig)))
+               when Tile.has_end(Left, orig) =>
+             definition_is_empty(
+               ~is_probed,
+               ~sort,
+               orig,
+               List.drop(enclosing', idx + 1),
+             )
+           | None
+           | Some((_, _, Tile(_) | Grout(_) | Secondary(_) | Projector(_))) =>
+             false
+           }
+         );
   let freed = ref(false);
   let rec go = (opened, sort, acc: t, seg: t): t =>
     switch (seg) {
     | [] => List.rev(acc)
+    | [Tile(t), ...tl]
+        when is_lost(opened, t) && empty_definition_lost_opener(sort, t) =>
+      freed := true;
+      go(opened, sort, acc, release_all_shards(sort, t) @ tl);
     | [Tile(t), ...tl] when is_lost(opened, t) =>
       let token = Tile.token(t, Tile.l_shard(t));
       if (Form.is_compound([token], sort)) {
@@ -3076,31 +3215,6 @@ let has_more_pieces = (~than: int, seg: t): bool => {
     | Secondary(_) => n
     };
   left(than, seg) < 0;
-};
-
-/* Deep search for the piece with the given id: its containing segment,
-   its index within that segment, and the piece itself */
-let rec find_ctx = (seg: t, id: Id.t): option((t, int, Piece.t)) => {
-  let rec go = (i, ps: t): option((t, int, Piece.t)) =>
-    switch (ps) {
-    | [] => None
-    | [p, ...rest] =>
-      TypingWork.add(1);
-      if (Id.equal(Piece.id(p), id)) {
-        Some((seg, i, p));
-      } else {
-        let deeper =
-          switch ((p: Piece.t)) {
-          | Tile(t) => List.find_map(t.children, ~f=ch => find_ctx(ch, id))
-          | _ => None
-          };
-        switch (deeper) {
-        | Some(r) => Some(r)
-        | None => go(i + 1, rest)
-        };
-      };
-    };
-  go(0, seg);
 };
 
 /* what a positional scan may step over — the choice is load-bearing */

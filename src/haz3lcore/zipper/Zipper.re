@@ -196,7 +196,9 @@ let settle = (~grout_id=?, ~was, ~settled=[], ~root, ~d: Direction.t, z: t): t =
   let relatives = Relatives.settle(~was, ~settled, ~root, z.relatives);
   /* What can stand where the delimiter is, the molds say. */
   let relatives =
-    switch (Relatives.set_free(~root, relatives)) {
+    switch (
+      Relatives.set_free(~was, ~is_probed=has_manual(z), ~root, relatives)
+    ) {
     | None => relatives
     | Some(freed) =>
       Relatives.settle(~was=Relatives.zip(relatives), ~root, freed)
