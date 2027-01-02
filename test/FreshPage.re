@@ -44,9 +44,23 @@ let run = (m: EvalResult.Model.t, value): SameResults.run => {
   };
 };
 
+let uses_drawers = (editors: Editors.Model.t) =>
+  switch (editors) {
+  | Scratch(m)
+  | Documentation(m) =>
+    switch (List.nth_exn(m.scratchpads, m.current).kind) {
+    | Code(_) => true
+    | Drv(_) => false
+    }
+  | Config(_)
+  | Tutorial(_)
+  | Exercises(_) => false
+  };
+
 let check_cell =
     (
       ~dynamics,
+      ~drawers,
       (key, expected: CellEditor.Model.t),
       (name, actual: CellEditor.Model.t),
     ) => {
@@ -94,11 +108,21 @@ let check_cell =
       if (!Poly.equal(theorem_sites(state), theorem_sites(current))) {
         fail("different theorem sites");
       };
-      let (value, text) = printed(a);
-      let (shown, rendered) = printed(b);
-      if (!same(value, shown) || !String.equal(text, rendered)) {
-        let (expected, shown) = SameResults.excerpts(text, rendered);
-        fail("expected " ++ expected ++ ", shown " ++ shown);
+      if (drawers) {
+        switch (a.display, b.display) {
+        | (Evaluation(Calculated(None)), Evaluation(Calculated(None))) =>
+          ()
+        | (Evaluation(Pending | Calculated(Some(_))) | Stepper(_), _)
+        | (_, Evaluation(Pending | Calculated(Some(_))) | Stepper(_)) =>
+          fail("drawer cell unexpectedly built a result row")
+        };
+      } else {
+        let (value, text) = printed(a);
+        let (shown, rendered) = printed(b);
+        if (!same(value, shown) || !String.equal(text, rendered)) {
+          let (expected, shown) = SameResults.excerpts(text, rendered);
+          fail("expected " ++ expected ++ ", shown " ++ shown);
+        };
       };
       let probes = r => EvalResult.Model.probe_results(r) |> Option.value_exn;
       Test_Evaluator_Prelude.check_same_samples(
@@ -145,6 +169,10 @@ let compare = (~errors, page) => {
   List.iter2_exn(
     cells(fresh),
     cells(page),
-    ~f=check_cell(~dynamics=current.globals.settings.core.dynamics),
+    ~f=
+      check_cell(
+        ~dynamics=current.globals.settings.core.dynamics,
+        ~drawers=uses_drawers(current.editors),
+      ),
   );
 };

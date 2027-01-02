@@ -305,7 +305,7 @@ let config = () => {
     ~update=
       ConfigurationMode.Update.update(
         ~settings,
-        ~schedule_global=_ => (),
+        ~apply_settings=_ => (),
         ~schedule_action=(),
       ),
     ~calculate=

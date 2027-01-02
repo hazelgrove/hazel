@@ -109,7 +109,7 @@ let run = (~on=true, ~pending=false, ce) =>
     ~tail_probe=on,
     ~is_edited=true,
     ~statics_mode=Force,
-    ~queue_worker=pending ? Some(_ => ()) : None,
+    ~queue_worker=pending ? Some(_ => 1) : None,
     ~stitch=Fn.id,
     ce,
   );

@@ -177,7 +177,7 @@ module Update = {
     /* Save probe results reference before result calculation */
     let probes_before = EvalResult.Model.probe_results(result);
     /* Calculate result (may produce new dynamics from worker) */
-    let calculate_result = (editor, result) =>
+    let calculate_result = (editor: CodeEditable.Model.t, result) =>
       EvalResult.Update.calculate(
         ~result_row=!drawers,
         ~last_expression=editor.editor.syntax.last_expression,

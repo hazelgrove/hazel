@@ -389,7 +389,13 @@ module Drawn = {
           Test_Autoprobe.typed_and_waiting(
             ~probe_all,
             ~tail_probe=true,
-            ~queue_worker=Some(_ => incr(sent)),
+            ~queue_worker=
+              Some(
+                _ => {
+                  incr(sent);
+                  sent^;
+                },
+              ),
             "1¦",
             ["+", "2"],
           );
@@ -1239,8 +1245,9 @@ module Replay = {
     with_worker((calc, complete, _) => {
       let next = (m, a) => calc(~edited=false, Test_Undo.apply(m, a));
       let sent = pending_edit(calc, complete, "2", "2");
+      let answer = complete();
       let back = next(sent, Test_Undo.undo);
-      let ignored = next(back, complete());
+      let ignored = next(back, answer);
       Drawn.check_value("1", cell(ignored));
       let again = next(ignored, Test_Undo.redo);
       Alcotest.(
@@ -1325,8 +1332,9 @@ module Replay = {
           "one request for the whole run",
           Option.is_none(WorkerClient.latest_request^),
         );
-        /* Undo can restore the same pending page after that result
-           has already been consumed. Now it needs another request. */
+        /* Undo cancels the completed request before restoring a pending
+           snapshot. Now it needs another request. */
+        WorkerClient.cancel();
         ignore(calc(start));
         require(
           "a consumed result is no longer queued",

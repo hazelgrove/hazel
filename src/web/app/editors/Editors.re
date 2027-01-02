@@ -294,8 +294,10 @@ module Update = {
     switch (action) {
     | ResultAction(Answer(id, _)) => WorkerClient.is_abandoned(id)
     | MainEditor(_)
+    | DrawerRows(_, _)
     | ResultAction(
-        ToggleStepper | StepperAction(_) | EvalEditorAction(_) |
+        ToggleStepper | StepperAction(_) | ProbeStepperAction(_) |
+        EvalEditorAction(_) |
         UpdateResult(_) |
         StartStreamingEval |
         MergeStreamingEval(_) |
@@ -361,13 +363,6 @@ module Update = {
         action: t,
         model: Model.t,
       ) => {
-    /* A final message leaves the queue once, even if undo has replaced
-       the cell or mode. Redo cannot wait for that message again. */
-    switch (action) {
-    | Scratch(CellAction(ResultAction(Answer(id, UpdateResult(_))))) =>
-      WorkerClient.consumed(id)
-    | _ => ()
-    };
     switch (action, model) {
     | _ when cancelled(action) => return_quiet(model)
     | (Scratch(action), Scratch(m)) =>
@@ -418,8 +413,6 @@ module Update = {
           m,
         );
       Model.Exercises(m');
-    | (Scratch(CellAction(ResultAction(Answer(_, _)))), _) =>
-      model |> return_quiet
     | (Tutorial(_), Exercises(_))
     | (Tutorial(_), Scratch(_))
     | (Tutorial(_), Documentation(_))

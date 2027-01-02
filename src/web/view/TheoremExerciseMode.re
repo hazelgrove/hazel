@@ -221,6 +221,7 @@ module Update = {
             | MainEditor(a) =>
               Option.is_some(CodeSelectable.Update.convert_action(a))
             | ResultAction(a) => EvalResult.Update.applies_to_read_only(a)
+            | DrawerRows(_, _) => true
             }
           ) =>
       let* new_cell =
