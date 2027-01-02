@@ -1448,8 +1448,14 @@ m.two@<Int>(4)|},
       "The stepper agrees on a recursive cast through a hidden conditional",
       `Quick,
       () =>
-      stepper_agrees(
-        "(hide undefined in if ? then ? else ?):(rec X -> (x=?))",
+      List.iter(
+        ~f=stepper_agrees,
+        [
+          "(hide undefined in if ? then ? else ?):(rec X -> (x=?))",
+          "(hide undefined in if ? then 1 : ? else 2 : ?):Int",
+          "(hide undefined in if ? then (1 : ?) else (2 : ?)):Int",
+          "((fun _ -> if ? then 1 : ? else 2 : ?)(0)):(a=Int)",
+        ],
       )
     ),
     /* The stepper has the module in the branch, the evaluator its name. */
