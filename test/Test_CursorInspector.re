@@ -1239,17 +1239,171 @@ let module_self_reference = () => {
       "module M = { let f = fun n -> case n | M.A x => 1 end } in M",
     ),
   );
+  /* Invalid labels and theorem names still explain self-references while
+     keeping the error on the malformed form. */
+  let check_malformed = (name, malformed_msg, code) => {
+    let all = infos(code);
+    let qualifier =
+      find(all, ~f=info =>
+        switch (info) {
+        | InfoExp({ user_term: { term: Constructor(c, _) | Var(c), _ }, _ })
+            when String.equal(c, name) && Info.is_error(info) =>
+          true
+        /* Only the marked qualifier expression carries the self-reference error. */
+        | _ => false
+        }
+      );
+    let text =
+      Haz3lcore.ErrorPrint.string_of_marks(
+        qualifier,
+        Info.marks_of(qualifier),
+      );
+    let shown =
+      H.inner_text(view_of(~inject_global=_ => Ui_effect.Ignore, qualifier));
+    List.iter([text, shown], ~f=message =>
+      check(
+        bool,
+        code ++ " — " ++ message,
+        true,
+        in_order([name, "own definition"], message),
+      )
+    );
+    let messages =
+      List.filter_map(all, ~f=info =>
+        Info.is_error(info)
+          ? Some(
+              Haz3lcore.ErrorPrint.string_of_marks(
+                info,
+                Info.marks_of(info),
+              ),
+            )
+          : None
+      );
+    check(
+      bool,
+      code ++ " keeps " ++ malformed_msg,
+      true,
+      List.exists(messages, ~f=String.equal(malformed_msg)),
+    );
+  };
+  check_malformed(
+    "M",
+    "Invalid label",
+    "module M = { let x = (M.x = 1) } in M",
+  );
+  check_malformed(
+    "M",
+    "Invalid label",
+    "module M = { let f = fun n -> case n | (M.A = x) => 1 end } in M",
+  );
+  check_malformed(
+    "M",
+    "Not a valid theorem name",
+    "module M = { let x = theorem M.A = true in 1 } in M",
+  );
   let outer = "module M = { let x = 1 } in module M = { let x = M.x } in M";
   check(bool, outer, false, List.exists(infos(outer), ~f=Info.is_error));
   let other = "module M = { let x = N.x } in M";
   Test_ErrorPrint.says(other, "Constructor is not defined");
 };
 
+/* Adding a stray pattern fragment after a qualified constructor pattern
+   preserves the qualifier's marks and diagnostic across nested modules and
+   shadowing. */
+let stray_fragment_keeps_qualifier_diagnostic =
+    (
+      outer: option(string),
+      modules: list(string),
+      qualifier: string,
+      fragment,
+    ) => {
+  let wrap_program = pat => {
+    let inner =
+      List.fold_right(
+        modules,
+        ~init="let f = fun n -> case n | " ++ pat ++ " => 1 end",
+        ~f=(m, body) =>
+        "module " ++ m ++ " = { " ++ body ++ " }"
+      );
+    let prefix =
+      Option.value_map(outer, ~default="", ~f=m =>
+        "module " ++ m ++ " = { type T = + A } in "
+      );
+    prefix ++ inner ++ " in 0";
+  };
+  let qualifier_info = code =>
+    switch (
+      List.filter(infos(code), ~f=info =>
+        switch (info) {
+        | InfoExp({ user_term: { term: Constructor(c, _) | Var(c), _ }, _ }) =>
+          String.equal(c, qualifier)
+        /* Only the qualifier expression carries the module lookup status. */
+        | _ => false
+        }
+      )
+    ) {
+    | [one] => one
+    | _ => failf("expected one qualifier %s in %s", qualifier, code)
+    };
+  let clean = qualifier_info(wrap_program(qualifier ++ ".A"));
+  let broken = qualifier_info(wrap_program(qualifier ++ ".A " ++ fragment));
+  let clean_marks = Info.marks_of(clean);
+  let broken_marks = Info.marks_of(broken);
+  List.equal(
+    (a, b) => String.equal(Mark.show(a), Mark.show(b)),
+    clean_marks,
+    broken_marks,
+  )
+  && String.equal(
+       Haz3lcore.ErrorPrint.string_of_marks(clean, clean_marks),
+       Haz3lcore.ErrorPrint.string_of_marks(broken, broken_marks),
+     )
+  && String.equal(
+       H.inner_text(view_of(~inject_global=_ => Ui_effect.Ignore, clean)),
+       H.inner_text(view_of(~inject_global=_ => Ui_effect.Ignore, broken)),
+     );
+};
+
+let gen_qualifier_scope = {
+  open QCheck.Gen;
+  let name = oneof_list(["M", "N"]);
+  let* outer = oneof_list([None, Some("M"), Some("N")]);
+  let* modules = list_size(int_range(1, 3), name);
+  let* qualifier = oneof_list(["K", ...modules]);
+  let+ fragment = oneof_list(["x", "1", "(a, b)"]);
+  (outer, modules, qualifier, fragment);
+};
+
+let qualifier_fragment_law =
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=200,
+    "stray_fragment_keeps_qualifier_diagnostic",
+    QCheck.make(
+      gen_qualifier_scope, ~print=((outer, modules, qualifier, fragment)) =>
+      Printf.sprintf(
+        "outer=%s modules=[%s] qualifier=%s fragment=%s",
+        Option.value(outer, ~default="none"),
+        String.concat(~sep=";", modules),
+        qualifier,
+        fragment,
+      )
+    ),
+    ((outer, modules, qualifier, fragment)) =>
+    stray_fragment_keeps_qualifier_diagnostic(
+      outer,
+      modules,
+      qualifier,
+      fragment,
+    )
+  );
+
 let called_int = ": Int inconsistent with expected type ->";
 
 let tests = (
   "CursorInspector",
   warning_law
+  @ qualifier_fragment_law
   @ [
     test_case(
       "A module name in its own definition",
