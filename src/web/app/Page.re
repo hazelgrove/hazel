@@ -401,7 +401,10 @@ module Update = {
           ~tutorial_lessons=TutorialSettings.lessons,
         )
       ) {
-      | exception (Settings.Store.Unsupported_format(message)) =>
+      | exception (
+                    Settings.Store.Unsupported_format(message) |
+                    Export.Unsupported_format(message)
+                  ) =>
         Dom_html.window##alert(Js.string(message));
         return_quiet(model);
       | () =>
