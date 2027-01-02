@@ -329,6 +329,16 @@ let merge_taken = (groups, next) => {
   other @ [merged];
 };
 
+let journal_unclaimed = Js.string("0");
+let journal_claimed = Js.string("1");
+
+let is_unclaimed_entry = (ls, k) =>
+  switch (Js.Opt.to_option(ls##getItem(Js.string(k)))) {
+  | None => false
+  | Some(v) =>
+    v##.length == 0 || String.equal(Js.to_string(v##slice(0, 1)), "0")
+  };
+
 let sync_taken = t =>
   if (!List.is_empty(t.entries)) {
     Option.iter(
@@ -336,7 +346,7 @@ let sync_taken = t =>
       ~f=ls => {
         let (kept, gone) =
           List.partition_tf(t.entries, ~f=((k, _)) =>
-            Js.Opt.test(ls##getItem(Js.string(k)))
+            is_unclaimed_entry(ls, k)
           );
         t.entries = kept;
         List.iter(
@@ -781,9 +791,13 @@ let kv_journal = save => {
           let s = encode_patch(t, seq, batch.changes);
           try(
             {
-              try(put(s)) {
+              try(put(journal_unclaimed##concat(s))) {
               | _ =>
-                try(put(journal_string(~pack=true, s))) {
+                try(
+                  put(
+                    journal_unclaimed##concat(journal_string(~pack=true, s)),
+                  )
+                ) {
                 /* A marker survives even if the browser suppresses alerts. */
                 | _ => put(Js.string(""))
                 }
@@ -836,8 +850,19 @@ let clear_kv = (~failed=?, callback) => {
 let kv_clear = (~callback=() => (), ()) => clear_kv(callback);
 
 let restore_patch = (replay_list, view: KV.t((stamp, string)), text) => {
+  let body =
+    if (text##.length > 0) {
+      let tag = Js.to_string(text##slice(0, 1));
+      if (String.equal(tag, "0") || String.equal(tag, "1")) {
+        text##slice_end(1);
+      } else {
+        failwith("invalid journal prefix");
+      };
+    } else {
+      failwith("empty journal marker");
+    };
   let { writer, seq, entries, lists } =
-    journal_string(~pack=false, text)
+    journal_string(~pack=false, body)
     |> Js.to_string
     |> Sexplib.Sexp.of_string
     |> patch_of_sexp;
@@ -946,6 +971,20 @@ let kv_load_all = (~unreferenced, ~replay_list, callback) => {
                 ls##removeItem(key);
                 next(rest);
               | Some((stamp, changes)) =>
+                /* Claim the entry synchronously before queueing IDB writes so
+                   the writing tab sees it as taken even while replay is in
+                   flight (same length, so quota cannot fail). */
+                if (text##.length > 0
+                    && String.equal(Js.to_string(text##slice(0, 1)), "0")) {
+                  try(
+                    ls##setItem(
+                      key,
+                      journal_claimed##concat(text##slice_end(1)),
+                    )
+                  ) {
+                  | _ => ()
+                  };
+                };
                 let updated = apply_stamped(view, stamp, changes);
                 let last = List.is_empty(rest);
                 let updated =

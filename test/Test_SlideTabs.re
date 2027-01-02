@@ -1668,6 +1668,67 @@ let f12_aba_journal_does_not_overwrite_other_tab_revert = () =>
     );
   });
 
+/* F12-E: Undoing back to the pre-hide state while another tab's journal replay
+   transaction is still in flight (key not yet removed from localStorage) must
+   persist both on close and on visible autosave. */
+let f12_inflight_replay_undo = () => {
+  let run_case = (~autosave) =>
+    DB.run(() => {
+      let p0 = DeckHistory.fresh("first", 0);
+      let save = s =>
+        SlideStore.save_current(
+          ~autosave=true,
+          Scratch,
+          {
+            current: 0,
+            slides: [s],
+          },
+        );
+      save(p0);
+      DB.drain();
+      let p1 = {
+        ...Work.type_key(Work.act(Move(End), p0)),
+        name: p0.name,
+      };
+      HazelDB.kv_journal(() => save(p1));
+      let tab_a = HazelDB.tab^;
+      /* Tab B starts replaying J1, leaving its IDB transaction in flight. */
+      HazelDB.tab := HazelDB.new_tab();
+      DB.load();
+      /* While Tab B's replay is pending, Tab A undoes back to p0 and closes
+         or autosaves. */
+      HazelDB.tab := tab_a;
+      ignore(
+        SlideStore.load_slide(
+          ~settings=DeckHistory.settings,
+          Scratch,
+          p0.name,
+        ),
+      );
+      if (autosave) {
+        save(p0);
+      } else {
+        HazelDB.kv_journal(() => save(p0));
+      };
+      DB.drain();
+      DB.crash();
+      DB.drain();
+      same_slide(
+        autosave
+          ? "undo during in-flight replay survives autosave"
+          : "undo during in-flight replay survives close",
+        p0,
+        SlideStore.load_slide(
+          ~settings=DeckHistory.settings,
+          Scratch,
+          p0.name,
+        ),
+      );
+    });
+  run_case(~autosave=false);
+  run_case(~autosave=true);
+};
+
 /* A store written before stamps existed (no stamp headers on any key) must
    open with every slide and setting intact; an edit of one is saved with a
    stamp and read back; a second tab opened before that save cannot undo it. */
@@ -2500,6 +2561,11 @@ let tests = (
       "F12: stale journal does not overwrite other tab's revert (ABA)",
       `Quick,
       f12_aba_journal_does_not_overwrite_other_tab_revert,
+    ),
+    Alcotest.test_case(
+      "F12: undo during in-flight replay persists on close and autosave",
+      `Quick,
+      f12_inflight_replay_undo,
     ),
     Alcotest.test_case(
       "pre-stamp store opens intact and resists stale tab",
