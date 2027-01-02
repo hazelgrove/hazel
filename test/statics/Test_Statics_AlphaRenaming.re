@@ -588,9 +588,10 @@ let ctr_binders = (cs: list(string)): list(bound) =>
    whether a `let` is recursive depends on types, so equality, which reads
    syntax, does not scope a function's name over its own definition. Nor any
    module, as equality does not rename the values that root paths in types. */
-let rec typ = (~closed, counter, scope, fuel, rs): typ => {
+let rec typ = (~signatures=true, ~closed, counter, scope, fuel, rs): typ => {
   let leaf = Gen.oneof_list([Int, Bool]);
-  let sub = (~scope=scope, rs) => typ(~closed, counter, scope, fuel / 2, rs);
+  let sub = (~scope=scope, rs) =>
+    typ(~signatures, ~closed, counter, scope, fuel / 2, rs);
   let var = rs =>
     Option.map(reference(Type([]), scope, rs), ~f=(a): typ => Var(a));
   let path = rs =>
@@ -635,7 +636,7 @@ let rec typ = (~closed, counter, scope, fuel, rs): typ => {
     let a = binder(counter, Type([]), rs);
     Some(Rec(a.names, sub(~scope=[a, ...scope], rs)));
   };
-  let sum = some(sum(~closed, counter, scope, fuel));
+  let sum = some(sum(~signatures, ~closed, counter, scope, fuel));
   let leaves = [some(leaf), var, var, path, path, ...closed ? [] : [free]];
   pick(
     rs,
@@ -650,20 +651,21 @@ let rec typ = (~closed, counter, scope, fuel, rs): typ => {
           typ_param_ap,
           rec_,
           sum,
-          some(rs => Signature(sub(rs))),
+          ...signatures ? [some(rs => Signature(sub(rs)))] : [],
         ],
     ~leaf,
   );
 }
 /* A sum of distinct constructors, each with an argument or none. */
-and sum = (~closed, counter, scope, fuel, rs): typ => {
+and sum = (~signatures=true, ~closed, counter, scope, fuel, rs): typ => {
   let cs = List.take(Gen.shuffle_list(ctrs, rs), 1 + Gen.int_bound(1, rs));
   Sum(
     List.map(cs, ~f=c =>
       (
         c,
         Gen.bool(rs)
-          ? Some(typ(~closed, counter, scope, fuel / 2, rs)) : None,
+          ? Some(typ(~signatures, ~closed, counter, scope, fuel / 2, rs))
+          : None,
       )
     ),
   );
@@ -1217,10 +1219,87 @@ let constructor_capture =
     },
   );
 
+let recursive_scope = QuickAndSlow.aim(~minimum=50, "rec scopes");
+let abstraction_scope = QuickAndSlow.aim(~minimum=50, "abs scopes");
+let poly_scope = QuickAndSlow.aim(~minimum=50, "poly scopes");
+
+/* The generated types are syntax before checking. Typ.subst accepts only
+   closed signatures, so this draw uses the other type forms.
+   At the marked use, the left text has a, the right text has b. The
+   intervening binder is b on the left and a separate name on the right.
+   Its own occurrences in the generated type still name it. */
+let substitution = rs => {
+  let slot = {
+    left: "a",
+    right: "b",
+  };
+  let binder = {
+    left: "b",
+    right: "c",
+  };
+  let scope =
+    List.map([slot, binder], ~f=names =>
+      {
+        names,
+        sort: Type([]),
+      }
+    );
+  let tail = typ(~closed=true, ~signatures=false, ref(0), scope, 6, rs);
+  let use: typ =
+    TypParamAp(
+      Var({
+        left: "F",
+        right: "F",
+      }),
+      [Var(slot), Var(binder)],
+    );
+  let body: typ = Arrow(use, tail);
+  Gen.oneof_list(
+    [
+      (recursive_scope, Rec(binder, body)),
+      (abstraction_scope, TypAbs([binder], body)),
+      (poly_scope, Poly([binder], body)),
+    ],
+    rs,
+  );
+};
+
+let core_type = (side, t) =>
+  Print.typ(side, t)
+  |> MenhirParser.Conversion.Typ.of_menhir_ast
+  |> Grammar.map_typ_annotation(_ => IdTagged.IdTag.fresh());
+
+/* Replacing a by b gives the type written with b free from the start. */
+let substitution_preserves_scope = t => {
+  let b = Typ.temp(Var(TyVar.of_written("b")));
+  let a = TPat.temp(Var(TyVar.of_written("a")));
+  let got = Typ.subst(b, a, core_type(Left, t));
+  Typ.fast_equal(got, core_type(Right, t))
+  || QCheck.Test.fail_reportf("substitution gave %s", Typ.pretty_print(got));
+};
+
+let scoped_substitution =
+  QuickAndSlow.law(
+    ~quick=24,
+    ~count=500,
+    ~aims=[recursive_scope, abstraction_scope, poly_scope],
+    "substitution keeps the argument free and the binder's own uses bound",
+    QCheck.make(substitution, ~print=((_, t)) =>
+      Typ.pretty_print(core_type(Left, t))
+      ++ " becomes "
+      ++ Typ.pretty_print(core_type(Right, t))
+    ),
+    ((aim, t)) => {
+      QuickAndSlow.reach(aim);
+      substitution_preserves_scope(t);
+    },
+  );
+
 let tests = (
   "Statics.AlphaRenaming",
   [signature_root_renaming]
   @ qcheck_renaming_keeps_errors
   @ qcheck_renaming_keeps_equality
-  @ [constructor_capture],
+  @ [constructor_capture]
+  @ scoped_substitution,
 );
