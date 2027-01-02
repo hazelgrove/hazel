@@ -151,21 +151,14 @@ let keep_inside = (z: t): t =>
 
 /* Finish an edit or a reassociation. Either can displace a delimiter,
  * and its new mold decides whether it can stand on its own. */
-let settle =
-    (
-      ~grout_id=?,
-      ~was,
-      ~kept_ids=[],
-      ~settled=[],
-      ~root,
-      ~d: Direction.t,
-      z: t,
-    )
-    : t => {
-  let relatives = Relatives.settle(~was, ~settled, ~root, z.relatives);
+let settle = (~grout_id=?, ~was, ~settled=[], ~root, ~d: Direction.t, z: t): t => {
+  let relatives =
+    Relatives.release_empty_definitions(z.relatives)
+    |> Option.value(~default=z.relatives);
+  let relatives = Relatives.settle(~was, ~settled, ~root, relatives);
   /* What can stand where the delimiter is, the molds say. */
   let relatives =
-    switch (Relatives.set_free(~was, ~kept_ids, ~root, relatives)) {
+    switch (Relatives.set_free(~root, relatives)) {
     | None => relatives
     | Some(freed) =>
       Relatives.settle(~was=Relatives.zip(relatives), ~root, freed)
@@ -576,36 +569,6 @@ let monotile_id = (piece: option(Piece.t)) =>
   switch (piece) {
   | Some(Tile(t)) when Tile.arity(t) == 1 => Some(t.id)
   | _ => None
-  };
-
-/* Ids of boundary pieces in a char-level selection that retain unselected
-   text after the selection is normalized. Releasing an empty definition
-   uses these so surviving partial operands still count even when a cut
-   across pieces gives the remainder a fresh id. */
-let partial_selection_ids = (z: t): list(Id.t) =>
-  if (!has_char_selection(z)) {
-    [];
-  } else {
-    let (left_offset, content, right_offset) = selected_pieces(z);
-    let kept = (edge, offset, keep) =>
-      switch (edge, offset) {
-      | (Some(p), Some(n)) =>
-        switch (Piece.token_of(p)) {
-        | Some(tok)
-            when
-              Token.is_string_or_comment(tok)
-              || !String.is_empty(keep(Token.split_nth(tok, n + 1))) =>
-          Some(Piece.id(p))
-        | Some(_)
-        | None => None
-        }
-      | (None, _)
-      | (Some(_), None) => None
-      };
-    List.filter_opt([
-      kept(List.hd(content), left_offset, fst),
-      kept(List.last(content), right_offset, snd),
-    ]);
   };
 
 /* Normalize a char-level selection before destruction.

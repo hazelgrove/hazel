@@ -137,18 +137,10 @@ let regrout = (~grout_id=?, d: Direction.t, { siblings, ancestors }: t): t => {
 
 /* Segment.set_free beside the caret and beside each form around it. None if
  * there is nothing to set free. */
-let set_free =
-    (
-      ~was: Segment.t,
-      ~kept_ids: list(Id.t),
-      ~root: Sort.t,
-      { siblings, ancestors } as rs: t,
-    )
-    : option(t) => {
+let set_free = (~root: Sort.t, { siblings, ancestors }: t): option(t) => {
   let freed = ref(false);
-  let surviving = lazy(kept_ids @ Segment.ids(zip(rs)) |> Id.Set.of_list);
   let set_free = (~opened, seg, sort) => {
-    let seg' = Segment.set_free(~was, ~surviving, ~opened, seg, sort);
+    let seg' = Segment.set_free(~opened, seg, sort);
     if (!phys_equal(seg, seg')) {
       freed := true;
     };
@@ -307,6 +299,40 @@ let tokens_before = ({ siblings: (pre, _), ancestors }: t): int =>
     + List.sum((module Int), fst(a.children), ~f=Segment.count_tokens)
   )
   + Segment.count_tokens(pre);
+
+/* Release empty definitions missing their opener before [settle] remolds,
+ * skipping the zip when no lost definition sits on the caret's spine. */
+let release_empty_definitions =
+    ({ siblings: (pre, suf), ancestors } as rs: t): option(t) => {
+  let is_lost_tile = t =>
+    Tile.is_definition_form(t) && !Tile.has_end(Left, t);
+  let is_lost =
+    fun
+    | Piece.Tile(t) => is_lost_tile(t)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => false;
+  let anc_lost = ((a, (l, r))) =>
+    is_lost_tile(Ancestor.zip([], a))
+    || List.exists(l, ~f=is_lost)
+    || List.exists(r, ~f=is_lost);
+  if (!List.exists(pre, ~f=is_lost)
+      && !List.exists(suf, ~f=is_lost)
+      && !List.exists(ancestors, ~f=anc_lost)) {
+    None;
+  } else {
+    let seg = zip(rs);
+    let seg' = Segment.release_empty_definitions(seg);
+    phys_equal(seg, seg')
+      ? None
+      : Some(
+          reassemble({
+            siblings: Segment.split_tokens(tokens_before(rs), seg'),
+            ancestors: [],
+          }),
+        );
+  };
+};
 
 /* The molds of all of the program, which was `was` before the edit and had them
  * (Segment.settle). */
