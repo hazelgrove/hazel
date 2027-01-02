@@ -893,7 +893,14 @@ let read_apart =
    (id, form, sort, shards, children) on both sides of the caret, no probed
    hole stranded against a new grout, and no tokens joining at either seam. */
 let seam_unchanged =
-    (~before: Zipper.t, ~pasted: Segment.t, ~after: Zipper.t): bool => {
+    (
+      ~root,
+      ~before: Zipper.t,
+      ~before_sort: Sort.t,
+      ~pasted: Segment.t,
+      ~after: Zipper.t,
+    )
+    : bool => {
   let unprobed_grout = (z: Zipper.t) =>
     fun
     | Piece.Grout(g) => !Zipper.has_manual(z, g.id)
@@ -1036,6 +1043,10 @@ let seam_unchanged =
      )
   && same_non_gap(l_b, pasted, l_a)
   && same_non_gap(r_b, [], r_a)
+  && (
+    List.is_empty(r_b)
+    || Sort.equal(before_sort, Relatives.sort(~root, after.relatives))
+  )
   && !probed_grout_clash(false, false, l_a @ r_a)
   && !joins(neighbor_at(Left), edge_token(Left, pasted))
   && !joins(edge_token(Right, pasted), neighbor_at(Right));
@@ -1071,7 +1082,13 @@ let paste_with =
           ~root,
         )
         |> Settle.trigger(~ci, ~root);
-      if (seam_unchanged(~before=z0, ~pasted=seg, ~after=settled)) {
+      if (seam_unchanged(
+            ~root,
+            ~before=z0,
+            ~before_sort=place.local,
+            ~pasted=seg,
+            ~after=settled,
+          )) {
         Ok(settled);
       } else {
         Error("settling changed a form or token at the seam");

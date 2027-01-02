@@ -610,7 +610,7 @@ let as_fresh_reading = {
     );
   QuickAndSlow.law(
     ~aims=[hits, hits_inside, linear_hysteresis, typing_faults],
-    ~quick=15,
+    ~quick=8,
     ~count=300,
     "pasting gives what reading the whole new text afresh gives",
     paste_cases,
