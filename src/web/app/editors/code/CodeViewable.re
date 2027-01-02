@@ -229,8 +229,7 @@ let view_typ_shown =
       Option.both(activate, Id.Map.find(names^, tile)),
       binding(tile),
     ) {
-    | (Some((activate, (ctx, ty))), Some({ attrs, after, _ }))
-        when List.is_empty(after) =>
+    | (Some((activate, (ctx, ty))), Some({ attrs, after, _ })) =>
       let jump =
         List.is_empty(attrs)
           ? []
@@ -246,7 +245,7 @@ let view_typ_shown =
           ];
       Some({
         Code.attrs: activate(ctx, ty),
-        after: [],
+        after,
         beside: jump,
       });
     | (Some((activate, (ctx, ty))), None) =>
