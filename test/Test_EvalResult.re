@@ -419,59 +419,90 @@ let test_after_empty_case = () => {
   );
 };
 
-/* An edit is evaluated in the worker, and before that has finished another
-   comes. Meanwhile the marks of what was reused are of the evaluation that runs.
-   The next run gets exactly what this evaluation has completed. Combining
-   that with entries from an earlier evaluation could mix dependencies. */
-let test_superseded_evaluation = () => {
+/* Shared worker-recording harness for streaming supersession tests. */
+module StreamingHarness = {
   open Language;
-  let requests = ref([]);
-  let calculate =
-    calculate(
-      ~queue_worker=
-        Some(
-          request => {
-            let id = Web.WorkerClient.new_request_id();
-            requests := [(id, request), ...requests^];
-            id;
-          },
-        ),
+
+  type t = {
+    calculate: (Web.EvalResult.Model.t, Exp.t) => Web.EvalResult.Model.t,
+    update:
+      (Web.EvalResult.Model.t, Exp.t, Web.EvalResult.Update.t) =>
+      Web.EvalResult.Model.t,
+    last_request: unit => (int, WorkerServer.Request.value),
+  };
+
+  let create = (): t => {
+    let requests = ref([]);
+    let calculate =
+      calculate(
+        ~queue_worker=
+          Some(
+            request => {
+              let id = Web.WorkerClient.new_request_id();
+              requests := [(id, request), ...requests^];
+              id;
+            },
+          ),
+      );
+    let update = (model, term, action) =>
+      calculate(update_result(action, model), term);
+    let last_request = (): (int, WorkerServer.Request.value) =>
+      List.hd_exn(requests^);
+    {
+      calculate,
+      update,
+      last_request,
+    };
+  };
+
+  let exp = () =>
+    Test_Evaluator_Prelude.parse_exp(
+      "let x = 1 + 2 in let y = 5 + 6 in let z = 100 in (x, y, z)",
     );
-  let update = (model, term, action) =>
-    calculate(update_result(action, model), term);
-  let last_request = (): (int, WorkerServer.Request.value) =>
-    List.hd_exn(requests^);
-  let start = () => {
-    let (_, { expr, eval_info_map, prev }: WorkerServer.Request.value) =
-      last_request();
+
+  let edited = (exp, n) =>
+    Test_Evaluator_Incremental.replace_int_lit(~from=100, ~to_=n, exp);
+
+  let start_request =
+      ({ expr, eval_info_map, prev }: WorkerServer.Request.value) =>
     Evaluator.start_yielding_evaluation(
       ~prev,
       ~eval_info=eval_info_map,
       ~env=Builtins.env_init,
       expr,
     );
-  };
-  let finish = evaluation =>
+
+  let run_to_completion = evaluation =>
     switch (
       Evaluator.run_yielding_slice(~step_budget=Int.max_value, evaluation)
     ) {
-    | EvaluationCompleted((result, state)) =>
-      Web.EvalResult.Update.UpdateResult(
-        ResultOk({
-          result,
-          state,
-        }),
-      )
+    | EvaluationCompleted(v) => v
     | EvaluationYielded(_) => fail("evaluation yielded")
     };
+};
+
+/* An edit is evaluated in the worker, and before that has finished another
+   comes. Meanwhile the marks of what was reused are of the evaluation that runs.
+   The next run gets exactly what this evaluation has completed. Combining
+   that with entries from an earlier evaluation could mix dependencies. */
+let test_superseded_evaluation = () => {
+  open Language;
+  let { calculate, update, last_request }: StreamingHarness.t =
+    StreamingHarness.create();
+  let start = () => StreamingHarness.start_request(snd(last_request()));
+  let finish = evaluation => {
+    let (result, state) = StreamingHarness.run_to_completion(evaluation);
+    Web.EvalResult.Update.UpdateResult(
+      ResultOk({
+        result,
+        state,
+      }),
+    );
+  };
   let reused = model =>
     Web.EvalResult.Model.latest_incr_eval(model).reused |> Id.Map.length;
-  let exp =
-    Test_Evaluator_Prelude.parse_exp(
-      "let x = 1 + 2 in let y = 5 + 6 in let z = 100 in (x, y, z)",
-    );
-  let edited = n =>
-    Test_Evaluator_Incremental.replace_int_lit(~from=100, ~to_=n, exp);
+  let exp = StreamingHarness.exp();
+  let edited = StreamingHarness.edited(exp);
 
   let model = calculate(Web.EvalResult.Model.init, exp);
   let (id1, req1) = last_request();
@@ -559,46 +590,16 @@ let test_superseded_evaluation = () => {
    work below the worker reuse rule, and replaced once the stream qualifies. */
 let test_keeps_eligible_cache_until_stream_qualifies = () => {
   open Language;
-  let requests = ref([]);
-  let calculate =
-    calculate(
-      ~queue_worker=
-        Some(
-          request => {
-            let id = Web.WorkerClient.new_request_id();
-            requests := [(id, request), ...requests^];
-            id;
-          },
-        ),
-    );
-  let update = (model, term, action) =>
-    calculate(update_result(action, model), term);
-  let last_request = (): (int, WorkerServer.Request.value) =>
-    List.hd_exn(requests^);
-  let exp =
-    Test_Evaluator_Prelude.parse_exp(
-      "let x = 1 + 2 in let y = 5 + 6 in let z = 100 in (x, y, z)",
-    );
-  let edited = n =>
-    Test_Evaluator_Incremental.replace_int_lit(~from=100, ~to_=n, exp);
+  let { calculate, update, last_request }: StreamingHarness.t =
+    StreamingHarness.create();
+  let exp = StreamingHarness.exp();
+  let edited = StreamingHarness.edited(exp);
 
   let model = calculate(Web.EvalResult.Model.init, exp);
   let (id1, req1) = last_request();
   let model = update(model, exp, Answer(id1, StartStreamingEval));
-  let evaluation =
-    Evaluator.start_yielding_evaluation(
-      ~prev=req1.prev,
-      ~eval_info=req1.eval_info_map,
-      ~env=Builtins.env_init,
-      req1.expr,
-    );
   let (result, state) =
-    switch (
-      Evaluator.run_yielding_slice(~step_budget=Int.max_value, evaluation)
-    ) {
-    | EvaluationCompleted(v) => v
-    | EvaluationYielded(_) => fail("evaluation yielded")
-    };
+    StreamingHarness.run_to_completion(StreamingHarness.start_request(req1));
   let eligible: EvaluatorState.incr_eval = {
     ...state.incr_eval,
     steps: WorkerServer.incremental_min_steps,
@@ -624,13 +625,7 @@ let test_keeps_eligible_cache_until_stream_qualifies = () => {
   let model = calculate(model, edited(101));
   let (id2, req2) = last_request();
   let model = update(model, edited(101), Answer(id2, StartStreamingEval));
-  let evaluation =
-    Evaluator.start_yielding_evaluation(
-      ~prev=req2.prev,
-      ~eval_info=req2.eval_info_map,
-      ~env=Builtins.env_init,
-      req2.expr,
-    );
+  let evaluation = StreamingHarness.start_request(req2);
   let rec until_completed = evaluation =>
     switch (Evaluator.run_yielding_slice(~step_budget=1, evaluation)) {
     | EvaluationCompleted(_) => fail("finished without streaming")
