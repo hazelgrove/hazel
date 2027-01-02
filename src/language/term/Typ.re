@@ -429,10 +429,12 @@ let meet_type_provenance =
   | (SynSwitch, SynSwitch) => SynSwitch
   };
 
-let rec strip_wrappers = (ty: t): t =>
+let rec strip_wrappers_until =
+        (~stop_projector: ProjectorKind.t => bool, ty: t): t =>
   switch (term_of(ty)) {
-  | Parens(ty)
-  | Projector(_, ty) => strip_wrappers(ty)
+  | Parens(ty) => strip_wrappers_until(~stop_projector, ty)
+  | Projector({ kind, _ }, _) when stop_projector(kind) => ty
+  | Projector(_, ty) => strip_wrappers_until(~stop_projector, ty)
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -454,6 +456,9 @@ let rec strip_wrappers = (ty: t): t =>
   | Sig(_)
   | TypeMember(_) => ty
   };
+
+let strip_wrappers = (ty: t): t =>
+  strip_wrappers_until(~stop_projector=_ => false, ty);
 
 /* With a module to its left, a dot reads a value spelling.
    The parser may already have recognized `Int` or `Void` as a

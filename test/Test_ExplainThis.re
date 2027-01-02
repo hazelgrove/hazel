@@ -197,11 +197,13 @@ let check_forms = (require, id, info, decision: ET.decision, links) => {
   };
 };
 
-let rec is_folded_type = (t: Typ.t) =>
-  switch (t.term) {
-  | Parens(inner) => is_folded_type(inner)
+let is_folded_type = (t: Typ.t) =>
+  switch (
+    Typ.strip_wrappers_until(~stop_projector=ProjectorKind.equal(Fold), t).
+      term
+  ) {
   | Projector({ kind: Fold, _ }, _) => true
-  /* Any other type form is not a visible fold. */
+  /* Only a Projector can carry a Fold projector. */
   | _ => false
   };
 
@@ -2333,6 +2335,37 @@ let tests = (
           List.length(wrapped),
         );
         check_fold("parenthesized fold", List.hd_exn(wrapped));
+        let proj_wrapped_typ =
+          Typ.fresh(
+            Projector(
+              {
+                kind: Statics,
+                model: "",
+              },
+              Typ.fresh(
+                Projector(
+                  {
+                    kind: Fold,
+                    model: "",
+                  },
+                  Typ.fresh(Atom(Int)),
+                ),
+              ),
+            ),
+          );
+        Alcotest.(check(bool))(
+          "non-Fold projector around fold is detected as folded",
+          true,
+          is_folded_type(proj_wrapped_typ),
+        );
+        let proj_wrapped =
+          statics(
+            Exp.fresh(
+              Asc(Exp.fresh(Atom(Int(Bigint.zero))), proj_wrapped_typ),
+            ),
+          )
+          |> Id.Map.find_exn(_, Typ.rep_id(proj_wrapped_typ));
+        check_fold("non-Fold projector around fold", proj_wrapped);
       },
     ),
     Alcotest.test_case(
