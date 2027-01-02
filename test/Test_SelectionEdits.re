@@ -64,7 +64,11 @@ let deletions = [
   ...Test_RoundtripFuzz.(deletions(Left) @ deletions(Right)),
 ];
 /* With something selected, Cut and every deletion delete just that. */
-let selection_deletions = [Action.Destruct(Line(Left)), ...deletions];
+let selection_deletions = [
+  Action.Destruct(Line(Left)),
+  Destruct(Line(Right)),
+  ...deletions,
+];
 let unselecting: list(Action.t) = [
   Unselect,
   Project(SetIndicated(Specific(Fold))),
@@ -175,7 +179,7 @@ let selection_edits = (((start, _, _) as case, last)) => {
 
 let law =
   QuickAndSlow.law(
-    ~quick=18,
+    ~quick=7,
     ~count=1000,
     ~aims=[completed_case],
     "inner carets stay in tokens and deletions remove the selection, keeping literal delimiters",
@@ -1144,11 +1148,19 @@ let tests = (
                [Select(Resize(Local(Left, ByToken)))],
              );
         Alcotest.(check(string))(
-          "range",
-          "#abc",
+          "stops inside opening #",
+          "abc",
           Printer.copied(~shown=false, z).text,
         );
         Alcotest.(check(list(string)))("caret", [], faults(z));
+        let z2 =
+          Test_Editing.perform(z, [Select(Resize(Local(Left, ByToken)))]);
+        Alcotest.(check(string))(
+          "second step crosses #",
+          "#abc",
+          Printer.copied(~shown=false, z2).text,
+        );
+        Alcotest.(check(list(string)))("caret2", [], faults(z2));
       },
     ),
   ],

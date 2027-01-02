@@ -504,6 +504,116 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "Cut and Copy are inactive without a selection, and #3693 shortcuts dispatch",
+      `Quick,
+      () => {
+        let bare = model_of(zipper("a¦bc"));
+        let selected =
+          model_of(
+            Test_Editing.perform(
+              zipper("a¦bc"),
+              [Select(Resize(Local(Right, ByChar)))],
+            ),
+          );
+        let is_nothing_selected =
+          Poly.equal(CodeEditable.View.NothingSelected);
+        let is_cut = Poly.equal(CodeEditable.View.Cut);
+        let is_copy = Poly.equal(CodeEditable.View.Copy);
+        /* Cut and Copy do nothing without a selection on Mac and PC. */
+        List.iter(
+          [
+            Test_Keyboard.key(~cmd=true, Mac, "x"),
+            Test_Keyboard.key(~cmd=true, Mac, "c"),
+            Test_Keyboard.key(~ctrl=true, PC, "x"),
+            Test_Keyboard.key(~ctrl=true, PC, "c"),
+          ],
+          ~f=k =>
+          check(
+            bool,
+            "bare " ++ Util.Key.show(k) ++ " reports NothingSelected",
+            true,
+            is_nothing_selected(CodeEditable.View.dispatch_key(bare, k)),
+          )
+        );
+        check(
+          bool,
+          "selected Cmd+X cuts",
+          true,
+          is_cut(
+            CodeEditable.View.dispatch_key(
+              selected,
+              Test_Keyboard.key(~cmd=true, Mac, "x"),
+            ),
+          ),
+        );
+        check(
+          bool,
+          "selected Ctrl+C copies",
+          true,
+          is_copy(
+            CodeEditable.View.dispatch_key(
+              selected,
+              Test_Keyboard.key(~ctrl=true, PC, "c"),
+            ),
+          ),
+        );
+        /* Issue #3693 keybindings: Opt/Ctrl+Shift+Arrow uses ByToken,
+           Mac Ctrl+K deletes to line end, Mac Ctrl+T transposes. */
+        let check_action = (label, key, expected) =>
+          check(
+            option(string),
+            label,
+            Some(Action.show(expected)),
+            Keyboard.handle_key_event(key) |> Option.map(~f=Action.show),
+          );
+        check_action(
+          "Mac Opt+Shift+Left selects by word",
+          Test_Keyboard.key(~alt=true, ~shift=true, Mac, "ArrowLeft"),
+          Select(Resize(Local(Left, ByToken))),
+        );
+        check_action(
+          "PC Ctrl+Shift+Left selects by word",
+          Test_Keyboard.key(~ctrl=true, ~shift=true, PC, "ArrowLeft"),
+          Select(Resize(Local(Left, ByToken))),
+        );
+        check_action(
+          "Mac Opt+Shift+Right selects by word",
+          Test_Keyboard.key(~alt=true, ~shift=true, Mac, "ArrowRight"),
+          Select(Resize(Local(Right, ByToken))),
+        );
+        check_action(
+          "PC Ctrl+Shift+Right selects by word",
+          Test_Keyboard.key(~ctrl=true, ~shift=true, PC, "ArrowRight"),
+          Select(Resize(Local(Right, ByToken))),
+        );
+        check_action(
+          "Mac Ctrl+K deletes to line end",
+          Test_Keyboard.key(~ctrl=true, Mac, "k"),
+          Destruct(Line(Right)),
+        );
+        check_action(
+          "Mac Ctrl+T transposes",
+          Test_Keyboard.key(~ctrl=true, Mac, "t"),
+          Transpose,
+        );
+        check_action(
+          "Mac Ctrl+A moves to line start",
+          Test_Keyboard.key(~ctrl=true, Mac, "a"),
+          Move(Line(Left)),
+        );
+        check_action(
+          "Mac Ctrl+Shift+E selects to line end",
+          Test_Keyboard.key(~ctrl=true, ~shift=true, Mac, "E"),
+          Select(Resize(Line(Right))),
+        );
+        check_action(
+          "Mac Cmd+Shift+Backspace deletes to line start",
+          Test_Keyboard.key(~cmd=true, ~shift=true, Mac, "Backspace"),
+          Destruct(Line(Left)),
+        );
+      },
+    ),
   ]
   @ selection_law,
 );

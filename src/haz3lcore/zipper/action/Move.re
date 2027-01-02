@@ -388,17 +388,27 @@ let to_linebreak_raw = (d: Direction.t, z: t): option(t) =>
     z,
   );
 
-/* Move to the line boundary, then skip back past leading/trailing
- * spaces to the first/last content on the line. A line of only spaces
- * has no content, so stay at the boundary. */
+/* Step by word inside a quoted token (string, comment, quoted label),
+   stopping at its inner edges before exiting to the outside. Elsewhere
+   keep Hazel's one-step-per-token rule. */
+let by_word = (d: Direction.t, z: t): option(t) => {
+  let z = unselect(z);
+  switch (Zipper.word_target(d, z)) {
+  | Some(target) => Some(Caret.set(Inner(target), z))
+  | None => by_token(d, z)
+  };
+};
+
+/* Home skips indentation on a nonblank line. End includes trailing spaces. */
 let to_linebreak = (d: Direction.t, z: t): option(t) => {
   let+ z = to_linebreak_raw(d, z);
-  let skipped = skip_spaces(Direction.toggle(d), z);
-  Zipper.linebreak_on(
-    Direction.toggle(d),
-    Zipper.generalized_neighbors(skipped),
-  )
-    ? z : skipped;
+  if (d == Right) {
+    z;
+  } else {
+    let skipped = skip_spaces(Right, z);
+    Zipper.linebreak_on(Right, Zipper.generalized_neighbors(skipped))
+      ? z : skipped;
+  };
 };
 
 let to_next_problem =
@@ -478,7 +488,8 @@ let move_dispatch =
     )
     : option(t) =>
   switch (d) {
-  | Local(d, chunk) => local(chunk, d, z)
+  | Local(d, ByToken) => by_word(d, z)
+  | Local(d, (ByChar | BySmart) as chunk) => local(chunk, d, z)
   | Start => Some(to_start(z))
   | End => Some(to_end(z))
   | Line(d) => to_linebreak(d, z)

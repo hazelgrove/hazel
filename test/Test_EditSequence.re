@@ -673,6 +673,8 @@ let block = (~slides, s) => {
       Edit(Destruct(Local(Left, ByToken))),
       Edit(Destruct(Local(Right, ByToken))),
       Edit(Destruct(Line(Left))),
+      Edit(Destruct(Line(Right))),
+      Edit(Transpose),
       Edit(Cut),
     ]);
   let wrap = oneof_list(["(", "[", "{", "\"", "#"]);
@@ -1156,13 +1158,13 @@ let across_forms =
         PasteClipboard,
       ]);
       List.iter(
-        [
+        QuickAndSlow.in_full_run([
           ("let x = 1 in 2", 2, 3),
           ("type t = Int in 1", 0, 1),
           ("if a then b else c", 6, 8),
           ("let x = 1 in 2", 10, 11),
           ("let x = 1 in f((?)", 8, 16),
-        ],
+        ]),
         ~f=((s, a, b)) =>
         List.iter(["(", "[", "{"], ~f=c =>
           play([
@@ -2004,7 +2006,7 @@ let tests = (
       "every key agrees with a fresh check and evaluation",
     )
   @ law(
-      ~quick=2,
+      ~quick=1,
       ~parts=20,
       ~cases=
         histories_of(

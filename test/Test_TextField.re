@@ -79,11 +79,65 @@ module Field = {
   let chars = (s, d, i) =>
     d == Direction.Left ? max(0, i - 1) : min(String.length(s), i + 1);
   /* Words in this alphabet are identifiers or numbers. Punctuation
-     and white space each have their own stop. */
+     and white space each have their own stop. Inside double quotes,
+     word stepping follows VS Code boundaries and stops at the inner
+     quote edges before leaving the string. */
   let word = (s, d, i) => {
     let j = scan(s, d, i, Char.is_alphanum);
     j == i ? chars(s, d, i) : j;
   };
+  let is_quoted_text = s =>
+    String.length(s) >= 2 && s.[0] == '"' && s.[String.length(s) - 1] == '"';
+  let string_word = (~for_delete, s, d, i) => {
+    let lo = 1;
+    let hi = String.length(s) - 1;
+    let cls = c =>
+      c == ' ' ? `Space : Char.is_alphanum(c) || c == '_' ? `Word : `Sep;
+    let scan_in = (pos, pred) => {
+      let rec go = k => {
+        let j = d == Direction.Left ? k - 1 : k;
+        j >= lo && j < hi && pred(s.[j]) ? go(d == Left ? k - 1 : k + 1) : k;
+      };
+      go(pos);
+    };
+    let at_edge = d == Direction.Left ? i <= lo : i >= hi;
+    if (at_edge) {
+      for_delete ? i : chars(s, d, i);
+    } else {
+      let first = s.[d == Left ? i - 1 : i];
+      switch (cls(first)) {
+      | `Space =>
+        let j = scan_in(i, c => c == ' ');
+        if (!for_delete || d == Left && i - j == 1) {
+          let edge = d == Left ? j <= lo : j >= hi;
+          if (edge) {
+            j;
+          } else {
+            let next_cls = cls(s.[d == Left ? j - 1 : j]);
+            scan_in(j, c => cls(c) == next_cls);
+          };
+        } else {
+          j;
+        };
+      | (`Word | `Sep) as k => scan_in(i, c => cls(c) == k)
+      };
+    };
+  };
+  let word_step = (~for_delete, s, d, i) =>
+    if (is_quoted_text(s)) {
+      let len = String.length(s);
+      if (i >= 1 && i <= len - 1) {
+        string_word(~for_delete, s, d, i);
+      } else if (d == Direction.Right && i == 0) {
+        len;
+      } else if (d == Direction.Left && i == len) {
+        0;
+      } else {
+        i;
+      };
+    } else {
+      word(s, d, i);
+    };
   let point = (s, p: Util.Point.t) => {
     let rec row = (i, n) =>
       n <= 0 || i >= String.length(s)
@@ -105,13 +159,14 @@ module Field = {
     | Point(p, _) => go_to(point(s, p))
     | Local(d, ByChar) =>
       go_to(!extend && l != r ? from(d) : chars(s, d, f.focus))
-    | Local(d, ByToken) => go_to(word(s, d, from(d)))
+    | Local(d, ByToken) =>
+      go_to(word_step(~for_delete=false, s, d, from(d)))
     | Line(d) =>
       let end_ = edge(s, d, f.focus);
-      /* Home and End skip padding. Shift selects through it. */
-      let inner = scan(s, Direction.toggle(d), end_, c => c == ' ');
+      /* Home skips indentation on a nonblank line; End includes trailing spaces. */
+      let inner = scan(s, Right, end_, c => c == ' ');
       go_to(
-        extend || inner == edge(s, Direction.toggle(d), end_) ? end_ : inner,
+        extend || d == Right || inner == edge(s, Right, end_) ? end_ : inner,
       );
     | Vertical(d, ByChar) =>
       let i = from(d == Up ? Left : Right);
@@ -160,33 +215,80 @@ module Field = {
         : (
           switch (a) {
           | Local(d, ByChar | BySmart) => to_(chars(s, d, i))
-          | Line(d) => to_(edge(s, d, i))
+          | Line(Left) => to_(edge(s, Left, i))
+          | Line(Right) =>
+            let j = edge(s, Right, i);
+            to_(j == i && i < String.length(s) ? i + 1 : j);
           | Local(d, ByToken) =>
-            let l = scan(s, Left, i, Char.is_alphanum);
-            let r = scan(s, Right, i, Char.is_alphanum);
-            /* Today word deletion inside a token takes the whole token,
-               and backward deletion consumes spaces and at most one newline. */
-            if (l < i && i < r) {
-              range(s, l, r);
+            if (is_quoted_text(s)) {
+              to_(word_step(~for_delete=true, s, d, i));
+            } else if (d == Left) {
+              /* VS Code Option+Backspace: a linebreak removes only that
+                 linebreak; a single space preceded by a token removes both;
+                 multiple spaces or a space after a linebreak remove spaces. */
+              if (i > 0 && s.[i - 1] == '\n') {
+                to_(i - 1);
+              } else {
+                let j = scan(s, Left, i, c => c == ' ');
+                if (j < i) {
+                  let k =
+                    i - j == 1 && j > 0 && s.[j - 1] != '\n'
+                      ? word(s, Left, j) : j;
+                  to_(k);
+                } else {
+                  to_(word(s, Left, i));
+                };
+              };
             } else {
-              let spaces = j => scan(s, Left, j, c => c == ' ');
-              let j = spaces(i);
-              let k = j > 0 && s.[j - 1] == '\n' ? spaces(j - 1) : j;
-              to_(d == Left && k < i ? k : word(s, d, i));
-            };
+              to_(word(s, Right, i));
+            }
           }
         );
     /* On a continuation line, delete the row prefix except for the
        closing hash. The caret goes where the first removed character was. */
     let (lo, _) = bounds(span);
-    if (a == Line(Left)
+    if (a == Line(Right)
         && f.anchor == i
-        && String.contains(selected(span), '#')
-        && in_comment(s, lo)) {
+        && in_comment(s, i)
+        && String.contains(selected(span), '#')) {
+      /* A partial cut keeps the comment closed at the caret. */
+      at(
+        replace(span, "#").text,
+        i,
+      );
+    } else if (a == Line(Left)
+               && f.anchor == i
+               && String.contains(selected(span), '#')
+               && in_comment(s, lo)) {
       let kept = replace(span, "#");
       at(kept.text, s.[lo] == '#' ? lo + 1 : lo);
     } else {
       replace(span, "");
+    };
+  };
+
+  let transpose = f => {
+    let s = f.text;
+    let i = f.focus;
+    let lo = edge(s, Left, i);
+    let hi = edge(s, Right, i);
+    let quoted = is_quoted_text(s);
+    let min_i = quoted ? lo + 2 : lo + 1;
+    let max_i = quoted ? hi - 2 : hi - 1;
+    if (f.anchor != i || i == lo) {
+      None;
+    } else {
+      let i = !quoted && i == hi ? i - 1 : i;
+      if (i < min_i || i > max_i) {
+        None;
+      } else {
+        let next =
+          String.prefix(s, i - 1)
+          ++ String.of_char(s.[i])
+          ++ String.of_char(s.[i - 1])
+          ++ String.drop_prefix(s, i + 1);
+        Some(at(next, i + 1));
+      };
     };
   };
 
@@ -242,6 +344,7 @@ module Field = {
         if (g.text != f.text) {
           edit(g);
         };
+      | Edit(Transpose) => Option.iter(transpose(f), ~f=edit)
       | Edit(Insert(("(" | "[" | "{" | "'" | "\"" | "`") as l))
           when f.anchor != f.focus =>
         edit(surround(f, l))
@@ -375,25 +478,146 @@ let at_boundary =
     },
   );
 
+let word_history =
+  Alcotest.test_case(
+    "Word and line edits and transpose survive undo and redo",
+    `Quick,
+    () => {
+      let replay = keys => run(~observe=start(), ~attempt=_ => (), keys);
+      /* Issue #3520: word deletion inside a word removes only up to caret. */
+      replay([
+        Edit(Paste("x+abc")),
+        click(at(3)),
+        Edit(Destruct(Local(Left, ByToken))),
+        Undo,
+        Redo,
+      ]);
+      replay([
+        Edit(Paste("x+abc")),
+        click(at(3)),
+        Edit(Destruct(Local(Right, ByToken))),
+        Undo,
+        Redo,
+      ]);
+      /* Issue #3693: Option+Backspace after 1 vs 2 spaces, Ctrl+K, Ctrl+T,
+         End with trailing spaces, and word moves/selects/deletes in strings. */
+      replay([
+        Edit(Paste("ab   + cd")),
+        click(at(3)),
+        Edit(Destruct(Local(Left, ByToken))),
+        Undo,
+        Redo,
+      ]);
+      replay([
+        Edit(Paste("ab   + cd")),
+        click(at(5)),
+        Edit(Destruct(Local(Left, ByToken))),
+        Undo,
+        Redo,
+      ]);
+      replay([
+        Edit(Paste("abc+\ndef")),
+        click(at(4)),
+        Edit(Destruct(Line(Right))),
+        Undo,
+        Redo,
+      ]);
+      replay([
+        Edit(Paste("abc  ")),
+        click(at(1)),
+        Edit(Move(Line(Right))),
+        Edit(Destruct(Line(Left))),
+        Undo,
+        Redo,
+      ]);
+      replay([
+        Edit(Paste("abc")),
+        click(at(1)),
+        Edit(Transpose),
+        Edit(Move(End)),
+        Edit(Transpose),
+        Undo,
+        Redo,
+      ]);
+      replay([
+        Edit(Paste("\"one two\"")),
+        click(at(7)),
+        Edit(Move(Local(Left, ByToken))),
+        Edit(Move(Local(Right, ByToken))),
+        shift(Local(Left, ByToken)),
+        backspace,
+        Undo,
+        Redo,
+      ]);
+    },
+  );
+
 let empty_delete =
   Alcotest.test_case(
-    "Deleting nothing preserves both history stacks", `Quick, () => {
-    List.iter(
-      Action.[
-        Line(Left),
-        Local(Left, ByChar),
-        Local(Right, ByChar),
-        Local(Left, ByToken),
-        Local(Right, ByToken),
-      ],
-      ~f=a => {
-        let replay = keys => run(~observe=start(), ~attempt=_ => (), keys);
-        let delete = Edit(Destruct(a));
-        replay([Edit(Insert("x")), Undo, delete, Redo]);
-        replay([Edit(Insert("x")), backspace, delete, Undo, Redo]);
-      },
-    )
-  });
+    "Deleting nothing preserves both history stacks",
+    `Quick,
+    () => {
+      List.iter(
+        Action.[
+          Line(Left),
+          Line(Right),
+          Local(Left, ByChar),
+          Local(Right, ByChar),
+          Local(Left, ByToken),
+          Local(Right, ByToken),
+        ],
+        ~f=a => {
+          let replay = keys => run(~observe=start(), ~attempt=_ => (), keys);
+          let delete = Edit(Destruct(a));
+          replay([Edit(Insert("x")), Undo, delete, Redo]);
+          replay([Edit(Insert("x")), backspace, delete, Undo, Redo]);
+        },
+      );
+      /* Transpose at start of line or on a 1-char line preserves Redo. */
+      let replay = keys => run(~observe=start(), ~attempt=_ => (), keys);
+      replay([Edit(Insert("x")), Undo, Edit(Transpose), Redo]);
+      replay([Edit(Insert("x")), Edit(Transpose), Undo, Redo]);
+      replay([
+        Edit(Paste("ab")),
+        click(at(0)),
+        Edit(Transpose),
+        Undo,
+        Redo,
+      ]);
+      /* An empty word cut at a quote boundary leaves Redo intact. */
+      let check_redo = keys =>
+        run(
+          ~attempt=_ => (),
+          ~observe=
+            (_, key, _, m) =>
+              if (key == Redo) {
+                Alcotest.(check(string))(
+                  "redo reapplies the undone backspace",
+                  "\"\"",
+                  code(Zipper.unselect_and_zip(zipper(m))),
+                );
+              },
+          keys,
+        );
+      check_redo([
+        Edit(Paste("\"a\"")),
+        click(at(2)),
+        backspace,
+        Undo,
+        Edit(Destruct(Local(Right, ByToken))),
+        Redo,
+      ]);
+      check_redo([
+        Edit(Paste("\"a\"")),
+        click(at(2)),
+        backspace,
+        Undo,
+        click(at(1)),
+        Edit(Destruct(Local(Left, ByToken))),
+        Redo,
+      ]);
+    },
+  );
 
 let plain = {
   open QCheck.Gen;
@@ -448,6 +672,8 @@ let plain = {
           Edit(Destruct(Local(Left, ByToken))),
           Edit(Destruct(Local(Right, ByToken))),
           Edit(Destruct(Line(Left))),
+          Edit(Destruct(Line(Right))),
+          Edit(Transpose),
         ])
         >|= one,
       ),
@@ -514,9 +740,127 @@ let gestures = {
         backspace,
       ],
       [click(at(a)), Edit(Destruct(Line(Left)))],
+      [click(at(a)), Edit(Destruct(Line(Right)))],
+      [click(at(a)), Edit(Transpose)],
       [click(at(a)), Edit(Destruct(Local(Left, ByToken)))],
+      [click(at(a)), Edit(Destruct(Local(Right, ByToken)))],
     ]);
   [Edit(Paste(s)), ...edits] @ [Undo, Redo];
+};
+
+let quoted_words = delimiter => {
+  open QCheck.Gen;
+  let+ parts =
+    list_size(
+      int_range(1, 6),
+      oneof_list(["one", "two", "_", "42", " ", "  ", ".", "?!"]),
+    );
+  delimiter ++ String.concat(parts) ++ delimiter;
+};
+
+/* Word movement and selection reach the field's boundary even when
+   the focus crosses the original anchor or lands exactly on it. */
+let word_boundary = ((text, anchor, pos)) => {
+  let (l, r) = Token.split_nth(text, anchor);
+  let z = Test_Editing.parse_with_caret(l ++ "¦" ++ r);
+  let dir = pos > anchor ? Direction.Right : Left;
+  let range =
+    Test_Editing.perform(
+      z,
+      List.init(abs(pos - anchor), ~f=_ =>
+        Action.Select(Resize(Local(dir, ByChar)))
+      ),
+    );
+  let check_range = (label, expected, actual) =>
+    Alcotest.(
+      check(string, label, display(expected), display(read(actual)))
+    );
+  check_range("starting range", Field.range(text, anchor, pos), range);
+  let expect = (z, action, expected) =>
+    check_range(
+      Action.show(action),
+      expected,
+      Test_Editing.perform(z, [action]),
+    );
+  List.iter(
+    [Direction.Left, Right],
+    ~f=d => {
+      let stop = Field.string_word(~for_delete=false, text, d, pos);
+      expect(
+        Zipper.unselect(range),
+        Move(Local(d, ByToken)),
+        Field.at(text, stop),
+      );
+      expect(
+        range,
+        Select(Resize(Local(d, ByToken))),
+        Field.range(text, anchor, stop),
+      );
+    },
+  );
+  true;
+};
+
+let word_law = {
+  open QCheck.Gen;
+  let cases = {
+    let* d = oneof_list(["\"", "#", "`"]);
+    let* text = quoted_words(d);
+    let offset = int_range(1, String.length(text) - 1);
+    let* pos = offset;
+    let+ anchor = oneof([return(pos), offset]);
+    (text, anchor, pos);
+  };
+  QuickAndSlow.law(
+    ~quick=6,
+    ~count=200,
+    "Word movement and selection reach the same boundary in quoted text",
+    QCheck.make(
+      ~print=((s, a, i)) => Printf.sprintf("%S from %d to %d", s, a, i),
+      cases,
+    ),
+    word_boundary,
+  );
+};
+
+/* Word gestures in a string and the history they leave. */
+let string_words = {
+  open QCheck.Gen;
+  let* s = quoted_words("\"");
+  let len = String.length(s);
+  let* pos = int_range(1, len - 1);
+  let* inner_pos = len > 3 ? int_range(2, len - 2) : return(1);
+  let word_move =
+    oneof_list([
+      Edit(Move(Local(Left, ByToken))),
+      Edit(Move(Local(Right, ByToken))),
+    ]);
+  let word_del =
+    oneof_list([
+      Edit(Destruct(Local(Left, ByToken))),
+      Edit(Destruct(Local(Right, ByToken))),
+    ]);
+  let word_sel =
+    oneof_list([
+      shift(Local(Left, ByToken)),
+      shift(Local(Right, ByToken)),
+    ]);
+  let+ actions =
+    oneof([
+      pair(word_move, word_move) >|= (((a, b)) => [click(at(pos)), a, b]),
+      pair(word_move, word_del) >|= (((a, b)) => [click(at(pos)), a, b]),
+      pair(word_del, word_del) >|= (((a, b)) => [click(at(pos)), a, b]),
+      pair(word_sel, word_sel) >|= (((a, b)) => [click(at(pos)), a, b]),
+      word_sel
+      >|= (
+        sel =>
+          len > 3
+            ? [click(at(inner_pos)), sel, backspace]
+            : [click(at(pos)), sel]
+      ),
+      return([click(at(pos)), Edit(Transpose)]),
+    ]);
+  [Edit(Paste(s)), ...actions] @ [Undo, Redo];
 };
 
 /* Each clicked row holds one expression, or one statement ending
@@ -549,20 +893,31 @@ let clicks = {
 
 let lines = {
   open QCheck.Gen;
-  let* a = oneof_list(["word;", "x;", "123;"]);
+  let* a = oneof_list(["word;", "x;  ", "123; "]);
   let* b = oneof_list(["y", "more", "zz"]);
   let* m = oneof_list(Action.[Vertical(Up, ByChar), Line(Left), Start]);
-  let+ n = oneof_list(Action.[Vertical(Down, ByChar), Line(Right), End]);
-  [
-    Edit(Paste(a)),
-    Edit(Insert("\n")),
-    Edit(Paste(b)),
-    Edit(Move(m)),
-    shift(n),
-    backspace,
-    Undo,
-    Redo,
-  ];
+  let* n = oneof_list(Action.[Vertical(Down, ByChar), Line(Right), End]);
+  let+ tail =
+    oneof_list([
+      [Edit(Move(m)), shift(n), backspace],
+      [
+        Edit(Move(m)),
+        Edit(Move(Line(Right))),
+        Edit(Destruct(Line(Right))),
+      ],
+      [Edit(Move(m)), Edit(Transpose)],
+    ]);
+  [Edit(Paste(a)), Edit(Insert("\n")), Edit(Paste(b)), ...tail]
+  @ [Undo, Redo];
+};
+
+/* A closing hash alone is no edit, so the pending Redo still applies. */
+let comment_redo = {
+  open QCheck.Gen;
+  let* body = oneof_list(["", "a", "a b"]);
+  let+ c = oneof_list(["z", " ", "!"]);
+  type_keys("#" ++ body)
+  @ [Edit(Insert(c)), Undo, Edit(Destruct(Line(Right))), Redo];
 };
 
 let comment_lines = {
@@ -599,9 +954,11 @@ let cases =
   QCheck.Gen.oneof_weighted([
     (5, plain),
     (4, gestures),
+    (3, string_words),
     (2, clicks),
-    (1, lines),
+    (2, lines),
     (2, comment_lines),
+    (1, comment_redo),
     (2, complete_condition),
   ]);
 
@@ -611,6 +968,15 @@ let tests = (
     examples,
     undo_wrap,
     at_boundary,
+    Alcotest.test_case(
+      "Word selection crosses the original anchor in either direction",
+      `Quick,
+      () => {
+        ignore(word_boundary(({|"abcd"|}, 2, 3)));
+        ignore(word_boundary(({|"abcd"|}, 3, 2)));
+      },
+    ),
+    word_history,
     empty_delete,
     ...law(
          ~cases,
@@ -618,5 +984,6 @@ let tests = (
          ~kinds=["text", "selection"],
          "Edits, selections and history agree with a text field",
        ),
-  ],
+  ]
+  @ word_law,
 );

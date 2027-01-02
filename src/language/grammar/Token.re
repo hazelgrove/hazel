@@ -131,6 +131,73 @@ let is_string_or_comment = t =>
 let is_string_or_comment_delim = t =>
   is_string_delim(t) || is_comment_delim(t) || is_quoted_label_delim(t);
 
+/* VS Code's default wordSeparators, applied to graphemes. */
+let word_class = c => {
+  let in_set = chars => String.contains(chars, c.[0]);
+  in_set(" \t")
+    ? `Space
+    : in_set("\r\n")
+        ? `Break
+        : in_set({|`~!@#$%^&*()-=+[{]}\|;:'",.<>/?|}) ? `Separator : `Word;
+};
+
+/* Scan from the caret outward. Backspace takes a single space with
+   the preceding run. Movement skips spaces into the next run. */
+let word_rest = (~for_delete, d: Direction.t, ahead) => {
+  let skip = (kind, xs) =>
+    List.drop_while(xs, ~f=c => Poly.equal(word_class(c), kind));
+  switch (ahead) {
+  | [] => []
+  | [c, ...xs] when Poly.equal(word_class(c), `Break) =>
+    for_delete && Direction.equal(d, Right) ? skip(`Space, xs) : xs
+  | [c, x, ...xs]
+      when
+        for_delete
+        && Direction.equal(d, Left)
+        && Poly.equal(word_class(c), `Space)
+        && !Poly.equal(word_class(x), `Break) =>
+    skip(word_class(x), xs)
+  | [c, ...xs] when !for_delete && Poly.equal(word_class(c), `Space) =>
+    switch (skip(`Space, xs)) {
+    | [] => []
+    | [x, ...ys] as rest =>
+      switch (word_class(x)) {
+      | `Break => rest
+      | (`Word | `Separator | `Space) as kind => skip(kind, ys)
+      }
+    }
+  | [c, ...xs] => skip(word_class(c), xs)
+  };
+};
+
+/* Motion cannot split the first or last grapheme. A combining mark
+   after the opener or a prepend character before the close belongs
+   to that same grapheme in the original token. */
+let quoted_word_target = (d: Direction.t, token, pos) => {
+  let (before, after) = List.split_n(to_list(token), pos);
+  let left = Direction.equal(d, Left);
+  let from_edge = left ? before : List.rev(after);
+  let ahead = List.rev(List.drop(from_edge, 1));
+  let rest = word_rest(~for_delete=false, d, ahead);
+  let steps = List.length(ahead) - List.length(rest);
+  left ? pos - steps : pos + steps;
+};
+
+/* Deletion can remove content that shares a delimiter's grapheme.
+   Keep just the delimiter byte and rescan the content on that side. */
+let cut_quoted_word = (d: Direction.t, token, pos) => {
+  let (before, after) = split_nth(token, pos);
+  let (l, r) = delims(token);
+  let left = Direction.equal(d, Left);
+  let orient = xs => left ? List.rev(xs) : xs;
+  let body =
+    left ? String.drop_prefix(before, 1) : String.drop_suffix(after, 1);
+  let ahead = orient(to_list(body));
+  let rest = word_rest(~for_delete=true, d, ahead);
+  let kept = of_list(orient(rest));
+  left ? (l ++ kept, after) : (before, kept ++ r);
+};
+
 /* Number of leading ASCII spaces in one line of a token's text. */
 let leading_spaces = (line: string): int => {
   let n = ref(0);
@@ -656,6 +723,8 @@ let mod_end = "}";
 let mod_lbl = [mod_start, mod_end];
 let empty_module = append(mod_start, mod_end);
 let is_empty_module = equal(empty_module);
+let is_empty_pair = t =>
+  is_empty_tuple(t) || is_empty_list(t) || is_empty_module(t);
 
 /* Bracket pairs: the single home for the open/close/label
  * correspondence of the paired bracket delimiters */

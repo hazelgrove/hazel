@@ -96,6 +96,9 @@ let rec touching = (d: Direction.t, z: Zipper.t): list(Token.t) =>
         },
       );
     switch (Piece.token_of(p)) {
+    /* Like Reassociate.cut_runs, leave a probed piece in place.
+       Retyping its symbols would strand the probe on a retired ID. */
+    | Some(_) when Zipper.has_manual(z, Piece.id(p)) => []
     | Some(t) when is_symbol(t) =>
       Insert.symbolic_edge(d, t, z) ? [] : [t, ...rest()]
     | Some(t) when Token.is_potential_operand(t) => [t]
@@ -184,28 +187,11 @@ let recut = (~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
             caret: Outer,
           },
         );
-      /* Lengthen a probed operator in place. Retyping the whole of +..
-         after cutting 1 from +.1.2 would orphan the probe on +. */
-      let* (start, olds, to_type) =
-        switch (olds, news, Zipper.adjacent_monotile_id(Right, start)) {
-        | ([old, ...os], [next, ...ns], Some(id))
-            when
-              Zipper.has_manual(start, id)
-              && is_symbol(old)
-              && String.is_prefix(next, ~prefix=old) =>
-          let+ past = Zipper.move(Right, start);
-          (
-            past,
-            os,
-            [String.drop_prefix(next, String.length(old)), ...ns],
-          );
-        | _ => Some((start, olds, news))
-        };
       let* start = delete_tokens(List.length(olds), start);
       let* (_, typed) =
         OptUtil.fold_left_opt(
           type_,
-          List.concat_map(to_type, ~f=t =>
+          List.concat_map(news, ~f=t =>
             String.equal(t, "@<") ? [t] : Token.to_list(t)
           ),
           (program(z), start),
@@ -234,7 +220,16 @@ let recut = (~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
 
 /* Merge adjacent tokens, if possible, before settling the edit. */
 let merging =
-    (~grout_id=?, ~deleted, ~was: Segment.t, ~settled, ~d, z: Zipper.t, ~root)
+    (
+      ~grout_id=?,
+      ~deleted,
+      ~is_step,
+      ~was: Segment.t,
+      ~settled,
+      ~d,
+      z: Zipper.t,
+      ~root,
+    )
     : Zipper.t => {
   let seam = deleted ? without_gap(~was, z) : z;
   (
@@ -256,7 +251,9 @@ let merging =
       )
     }
   )
-  |> recut(~d, ~root);
+  /* Deletions go straight to Reassociate, which recuts runs by
+     position. Retyping here can give unchanged neighbors fresh IDs. */
+  |> (deleted && !is_step ? Fn.id : recut(~d, ~root));
 };
 
 /* Settle with nothing selected, and select again what is left of what was. */
@@ -383,7 +380,7 @@ let settle =
       let selection = z.selection;
       let local =
         merge_tokens
-          ? merging(~grout_id?, ~deleted)
+          ? merging(~grout_id?, ~deleted, ~is_step)
           : around_caret(~grout_id?, ~deleted);
       let z =
         {

@@ -35,7 +35,8 @@ let place: (t, ~root: Sort.t) => Form.Expansion.place;
 let typed_piece: (~id: Util.Id.t, Token.t, t, ~root: Sort.t) => Piece.t;
 let split_char_selection:
   (t, ~root: Sort.t) => option((Segment.t, Segment.t, Segment.t));
-let normalize_char_selection: (t, ~root: Sort.t) => t;
+/* A cut from an inner caret can keep the shortened prefix's identity. */
+let normalize_char_selection: (~prefix_id: Util.Id.t=?, t, ~root: Sort.t) => t;
 let normalize_and_destroy_selection:
   (t, ~replacement: string, ~root: Sort.t) => (t, option((string, string)));
 let unselect_and_zip: (~erase_buffer: bool=?, t) => Segment.t;
@@ -79,13 +80,16 @@ let delete: (Util.Direction.t, t) => option(t);
 let adjacent_monotile_id: (Util.Direction.t, t) => option(Util.Id.t);
 let adjacent_monotile_or_new_id: (Util.Direction.t, t) => Util.Id.t;
 let representative_piece: t => option((Piece.t, Util.Direction.t));
+/* Inner caret index, or None for a structural step. */
+let word_target: (Util.Direction.t, t) => option(int);
 /* The token containing an Inner caret, including a partial selection. */
 let caret_token: t => option(string);
 /* Caret (and any selection) within one string or quoted label, where an
    Enter makes a text box or does nothing. */
 let within_string_or_label: t => bool;
-/* Token-wise Home/End remains cheap on code; within multiline tokens
-   the caller steps by grapheme so internal line boundaries are reachable. */
+let text_linebreak_on: (Util.Direction.t, t) => bool;
+/* Token-wise Home/End remains cheap on code. Within multiline tokens
+   step by grapheme so internal line boundaries are reachable. */
 let do_until_text_linebreak:
   ((Util.Direction.t, t) => option(t), Util.Direction.t, t) => option(t);
 let multiline_step: (Util.Direction.t, t) => bool;
