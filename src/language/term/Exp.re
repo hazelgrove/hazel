@@ -708,25 +708,10 @@ let rec get_num_of_functions = (e: t) =>
     };
   };
 
-let (replace_all_ids, replace_all_ids_typ) = {
-  /* fresh ids, implicit nodes staying implicit (Id.derive_implicit);
-     keep the lexeme (hole flavor, unknown-op tokens) and a type's names,
-     so re-idded results still display faithfully. Secondary and
-     shard provenance stay dropped: display of results is
-     AutoFormat and the tile-id references are invalidated. */
-  let fresh = (tag: IdTagged.IdTag.t): IdTagged.IdTag.t => {
-    let id =
-      switch (tag.ids) {
-      | [id, ..._] when Id.is_implicit(id) => Id.mk_implicit()
-      | [_, ..._]
-      | [] => Id.mk()
-      };
-    {
-      ...IdTagged.IdTag.mk_internal([id]),
-      lexeme: tag.lexeme,
-      called: tag.called,
-    };
-  };
+/* Re-id every node in a term using [reid]; keep the lexeme (hole flavor,
+   unknown-op tokens) and a type's names so re-idded results display
+   faithfully. Secondary and shard provenance stay dropped. */
+let map_all_ids = (reid: IdTagged.IdTag.t => IdTagged.IdTag.t) => {
   let f
       :
           'a.
@@ -736,7 +721,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
       (continue, exp) =>
     {
       ...exp,
-      annotation: fresh(exp.annotation),
+      annotation: reid(exp.annotation),
     }
     |> continue;
   /* A type object gets new ids once, wherever it is. The ids are the nodes'
@@ -754,7 +739,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
         ~f_sig=f,
         ~f_mpat=f,
         ~f_label=f,
-        ~f_eq=fresh,
+        ~f_eq=reid,
         e,
       ),
     ty =>
@@ -768,10 +753,44 @@ let (replace_all_ids, replace_all_ids_typ) = {
         ~f_sig=f,
         ~f_mpat=f,
         ~f_label=f,
-        ~f_eq=fresh,
+        ~f_eq=reid,
         ty,
       ),
   );
+};
+
+let (replace_all_ids, replace_all_ids_typ) = {
+  let fresh = (tag: IdTagged.IdTag.t): IdTagged.IdTag.t => {
+    let id =
+      switch (tag.ids) {
+      | [id, ..._] when Id.is_implicit(id) => Id.mk_implicit()
+      | [_, ..._]
+      | [] => Id.mk()
+      };
+    {
+      ...IdTagged.IdTag.mk_internal([id]),
+      lexeme: tag.lexeme,
+      called: tag.called,
+    };
+  };
+  map_all_ids(fresh);
+};
+
+let derive_all_ids = (~salt: string, e: t): t => {
+  let derived = (tag: IdTagged.IdTag.t): IdTagged.IdTag.t => {
+    let id =
+      switch (tag.ids) {
+      | [id, ..._] when Id.is_implicit(id) => Id.derive_implicit(~salt, id)
+      | [id, ..._] => Id.derive(~salt, id)
+      | [] => Id.mk()
+      };
+    {
+      ...IdTagged.IdTag.mk_internal([id]),
+      lexeme: tag.lexeme,
+      called: tag.called,
+    };
+  };
+  fst(map_all_ids(derived), e);
 };
 
 let unfix = (e: t, p: Pat.t) => {

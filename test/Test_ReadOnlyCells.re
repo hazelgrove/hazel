@@ -2186,6 +2186,45 @@ let local_rename_reason = () => {
   );
 };
 
+let theorem_prelude_capture = () => {
+  let start =
+    TheoremExerciseMode.Model.of_spec(
+      TheoremExercise.blank_spec(~title="test", ~module_name="test"),
+    );
+  let prel_ed =
+    Editor.Model.mk(
+      Test_Editing.parse_with_caret("let b = 2 in let ¦a = 1 in 0"),
+      ~root=Exp,
+    );
+  let m0: TheoremExerciseMode.Model.t = {
+    ...start,
+    cells: {
+      prelude: CellEditor.Model.mk(prel_ed),
+      lemmas: CellEditor.Model.mk(editor_at_end("0")),
+      theorem: CellEditor.Model.mk(editor_at_end("b")),
+    },
+  };
+  CodeWithStatics.StaticsDebounce.force_on_next := true;
+  let m1 =
+    TheoremExerciseMode.Update.calculate(
+      ~settings=settings.core,
+      ~autoprobe_mode=Off,
+      ~is_edited=true,
+      ~schedule_action=_ => (),
+      m0,
+    );
+  let result =
+    TheoremExerciseMode.Update.update(
+      ~settings={
+        ...settings,
+        instructor_mode: true,
+      },
+      Prelude(submit_rename(m1.cells.prelude)),
+      m1,
+    );
+  refused(result.historic, result.model.cells.prelude);
+};
+
 let tests = (
   "ReadOnlyCells",
   [
@@ -2193,6 +2232,11 @@ let tests = (
       "local rename refusals keep their own reason in exercises",
       `Quick,
       local_rename_reason,
+    ),
+    test_case(
+      "renaming in a theorem prelude cannot capture a name in the theorem",
+      `Quick,
+      theorem_prelude_capture,
     ),
     test_case("renaming preserves a tutorial test", `Quick, tutorial_rename),
     test_case("renaming preserves a theorem", `Quick, theorem_rename),

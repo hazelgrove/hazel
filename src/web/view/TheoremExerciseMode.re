@@ -228,7 +228,7 @@ module Update = {
            _,
            just_prelude_term
            |> Language.ProofHacks.strip_theorems
-           |> Language.Exp.replace_all_ids,
+           |> Language.Exp.derive_all_ids(~salt="stripped-prelude"),
          )
       |> EditorUtil.append_exp(_, just_theorem_term);
 

@@ -90,6 +90,9 @@ let number_deferrals: list(TupleEntry.t(t)) => list(TupleEntry.t(t));
 let get_num_of_functions: t => option(int);
 let replace_all_ids: t => t;
 let replace_all_ids_typ: Typ.t => Typ.t;
+/* Deterministic re-id derived from each node's id so a copied term keeps
+   stable ids across re-stitches without colliding with the original. */
+let derive_all_ids: (~salt: string, t) => t;
 let unfix: (t, Pat.t) => Grammar.exp_t(IdTagged.IdTag.t);
 let value_path: t => list(t);
 let get_fn_name: t => option(Var.t);
