@@ -313,7 +313,7 @@ let named = (name: string, label: Info.label): bool =>
   | _ => false
   };
 
-let inspector_text = (z, info_map) => {
+let inspector_view = (z, info_map) => {
   Web.CursorInspector.view(
     ~globals=Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
     {
@@ -322,7 +322,11 @@ let inspector_text = (z, info_map) => {
       entry_value: Haz3lcore.Indicated.entry_value(z, info_map),
     },
   )
-  |> H.unsafe_convert_exn
+  |> H.unsafe_convert_exn;
+};
+
+let inspector_text = (z, info_map) => {
+  inspector_view(z, info_map)
   |> H.inner_text
   |> String.split_on_chars(~on=[' ', '\n'])
   |> List.filter(~f=word => !String.is_empty(word))
@@ -521,7 +525,7 @@ let unknown_entries = [
     "((,),)((Int,Int),Int)",
   ),
   /* a pattern, expected to be of a type written with `(?)` */
-  ("let p : [((?), Int)] = ? in let [(a, b)] = p in 1", "a, b", "(,)(?,Int)"),
+  ("let p : [((?), Int)] = ? in let [(a, b)] = p in 1", "a, b", "(?,Int)"),
   /* the user's own `(?)`, which the program keeps (below) */
   ("let x : ((?), Int) = ? in x, 1", "x, 1", "((?,Int),Int)"),
 ];
@@ -1202,12 +1206,409 @@ let warnings_switched_off = () => {
   );
 };
 
+let check_reading = ((code, expected)) =>
+  check(
+    string,
+    code,
+    expected,
+    /* After the form's name, and without the zero-width spaces that end
+       a line of code. */
+    at_caret(code)
+    |> String.substr_replace_all(~pattern="\u{200B}", ~with_="")
+    |> String.lsplit2_exn(~on=':')
+    |> snd
+    |> String.split(~on=' ')
+    |> List.filter(~f=word => !String.is_empty(word))
+    |> String.concat(~sep=" "),
+  );
+
+let cursor_of = (statics, z) => {
+  Haz3lcore.(
+    Web.CodeWithStatics.Model.(
+      mk(~statics, Editor.Model.mk(~root=Exp, z)) |> get_cursor_info
+    )
+  );
+};
+
+/* Selecting the whole program inspects its root from either end. */
+let selection_inspects_the_root = code => {
+  open Haz3lcore;
+  let z = Test_Editing.perform(AtOnce.zipper(code), [Select(All)]);
+  let statics = editor_statics(z);
+  let root = Exp.rep_id(statics.term);
+  let presented =
+    Indicated.presented(
+      statics.info_map,
+      Statics.Map.lookup(root, statics.info_map),
+    )
+    |> Option.value_exn;
+  let sees_root = z => {
+    let cursor = cursor_of(statics, z);
+    Option.exists(cursor.inspected, ~f=info =>
+      Id.equal(Info.id_of(presented), Info.id_of(info))
+      && Cls.equal(Info.cls_of(presented), Info.cls_of(info))
+    );
+  };
+  !Selection.is_empty(z.selection)
+  && sees_root(z)
+  && sees_root({
+       ...z,
+       selection: Selection.toggle_focus(z.selection),
+     });
+};
+
+let selected_programs = {
+  let edge = QCheck.Gen.oneof_list([" ", "\n", "#outer# ", " #end#\n"]);
+  QCheck.make(
+    ~print=Fn.id,
+    QCheck.Gen.map3(
+      (left, code, right) => left ++ code ++ right,
+      edge,
+      Programs.gen(
+        ~one_result=true,
+        {
+          ...Programs.running,
+          size: 1,
+        },
+      ),
+      edge,
+    ),
+  );
+};
+
+let selection_law =
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=40,
+    "selection_inspects_the_root",
+    selected_programs,
+    selection_inspects_the_root,
+  );
+
 let called_int = ": Int inconsistent with expected type ->";
 
 let tests = (
   "CursorInspector",
   warning_law
+  @ selection_law
   @ [
+    test_case(
+      "select all presents wrapped terms and ignores outer trivia", `Quick, () =>
+      List.iter(["1 + 2 ", "1 + 2\n", "#first# (1, 2) #last#"], ~f=src =>
+        check(bool, src, true, selection_inspects_the_root(src))
+      )
+    ),
+    test_case(
+      "cursor reads reuse the selection but consult current statics",
+      `Quick,
+      () => {
+        open Haz3lcore;
+        open Web.CodeWithStatics.Model;
+        let z = Test_Editing.parse_zipper("§1 + 2 + 3¦");
+        let model =
+          mk(~statics=editor_statics(z), Editor.Model.mk(~root=Exp, z));
+        let first = get_cursor_info(model);
+        let again = get_cursor_info(model);
+        let term = Option.map(~f=ErrorPrint.term_string_of);
+        check(
+          option(string),
+          "selected root",
+          Some("1 + 2 + 3"),
+          term(first.inspected),
+        );
+        check(
+          bool,
+          "selected piece",
+          true,
+          Option.is_some(first.indicated_piece),
+        );
+        check(
+          bool,
+          "reuse range lookup",
+          true,
+          phys_equal(first.indicated_piece, again.indicated_piece),
+        );
+        let stale =
+          get_cursor_info({
+            ...model,
+            statics: CachedStatics.empty,
+          });
+        check(bool, "no stale info", true, Option.is_none(stale.inspected));
+        let editor = model.editor;
+        let syntax = {
+          ...editor.syntax,
+          term_data: TermData.empty,
+        };
+        let changed =
+          get_cursor_info({
+            ...model,
+            editor: {
+              ...editor,
+              syntax,
+            },
+          });
+        check(
+          option(string),
+          "new syntax, same selection",
+          Some("3"),
+          term(changed.inspected),
+        );
+      },
+    ),
+    test_case(
+      "a buffer keeps the caret reading",
+      `Quick,
+      () => {
+        open Haz3lcore;
+        /* Hold syntax and statics fixed so that only the selection mode
+           changes. Rechecking would discard the buffer and its ids. */
+        let normal = Test_Editing.parse_zipper("§1 + 2¦");
+        let statics = editor_statics(normal);
+        let term = Option.map(~f=ErrorPrint.term_string_of);
+        check(
+          option(string),
+          "normal",
+          Some("1 + 2"),
+          term(cursor_of(statics, normal).inspected),
+        );
+        let z = {
+          ...normal,
+          selection: {
+            ...normal.selection,
+            mode: Buffer(Parsed),
+          },
+        };
+        let caret = term(Indicated.presented_ci(z, statics.info_map));
+        check(option(string), "caret", Some("2"), caret);
+        check(
+          option(string),
+          "buffer",
+          caret,
+          term(cursor_of(statics, z).inspected),
+        );
+      },
+    ),
+    test_case(
+      "a pattern hole explains its alias",
+      `Quick,
+      () => {
+        let shown = at_caret("type t = Int in let ¦? : t = 1 in 1");
+        check(
+          bool,
+          shown,
+          true,
+          in_order(["pattern", "of type", "t", "=", "Int"], shown),
+        );
+      },
+    ),
+    test_case("only annotations supply expectations across a let", `Quick, () =>
+      List.iter(
+        [
+          ("let ¦(x, y) = (1, 2) in ?", "( Int , Int )"),
+          ("let (x, y) = ¦(1, 2) in ?", "( Int , Int )"),
+          (
+            "let ((x, y), z) = ¦((1, true), 2) in z",
+            "( ( Int , Bool ) , Int )",
+          ),
+          ("let (x : Int, y) = (¦1, 2) in y", "Int equals expected type"),
+          (
+            "let (x, y) : (Int, Int) = ¦(1, 2) in y",
+            "( Int , Int ) equals expected type",
+          ),
+        ],
+        ~f=check_reading,
+      )
+    ),
+    test_case(
+      "a complete selection inspects its term from either end",
+      `Quick,
+      () => {
+        open Haz3lcore;
+        let check_selection = (src, expected) => {
+          let z = Test_Editing.parse_zipper(src);
+          check(bool, src, false, Selection.is_empty(z.selection));
+          let statics = editor_statics(z);
+          let cursor = cursor_of(statics, z);
+          let term = info => Option.map(info, ~f=ErrorPrint.term_string_of);
+          let expected =
+            switch (expected) {
+            | Some(_) => expected
+            | None => term(Indicated.presented_ci(z, statics.info_map))
+            };
+          check(option(string), src, expected, term(cursor.inspected));
+        };
+        List.iter(["§1 + 2¦", "¦1 + 2§", "(§1 + 2¦) * 3"], ~f=src =>
+          check_selection(src, Some("1 + 2"))
+        );
+        List.iter(
+          ["§string_compare(?¦", "¦string_compare(?§"],
+          ~f=src => {
+            let z = Test_Editing.parse_zipper(src);
+            let statics = editor_statics(z);
+            let cursor = cursor_of(statics, z);
+            check(
+              bool,
+              src,
+              true,
+              switch (cursor.inspected) {
+              | Some(InfoExp({ user_term: { term: Ap(_), _ }, _ })) => true
+              /* Only the application spans this selection. Any other form
+                 means the inspector missed the selected term. */
+              | _ => false
+              },
+            );
+          },
+        );
+        List.iter(["§1 + 2¦ * 3", "1 + §2 *¦ 3", "1¦23 + 4§"], ~f=src =>
+          check_selection(src, None)
+        );
+      },
+    ),
+    test_case(
+      "a hole shows a visible alias and just its definition",
+      `Quick,
+      () => {
+        let hole = "type t = Int in let x : t = ¦? in x";
+        let shown = at_caret(hole);
+        let z = Test_Editing.parse_zipper(hole);
+        let map = editor_statics(z).info_map;
+        let info =
+          Haz3lcore.Indicated.presented_ci(z, map) |> Option.value_exn;
+        let site = binder(infos_in(map), "t", ~shadows=false);
+        check(
+          list(token),
+          "linked name and definition",
+          [
+            {
+              ...plain("t"),
+              jumps_to: Some(site),
+            },
+            plain("Int"),
+          ],
+          inspect(info),
+        );
+        check(
+          bool,
+          shown,
+          true,
+          in_order(["of type", "t", "=", "Int"], shown),
+        );
+        let chain =
+          at_caret("type u = Int in type t = u in let x : t = ¦? in x");
+        check(
+          bool,
+          chain,
+          true,
+          in_order(["of type", "t", "=", "u"], chain),
+        );
+        check(
+          bool,
+          chain,
+          false,
+          String.is_substring(chain, ~substring="Int"),
+        );
+        let annotated = at_caret("let x : Int = ¦? in ?");
+        check(
+          bool,
+          annotated,
+          true,
+          in_order(["of type", "Int"], annotated),
+        );
+        let recursive =
+          at_caret("type T = + Z + S(T) in let x : T = ¦? in x");
+        check(
+          bool,
+          recursive,
+          false,
+          String.is_substring(recursive, ~substring="Z"),
+        );
+      },
+    ),
+    test_case(
+      "the defining name supplies only its own recursive binder",
+      `Quick,
+      () => {
+        let shown =
+          at_caret(
+            "type List = + Nil + Cons(Int, List) in let x : ¦List = ? in x",
+          );
+        check(
+          bool,
+          shown,
+          true,
+          in_order(["List", "is equal to", "Nil", "Cons", "List"], shown),
+        );
+        check(
+          bool,
+          shown,
+          false,
+          String.is_substring(shown, ~substring="rec "),
+        );
+        let inside = at_caret("type List = + Nil + Cons(Int, ¦List) in Nil");
+        check(
+          bool,
+          inside,
+          true,
+          in_order(["is equal to", "Nil", "Cons", "List"], inside),
+        );
+        check(
+          bool,
+          inside,
+          false,
+          String.is_substring(inside, ~substring="rec "),
+        );
+        let explicit =
+          at_caret(
+            "type Other = rec List -> (Int, List) in let x : ¦Other = ? in x",
+          );
+        check(
+          bool,
+          explicit,
+          true,
+          String.is_substring(explicit, ~substring="rec "),
+        );
+      },
+    ),
+    test_case(
+      "only the broken part of an enclosing type is marked",
+      `Quick,
+      () => {
+        let marked = src => {
+          let z = Test_Editing.parse_zipper(src);
+          let statics = editor_statics(z);
+          let info =
+            Haz3lcore.Indicated.presented_ci(z, statics.info_map)
+            |> Option.value_exn;
+          check(
+            bool,
+            "no new mark on the enclosing term",
+            false,
+            Info.is_error(info),
+          );
+          let view = inspector_view(z, statics.info_map);
+          H.select(view, ~selector=".type-syntax-error .token")
+          |> List.map(~f=node => String.strip(H.inner_text(node)));
+        };
+        check(
+          list(string),
+          "function",
+          ["Int", "Int"],
+          marked("let ¦f : Int -> (Int Int) = fun x -> x in f"),
+        );
+        check(
+          list(string),
+          "arrow",
+          ["Int", "Int"],
+          marked("let f : Int ¦-> (Int Int) = fun x -> x in f"),
+        );
+        check(
+          list(string),
+          "hole",
+          [],
+          marked("let ¦f : Int -> ? = fun x -> x in f"),
+        );
+      },
+    ),
     theorem_name(~wrong=true, "3", "Invalid theorem name", 1),
     theorem_name(~wrong=true, "(a, b)", "Invalid theorem name", 4),
     theorem_name(~wrong=true, "Foo", "Invalid theorem name", 1),
@@ -1697,6 +2098,21 @@ let tests = (
           }
         )
         |> Haz3lcore.ErrorPrint.term_string_of,
+      )
+    ),
+    test_case(
+      "a selected fold counts its errors through surrounding comments",
+      `Quick,
+      () =>
+      check_fold(
+        ~zipper=
+          code =>
+            Test_Editing.perform(
+              Test_TabDispatch.padding_zipper(code),
+              [Select(All)],
+            ),
+        {|¦#first# ^^fold((1 + "s", 2 + "t")) #last#|},
+        ["2 hidden errors"],
       )
     ),
     test_case("a fold that hides errors says how many", `Quick, () =>
@@ -2897,21 +3313,7 @@ let tests = (
           /* An expression says it. */
           ("let x : Int = 5¦ in x", "Int equals expected type"),
         ],
-        ~f=((code, expected)) =>
-        check(
-          string,
-          code,
-          expected,
-          /* After the form's name, and without the zero-width spaces that end
-             a line of code. */
-          at_caret(code)
-          |> String.substr_replace_all(~pattern="\u{200B}", ~with_="")
-          |> String.lsplit2_exn(~on=':')
-          |> snd
-          |> String.split(~on=' ')
-          |> List.filter(~f=word => !String.is_empty(word))
-          |> String.concat(~sep=" "),
-        )
+        ~f=check_reading,
       )
     ),
     test_case(
