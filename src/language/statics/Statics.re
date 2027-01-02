@@ -374,8 +374,26 @@ let rec needs_tuple_cast = (~in_field=false, ctx, p: Pat.t, ty: Typ.t): bool => 
     | Entries(_)
     | NoTuple => false
     }
-  /* Only tuple patterns carry field labels. */
-  | _ => false
+  /* Only tuple patterns carry field labels or a nested tuple size that
+     the definition's cast can check; wrappers are stripped by
+     Pat.unannotated, list patterns are refutable, and constructor
+     payloads are fixed by their sum type. */
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | Var(_)
+  | Atom(_)
+  | LabelLit(_)
+  | Qualified(_)
+  | Constructor(_)
+  | TypeParams(_)
+  | ListLit(_)
+  | Cons(_)
+  | Ap(_)
+  | Parens(_)
+  | Projector(_)
+  | Asc(_) => false
   };
 };
 
