@@ -154,7 +154,9 @@ let rec function_form = (ctx, ty) =>
     switch (view(ctx, ty)) {
     | Unknown(_) => Some(`Unknown)
     | Arrow(_) => Some(`Arrow)
-    | Poly(tp, body) => function_form(bind_apart(ctx, tp), body)
+    | Poly(tp, body) =>
+      let (ctx, _, body) = under_binder(ctx, tp, body);
+      function_form(ctx, body);
     | Atom(_)
     | DrvQuoteTy(_)
     | Label(_)

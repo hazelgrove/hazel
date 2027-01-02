@@ -299,6 +299,48 @@ let classification_tests = [
 
 let law_tests = [
   test_case(
+    "function_form keeps an outer alias when a poly binder shadows its name",
+    `Quick,
+    () => {
+      let a = name("A");
+      let f = name("F");
+      let ctx =
+        Ctx.extend_alias(Ctx.empty, a, Id.mk(), arrow(int_(), int_()))
+        |> Ctx.extend_alias(_, f, Id.mk(), t(Var(a)));
+      let ty = t(Poly(tvar("A"), t(Var(f))));
+      let actual = Typ.function_form(ctx, ty);
+      let s = Definition.scope(ctx);
+      let expected = Definition.function_form(s, Definition.of_typ(s, ty));
+      check(
+        bool,
+        "outer alias still resolves to an arrow",
+        true,
+        Poly.equal(actual, Some(`Arrow)),
+      );
+      check(
+        bool,
+        "agrees with Definition.function_form",
+        true,
+        Poly.equal(actual, expected),
+      );
+      check(
+        bool,
+        "original context still sees the alias as an arrow",
+        true,
+        Typ.is_arrow(ctx, t(Var(f))),
+      );
+      check(
+        bool,
+        "the shadowed binder itself is abstract",
+        true,
+        Poly.equal(
+          Typ.function_form(ctx, t(Poly(tvar("A"), t(Var(a))))),
+          None,
+        ),
+      );
+    },
+  ),
+  test_case(
     "a type argument group is neither a hole nor a product",
     `Quick,
     () => {
