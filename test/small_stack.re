@@ -594,8 +594,8 @@ let view = syntax => {
     int,
     "both the final definition and its use are visible",
     2,
-    List.count(nodes, ~f=node =>
-      String.equal(H.inner_text(H.unsafe_convert_exn(node)), last)
+    List.count(Test_DrawingLaw.flatten(nodes), ~f=node =>
+      String.equal(H.inner_text(node), last)
     ),
   );
 };
