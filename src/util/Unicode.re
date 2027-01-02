@@ -376,52 +376,6 @@ let normalize_nfc = (s: string): string =>
         ),
       );
 
-/* NFC-normalize code text, leaving string literal contents byte-for-byte
-   intact (UTS #55: never silently normalize literals). Some paste sources
-   (notably macOS) emit decomposed accents, which would otherwise mint
-   identifiers that never match their precomposed typed spelling. Literals
-   are single-line; a backslash-escaped quote is honored as an escape (the
-   text lexer's rule, a superset of the editor's) and an unterminated
-   literal runs to the end of its line. */
-let nfc_outside_strings = (s: string): string =>
-  if (is_simple_ascii(s)) {
-    s;
-  } else {
-    let n = String.length(s);
-    let buf = Buffer.create(n);
-    let flush_code = (start, stop) =>
-      if (stop > start) {
-        Buffer.add_string(
-          buf,
-          normalize_nfc(String.sub(s, ~pos=start, ~len=stop - start)),
-        );
-      };
-    let i = ref(0);
-    let code_start = ref(0);
-    while (i^ < n) {
-      if (Char.equal(String.unsafe_get(s, i^), '"')) {
-        flush_code(code_start^, i^);
-        let j = ref(i^ + 1);
-        while (j^ < n
-               && !Char.equal(String.unsafe_get(s, j^), '"')
-               && !Char.equal(String.unsafe_get(s, j^), '\n')) {
-          j :=
-            Char.equal(String.unsafe_get(s, j^), '\\') && j^ + 1 < n
-              ? j^ + 2 : j^ + 1;
-        };
-        let stop =
-          j^ < n && Char.equal(String.unsafe_get(s, j^), '"') ? j^ + 1 : j^;
-        Buffer.add_string(buf, String.sub(s, ~pos=i^, ~len=stop - i^));
-        i := stop;
-        code_start := stop;
-      } else {
-        incr(i);
-      };
-    };
-    flush_code(code_start^, n);
-    Buffer.contents(buf);
-  };
-
 module Width = {
   /* Column widths for grapheme clusters. Layout stays integer-aligned: a
      cluster is either one or two columns. */
