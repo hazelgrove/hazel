@@ -123,6 +123,18 @@ module DB = {
   let abort = () => js("transactions.shift().abort()");
   let pending = () => count("transactions.length");
   let entries = () => count("localStorage.length");
+  let foreign_set = (k, v) =>
+    ignore(
+      Js_of_ocaml.Js.Unsafe.fun_call(
+        Js_of_ocaml.Js.Unsafe.pure_js_expr(
+          "(function(k,v){ globalThis.disk.set(k, 'foreign:1\\0' + v); })",
+        ),
+        [|
+          Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.string(k)),
+          Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.string(v)),
+        |],
+      ),
+    );
   let reset_count = () => js("writes.length=0");
   let load = () => SlideStore.load_store(_ => ());
   let drain = () =>
@@ -263,7 +275,7 @@ let batch_tests = {
         kv_batch(() => kv_save("setting", "stale"));
         save("two", "one");
       });
-      DB.js("disk.set('setting', 'other tab')");
+      DB.foreign_set("setting", "other tab");
       DB.crash();
       DB.commit();
       expect("two", ["one"]);
@@ -316,14 +328,16 @@ let batch_tests = {
       check(option(string), "retried", Some("large"), kv_get("over"));
     }),
     case("a second tab collected a reused item", () => {
-      DB.js("disk.delete('one'); disk.set('head','other')");
+      DB.js("disk.delete('one')");
+      DB.foreign_set("head", "other");
       kv_batch(() => kv_save(~dependencies=() => ["one"], "head", "edited"));
       DB.commit();
       DB.load();
       check(option(string), "restored", Some("body one"), kv_get("one"));
     }),
     case("a later edit drops a piece before the first write starts", () => {
-      DB.js("disk.delete('one'); disk.set('head','other')");
+      DB.js("disk.delete('one')");
+      DB.foreign_set("head", "other");
       DB.hold(0);
       kv_batch(() => kv_save(~dependencies=() => ["one"], "head", "edited"));
       save("two", "one");
@@ -360,7 +374,7 @@ let batch_tests = {
       kv_journal(() => save("two", "one"));
       DB.crash();
       DB.abort();
-      DB.js("disk.set('head','other')");
+      DB.foreign_set("head", "other");
       kv_batch(() => kv_save("unrelated", "later"));
       DB.commit();
       DB.load();
@@ -370,7 +384,7 @@ let batch_tests = {
     }),
     case("a newer list rejects the whole journal", () => {
       kv_journal(() => save("two", "one"));
-      DB.js("disk.set('head','other')");
+      DB.foreign_set("head", "other");
       DB.crash();
       check(option(string), "other tab", Some("other"), kv_get("head"));
       check(
@@ -412,7 +426,7 @@ let batch_tests = {
     case("a partial match of separate pending bases is stale", () => {
       save("two", "one");
       kv_journal(() => save("three", "two"));
-      DB.js("disk.set('head','two')"); /* no body 'two' */
+      DB.foreign_set("head", "two"); /* no body 'two' */
       DB.crash();
       check(option(string), "no new body", None, kv_get("three"));
       check(option(string), "kept", Some("body one"), kv_get("one"));
@@ -490,6 +504,14 @@ let batch_tests = {
       kv_journal(() => kv_save("setting", "undo"));
       kv_journal(() => kv_save("setting", "new"));
       check(int, "reverted", 1, DB.entries());
+      /* Undo on a visible page drops the stale hide journal for that key. */
+      kv_journal(() => kv_save("setting", "hidden"));
+      kv_save("setting", "new");
+      check(int, "visible undo dropped journal", 1, DB.entries());
+      /* Unstamped records are ignored (no old-format compatibility). */
+      DB.js("disk.set('legacy', 'unstamped')");
+      DB.crash();
+      check(option(string), "unstamped dropped", None, kv_get("legacy"));
       blocked_storage();
       kv_journal(() => kv_save("setting", "blocked"));
       DB.crash();
@@ -543,7 +565,7 @@ let batch_tests = {
         int,
         "can still save",
         1,
-        DB.count("+(disk.get('setting')==='new')"),
+        DB.count("+(disk.get('setting').split('\\0')[1]==='new')"),
       );
     }),
     case("a reset before reload suspends all saves", () => {

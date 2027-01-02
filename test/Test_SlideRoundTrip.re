@@ -724,7 +724,7 @@ module Edits = {
         let chat = SlideStore.agent_key(Scratch, name);
         let before = HazelDB.kv_get(chat);
         HazelDB.kv_journal(() => store(another_chat));
-        Test_HazelDB.DB.js("disk.set('scratch:A:B','other')");
+        Test_HazelDB.DB.foreign_set("scratch:A:B", "other");
         Test_HazelDB.DB.crash();
         Test_HazelDB.DB.commit();
         Alcotest.(
