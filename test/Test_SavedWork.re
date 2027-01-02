@@ -1518,6 +1518,45 @@ let pending_reply = () =>
     finish(true);
     fire^();
     check_queue([]);
+    /* An accepted replay log resets the page too: hold replies while
+       reading it, discard them on commit, and retire late callbacks. */
+    let chat_replay =
+      Test_SaveLeft.conversation(page^.current).chat_system.current;
+    let fire_replay = ref(() => fail("no replay send scheduled"));
+    Fun.protect(
+      () => {
+        Agent.Update.defer_dispatch_send :=
+          (callback => fire_replay := callback);
+        send(
+          Editors(
+            Scratch(
+              AgentAction(
+                SendMessage(
+                  Message.Utils.mk_user_message("hello"),
+                  chat_replay,
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+      ~finally=() => Agent.Update.defer_dispatch_send := previous,
+    );
+    send(Globals(Log(InitImport(Js_of_ocaml.Js.Unsafe.obj([||])))));
+    fire_replay^();
+    send(Globals(SetAgentGlobals(SetAvailableLLMs([]))));
+    check_queue([]);
+    send(
+      Globals(
+        Log(
+          FinishImport(
+            Some(log_file(Test_LivePage.small_export(Off), "()")),
+          ),
+        ),
+      ),
+    );
+    fire_replay^();
+    check_queue([]);
   });
 
 let blocked_open = () =>
