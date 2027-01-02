@@ -1183,10 +1183,109 @@ let field_keys = () =>
     );
   });
 
+let key_helpers = () => {
+  open Js_of_ocaml;
+  List.iter(
+    [
+      ("KeyF", Some("f")),
+      ("Digit5", Some("5")),
+      ("Minus", Some("-")),
+      ("Equal", Some("=")),
+      ("BracketLeft", Some("[")),
+      ("BracketRight", Some("]")),
+      ("Backslash", Some("\\")),
+      ("Semicolon", Some(";")),
+      ("Quote", Some("'")),
+      ("Backquote", Some("`")),
+      ("Comma", Some(",")),
+      ("Period", Some(".")),
+      ("Slash", Some("/")),
+      ("Space", Some("space")),
+      ("F12", None),
+    ],
+    ~f=((code, expected)) =>
+    check(option(string), code, expected, Key.name_of_code(code))
+  );
+  on(
+    Mac,
+    () => {
+      check(bool, "Mac plain char", true, Key.types_character(press("a")));
+      check(
+        bool,
+        "Mac Option char",
+        true,
+        Key.types_character(press(~alt=true, {js|ƒ|js})),
+      );
+      check(
+        bool,
+        "Mac Cmd char",
+        false,
+        Key.types_character(press(~cmd=true, "a")),
+      );
+      check(
+        bool,
+        "Mac named key",
+        false,
+        Key.types_character(press("Enter")),
+      );
+    },
+  );
+  on(
+    PC,
+    () => {
+      check(bool, "PC plain char", true, Key.types_character(press("a")));
+      check(
+        bool,
+        "PC Alt char",
+        false,
+        Key.types_character(press(~alt=true, "a")),
+      );
+      check(
+        bool,
+        "PC Alt+A is not browser history",
+        false,
+        Key.browser_history(press(~alt=true, "A")),
+      );
+      let key_up = {
+        ...press(~alt=true, "ArrowLeft"),
+        key: U("ArrowLeft"),
+      };
+      check(bool, "KeyUp does not type", false, Key.types_character(key_up));
+      check(
+        bool,
+        "KeyUp is not browser history",
+        false,
+        Key.browser_history(key_up),
+      );
+      let missing_key: Js.t(Dom_html.keyboardEvent) =
+        Js.Unsafe.obj([|
+          ("key", Js.Unsafe.inject(Js.undefined)),
+          ("code", Js.Unsafe.inject(Js.undefined)),
+          ("shiftKey", Js.Unsafe.inject(Js._false)),
+          ("metaKey", Js.Unsafe.inject(Js._false)),
+          ("ctrlKey", Js.Unsafe.inject(Js._false)),
+          ("altKey", Js.Unsafe.inject(Js._false)),
+          (
+            "getModifierState",
+            Js.Unsafe.inject(Js.wrap_callback(_ => Js._false)),
+          ),
+        |]);
+      let unidentified = Key.mk(KeyDown, missing_key);
+      check(
+        string,
+        "missing event.key becomes Unidentified",
+        Key.show_key(D("Unidentified")),
+        Key.show_key(unidentified.key),
+      );
+    },
+  );
+};
+
 let tests = [
   (
     "Keyboard.Keys",
     [
+      test_case("Key helpers and code names", `Quick, key_helpers),
       test_case(
         "saved navigation key runs only Undo",
         `Quick,
