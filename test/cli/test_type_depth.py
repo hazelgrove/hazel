@@ -72,8 +72,9 @@ def refuses_another_type(definitions, ty):
 
 def accepts_program(definitions, body):
     """Embedding a type during elaboration must fit on the CLI's ordinary stack."""
-    said = hazel('analyze', definitions + body)
-    return 'No static errors found.' in said, said
+    result = hazel('analyze', definitions + body)
+    said = result.stdout + result.stderr
+    return result.returncode == 0 and 'No static errors found.' in said, said
 
 
 class TypeDepth(unittest.TestCase):
