@@ -219,6 +219,10 @@ let pat_constraint: pat => Coverage.Constraint.t;
 let is_syntax_error: t => bool;
 let is_label: t => bool;
 let projector_kind_of: t => option(ProjectorKind.t);
+let selection_label: t => option(Label.t);
 let get_binding_site: t => option(Util.Id.t);
+/* For a source edit, follow an implicit type binder to the annotation
+   that names it. A written typfun still binds at its own parameter. */
+let written_binding_site: t => option(Util.Id.t);
 let typ_is_constructor_expected: typ => bool;
 let pre_labeled_info: t => t;
