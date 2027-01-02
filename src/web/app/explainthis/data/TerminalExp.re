@@ -36,45 +36,21 @@ let bool_exp = (b: bool): form => {
 };
 let bool_exps = (b: bool): group => singleton(bool_exp(b));
 
-let int_exp = (n: Bigint.t): form => {
-  id: IntExp,
-  syntactic_form: [n |> Bigint.to_string |> exp],
-  colorings: [],
-  expandable_id: None,
-  explanation: "A number literal.",
-  examples: [],
-};
-let int_exps = (i: Bigint.t): group => singleton(int_exp(i));
+/* Two literals can share a shortened heading. Name the full value here. */
+let number_exp = (id: form_id, kind, n: string): group =>
+  singleton({
+    id,
+    syntactic_form: [number(Exp, n)],
+    colorings: [],
+    expandable_id: None,
+    explanation: sprintf("`%s` is a %s literal.", n, kind),
+    examples: [],
+  });
 
-let sint_exp = (n: int): form => {
-  id: SIntExp,
-  syntactic_form: [n |> string_of_int |> exp],
-  colorings: [],
-  expandable_id: None,
-  explanation: "A system integer literal.",
-  examples: [],
-};
-let sint_exps = (i: int): group => singleton(sint_exp(i));
-
-let nat_exp = (n: Bigint.t): form => {
-  id: NatExp,
-  syntactic_form: [n |> Bigint.to_string |> exp],
-  colorings: [],
-  expandable_id: None,
-  explanation: "A natural number literal.",
-  examples: [],
-};
-let nat_exps = (i: Bigint.t): group => singleton(nat_exp(i));
-
-let float_exp = (f: float): form => {
-  id: FloatExp,
-  syntactic_form: [Language.Atom.to_literal(Float(f)) |> exp],
-  colorings: [],
-  expandable_id: None,
-  explanation: "A floating-point literal.",
-  examples: [],
-};
-let float_exps = (f: float): group => singleton(float_exp(f));
+let int_exps = number_exp(IntExp, "number");
+let sint_exps = number_exp(SIntExp, "system integer");
+let nat_exps = number_exp(NatExp, "natural number");
+let float_exps = number_exp(FloatExp, "floating-point");
 
 let string_exp = (s: string): form => {
   id: StringExp,
