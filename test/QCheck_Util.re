@@ -879,6 +879,7 @@ let gen_sugar_and_fun =
       ]);
     };
   go(size);
+};
 
 let gen_program = (~stuck) =>
   gen_program_with_fuel(~stuck, Gen.int_range(4, 12));
