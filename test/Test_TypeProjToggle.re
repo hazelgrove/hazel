@@ -106,10 +106,11 @@ let cycle_glyphs =
    then make them agree, so it is asked of every term. */
 let every_toggle_changes_the_arrow =
   QuickAndSlow.law(
-    ~quick=50,
+    ~quick=25,
     ~count=100,
+    ~slow_cases=QCheck_Util.arb_exp_full(),
     "every toggle changes the arrow shown",
-    QCheck_Util.arb_exp(~minimal_idents=true, 15),
+    QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
     exp =>
     Id.Map.for_all(
       ~f=

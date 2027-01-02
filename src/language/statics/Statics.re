@@ -8510,20 +8510,32 @@ and resolved_utyp_to_info_map_once =
         m,
       );
     switch (expects, ModuleHelpers.as_expression(ctx, utyp)) {
-    | (ProjectionExpected, Ok((in_path, e, invalid_dot))) =>
+    | (ProjectionExpected, Ok({ ctx: in_path, exp, no_paths, unstable })) =>
       let (info, _, m) =
         uexp_to_info_map(
           ~only_type,
           ~ctx=in_path,
           ~ancestors=ancestors_inclusive,
-          e,
+          exp,
           m,
         );
-      let (ty, m) =
-        switch (invalid_dot(m)) {
-        | None => (TypeDecl.close(ctx, utyp), m)
-        | Some(t) => (Typ.temp(Unknown(Internal)), snd(invalid(t, m)))
-        };
+      /* A part that is no path has the errors of its own parts, and then,
+         where it stands, that it is none. */
+      let (m, co_ctxs) =
+        List.fold_map(
+          no_paths,
+          ~init=m,
+          ~f=(m, t) => {
+            let (info, m) = go(t, m);
+            (m, info.co_ctx);
+          },
+        );
+      let wrong = no_paths @ unstable(m);
+      let m = List.fold(wrong, ~init=m, ~f=(m, t) => snd(invalid(t, m)));
+      let co_ctx = CoCtx.union([info.co_ctx, ...co_ctxs]);
+      let ty =
+        List.is_empty(wrong)
+          ? TypeDecl.close(ctx, utyp) : Typ.temp(Unknown(Internal));
       let signature = info.syn_ty;
       let marks =
         switch (MatchedTyp.head(ctx, signature).term) {
@@ -8537,30 +8549,27 @@ and resolved_utyp_to_info_map_once =
           ]
         | _ => info.marks
         };
-      add_with_status(
-        ~co_ctx=info.co_ctx,
-        ~ty,
-        ~marks,
-        ~message=
-          Some(
-            TypOk(
-              ModulePath({
-                path: ty,
-                signature,
-              }),
+      if (List.mem(wrong, utyp, ~equal=phys_equal)) {
+        /* The whole of it is a view that hides members. */
+        invalid(utyp, m);
+      } else {
+        add_with_status(
+          ~co_ctx,
+          ~ty,
+          ~marks,
+          ~message=
+            Some(
+              TypOk(
+                ModulePath({
+                  path: ty,
+                  signature,
+                }),
+              ),
             ),
-          ),
-        m,
-      );
-    | (ProjectionExpected, Error(bad)) when !phys_equal(bad, utyp) =>
-      let (_, m) = invalid(bad, m);
-      add_with_status(
-        ~co_ctx=CoCtx.empty,
-        ~ty=Typ.temp(Unknown(Internal)),
-        ~marks=[],
-        ~message=None,
-        m,
-      );
+          m,
+        );
+      };
+    /* A module path alone does not denote a type. */
     | _ => invalid(utyp, m)
     };
   };

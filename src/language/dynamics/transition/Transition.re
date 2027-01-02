@@ -1653,10 +1653,18 @@ module Transition = (EV: EV_MODE) => {
     /* A dynamic error is final, like the holes above. Its contents are the
        operation or call that failed, built from already-computed values,
        so nothing in it runs again (re-running it would only raise the same
-       error inside the hole). */
-    | DynamicErrorHole(_) =>
+       error inside the hole). A pre-built error hole (e.g. from a generator)
+       can still mention a binding in scope, so keep its environment then. */
+    | DynamicErrorHole(inner, _) =>
       let. _ = otherwise(env, d);
-      Indet;
+      if (List.exists(Exp.free_vars(inner), ~f=x =>
+            Option.is_some(Environment.lookup(env, x))
+          )) {
+        let.wrap_closure _ = (env, d);
+        Indet;
+      } else {
+        Indet;
+      };
     | Asc(d', t) =>
       switch (Ascriptions.transition(d)) {
       | Some(d') =>
