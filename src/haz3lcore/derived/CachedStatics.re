@@ -15,6 +15,8 @@ type t = {
   probe_ids: Id.Map.t(unit),
   /* Whether `targets` was computed under probe_all */
   probe_all: bool,
+  /* Expected type the editor checked against (e.g. Configuration slides). */
+  ana: option(Typ.t),
   /* Set while the program has been edited since these were computed (statics
      waits for a pause in typing): computes them for the text as it is now.
      Only the editor's owner can, which knows what surrounds its program. */
@@ -38,6 +40,7 @@ let empty: t = {
   targets: Sample.no_targets,
   probe_ids: Id.Map.empty,
   probe_all: false,
+  ana: None,
   catch_up: None,
 };
 
@@ -386,6 +389,7 @@ let init_from_term =
     targets,
     probe_ids,
     probe_all: settings.probe_all,
+    ana,
     catch_up: None,
   };
 };
@@ -422,36 +426,40 @@ let with_targets = (~settings: CoreSettings.t, z: Zipper.t, s: t): t => {
    deliberately includes whitespace, which can affect incomplete terms. */
 type cache_entry = {
   settings: CoreSettings.t,
+  ana: option(Typ.t),
   source: Segment.t,
   probes: Id.Map.t(unit),
   statics: t,
 };
 let last_inits: ref(list(cache_entry)) = ref([]);
 let offered: ref(list(cache_entry)) = ref([]);
-let entry = (~settings, z: Zipper.t, statics: t): cache_entry => {
+let entry = (~settings, ~ana=?, z: Zipper.t, statics: t): cache_entry => {
   settings,
+  ana,
   source: Zipper.unselect_and_zip(~erase_buffer=true, z),
   probes: probe_ids_of_zipper(z),
   statics,
 };
-let matches = (~settings, z: Zipper.t, e: cache_entry): bool =>
+let matches = (~settings, ~ana=?, z: Zipper.t, e: cache_entry): bool =>
   Poly.equal(settings, e.settings)
+  && Option.equal(Typ.fast_equal, ana, e.ana)
   && Id.Map.equal(Unit.equal, probe_ids_of_zipper(z), e.probes)
   && Poly.compare(Zipper.unselect_and_zip(~erase_buffer=true, z), e.source)
   == 0;
 let remember = e =>
   last_inits := [e, ...List.filteri(last_inits^, ~f=(i, _) => i < 5)];
-let offer = (~settings, z: Zipper.t, st: t): unit => {
-  let e = entry(~settings, z, st);
+let offer = (~settings, ~ana=?, z: Zipper.t, st: t): unit => {
+  let e = entry(~settings, ~ana?, z, st);
   offered := [e, ...List.filteri(offered^, ~f=(i, _) => i < 3)];
   remember(e);
 };
-let offered_for = (~settings, z: Zipper.t): option(t) =>
-  List.find(offered^, ~f=matches(~settings, z))
+let offered_for = (~settings, ~ana=?, z: Zipper.t): option(t) =>
+  List.find(offered^, ~f=matches(~settings, ~ana?, z))
   |> Option.map(~f=e => e.statics);
 let for_zipper = (~settings, z: Zipper.t, st: t): option(t) =>
   List.find(last_inits^, ~f=e =>
-    phys_equal(e.statics.info_map, st.info_map) && matches(~settings, z, e)
+    phys_equal(e.statics.info_map, st.info_map)
+    && matches(~settings, ~ana=?st.ana, z, e)
   )
   |> Option.map(~f=_ => st);
 
@@ -483,14 +491,13 @@ let init =
       ),
     completion: Some(completion),
   };
-  /* The agent's handoff is only valid for the ordinary, unstitched Exp
-     editor. Contextual/analysis editors compute their own statics. */
+  /* The agent's handoff is valid for unstitched Exp editors without an
+     external typing context; analysis editors key their entry on [ana]. */
   if (!is_dynamic_term
       && Sort.equal(root, Sort.Exp)
       && Option.is_none(ctx)
-      && Option.is_none(ana)
       && phys_equal(term, make_term_result.term)) {
-    remember(entry(~settings, z, st));
+    remember(entry(~settings, ~ana?, z, st));
   };
   st;
 };

@@ -24,20 +24,13 @@ let view =
     : Node.t => {
   let chat_system = agent_model.chat_system;
   let current_chat = ChatSystem.Utils.find_chat(current_chat_id, chat_system);
-  let is_compacting =
-    switch (agent_model.compaction_in_progress) {
-    | Some(id) when Id.equal(id, current_chat_id) => true
-    | _ => false
-    };
+  /* Busy state is slide-wide (matching [AgentSend.busy_for_send]), so any
+     chat on the slide agrees with SendMessage queueing and offers Stop. */
+  let is_compacting = Option.is_some(agent_model.compaction_in_progress);
   let is_awaiting_assistant =
-    Option.exists(
-      agent_model.awaiting_response,
-      ~f=Id.equal(current_chat_id),
-    )
-    || Option.exists(agent_model.pending_dispatch_send, ~f=((id, _)) =>
-         Id.equal(id, current_chat_id)
-       );
-  let agent_busy = is_compacting || is_awaiting_assistant;
+    Option.is_some(agent_model.awaiting_response)
+    || Option.is_some(agent_model.pending_dispatch_send);
+  let agent_busy = AgentSend.busy_for_send(agent_model);
 
   let slash_menu = chat_system.ui.slash_menu;
 

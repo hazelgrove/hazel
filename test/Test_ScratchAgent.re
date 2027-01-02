@@ -517,6 +517,84 @@ let worker_saves = () => {
   );
 };
 
+let background_eval_leaves_stored_editor_alone = () => {
+  let prefix = "scratch-eval-stream";
+  let model = ref(scratch_model());
+  let first = List.hd_exn(model^.scratchpads);
+  let away = update(SwitchSlide(1), model^);
+  model := away;
+  let rec send = a => {
+    model :=
+      SM.Update.update(
+        ~schedule_action=send,
+        ~settings={
+          ...Web.Settings.Model.init,
+          core: Language.CoreSettings.on,
+        },
+        ~is_documentation=false,
+        a,
+        model^,
+      ).
+        model;
+  };
+  let segment =
+    Haz3lcore.Parser.to_zipper(~root=Exp, "test true end")
+    |> Option.value_exn
+    |> Haz3lcore.Zipper.zip;
+  send(AgentAction(first.id, LoadSegmentIntoEditor(segment)));
+  let after_edit = model^;
+  SM.Persist.save_left(prefix, ~from=away, after_edit);
+  let stored = () =>
+    Web.HazelDB.kv_get(SM.Persist.slide_key(prefix, first.name))
+    |> Option.value_exn;
+  let before = stored();
+  let latest = Option.value_exn(Web.WorkerClient.latest_request^);
+  let batch = latest.request.batch;
+  Web.WorkerClient.latest_request := None;
+  latest.callbacks.on_ack(batch);
+  let after_ack = model^;
+  check(
+    bool,
+    "StartStreamingEval updated the slide",
+    false,
+    phys_equal(after_edit, after_ack),
+  );
+  SM.Persist.save_left(prefix, ~from=after_edit, after_ack);
+  check(
+    bool,
+    "StartStreamingEval leaves stored editor alone",
+    true,
+    phys_equal(before, stored()),
+  );
+  List.iter(batch, ~f=((key, _)) =>
+    latest.callbacks.on_stream(key, Language.IncrEval.empty_outbox)
+  );
+  let after_stream = model^;
+  check(
+    bool,
+    "MergeStreamingEval updated the slide",
+    false,
+    phys_equal(after_ack, after_stream),
+  );
+  SM.Persist.save_left(prefix, ~from=after_ack, after_stream);
+  check(
+    bool,
+    "MergeStreamingEval leaves stored editor alone",
+    true,
+    phys_equal(before, stored()),
+  );
+  /* Toggling the stepper changes persisted state and must rewrite storage. */
+  send(SlideResult(first.id, ToggleStepper));
+  let after_stepper = model^;
+  SM.Persist.save_left(prefix, ~from=after_stream, after_stepper);
+  check(
+    bool,
+    "ToggleStepper writes updated slide",
+    false,
+    phys_equal(before, stored()),
+  );
+};
+
 let reset_keeps_background_eval = () => {
   let model = scratch_model();
   let first = List.hd_exn(model.scratchpads);
@@ -644,6 +722,11 @@ let tests = (
       "worker results leave stored editor alone",
       `Quick,
       TestStore.with_clean_store(worker_saves),
+    ),
+    test_case(
+      "background eval updates leave stored editor alone",
+      `Quick,
+      TestStore.with_clean_store(background_eval_leaves_stored_editor_alone),
     ),
     test_case("hidden test results", `Quick, hidden_results(~undo=false)),
     test_case(

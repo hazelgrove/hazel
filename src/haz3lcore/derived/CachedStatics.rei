@@ -9,6 +9,7 @@ type t = {
   targets: Language.Sample.targets,
   probe_ids: Util.Id.Map.t(unit),
   probe_all: bool,
+  ana: option(Language.Typ.t),
   catch_up: option(Zipper.t => t),
 };
 let empty: t;
@@ -35,13 +36,18 @@ let init_from_term:
 let with_targets: (~settings: Language.CoreSettings.t, Zipper.t, t) => t;
 type cache_entry = {
   settings: Language.CoreSettings.t,
+  ana: option(Language.Typ.t),
   source: Segment.t,
   probes: Language.Id.Map.t(unit),
   statics: t,
 };
 let offered: ref(list(cache_entry));
-let offer: (~settings: Language.CoreSettings.t, Zipper.t, t) => unit;
-let offered_for: (~settings: Language.CoreSettings.t, Zipper.t) => option(t);
+let offer:
+  (~settings: Language.CoreSettings.t, ~ana: Language.Typ.t=?, Zipper.t, t) =>
+  unit;
+let offered_for:
+  (~settings: Language.CoreSettings.t, ~ana: Language.Typ.t=?, Zipper.t) =>
+  option(t);
 let for_zipper:
   (~settings: Language.CoreSettings.t, Zipper.t, t) => option(t);
 let init:

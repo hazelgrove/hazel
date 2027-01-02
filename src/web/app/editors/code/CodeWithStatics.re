@@ -268,11 +268,9 @@ module Update = {
      * instead of several. */
     let do_init = (editor: Editor.t) =>
       switch (
-        ctx == None
-        && ana == None
-        && !is_dynamic_term
-        && editor.root == Sort.Exp
-          ? CachedStatics.offered_for(~settings, editor.state.zipper) : None
+        ctx == None && !is_dynamic_term && editor.root == Sort.Exp
+          ? CachedStatics.offered_for(~settings, ~ana?, editor.state.zipper)
+          : None
       ) {
       | Some(st) when phys_equal(stitch(st.term), st.term) => st
       | Some(_)

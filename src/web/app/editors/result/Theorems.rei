@@ -20,6 +20,7 @@ module Model: {
   type persistent = {thm_map: Language.Id.Map.t(persistent_theorem)};
   let init: t;
   let persist: t => persistent;
+  let same_persisted: (t, t) => bool;
   let unpersist: persistent => t;
   let get_score: t => option((float, float));
 };

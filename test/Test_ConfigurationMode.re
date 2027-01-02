@@ -1086,6 +1086,118 @@ let reset_keeps_background_config_eval = () => {
   );
 };
 
+/* Configuration slides check against an expected type. Copy/compaction
+   snapshots must report the same diagnostics as normal send context. */
+let config_context_snapshot_includes_type_errors = () => {
+  let z = Parser.to_zipper(~root=Exp, "1 + 2") |> Option.value_exn;
+  let cell =
+    Web.CellEditor.Update.calculate(
+      ~settings={
+        ...Language.CoreSettings.on,
+        dynamics: false,
+      },
+      ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
+      ~is_edited=true,
+      ~statics_mode=Web.StaticsMode.Force,
+      ~queue_worker=None,
+      ~stitch=Fn.id,
+      ~ana=?CM.Model.expected_type(Shortcuts),
+      Web.CellEditor.Model.mk(Editor.Model.mk(z, ~root=Exp)),
+    );
+  let agent = Web.Agent.Utils.init();
+  let chat_id = agent.chat_system.current;
+  let updated_agent =
+    Web.Agent.Utils.update_context(
+      ~session_mode=Web.AgentGlobals.Model.Edit,
+      ~test_results=?Web.EvalResult.Model.test_results(cell.result),
+      agent,
+      cell.editor,
+      chat_id,
+    );
+  let chat =
+    Web.ChatSystem.Utils.find_chat(chat_id, updated_agent.chat_system);
+  let sent_context =
+    Web.Chat.Utils.get(chat)
+    |> List.find_map(~f=(m: Web.Message.Model.t) =>
+         switch (m.role) {
+         | System(Context) => Some(m.content)
+         | User
+         | Agent(_)
+         | ToolResult(_)
+         | System(
+             ApiFailure | DeveloperNotes | Prompt | RetryNote |
+             ResponseCancelled |
+             SlashCommandOutput(_) |
+             CompactionSummary(_),
+           ) =>
+           None
+         }
+       )
+    |> Option.value_exn;
+  let copied_context =
+    Web.Agent.Utils.llm_context_snapshot_text(
+      ~session_mode=Web.AgentGlobals.Model.Edit,
+      ~cell_result=cell.result,
+      cell.editor,
+      chat,
+    );
+  check(
+    bool,
+    "sent context reports type inconsistency",
+    true,
+    String.is_substring(sent_context, ~substring="Int"),
+  );
+  check(
+    string,
+    "copied snapshot matches sent context",
+    sent_context,
+    copied_context,
+  );
+};
+
+/* Structural edits on a configuration slide must check both sides against
+   the slide's expected type, rejecting edits that introduce settings errors. */
+let config_structural_edit_rejects_type_error = () => {
+  let z =
+    Parser.to_zipper(~root=Exp, "let shortcuts = 1 in ?") |> Option.value_exn;
+  let cell =
+    Web.CellEditor.Update.calculate(
+      ~settings={
+        ...Language.CoreSettings.on,
+        dynamics: false,
+      },
+      ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
+      ~is_edited=true,
+      ~statics_mode=Web.StaticsMode.Force,
+      ~queue_worker=None,
+      ~stitch=Fn.id,
+      ~ana=?CM.Model.expected_type(Shortcuts),
+      Web.CellEditor.Model.mk(Editor.Model.mk(z, ~root=Exp)),
+    );
+  check(
+    list(string),
+    "initial shortcuts slide has no static errors",
+    [],
+    ErrorPrint.all(cell.editor.statics.info_map),
+  );
+  let agent = Web.Agent.Utils.init();
+  let chat_id = agent.chat_system.current;
+  let res =
+    Web.AgentToolCallHandler.update(
+      ~settings=Web.Settings.Model.init,
+      EditorAction(Update(Body, "shortcuts", "1 + 2")),
+      agent,
+      cell.editor,
+      chat_id,
+    );
+  check(
+    bool,
+    "update_body introducing a settings type error is rejected",
+    true,
+    Result.is_error(res),
+  );
+};
+
 let tests = [
   (
     "ConfigurationMode.agent",
@@ -1096,6 +1208,16 @@ let tests = [
         reset_keeps_background_config_eval,
       ),
       test_case("settings context", `Quick, settings_context),
+      test_case(
+        "copied context snapshot includes settings type errors",
+        `Quick,
+        config_context_snapshot_includes_type_errors,
+      ),
+      test_case(
+        "structural edit rejects settings type error",
+        `Quick,
+        config_structural_edit_rejects_type_error,
+      ),
       test_case("replay with a missing chat", `Quick, missing_chat),
       test_case("reply after mode change", `Quick, reply_after_mode_change),
       test_case("restore hidden Colors", `Quick, restore_hidden_colors),

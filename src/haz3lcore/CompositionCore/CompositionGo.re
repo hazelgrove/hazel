@@ -1698,8 +1698,8 @@ module Public = {
     Local.go(
       ~mk_statics=
         z => {
-          /* The full record, computed with the editor's settings and
-             offered: the editor's recompute for this program takes it
+          /* The full record, computed with the editor's settings and expected
+             type and offered: the editor's recompute for this program takes it
              instead of running statics again */
           let full =
             CachedStatics.init(
@@ -1707,9 +1707,10 @@ module Public = {
               ~is_dynamic_term=false,
               ~stitch=x => x,
               ~root=Sort.Exp,
+              ~ana=?initial.ana,
               z,
             );
-          CachedStatics.offer(~settings, z, full);
+          CachedStatics.offer(~settings, ~ana=?initial.ana, z, full);
           full.info_map;
         },
       ~initial_info_map=Some(initial.info_map),

@@ -11,7 +11,7 @@ module Model: {
     result: EvalResult.Model.persistent,
   };
   let persist: t => persistent;
-  let same_persistence_inputs: (t, t) => bool;
+  let same_persisted: (t, t) => bool;
   let unpersist: (~settings: 'a=?, persistent) => t;
   let from_persistent_zipper:
     (~root: Language.Sort.t, Haz3lcore.PersistentZipper.t) => persistent;

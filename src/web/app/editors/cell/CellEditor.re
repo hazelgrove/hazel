@@ -33,30 +33,25 @@ module Model = {
     result: model.result |> EvalResult.Model.persist,
   };
 
-  /* Worker updates rebuild the cell and its probe state. Check the inputs
-     to persistence before printing the whole program again. The source
-     subtrees are shared when only evaluation changed. */
-  let same_persistence_inputs = (a: t, b: t) => {
-    let left = a.editor.editor;
-    let right = b.editor.editor;
-    let z = left.state.zipper;
-    let other = right.state.zipper;
+  /* Whether two cells carry identical inputs to [persist]. Background
+     recalculations rebuild the zipper's refractors wrapper even when no
+     refractor changed, so compare the program tree by identity and only
+     the small refractor table structurally. */
+  let same_zipper = (a: Zipper.t, b: Zipper.t): bool =>
     phys_equal(a, b)
-    || Sort.equal(left.root, right.root)
-    && phys_equal(z.relatives, other.relatives)
-    && phys_equal(z.selection, other.selection)
-    && Zipper.equal_caret(z.caret, other.caret)
-    && Zipper.Refractor.equal(z.refractors, other.refractors)
-    && phys_equal(a.result.theorems.thm_map, b.result.theorems.thm_map)
-    && (
-      switch (a.result.display, b.result.display) {
-      | (Evaluation(_), Evaluation(_)) => true
-      | (Stepper(l), Stepper(r)) => phys_equal(l.root, r.root)
-      | (Stepper(_), Evaluation(_))
-      | (Evaluation(_), Stepper(_)) => false
-      }
-    );
-  };
+    || phys_equal(a.selection, b.selection)
+    && phys_equal(a.relatives, b.relatives)
+    && ZipperBase.equal_caret(a.caret, b.caret)
+    && Refractors.equal(a.refractors, b.refractors);
+
+  let same_persisted = (a: t, b: t): bool =>
+    phys_equal(a, b)
+    || Language.Sort.equal(a.editor.editor.root, b.editor.editor.root)
+    && same_zipper(
+         a.editor.editor.state.zipper,
+         b.editor.editor.state.zipper,
+       )
+    && EvalResult.Model.same_persisted(a.result, b.result);
 
   let unpersist = (~settings as _=?, { editor, result }: persistent): t => {
     editor: CodeEditable.Model.unpersist(editor),

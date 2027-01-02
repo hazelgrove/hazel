@@ -156,7 +156,15 @@ let update =
         agent,
         CodeWithStatics.Model.{
           editor: updated_editor,
-          statics: editor.statics,
+          statics:
+            Option.value(
+              CachedStatics.offered_for(
+                ~settings=settings.core,
+                ~ana=?editor.statics.ana,
+                updated_editor.state.zipper,
+              ),
+              ~default=editor.statics,
+            ),
           dynamics: editor.dynamics,
           context_menu: editor.context_menu,
         },
@@ -191,6 +199,7 @@ let update =
         ~is_dynamic_term=false,
         ~stitch=Fn.id,
         ~root=Exp,
+        ~ana=?editor.statics.ana,
         z,
       );
     let initial_info_map =
@@ -226,7 +235,12 @@ let update =
       Error(Failure.Info("Failed to insert code at program boundary"))
     | Ok(new_z) =>
       let new_full = full_statics(new_z);
-      CachedStatics.offer(~settings=settings.core, new_z, new_full);
+      CachedStatics.offer(
+        ~settings=settings.core,
+        ~ana=?editor.statics.ana,
+        new_z,
+        new_full,
+      );
       let new_statics = new_full.info_map;
       let old_errors = ErrorPrint.all(initial_info_map);
       let new_errors = ErrorPrint.all(new_statics);
@@ -247,7 +261,21 @@ let update =
           |> LocalReformat.go_region(~before_pieces);
         let new_editor_model = Editor.Model.mk(final_z, ~root=Exp);
         let new_code_with_statics =
-          CodeWithStatics.Model.mk(new_editor_model);
+          CodeWithStatics.Model.mk(
+            ~statics=
+              Option.value(
+                CachedStatics.offered_for(
+                  ~settings=settings.core,
+                  ~ana=?editor.statics.ana,
+                  final_z,
+                ),
+                ~default={
+                  ...CachedStatics.empty,
+                  ana: editor.statics.ana,
+                },
+              ),
+            new_editor_model,
+          );
         CodeWithStatics.StaticsDebounce.force_on_next := true;
         Ok((agent, new_code_with_statics));
       };
