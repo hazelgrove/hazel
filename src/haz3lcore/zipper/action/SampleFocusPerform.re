@@ -15,6 +15,8 @@ let update_pinned_call =
     sample_focus => {
       let pinned_stack = f(sample_focus.pinned_stack);
       {
+        /* A span alone would still bias selection towards the shallowest call. */
+
         ...sample_focus,
         pinned_stack,
         pinned_span:

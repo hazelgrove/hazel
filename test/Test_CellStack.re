@@ -679,20 +679,31 @@ let frame = (~require_action=false, m) => {
     )
     |> Virtual_dom.Vdom.Node.div
     |> H.unsafe_convert_exn;
-  (~on=".current", ~ctrl=false, ~shift=false, m, key) => {
+  (~on=".current", ~ctrl=false, ~shift=false, ~menu=false, m, key) => {
     sent := [];
     current := m.History.Model.current;
-    FakePage.keydown(
-      ~ctrl,
-      ~shift,
-      H.select_first_exn(
-        tree,
-        ~selector=
-          List.is_empty(ids(m))
-            ? ".code-editor" : ".program-cell" ++ on ++ " .code-editor",
-      ),
-      key,
-    );
+    if (menu) {
+      H.select(tree, ~selector=".named-menu-item")
+      |> List.find_exn(~f=row =>
+           String.is_prefix(H.inner_text(row), ~prefix=key)
+         )
+      |> H.trigger(
+           ~event_name="onpointerdown",
+           ~extra_fields=FakePage.key_fields(key),
+         );
+    } else {
+      FakePage.keydown(
+        ~ctrl,
+        ~shift,
+        H.select_first_exn(
+          tree,
+          ~selector=
+            List.is_empty(ids(m))
+              ? ".code-editor" : ".program-cell" ++ on ++ " .code-editor",
+        ),
+        key,
+      );
+    };
     if (require_action && List.is_empty(sent^)) {
       QCheck.Test.fail_reportf("no key listener handled %s", key);
     };
@@ -2548,6 +2559,33 @@ let queued_selection = () =>
       |> H.select(~selector=".disabled")
       |> List.length;
     };
+    /* A row takes the selection that is live when it is clicked, also
+       after the caret has left the pane that drew the menu. */
+    let tail = List.last_exn(rows).id;
+    let menu =
+      step(
+        key(show(show(m, tail), x), Select(All)),
+        act(Here(ContextMenu(Open))),
+      );
+    let row = (live, k) =>
+      clipboard("", () => frame(menu, ~menu=true, live, k));
+    let (cut, text) = row(menu, "Cut");
+    check(list(string), "cut row: clipboard", [whole], text);
+    check(string, "cut row: code", "\n0", U.text_of(cut));
+    let left = click(menu, tail, 0, 0);
+    List.iter(
+      ["Cut", "Copy"],
+      ~f=k => {
+        let (after, text) = row(left, k);
+        check(list(string), k ++ " in another pane: clipboard", [], text);
+        check(
+          string,
+          k ++ " in another pane: code",
+          U.text_of(m),
+          U.text_of(after),
+        );
+      },
+    );
     check(int, "menu with a selection", 0, disabled(selected));
     check(int, "menu with a bare caret", 2, disabled(bare));
     check(int, "menu with a suggestion", 2, disabled(offered));
@@ -2802,6 +2840,26 @@ let from_evaluation = () =>
     })
   );
 
+/* Opening a pane leads to a destination and reserves a margin around it.
+   Crossing into the next pane is a step. */
+let pane_scroll = () =>
+  with_slide("let x = 1 in\nlet y = 2 in\n0", (m, rows) => {
+    let id = i => List.nth_exn(rows, i).id;
+    let scroll = (m, a) => Frames.update(m, act(a)).scroll;
+    let both = show(show(m, id(1)), id(0));
+    check(bool, "open", true, Poly.equal(scroll(m, Open(id(0))), Jump));
+    let at_end = click(both, id(0), 0, String.length("let x = 1 in"));
+    let cross: CellStack.action =
+      Here(Perform(Move(Local(Right, ByChar))));
+    check(
+      bool,
+      "the key crosses",
+      true,
+      CellStack.active(stack(step(at_end, act(cross))), id(1)),
+    );
+    check(bool, "cross", true, Poly.equal(scroll(at_end, cross), Always));
+  });
+
 let jump_member = () =>
   with_slide("module M = {let a = 1;let b = 2} in M", (m, _) => {
     let at = outline(m, [zoom_m, open_row("a"), jump_row("b")]);
@@ -2952,6 +3010,11 @@ let tests = (
   ]
   @ Neighbours.law
   @ [
+    test_case(
+      "open a pane with a margin, cross without",
+      `Quick,
+      pane_scroll,
+    ),
     test_case(
       "copy and cut judge the selection when they run",
       `Quick,

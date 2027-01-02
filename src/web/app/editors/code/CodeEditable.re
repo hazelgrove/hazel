@@ -150,11 +150,25 @@ module Update = {
            ~recalculate=true,
            ~scroll={
              switch (action) {
-             | Move(Point(_)) => Updated.Never
+             | Move(move)
+             | Select(Resize(move)) =>
+               switch (move) {
+               | Point(_) => Updated.Never
+               /* Every goal names a destination independently of the
+                  local stepping rules, so it needs surrounding context. */
+               | Goal(_)
+               | Start
+               | End => Jump
+               | Local(_)
+               | Line(_)
+               | Vertical(_) => Always
+               }
              | Select(All) => Never
-             | Select(Resize(Point(_))) => Never
-             | Move(_)
-             | Select(_)
+             | Probe(StepInto(_)) => Jump
+             | Select(
+                 PointToPoint(_) | Smart(_) | Tile(_) | Term(_) | ToggleFocus |
+                 SetFocus(_),
+               )
              | Destruct(_)
              | Insert(_)
              | Put_down
@@ -164,7 +178,6 @@ module Update = {
              | Cut
              | Reparse
              | Introduce
-             | Probe(StepInto(_))
              | Format(_)
              | AdjustIndent(_, _)
              | ApplyCompletion(_)
@@ -181,7 +194,10 @@ module Update = {
                )
              | Unselect
              | Structural(_)
-             | Probe(_) => Never
+             | Probe(
+                 ToggleManual | ToggleAuto | ToggleStatics | Pin(_) | RemoveAll,
+               ) =>
+               Never
              };
            },
          )
@@ -925,7 +941,9 @@ module View = {
       | Perform(Copy) =>
         Effect.Many([copy_selection(), inject(Perform(Copy))])
       | Perform(Cut) =>
-        Effect.Many([copy_selection(), inject(Perform(Cut))])
+        /* Copy and deletion must take the same pane's selection. */
+        let send = Option.value(stack_key, ~default=inject);
+        Effect.Many([copy_selection(), send(Perform(Cut))]);
       | PasteFromClipboard =>
         Effect.Many([
           paste_from_clipboard(inject),

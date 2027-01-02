@@ -1104,14 +1104,15 @@ let empty_comment = () =>
 let probe_delete = () =>
   with_slide("module M = {1} in 0", (m, rows) => {
     let (body, z) = enter(m, List.hd_exn(rows));
+    /* The probe stands on a hole of its own, with the caret after it. */
     let at = key(key(z, Select(All)), Paste("^^probe()"));
     let a = Action.Destruct(Local(Left, ByChar));
     let expected = key(leave(at), a);
     let after = key(at, a);
     check(
       int,
-      "same column as the opening edge",
-      span(at, body).origin.col + 1,
+      "column after the probed hole",
+      span(at, body).origin.col + 2,
       fst(site(at)).col,
     );
     check(
@@ -1125,6 +1126,20 @@ let probe_delete = () =>
       MakeTerm.semantic_source(zipper(at)),
       expected,
       after,
+    );
+    /* Before it there is only the brace, which is not in the pane. */
+    let edge = key(at, Move(Start));
+    check(
+      int,
+      "column of the opening edge",
+      span(at, body).origin.col + 1,
+      fst(site(edge)).col,
+    );
+    same_editor(
+      "backspace before a probe",
+      MakeTerm.semantic_source(zipper(at)),
+      edge,
+      key(edge, a),
     );
   });
 

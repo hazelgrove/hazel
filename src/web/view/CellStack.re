@@ -523,13 +523,14 @@ let place = (s, whole: CellEditor.Model.t, id, model: CodeEditable.Model.t) =>
   );
 
 /* The view is saved with the slide. A view change arms autosave
-   without making an undo entry. Crossing between open panes is a move. */
-let focus_view = (~is_edit=true, s, whole) => {
+   without making an undo entry. Crossing between open panes is a move:
+   it scrolls no further than any step of the caret. */
+let focus_view = (~is_edit=true, ~scroll=Updated.Jump, s, whole) => {
   focus();
   Updated.return_quiet(
     ~is_edit,
     ~recalculate=true,
-    ~scroll=Always,
+    ~scroll,
     ~logged=true,
     (s, whole),
   );
@@ -584,7 +585,8 @@ let leave = (s, whole, id, d, col, otherwise) => {
         },
       )
     ) {
-    | Some(w) => focus_view(~is_edit=false, select(s, next), w)
+    | Some(w) =>
+      focus_view(~is_edit=false, ~scroll=Always, select(s, next), w)
     | None => otherwise()
     };
   | []
