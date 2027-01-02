@@ -358,9 +358,16 @@ module Update = {
         model;
       };
     | InitImportAll(file) =>
-      JsUtil.read_file(file, data =>
-        schedule_action(Globals(FinishImportAll(data)))
-      );
+      /* The File is already captured. A retry with the same file must fire change. */
+      JsUtil.reset_file_input("import-submission");
+      if (JsUtil.confirm(
+            "Import this submission? It replaces saved answers, settings and scratchpads included in the file and clears undo and redo. "
+            ++ "To keep a copy of your current work, cancel and choose File → Export Submission first.",
+          )) {
+        JsUtil.read_file(file, data =>
+          schedule_action(Globals(FinishImportAll(data)))
+        );
+      };
       model |> return_quiet;
     | SetMetaDown(meta_down) =>
       model
@@ -1069,7 +1076,25 @@ module View = {
             ),
           ],
         ),
-        build_info_view,
+        switch (HazelDB.status()) {
+        | Ready => build_info_view
+        | (LoadFailed | WriteFailed) as failure =>
+          let reason =
+            failure == LoadFailed
+              ? "Hazel could not load saved work."
+              : "Hazel could not save all changes.";
+          div(
+            ~attrs=[
+              Attr.id("save-warning"),
+              Attr.create("role", "alert"),
+              Attr.title(
+                reason
+                ++ " Browser storage may be blocked or full. Local recovery is limited. Export before leaving.",
+              ),
+            ],
+            [text("Autosave failed. Use File → Export to keep your work.")],
+          );
+        },
       ],
     );
 

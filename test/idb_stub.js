@@ -47,6 +47,8 @@ if (typeof document === "undefined") {
     activeElement: null,
   };
 }
+// File.fileReader captures the constructor at startup. SaveLeft supplies readAsText.
+globalThis.FileReader ??= class FileReader {};
 // The page's evaluation worker, which js_of_ocaml also looks up when the bundle
 // loads. It says nothing unless a test answers for it (PlayedWorker).
 globalThis.Worker ??= class Worker {

@@ -438,5 +438,16 @@
   <ninja-keys id="ninja-keys" placeholder="Find Action" hideBreadcrumbs></ninja-keys>
   <ninja-keys id="ninja-keys-rules" placeholder="Switch Rule" hideBreadcrumbs openHotkey=""></ninja-keys>
 
+  <!-- ezjs_idb reads both globals at module initialization, before
+       HazelDB can catch a failed open. Treat a blocked getter like a
+       missing API so the editor can start and show its warning. -->
+  <script id="storage-check">
+    try {
+      void window.indexedDB;
+    } catch (e) {
+      Object.defineProperty(window, "indexedDB", { value: undefined, configurable: true });
+    }
+    if (!("IDBKeyRange" in window)) window.IDBKeyRange = undefined;
+  </script>
   <script src="hazel.js"></script>
 </html>

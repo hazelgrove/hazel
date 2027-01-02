@@ -1327,11 +1327,71 @@ module ConversationLaw = {
     );
 };
 
+/* A captured file can be chosen again immediately, even after cancel. */
+let retry_submission = () => {
+  open Js_of_ocaml;
+  let page = OneLessonPage.first();
+  let input = Js.Unsafe.obj([||]);
+  let file = Js.Unsafe.obj([||]);
+  let answers = ref([false, true]);
+  let reads = ref(0);
+  let ask = _ => {
+    let ok = List.hd_exn(answers^);
+    answers := List.tl_exn(answers^);
+    Js.bool(ok);
+  };
+  let read = f => {
+    check(bool, "captured file", true, phys_equal(f, file));
+    incr(reads);
+  };
+  let get = id =>
+    if (String.equal(Js.to_string(id), "import-submission")) {
+      Js.some(input);
+    } else {
+      Js.null;
+    };
+  let prop = (k, cb) => (k, Js.Unsafe.inject(Js.wrap_callback(cb)));
+  let choose = count => {
+    Js.Unsafe.set(input, "value", Js.string("past.json"));
+    ignore(
+      Page.Update.update_global(
+        ~import_log=ignore,
+        ~schedule_action=ignore,
+        ~globals=page.globals,
+        InitImportAll(file),
+        page,
+      ),
+    );
+    check(int, "files read", count, reads^);
+    check(
+      string,
+      "ready for the same file",
+      "",
+      Js.to_string(Js.Unsafe.get(input, "value")),
+    );
+  };
+  FakePage.with_props(FakePage.window, [prop("confirm", ask)], () =>
+    FakePage.with_props(
+      FakePage.document(), [prop("getElementById", get)], () =>
+      FakePage.with_props(
+        Js.Unsafe.eval_string("FileReader.prototype"),
+        [prop("readAsText", read)],
+        () => {
+          choose(0);
+          choose(1);
+          check(list(bool), "both decisions", [], answers^);
+        },
+      )
+    )
+  );
+};
+
 let quick = (name, f) => test_case(name, `Quick, f);
 
 let tests = (
   "SaveLeft",
   [
+    quick("cancel and retry a submission", retry_submission),
     quick("leaving a code exercise", leaving_an_exercise(`Code)),
     quick("leaving a derivation exercise", leaving_an_exercise(`Derivation)),
     quick("leaving a theorem exercise", leaving_an_exercise(`Theorem)),
@@ -1418,8 +1478,10 @@ let tests = (
       hidden_tab_then_export,
     ),
     quick("undo of the instructor toggle", undo_of_instructor_toggle),
-    quick(
+    /* This also exports all documentation to check the stored edit. */
+    test_case(
       "Import All saves the page first",
+      `Slow,
       import_all_keeps_what_the_file_lacks,
     ),
     quick(

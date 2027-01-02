@@ -262,7 +262,27 @@ let start = default_model => {
       };
     };
     JsUtil.watch_font(JsUtil.get_elem_by_id("font-specimen"), font_metrics);
-    // Sync log count from database
+    let redraw = () => schedule_action(Page.Update.Globals(Redraw));
+    HazelDB.on_failure(redraw);
+    /* An append can commit after its action has rendered. Only the open
+       log panel displays the count, so avoid redrawing on every edit. */
+    LogCount.on_change(() =>
+      Option.iter(
+        latest_page^,
+        ~f=page => {
+          let panel =
+            Sidebar.active_panel(
+              ~mode=Editors.Model.mode_of(page.editors),
+              ~settings=page.globals.settings,
+              ~tutorial_reference=
+                Page.Model.tutorial_reference_of(page.editors),
+            );
+          if (Poly.equal(panel, Some(SidebarModel.Settings.LogControl))) {
+            redraw();
+          };
+        },
+      )
+    );
     Log.sync_count();
   };
   let%sub () =

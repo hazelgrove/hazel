@@ -7,6 +7,7 @@ module Model = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     current: state,
+    replay_id: int,
     future_log: list((float, History.Update.t)),
     past_log: list((float, History.Update.t)),
     replay_messages: list(string),
@@ -17,6 +18,7 @@ module Model = {
 
   let load = () => {
     current: History.Model.load(),
+    replay_id: 0,
     future_log: [],
     past_log: [],
     replay_messages: [],
@@ -100,7 +102,9 @@ module Update = {
         {
           ...model,
           current,
+          replay_id: model.replay_id + 1,
           future_log: actions,
+          past_log: [],
           replay_messages: [
             "Imported log entries: " ++ string_of_int(List.length(actions)),
             ...model.replay_messages,
@@ -133,11 +137,10 @@ module Update = {
             {
               ...updated,
               model: {
+                ...model,
                 current: updated.model,
                 future_log: rest,
                 past_log: [(t, next), ...model.past_log],
-                replay_messages: model.replay_messages,
-                replay_toggle: model.replay_toggle,
               },
             };
           }) {
@@ -184,11 +187,24 @@ module Update = {
         }
         |> return_quiet
       | ClearLog =>
-        Log.DB.clear_and(() => ());
+        let replay_id = model.replay_id;
+        Log.DB.clear_and(() =>
+          schedule_action(Globals(Log(LogCleared(replay_id))))
+        );
+        model |> return_quiet;
+      | LogCleared(replay_id) =>
+        /* Import & Reset can start another replay while the database
+           clear is pending, even from the very same file. */
+        let model =
+          replay_id == model.replay_id
+            ? {
+              ...model,
+              future_log: [],
+              past_log: [],
+            }
+            : model;
         {
           ...model,
-          future_log: [],
-          past_log: [],
           replay_messages: [
             "Cleared all log entries",
             ...model.replay_messages,
@@ -209,11 +225,8 @@ module Update = {
       {
         ...current,
         model: {
+          ...model,
           current: current.model,
-          future_log: model.future_log,
-          past_log: model.past_log,
-          replay_toggle: model.replay_toggle,
-          replay_messages: model.replay_messages,
         },
       };
     };
@@ -226,13 +239,10 @@ module Update = {
         model: Model.t,
       )
       : Model.t => {
+    ...model,
     current:
       model.current
       |> History.Update.calculate(~schedule_action, ~is_edited, ~dynamics),
-    future_log: model.future_log,
-    past_log: model.past_log,
-    replay_messages: model.replay_messages,
-    replay_toggle: model.replay_toggle,
   };
 };
 

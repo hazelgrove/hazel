@@ -851,17 +851,7 @@ let import_log_from =
       ~get_log_and=_ => (),
       ~schedule_action=_ => (),
       Globals(Log(FinishImport(Some(data)))),
-      {
-        current: {
-          current: page,
-          undo_stack: [],
-          redo_stack: [],
-        },
-        future_log: [],
-        past_log: [],
-        replay_messages: [],
-        replay_toggle: false,
-      },
+      Test_LivePage.wrap(page).model,
     ).
       model.
       current.

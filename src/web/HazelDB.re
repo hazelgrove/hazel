@@ -42,14 +42,49 @@ let log_store = (db: db): IDBStore.store =>
 let kv_store = (db: db): IDBStore.store =>
   IDBStore.store(~mode=READWRITE, db, kv_table);
 
-let with_db = (f): unit => {
-  let error = _: unit => print_endline("ERROR: HazelDB.open");
+/* A failed load means even a later successful write could overwrite data
+   we never read. Keep this session in memory and use only the journal. */
+type status =
+  | Ready
+  | LoadFailed
+  | WriteFailed;
+let current_status = ref(Ready);
+let status = () => current_status^;
+let reset_status_for_tests = () => current_status := Ready;
+let notify_failure = ref(() => ());
+let on_failure = callback => notify_failure := callback;
+let warn = reason =>
+  if (Poly.equal(status(), Ready)) {
+    current_status := reason;
+    notify_failure^();
+  };
+
+let with_store = (~failed=() => warn(WriteFailed), store, f): unit => {
+  /* openDB may both call error and rethrow a synchronous open failure. */
+  let notified = ref(false);
+  let error = () =>
+    if (! notified^) {
+      notified := true;
+      failed();
+    };
   let upgrade = (db: db, e: db_upgrade): unit =>
     if (e.new_version >= 1 && e.old_version == 0) {
       ignore(IDBStore.create(db, log_table));
       ignore(IDBStore.create(db, kv_table));
     };
-  openDB(~upgrade, ~error, ~version=1, db_name, db => f(db));
+  let opened = db =>
+    switch (store(db)) {
+    /* Browser exceptions are open-ended. None leaves us a usable store. */
+    | exception _ => failed()
+    | st => f(st)
+    };
+  if (Poly.equal(status(), LoadFailed)) {
+    failed();
+  } else {
+    try(openDB(~upgrade, ~error=_ => error(), ~version=1, db_name, opened)) {
+    | _ => error()
+    };
+  };
 };
 
 /* === In-memory cache (private) === */
@@ -93,6 +128,19 @@ let on_settle =
   st##.transaction##.onabort :=
     Ezjs_min.AOpt.def(Js_of_ocaml.Js.wrap_callback(_ => aborted()));
 };
+
+/* An empty transaction can complete after a rejected request. Conversely,
+   a successful request can still roll back before the transaction commits. */
+let write = (st, ~failed, ~committed, request) => {
+  let rejected = ref(false);
+  on_settle(st, ~aborted=failed, () => rejected^ ? failed() : committed());
+  request(_ => rejected := true);
+};
+
+let clear_store = (~after_clear=() => (), st, ~failed, committed) =>
+  write(st, ~failed, ~committed, error =>
+    IDBStore.clear(~error, ~callback=after_clear, st)
+  );
 
 /* Set by clear_all, which every caller follows with a reload: a later
    save (the autosave alarm, the page-leave flush) would undo the reset. */
@@ -198,9 +246,40 @@ let kv_cleared = (): unit => {
 
 /* === KV operations === */
 
+/* Without the database we can replay entries based on an empty store,
+   but cannot validate or replace entries based on an existing value. */
+let save_offline = (key, value) => {
+  cache := Util.Maps.StringMap.set(cache^, ~key, ~data=value);
+  Option.iter(
+    local_storage(),
+    ~f=ls => {
+      let jk = Js_of_ocaml.Js.string(journal_prefix ++ key);
+      /* Another tab may have replaced even an entry we recovered. */
+      let ours =
+        try(
+          Option.equal(
+            String.equal,
+            Js_of_ocaml.Js.Opt.to_option(ls##getItem(jk))
+            |> Option.map(~f=Js_of_ocaml.Js.to_string),
+            Util.Maps.StringMap.find(journaled^, key)
+            |> Option.map(~f=journal_entry(~base=None)),
+          )
+        ) {
+        /* Browser errors are open-ended. Any failed read leaves ownership unknown. */
+        | _ => false
+        };
+      if (ours) {
+        journal_set(key, value);
+      };
+    },
+  );
+};
+
 let kv_save = (key: string, value: string): unit =>
   if (saves_suspended^) {
     ();
+  } else if (Poly.equal(status(), LoadFailed)) {
+    save_offline(key, value);
   } else if (journaling^) {
     let same = m =>
       Option.equal(
@@ -219,15 +298,26 @@ let kv_save = (key: string, value: string): unit =>
     cache := Util.Maps.StringMap.set(cache^, ~key, ~data=value);
     journal_drop(key);
     pend(key, 1);
-    with_db(db => {
-      let st = kv_store(db);
-      on_settle(
+    let failed = () => {
+      pend(key, -1);
+      warn(WriteFailed);
+      /* A page-leave flush can already hold a newer edit than the cache.
+         A normal save drops that entry before starting its write. */
+      if (!Util.Maps.StringMap.mem(journaled^, key)) {
+        Option.iter(
+          Util.Maps.StringMap.find(cache^, key),
+          ~f=journal_set(key),
+        );
+      };
+    };
+    with_store(~failed, kv_store, st =>
+      write(
         st,
-        ~aborted=() => pend(key, -1),
-        () => kv_committed(key, value),
-      );
-      IDBStore.put(~key, ~callback=_ => (), st, value);
-    });
+        ~failed,
+        ~committed=() => kv_committed(key, value),
+        error => IDBStore.put(~key, ~error, ~callback=_ => (), st, value),
+      )
+    );
   };
 
 /* Runs `save` (which calls kv_save) with its writes going to the journal.
@@ -271,9 +361,16 @@ let recover_journal = (): unit =>
          Js_of_ocaml.Js.Opt.iter(ls##getItem(jk), entry =>
            switch (String.lsplit2(Js_of_ocaml.Js.to_string(entry), ~on='\n')) {
            | Some((entry_base, value)) when String.equal(entry_base, base) =>
-             kv_save(key, value);
-             /* Kept, with the same base, until the write commits */
-             journal_set(key, value);
+             if (Poly.equal(status(), LoadFailed)) {
+               cache := Util.Maps.StringMap.set(cache^, ~key, ~data=value);
+               journaled :=
+                 Util.Maps.StringMap.set(journaled^, ~key, ~data=value);
+             } else {
+               kv_save(key, value);
+               /* Kept, with the same base, until the write commits */
+               journal_set(key, value);
+             }
+           | Some(_) when Poly.equal(status(), LoadFailed) => ()
            | Some(_)
            | None => ls##removeItem(jk)
            }
@@ -294,48 +391,103 @@ let kv_clear = (~callback=() => (), ()): unit => {
   journaled := Util.Maps.StringMap.empty;
   cache := Util.Maps.StringMap.empty;
   incr(pending_clears);
-  let error = _ => print_endline("ERROR: HazelDB.kv_clear");
-  with_db(db => {
-    let st = kv_store(db);
-    on_settle(st, ~aborted=() => decr(pending_clears), kv_cleared);
-    IDBStore.clear(~error, ~callback, st);
+  let failed = () => {
+    decr(pending_clears);
+    warn(WriteFailed);
+  };
+  with_store(~failed, kv_store, st => {
+    clear_store(
+      st,
+      ~failed,
+      () => {
+        kv_cleared();
+        callback();
+      },
+    )
   });
 };
 
 /* Load all KV entries at once via cursor fold. Populates the cache
    and returns the pairs to the callback. Called once at startup. */
-let kv_load_all = (callback: list((string, string)) => unit): unit =>
-  with_db(db => {
-    let error = _ => print_endline("ERROR: HazelDB.kv_load_all");
+let kv_load_all = (callback: list((string, string)) => unit): unit => {
+  let loaded = pairs => {
+    cache := Util.Maps.StringMap.of_list(pairs);
+    committed := cache^;
+    recover_journal();
+    callback(Util.Maps.StringMap.to_alist(cache^));
+  };
+  let failed = () => {
+    warn(LoadFailed);
+    loaded([]);
+  };
+  with_store(~failed, kv_store, st => {
     IDBStore.fold(
-      ~error,
-      kv_store(db),
+      ~error=_ => failed(),
+      st,
       (key, value, acc) => [(key, value), ...acc],
       [],
-      pairs => {
-        cache := Util.Maps.StringMap.of_list(pairs);
-        committed := cache^;
-        recover_journal();
-        /* Hand back the recovered view, not the pre-recovery `pairs`. */
-        callback(Util.Maps.StringMap.to_alist(cache^));
-      },
-    );
+      loaded,
+    )
   });
+};
 
 /* === Log operations === */
 
-let log_add = (key: string, value: string): unit =>
-  with_db(db => IDBStore.add(~key, ~callback=_ => (), log_store(db), value));
+let log_add_at = (~error=?, st, n, value) =>
+  IDBStore.add(~key=Printf.sprintf(":%010d", n), ~error?, st, value);
+
+/* Count and append in the same read-write transaction. Two tabs cannot
+   claim the same position. Positions sort after numeric keys, and equal
+   timestamps in the payload do not affect insertion order. */
+let log_append = (~committed, value) =>
+  with_store(log_store, st =>
+    write(
+      st,
+      ~failed=() => warn(WriteFailed),
+      ~committed,
+      reject =>
+        IDBStore.count(
+          ~error=_ => reject(),
+          st,
+          n => log_add_at(~error=_ => reject(), st, n, value),
+        ),
+    )
+  );
 
 let log_get_all = (f: list(string) => unit): unit => {
-  let error = _ => print_endline("ERROR: HazelDB.log_get_all");
-  with_db(db => IDBStore.get_all(~error, log_store(db), f));
+  /* Submission export must still run when there is no readable log. */
+  let failed = () => {
+    warn(WriteFailed);
+    f([]);
+  };
+  with_store(~failed, log_store, st => {
+    IDBStore.get_all(~error=_ => failed(), st, f)
+  });
 };
 
-let log_clear = (~callback=() => (), ()): unit => {
-  let error = _ => print_endline("ERROR: HazelDB.log_clear");
-  with_db(db => IDBStore.clear(~error, ~callback, log_store(db)));
-};
+/* The action that imports a submission is logged immediately. Restore
+   the entries in the clear's transaction so that action cannot pass them. */
+let log_replace = (~committed, entries) =>
+  with_store(
+    log_store,
+    st => {
+      let after_clear = () =>
+        try(List.iteri(entries, ~f=log_add_at(st))) {
+        /* IndexedDB aborts on asynchronous request errors. A synchronous
+           browser exception of any kind must also roll back the clear. */
+        | _ => st##.transaction##abort
+        };
+      clear_store(
+        ~after_clear,
+        st,
+        ~failed=() => warn(WriteFailed),
+        committed,
+      );
+    },
+  );
+
+let log_clear = (~callback=() => (), ()): unit =>
+  log_replace(~committed=callback, []);
 
 /* === Database-level operations === */
 

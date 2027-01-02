@@ -49,6 +49,7 @@ let fake_storage = () =>
    kv_cleared, leaving every key unsettled) can't fail the ones after it. */
 let fresh = () => {
   fake_storage();
+  HazelDB.reset_status_for_tests();
   HazelDB.cache := Util.Maps.StringMap.empty;
   HazelDB.committed := Util.Maps.StringMap.empty;
   HazelDB.pending := Util.Maps.StringMap.empty;
@@ -551,7 +552,404 @@ let journal_tests = [
   ),
 ];
 
+/* A refused open still hands the page its recoverable work, once. */
+let open_failed = () => {
+  fresh();
+  let key = "offline";
+  set_item(
+    HazelDB.journal_prefix ++ key,
+    HazelDB.journal_entry(~base=None, "edit"),
+  );
+  let unreconciled = HazelDB.journal_entry(~base=Some("old"), "pending");
+  set_item(HazelDB.journal_prefix ++ "other", unreconciled);
+  let calls = ref(0);
+  let js = code => ignore(Js_of_ocaml.Js.Unsafe.eval_string(code));
+  js(
+    {|globalThis.originalOpen = indexedDB.open;
+       indexedDB.open = () => (globalThis.request = {})|},
+  );
+  Exn.protect(
+    ~finally=
+      () => {
+        js(
+          {|indexedDB.open = originalOpen; delete globalThis.originalOpen; delete globalThis.request|},
+        );
+        fresh();
+      },
+    ~f=
+      () => {
+        HazelDB.kv_load_all(_ => incr(calls));
+        js("request.onerror({target:request})");
+        check(
+          bool,
+          "warning",
+          true,
+          Poly.equal(HazelDB.status(), LoadFailed),
+        );
+        check(int, "mounted once", 1, calls^);
+        check(
+          option(string),
+          "recovered",
+          Some("edit"),
+          HazelDB.kv_get(key),
+        );
+        HazelDB.kv_save(key, "newer");
+        check(
+          option(string),
+          "limited save",
+          Some(HazelDB.journal_entry(~base=None, "newer")),
+          get_item(HazelDB.journal_prefix ++ key),
+        );
+        HazelDB.kv_save("other", "default");
+        HazelDB.kv_journal(() => HazelDB.kv_save("other", "default"));
+        check(
+          option(string),
+          "unknown base kept",
+          Some(unreconciled),
+          get_item(HazelDB.journal_prefix ++ "other"),
+        );
+      },
+  );
+};
+
+/* Deliver the requests created by each callback before committing. Like
+   IndexedDB, add rejects a key already present in this store. */
+let test_store = () =>
+  Js_of_ocaml.Js.Unsafe.eval_string(
+    {|({
+      rows: new Map(),
+      objectStore() {
+        const tx = this, rows = tx.rows;
+        const request = result => tx.request = {result};
+        return {
+          transaction: tx, put: () => request(), clear() { rows.clear(); return request(); },
+          count: () => request(rows.size),
+          getAll: () => request([...rows.keys()].sort().map(k => rows.get(k))),
+          add(value,key) {
+            const r = request(key);
+            if (rows.has(key)) r.duplicate = true;
+            else rows.set(key,value);
+            return r;
+          }
+        };
+      },
+      finish() {
+        while (this.request) {
+          const r = this.request;
+          this.request = null;
+          if (r.duplicate) { r.onerror(); this.onabort(); return; }
+          r.onsuccess?.();
+        }
+        this.oncomplete?.();
+        this.oncomplete = null;
+      }
+    })|},
+  );
+
+let with_transaction = run => {
+  open Js_of_ocaml;
+  let db = Js.Unsafe.eval_string("({result: {}})");
+  let tx = test_store();
+  let count = LogCount.get();
+  Js.Unsafe.set(
+    Js.Unsafe.get(db, "result"),
+    "transaction",
+    Js.wrap_callback(_ => tx),
+  );
+  let fire = (obj, event): unit =>
+    Js.Unsafe.meth_call(obj, event, [|Js.Unsafe.inject(Js.null)|]);
+  fresh();
+  Exn.protect(
+    ~finally=
+      () => {
+        fresh();
+        LogCount.set(count);
+      },
+    ~f=
+      () =>
+        FakePage.with_props(
+          Js.Unsafe.eval_string("indexedDB"),
+          [("open", Js.Unsafe.inject(Js.wrap_callback(_ => db)))],
+          () => {
+          run(
+            () => fire(db, "onsuccess"),
+            event => fire(Js.Unsafe.get(tx, "request"), event),
+            event => fire(tx, event),
+          )
+        }),
+  );
+};
+
+let rejected_put = (hidden, ()) =>
+  with_transaction((opened, request, settle) => {
+    HazelDB.kv_save("k", "work");
+    opened();
+    if (hidden) {
+      HazelDB.kv_journal(() => HazelDB.kv_save("k", "latest"));
+    };
+    request("onerror");
+    settle("oncomplete");
+    check(bool, "warning", true, Poly.equal(HazelDB.status(), WriteFailed));
+    check(
+      option(string),
+      "not committed",
+      None,
+      Util.Maps.StringMap.find(HazelDB.committed^, "k"),
+    );
+    check(
+      option(string),
+      "journal kept",
+      Some(HazelDB.journal_entry(~base=None, hidden ? "latest" : "work")),
+      get_item(HazelDB.journal_prefix ++ "k"),
+    );
+  });
+
+let panel_clear = (~import_replay=false, abort, ()) =>
+  with_transaction((opened, request, settle) => {
+    let actions = ref([]);
+    let update =
+      Logged.Update.update(
+        ~import_log=ignore, ~get_log_and=ignore, ~schedule_action=action =>
+        actions := [action, ...actions^]
+      );
+    let initial = Test_LivePage.wrap(OneLessonPage.first()).model;
+    let entries: Log.Entry.s = [(4., Globals(Undo)), (4., Globals(Redo))];
+    let model = {
+      ...initial,
+      past_log: [(3., Start)],
+      future_log: entries,
+    };
+    LogCount.set(2);
+    let pending = update(Globals(Log(ClearLog)), model).model;
+    opened();
+    request("onsuccess");
+    check(list(string), "no premature message", [], pending.replay_messages);
+    check(int, "still replayable", 2, List.length(pending.future_log));
+    check(int, "previous steps kept", 1, List.length(pending.past_log));
+    check(int, "still pending", 0, List.length(actions^));
+    if (abort) {
+      settle("onabort");
+      check(int, "no success", 0, List.length(actions^));
+      check(int, "old log count", 2, LogCount.get());
+      check(
+        bool,
+        "warning",
+        true,
+        Poly.equal(HazelDB.status(), WriteFailed),
+      );
+    } else {
+      let before_commit =
+        if (import_replay) {
+          let data =
+            {
+              ...Test_LivePage.small_export(Off),
+              log: Log.Entry.sexp_of_s(entries) |> Sexplib.Sexp.to_string,
+            }
+            |> Export.yojson_of_all
+            |> Yojson.Safe.to_string;
+          update(Globals(Log(FinishImport(Some(data)))), pending).model;
+        } else {
+          pending;
+        };
+      settle("oncomplete");
+      check(int, "one confirmation", 1, List.length(actions^));
+      let cleared = update(List.hd_exn(actions^), before_commit).model;
+      check(
+        list(string),
+        "confirmed",
+        ["Cleared all log entries", ...before_commit.replay_messages],
+        cleared.replay_messages,
+      );
+      check(
+        int,
+        "only the original replay is cleared",
+        import_replay ? 2 : 0,
+        List.length(cleared.future_log),
+      );
+      check(int, "count cleared", 0, LogCount.get());
+      check(int, "previous steps cleared", 0, List.length(cleared.past_log));
+    };
+  });
+
+let rejected_clear = () =>
+  with_transaction((opened, request, settle) => {
+    HazelDB.kv_committed("k", "old");
+    HazelDB.kv_clear();
+    opened();
+    request("onerror");
+    settle("oncomplete");
+    check(int, "settled", 0, HazelDB.pending_clears^);
+    check(
+      option(string),
+      "base",
+      Some("old"),
+      Util.Maps.StringMap.find(HazelDB.committed^, "k"),
+    );
+    check(bool, "warning", true, Poly.equal(HazelDB.status(), WriteFailed));
+  });
+
+/* Export must finish even when opening or reading the log fails. */
+let unreadable_log = (fail_open, ()) =>
+  with_transaction((opened, request, _) => {
+    let exports = ref([]);
+    let read = () =>
+      Log.get_and(log => {
+        let warned = Poly.equal(HazelDB.status(), WriteFailed);
+        exports := [(log, warned), ...exports^];
+      });
+    if (fail_open) {
+      Js_of_ocaml.(
+        FakePage.with_props(
+          Js.Unsafe.eval_string("indexedDB"),
+          [
+            (
+              "open",
+              Js.Unsafe.eval_string("() => { throw new Error('blocked'); }"),
+            ),
+          ],
+          read,
+        )
+      );
+    } else {
+      read();
+      opened();
+      request("onerror");
+    };
+    check(
+      list(pair(string, bool)),
+      "one empty log after the warning",
+      [("()", true)],
+      exports^,
+    );
+  });
+
+/* Appending preserves both actions, in order, even with the same time. */
+let equal_times = () =>
+  with_transaction((opened, _, settle) => {
+    let finish = () => {
+      opened();
+      settle("finish");
+    };
+    let entries: Log.Entry.s = [(4., Globals(Undo)), (4., Globals(Redo))];
+    LogCount.clear();
+    List.iter(
+      entries,
+      ~f=e => {
+        Log.Entry.save(e);
+        finish();
+      },
+    );
+    let log = ref("");
+    Log.get_and(text => log := text);
+    finish();
+    check(
+      string,
+      "both actions",
+      Log.Entry.sexp_of_s(entries) |> Sexplib.Sexp.to_string,
+      log^ |> Sexplib.Sexp.of_string |> Sexplib.Sexp.to_string,
+    );
+    check(int, "committed entries", 2, LogCount.get());
+    check(bool, "no warning", true, Poly.equal(HazelDB.status(), Ready));
+  });
+
+/* The next append is the import marker. Replay expands it, so every
+   restored entry must already precede it when the import commits. */
+let import_order = () =>
+  with_transaction((opened, _, settle) => {
+    let finish = () => {
+      opened();
+      settle("finish");
+    };
+    let entries: Log.Entry.s = [(4., Globals(Undo)), (4., Globals(Redo))];
+    let encode = es => Log.Entry.sexp_of_s(es) |> Sexplib.Sexp.to_string;
+    let data = encode(entries);
+    Log.import(data);
+    finish();
+    check(int, "all entries committed together", 2, LogCount.get());
+    let marker: Log.Entry.t = (5., Globals(FinishImportAll(Some(data))));
+    Log.Entry.save(marker);
+    finish();
+    let log = ref("");
+    Log.get_and(text => log := text);
+    finish();
+    let decode = s => Sexplib.Sexp.of_string(s) |> Log.Entry.s_of_sexp;
+    let stored = decode(log^);
+    /* Flattening replaces the prefix with the marker's embedded log. */
+    check(
+      string,
+      "stored actions followed by the import marker",
+      encode(entries @ [marker]),
+      encode(stored),
+    );
+    let replay = Log.flatten_imports(~of_data=decode, stored);
+    check(string, "replayed once", data, encode(replay));
+  });
+
+let count_notifications = () =>
+  with_transaction((opened, _, settle) => {
+    LogCount.clear();
+    let seen = ref([]);
+    LogCount.on_change(() => seen := [LogCount.get(), ...seen^]);
+    Exn.protect(
+      ~finally=() => LogCount.on_change(() => ()),
+      ~f=
+        () => {
+          Log.Entry.save((4., Globals(Undo)));
+          opened();
+          check(list(int), "no pending count", [], seen^);
+          settle("finish");
+          Log.DB.clear_and(() => ());
+          opened();
+          check(list(int), "append committed", [1], seen^);
+          settle("finish");
+          check(list(int), "clear committed", [0, 1], seen^);
+        },
+    );
+  });
+
+let failed_append = (after_count, ()) =>
+  with_transaction((opened, request, settle) => {
+    LogCount.set(1);
+    Log.Entry.save((4., Globals(Undo)));
+    opened();
+    if (after_count) {
+      request("onsuccess");
+    };
+    request("onerror");
+    settle("oncomplete");
+    check(int, "only committed actions count", 1, LogCount.get());
+    check(bool, "warning", true, Poly.equal(HazelDB.status(), WriteFailed));
+  });
+
 let tests = [
+  (
+    "HazelDB.open",
+    [
+      test_case("aborted log clear", `Quick, panel_clear(true)),
+      test_case("committed log clear", `Quick, panel_clear(false)),
+      /* Import & Reset rebuilds all lessons and exercises. */
+      test_case(
+        "a pending clear leaves a later replay intact",
+        `Slow,
+        panel_clear(~import_replay=true, false),
+      ),
+      test_case("rejected clear", `Quick, rejected_clear),
+      test_case("rejected put", `Quick, rejected_put(false)),
+      test_case("rejected after hiding", `Quick, rejected_put(true)),
+      test_case(
+        "notify on committed count changes",
+        `Quick,
+        count_notifications,
+      ),
+      test_case("import before its marker", `Quick, import_order),
+      test_case("two actions in one millisecond", `Quick, equal_times),
+      test_case("log open fails", `Quick, unreadable_log(true)),
+      test_case("log read fails", `Quick, unreadable_log(false)),
+      test_case("log count fails", `Quick, failed_append(false)),
+      test_case("log insert fails", `Quick, failed_append(true)),
+      test_case("opening fails", `Quick, open_failed),
+    ],
+  ),
   ("HazelDB.db_name_for_branch", name_tests),
   ("HazelDB.journal", journal_tests),
 ];

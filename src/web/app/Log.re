@@ -3,16 +3,17 @@
 open Util;
 
 module DB = {
-  let add = (key: string, value: string): unit => {
-    LogCount.increment();
-    HazelDB.log_add(key, value);
-  };
-
   let get_all = HazelDB.log_get_all;
 
   let clear_and = (callback): unit => {
-    LogCount.clear();
-    HazelDB.log_clear(~callback, ());
+    HazelDB.log_clear(
+      ~callback=
+        () => {
+          LogCount.clear();
+          callback();
+        },
+      (),
+    );
   };
 };
 
@@ -30,11 +31,10 @@ module Entry = {
     (JsUtil.timestamp(), update);
   };
 
-  let save = ((ts, action): t) =>
-    DB.add(
-      sprintf("%.0f", ts),
-      (ts, action) |> sexp_of_t |> Sexplib.Sexp.to_string,
-    );
+  let encode = entry => entry |> sexp_of_t |> Sexplib.Sexp.to_string;
+
+  let save = entry =>
+    HazelDB.log_append(~committed=LogCount.increment, encode(entry));
 
   let s_of_sexp_opt = (sexp: Sexplib.Sexp.t): list(option(t)) =>
     switch (sexp) {
@@ -59,20 +59,23 @@ let get_and = (f: string => unit): unit =>
 let sync_count = (): unit =>
   DB.get_all(entries => LogCount.set(List.length(entries)));
 
-let import = (data: string): unit =>
-  /* Should be fine to fire saves concurrently? */
-  DB.clear_and(() => {
-    try(
-      data
-      |> Sexplib.Sexp.of_string
-      |> Entry.s_of_sexp
-      |> List.iter(~f=Entry.save)
+let import = (data: string): unit => {
+  let entries =
+    switch (
+      Or_error.try_with(() =>
+        data |> Sexplib.Sexp.of_string |> Entry.s_of_sexp
+      )
     ) {
-    | _ => printf("Log.Entry.import: Deserialization error")
+    | Ok(entries) => List.map(entries, ~f=Entry.encode)
+    | Error(_) =>
+      printf("Log.Entry.import: Deserialization error");
+      [];
     };
-    // Sync count after import completes
-    sync_count();
-  });
+  HazelDB.log_replace(
+    ~committed=() => LogCount.set(List.length(entries)),
+    entries,
+  );
+};
 
 let update = (action: Page.Update.t, result: Updated.t('a)): unit =>
   if (result.logged) {

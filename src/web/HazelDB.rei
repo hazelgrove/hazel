@@ -318,6 +318,13 @@ module IDBStore: {
     );
 };
 type db = Ezjs_min.t(Ezjs_idb.Types.iDBDatabase);
+type status =
+  | Ready
+  | LoadFailed
+  | WriteFailed;
+let status: unit => status;
+let on_failure: (unit => unit) => unit;
+let reset_status_for_tests: unit => unit;
 let db_name_for_branch: string => string;
 let kv_save: (string, string) => unit;
 let kv_get: string => option(string);
@@ -349,7 +356,8 @@ let kv_committed: (string, string) => unit;
 let kv_cleared: unit => unit;
 /* Moves a previous page's journal into the cache and the database. */
 let recover_journal: unit => unit;
-let log_add: (string, string) => unit;
+let log_append: (~committed: unit => unit, string) => unit;
 let log_get_all: (list(string) => unit) => unit;
+let log_replace: (~committed: unit => unit, list(string)) => unit;
 let log_clear: (~callback: unit => unit=?, unit) => unit;
 let clear_all: (~callback: unit => unit=?, unit) => unit;

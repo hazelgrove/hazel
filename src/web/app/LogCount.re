@@ -4,14 +4,14 @@ let count = ref(0);
 
 let get = (): int => count^;
 
-let set = (n: int): unit => {
-  count := n;
-};
+let notify = ref(() => ());
+let on_change = callback => notify := callback;
 
-let increment = (): unit => {
-  count := count^ + 1;
-};
+let set = (n: int): unit =>
+  if (n != count^) {
+    count := n;
+    notify^();
+  };
 
-let clear = (): unit => {
-  count := 0;
-};
+let increment = () => set(count^ + 1);
+let clear = () => set(0);

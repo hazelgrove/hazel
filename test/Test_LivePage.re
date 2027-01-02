@@ -11,6 +11,7 @@ let wrap = (page: Page.Model.t): CrashHandling.Model.t => {
       undo_stack: [],
       redo_stack: [],
     },
+    replay_id: 0,
     future_log: [],
     past_log: [],
     replay_messages: [],
@@ -574,6 +575,42 @@ let window_blur_releases_cmd = () => {
   check(bool, "Cmd is held after the window's blur", false, held());
 };
 
+let clear_during_crash = (crash, recover, ()) => {
+  let initial = wrap(OneLessonPage.first());
+  let replay = {
+    ...initial.model,
+    replay_id: 1,
+    past_log: [(1., Start)],
+    future_log: [(2., Start)],
+  };
+  let saved = CrashHandling.last_known_good^;
+  let exception_before = CrashHandling.current_exception^;
+  Exn.protect(
+    ~finally=
+      () => {
+        CrashHandling.last_known_good := saved;
+        CrashHandling.current_exception := exception_before;
+      },
+    ~f=
+      () => {
+        CrashHandling.last_known_good := Some(replay);
+        CrashHandling.current_exception := Some(crash);
+        let recovered =
+          CrashHandling.Model.{ model: replay }
+          |> update(Globals(Log(LogCleared(1))))
+          |> update(Globals(recover));
+        check(int, "past", 0, List.length(recovered.model.past_log));
+        check(int, "future", 0, List.length(recovered.model.future_log));
+        check(
+          list(string),
+          "confirmed once",
+          ["Cleared all log entries"],
+          recovered.model.replay_messages,
+        );
+      },
+  );
+};
+
 let tests = (
   "LivePage",
   [
@@ -591,6 +628,16 @@ let tests = (
       "the window losing focus releases Cmd",
       `Quick,
       window_blur_releases_cmd,
+    ),
+    test_case(
+      "a committed log clear survives an update crash",
+      `Quick,
+      clear_during_crash(Update("boom"), ClearException),
+    ),
+    test_case(
+      "a committed log clear survives restoring the last good view",
+      `Quick,
+      clear_during_crash(View("boom"), RestoreLastKnownGood),
     ),
   ]
   @ live_state_outlives_the_page,
