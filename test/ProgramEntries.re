@@ -182,7 +182,9 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
       ~f_pat,
       ~f_mod,
       ~f_typ=(_, _) => Typ.temp(Unknown(Internal)),
-      ~f_label=not_run,
+      /* A label is never evaluated or matched. Even a pattern kept inside a
+         malformed label cannot sample anything. */
+      ~f_label=(_, label) => label,
       /* A fact name is never evaluated or matched. Even a pattern kept
          inside an unfinished name cannot sample anything. The statement
          and body are separate children, both walked as usual. */

@@ -35,6 +35,9 @@ let is_no_tuple: (Ctx.t, Typ.t) => bool;
    `type R = (x=R)`. */
 let sole_labeled_field:
   (Ctx.t, Typ.t) => option((TupleEntry.t(Typ.t), LabeledTuple.label, Typ.t));
+/* Whether [entries] is a singleton whose label fits [field]. */
+let is_only_entry_for:
+  (TupleEntry.t(Typ.t), list(TupleEntry.t('e))) => bool;
 /* Whether a tuple whose only entry is of type `entry` has the wrong label for
    a tuple type whose only field is of type `field`, rather than being that
    field's value with its label left out */

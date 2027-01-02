@@ -1042,7 +1042,26 @@ let map_dependencies_at = (~f) => {
     | Parens(p)
     | Projector(_, p)
     | Path(Narrow(p, _)) => owner(~call, up, p, labels)
-    | _ => None
+    | TypeMember(_)
+    | Path(Select(_, TypeStep, _) | Select(_, ModuleStep, _))
+    | Path(Literal(_) | Hidden(_) | This)
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Deferral
+    | Sum(_)
+    | Label(_)
+    | Rec(_)
+    | Poly(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => None
     };
   map_refs_out(
     ~f=
@@ -3611,25 +3630,69 @@ let same_path = (~same_type, a, b) => {
   let rec same = (a, b) =>
     phys_equal(a, b)
     || (
-      switch (term_of(a), term_of(b)) {
-      | (Path(Select(p, k, l)), Path(Select(q, j, r))) =>
-        Grammar.equal_selection(k, j) && Label.equal(l, r) && same(p, q)
-      | (Prod(xs), Prod(ys)) =>
-        List.equal(
-          (x, y) =>
-            Option.value(TupleEntry.labels_agree(x, y), ~default=false)
-            && same(TupleEntry.value(x), TupleEntry.value(y)),
-          xs,
-          ys,
-        )
-      | (Path(Call(f, x)), Path(Call(g, y))) =>
-        TypWalk.visit_pair(Lazy.force(comparisons), a, b, () =>
-          same(f, g) && same(x, y)
-        )
-      | (Path(Instantiate(f, x)), Path(Instantiate(g, y))) =>
-        same(f, g) && same_type(x, y)
-      | (Path(Hidden(h)), Path(Hidden(k))) => Thing.equal(h.thing, k.thing)
-      | _ => fast_equal(a, b)
+      switch (term_of(a)) {
+      | Path(Select(p, k, l)) =>
+        switch (term_of(b)) {
+        | Path(Select(q, j, r)) =>
+          Grammar.equal_selection(k, j) && Label.equal(l, r) && same(p, q)
+        /* Non-matching forms fall back to semantic equality, e.g. across wrappers. */
+        | _ => fast_equal(a, b)
+        }
+      | Prod(xs) =>
+        switch (term_of(b)) {
+        | Prod(ys) =>
+          List.equal(
+            (x, y) =>
+              Option.value(TupleEntry.labels_agree(x, y), ~default=false)
+              && same(TupleEntry.value(x), TupleEntry.value(y)),
+            xs,
+            ys,
+          )
+        /* Non-matching forms fall back to semantic equality, e.g. across wrappers. */
+        | _ => fast_equal(a, b)
+        }
+      | Path(Call(f, x)) =>
+        switch (term_of(b)) {
+        | Path(Call(g, y)) =>
+          TypWalk.visit_pair(Lazy.force(comparisons), a, b, () =>
+            same(f, g) && same(x, y)
+          )
+        /* Non-matching forms fall back to semantic equality, e.g. across wrappers. */
+        | _ => fast_equal(a, b)
+        }
+      | Path(Instantiate(f, x)) =>
+        switch (term_of(b)) {
+        | Path(Instantiate(g, y)) => same(f, g) && same_type(x, y)
+        /* Non-matching forms fall back to semantic equality, e.g. across wrappers. */
+        | _ => fast_equal(a, b)
+        }
+      | Path(Hidden(h)) =>
+        switch (term_of(b)) {
+        | Path(Hidden(k)) => Thing.equal(h.thing, k.thing)
+        /* Non-matching forms fall back to semantic equality, e.g. across wrappers. */
+        | _ => fast_equal(a, b)
+        }
+      | Path(Literal(_) | Narrow(_) | This)
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Var(_)
+      | List(_)
+      | Arrow(_)
+      | TypAbs(_)
+      | TypParamAp(_)
+      | TypTuple(_)
+      | Deferral
+      | Sum(_)
+      | Label(_)
+      | Parens(_)
+      | Projector(_)
+      | Rec(_)
+      | Poly(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | Sig(_)
+      | TypeMember(_) => fast_equal(a, b)
       }
     );
   same(a, b);
@@ -4043,7 +4106,12 @@ let canonical_path = {
             switch (root) {
             | Tuple(es) =>
               temp(Prod(List.map(es, ~f=TupleEntry.map(written))))
-            | _ => typ_of_path(s, Itself(root))
+            | Module(_)
+            | Ended(_)
+            | The(_)
+            | Literal(_)
+            | Unfinished(_)
+            | Nobody => typ_of_path(s, Itself(root))
             };
           List.fold_right(steps, ~init=start, ~f=(step, p) =>
             switch (step) {
@@ -5175,7 +5243,22 @@ let rec resolve_vars =
         | Path(_)
         | Parens(_)
         | Projector(_) => go(p)
-        | _ =>
+        | Unknown(_)
+        | Atom(_)
+        | DrvQuoteTy(_)
+        | Var(_)
+        | List(_)
+        | Arrow(_)
+        | TypAbs(_)
+        | Deferral
+        | Sum(_)
+        | Label(_)
+        | Rec(_)
+        | Poly(_)
+        | ProdProjection(_)
+        | ProdExtension(_)
+        | Sig(_)
+        | TypeMember(_) =>
           switch (module_root_name(term)) {
           | None => resolve_vars(~in_hole, ~on_line, ctx, p)
           | Some(x) =>
