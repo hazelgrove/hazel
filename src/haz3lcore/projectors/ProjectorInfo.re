@@ -149,7 +149,10 @@ let mk_info =
            Give each drawer its own stream, so a failure appears once. */
         let samples =
           List.filter(samples, ~f=(s: Sample.t) =>
-            Bool.equal(test_drawer, Sample.equal_origin(s.origin, FailedTest))
+            Bool.equal(
+              test_drawer,
+              Sample.equal_origin(s.origin, FailedTest),
+            )
           );
         Some({
           samples,
@@ -176,8 +179,9 @@ let mk_info =
     stepping:
       switch (stepping) {
       | Some(span: Sample.span_ref)
-          when Id.equal(span.probe_id, p.id) || Id.equal(span.probe_id, sample_id) =>
-        stepping
+          when
+            Id.equal(span.probe_id, p.id)
+            || Id.equal(span.probe_id, sample_id) => stepping
       | _ => None
       },
     test_drawer,

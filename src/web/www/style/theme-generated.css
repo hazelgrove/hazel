@@ -3,7 +3,7 @@
    Emitted from the Colors configuration slide (hazel-programs/config/colors.hz)
    by `make update-css-defaults`, which is checked by Test_ColorConfiguration.
    Any edit here is overwritten by the next run.
-   Source digest 08b5687d984d62d8afcbb48fd04d7741
+   Source digest 0cb8c3fd6cb2c5c5d395fc3d228db90d
 
    These are the colors of the slide as committed, and the app embeds this file
    to read them from it. At startup it writes every one of these properties
@@ -20,7 +20,7 @@
    The first property is no color but a digest of the ones below. A cached
    theme from beside another digest is out of date. */
 :root {
-  --hazel-theme-table: 904a650599e1215f9da4d8c48dd2b563;
+  --hazel-theme-table: 6262bc100faae4a56494ea01fe6c475f;
   --CREASE: color-mix(in oklch, oklch(0% 0 0) 40%, transparent);
   --ERRHOLE: oklch(96% 0.02 47);
   --SHADOW: color-mix(in oklch, oklch(50% 0.1 90) 33%, transparent);

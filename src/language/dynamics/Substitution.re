@@ -275,11 +275,7 @@ and go =
           FixF(p', go(~visit, avoid, env', e), None) |> rewrap;
         // A theorem's name is in the theorem namespace and binds no variable
         | Theorem(p, e1, e2) =>
-          Theorem(
-            p,
-            go(~visit, avoid, env, e1),
-            go(~visit, avoid, env, e2),
-          )
+          Theorem(p, go(~visit, avoid, env, e1), go(~visit, avoid, env, e2))
           |> rewrap
         | Forall(pat, e) =>
           let (env', pat') = in_pat(~visit, avoid, env, env, pat);
@@ -415,7 +411,9 @@ and go_mod_items =
               env,
               {
                 ...item,
-                term: (ModType(tp, in_typ(~visit, avoid, env, ty)): Mod.term),
+                term: (
+                  ModType(tp, in_typ(~visit, avoid, env, ty)): Mod.term
+                ),
               },
             )
           | MultiHole(_) => (
@@ -504,10 +502,12 @@ and in_pat =
 
   // Containers: recurse one at a time
   | Parens(p1) =>
-    let (env', p1') = in_pat(~visit, ~renames?, avoid, env_outer, env_acc, p1);
+    let (env', p1') =
+      in_pat(~visit, ~renames?, avoid, env_outer, env_acc, p1);
     (env', Parens(p1') |> Pat.fresh);
   | Projector(data, p1) =>
-    let (env', p1') = in_pat(~visit, ~renames?, avoid, env_outer, env_acc, p1);
+    let (env', p1') =
+      in_pat(~visit, ~renames?, avoid, env_outer, env_acc, p1);
     (env', Projector(data, p1') |> Pat.fresh);
   | Tuple(l) =>
     let (env', l') =
@@ -537,17 +537,20 @@ and in_pat =
       );
     (env', ListLit(l') |> Pat.fresh);
   | Cons(p1, p2) =>
-    let (env', p1') = in_pat(~visit, ~renames?, avoid, env_outer, env_acc, p1);
+    let (env', p1') =
+      in_pat(~visit, ~renames?, avoid, env_outer, env_acc, p1);
     let (env'', p2') = in_pat(~visit, ~renames?, avoid, env_outer, env', p2);
     (env'', Cons(p1', p2') |> Pat.fresh);
   | TypeParams(_) => (env_acc, p)
   | Ap(p1, p2) =>
-    let (env', p1') = in_pat(~visit, ~renames?, avoid, env_outer, env_acc, p1);
+    let (env', p1') =
+      in_pat(~visit, ~renames?, avoid, env_outer, env_acc, p1);
     let (env'', p2') = in_pat(~visit, ~renames?, avoid, env_outer, env', p2);
     (env'', Ap(p1', p2') |> Pat.fresh);
   | Asc(p1, t) =>
     let t' = in_typ(~visit, avoid, env_outer, t);
-    let (env', p1') = in_pat(~visit, ~renames?, avoid, env_outer, env_acc, p1);
+    let (env', p1') =
+      in_pat(~visit, ~renames?, avoid, env_outer, env_acc, p1);
     (
       env',
       Asc(p1', t') |> Pat.fresh |> Pat.keep_inserted_cast(~original=p),

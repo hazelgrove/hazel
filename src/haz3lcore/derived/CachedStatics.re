@@ -139,10 +139,9 @@ let compute_targets =
         };
       let full = Id.Map.mem(full_ids, id) || Id.Map.mem(full_ids, raw_id);
       switch (Id.Map.find(acc, id)) {
-      | Some((existing: Sample.capture_spec))
-          when List.is_empty(refs) && (!full || existing.full) =>
-        acc
-      | Some((existing: Sample.capture_spec)) =>
+      | Some(existing: Sample.capture_spec)
+          when List.is_empty(refs) && (!full || existing.full) => acc
+      | Some(existing: Sample.capture_spec) =>
         Id.Map.set(
           acc,
           ~key=id,

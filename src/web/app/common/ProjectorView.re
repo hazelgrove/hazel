@@ -91,11 +91,7 @@ module ViewCache = {
       phys_equal(e.statics_map, statics_map)
       && phys_equal(e.dynamics_map, dynamics_map)
       && Language.Sample.Focus.equal(e.sample_focus, sample_focus)
-      && Option.equal(
-           Language.Sample.equal_span_ref,
-           e.stepping,
-           stepping,
-         )
+      && Option.equal(Language.Sample.equal_span_ref, e.stepping, stepping)
       && Bool.equal(e.program_value, program_value)
       && Bool.equal(e.test_drawer, test_drawer)
       && CachedSyntax.elaborated_phys_eq(e.elaborated, elaborated)
