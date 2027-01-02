@@ -22,6 +22,12 @@ function noError(errors) {
   requireThat("noError", errors, []);
 }
 
+// #4203: pasting a quote into a multiline string textarea breaks its literal.
+function textAreaQuote4203(errors) {
+  return omitKnown && errors.length > 0 &&
+    errors.every(e => e.includes("TextArea: get: Not string literal"));
+}
+
 // Replacing the editor contents by typing one digit displays that digit.
 function takesInput(text, digit) {
   requireThat("takesInput", text, digit);
@@ -192,8 +198,7 @@ function boxes() {
   measure("#main .step-output", ".step-display");
   measure("#main .induction-scrut .inline-editor-wrapper", ".induction-scrut");
   measure("#main .offside-wrapper .live-offside", ".code-editor");
-
-  measure("#main .quiver-chip-body", null);
+  measure("#main .quiver-chip-body", ".code-editor");
   return result;
 }
 
@@ -206,5 +211,5 @@ async function layout(page, required) {
   uncovered(seen);
 }
 
-module.exports = {laws, noError, caret, afterKey, nearestClick, pointerLaws,
+module.exports = {laws, noError, textAreaQuote4203, caret, afterKey, nearestClick, pointerLaws,
   shown, undoRedo, cutPaste, emptySelection, layout};

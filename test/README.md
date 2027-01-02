@@ -144,9 +144,9 @@ Only returned results count as compared.
     from the repo root. Coordinates and window sizes are CSS pixels. Token
     and documentation indices start at zero, exercise numbers at one.
 
-    Use `BROWSER_KNOWN=1` to include missing definition underlines (#3184)
-    and the overflowing induction input (#4186).
-    These exceptions apply only to the affected observations.
+    Use `BROWSER_KNOWN=1` to include missing definition underlines (#3184),
+    the overflowing induction input (#4186), and the TextArea projector
+    exception (#4203). These exceptions apply only to the affected observations.
 
 ### 2. Using the run_tests Script
 

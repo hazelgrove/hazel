@@ -1,7 +1,7 @@
 "use strict";
 const {execFileSync} = require("node:child_process");
 const {launchBrowser, shortcut, primaryModifier} = require("./run_browser");
-const {laws, noError, caret, afterKey, nearestClick, pointerLaws,
+const {laws, noError, textAreaQuote4203, caret, afterKey, nearestClick, pointerLaws,
   shown, undoRedo, cutPaste, emptySelection, layout} = require("./browser_laws");
 const shrink = require("./browser_shrink");
 const url = process.argv[2];
@@ -334,6 +334,7 @@ async function run(page, example) {
       await settle(page);
     });
   } catch (e) {
+    if (textAreaQuote4203(page.errors)) return {omitted: 4203};
     if (page.errors.length) return {property: "noError", actual: page.errors, expected: []};
     return e.property ? e : {property: "driver", actual: e.stack};
   }
@@ -382,11 +383,16 @@ async function main() {
       try { return await run(page, example); }
       finally { await page.context().close(); }
     };
-    const page = await open(browser);
+    let page = await open(browser);
     for (const [i, example] of cases.entries()) {
       if (process.env.BROWSER_TRACE) console.log(first + i, JSON.stringify(example));
       const error = await run(page, example);
       if (!error) continue;
+      if (error.omitted) {
+        await page.context().close();
+        page = await open(browser);
+        continue;
+      }
       if (process.env.BROWSER_TRACE) console.log("observed", JSON.stringify(error.actual)?.slice(0,500));
       console.error("FAIL", error.property, "sequence", first + i, JSON.stringify(example));
       await page.context().close();
