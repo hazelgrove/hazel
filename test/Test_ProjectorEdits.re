@@ -425,6 +425,31 @@ let tests = (
       "x",
       "^^probe(x)",
     ),
+    test_case(
+      "delayed probe SetSyntax does not overwrite a statics refractor",
+      `Quick,
+      () => {
+        let z = parse("^^statics(1)");
+        let parsed = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+        let seg = Zipper.unselect_and_zip(parse("2"));
+        let res =
+          ProjectorPerform.go(
+            parsed.term_data,
+            SetSyntax(0, Probe, seg),
+            z,
+            parsed.projector_list,
+            ProjectorPerform.refractor_list(z),
+            ~elaborated=parsed.term,
+            ~root=Exp,
+          );
+        check(
+          bool,
+          "mismatched refractor rejected",
+          true,
+          Result.is_error(res),
+        );
+      },
+    ),
     ...List.map(
          [
            (ProjectorCore.Kind.Checkbox, "true"),

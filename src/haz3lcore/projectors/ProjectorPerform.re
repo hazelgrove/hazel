@@ -448,7 +448,8 @@ let go =
     let target = {
       let* id = idx_to_id(kind, idx);
       if (is_refractor) {
-        Some(id);
+        let* actual = Refractors.kind_at(id, z.refractors);
+        ProjectorCore.Kind.equal(actual, kind) ? Some(id) : None;
       } else {
         switch (TermData.root_piece(id, term_data)) {
         | Some(Projector(pr)) when ProjectorCore.Kind.equal(pr.kind, kind) =>
