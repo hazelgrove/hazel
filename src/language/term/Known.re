@@ -14,32 +14,54 @@ let is_nothing: t => bool =
   fun
   | { at: None, parts: Nothing } => true
   | { at: _, parts: _ } => false;
-let rec equal = (~typ, a: t, b: t): bool =>
-  phys_equal(a, b)
-  || Option.equal(typ, a.at, b.at)
-  && equal_parts(~typ, a.parts, b.parts)
-and equal_parts = (~typ, a: parts, b: parts): bool =>
-  phys_equal(a, b)
-  || (
-    switch (a, b) {
-    | (Nothing, Nothing) => true
-    | (Nothing, Entries(_) | Members(_) | Result(_) | Elements(_)) => false
-    | (Entries(xs), Entries(ys)) => List.equal(equal(~typ), xs, ys)
-    | (Entries(_), Nothing | Members(_) | Result(_) | Elements(_)) => false
-    | (Members(xs), Members(ys)) =>
-      List.equal(
-        ((k1, v1), (k2, v2)) =>
-          String.equal(k1, k2) && equal(~typ, v1, v2),
-        xs,
-        ys,
-      )
-    | (Members(_), Nothing | Entries(_) | Result(_) | Elements(_)) => false
-    | (Result(x), Result(y)) => equal(~typ, x, y)
-    | (Result(_), Nothing | Entries(_) | Members(_) | Elements(_)) => false
-    | (Elements(x), Elements(y)) => equal(~typ, x, y)
-    | (Elements(_), Nothing | Entries(_) | Members(_) | Result(_)) => false
-    }
-  );
+let equal = (~typ, a: t, b: t): bool => {
+  /* What is known of a module or tuple can share parts across many entries.
+     Remember pairs already found equal so comparing two copies stays linear
+     in the shared graph instead of exponential in its paths. */
+  let found_equal: Lazy.t(ObjectTable.t(parts, list(parts))) =
+    lazy(ObjectTable.create());
+  let rec go = (a: t, b: t): bool =>
+    phys_equal(a, b)
+    || Option.equal(typ, a.at, b.at)
+    && go_parts(a.parts, b.parts)
+  and check = (a: parts, b: parts, compare) => {
+    let table = Lazy.force(found_equal);
+    let seen = Option.value(ObjectTable.find(table, a), ~default=[]);
+    List.mem(seen, b, ~equal=phys_equal)
+    || {
+      let same = compare();
+      if (same) {
+        ObjectTable.set(table, a, [b, ...seen]);
+      };
+      same;
+    };
+  }
+  and go_parts = (a: parts, b: parts): bool =>
+    phys_equal(a, b)
+    || (
+      switch (a, b) {
+      | (Nothing, Nothing) => true
+      | (Nothing, Entries(_) | Members(_) | Result(_) | Elements(_)) => false
+      | (Entries(xs), Entries(ys)) =>
+        check(a, b, () => List.equal(go, xs, ys))
+      | (Entries(_), Nothing | Members(_) | Result(_) | Elements(_)) => false
+      | (Members(xs), Members(ys)) =>
+        check(a, b, () =>
+          List.equal(
+            ((k1, v1), (k2, v2)) => String.equal(k1, k2) && go(v1, v2),
+            xs,
+            ys,
+          )
+        )
+      | (Members(_), Nothing | Entries(_) | Result(_) | Elements(_)) => false
+      | (Result(x), Result(y)) => check(a, b, () => go(x, y))
+      | (Result(_), Nothing | Entries(_) | Members(_) | Elements(_)) => false
+      | (Elements(x), Elements(y)) => check(a, b, () => go(x, y))
+      | (Elements(_), Nothing | Entries(_) | Members(_) | Result(_)) => false
+      }
+    );
+  go(a, b);
+};
 let at = (path: typ): t => {
   at: Some(path),
   parts: Nothing,

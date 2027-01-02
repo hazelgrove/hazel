@@ -1110,6 +1110,68 @@ let guard_scaling =
     },
   );
 
+/* A tuple or module can share the same Known.parts across many entries.
+   Comparing two copies across retry passes must stay linear in the shared
+   graph, not exponential in the number of paths through it. */
+let known_equal_scaling =
+  Alcotest.test_case(
+    "Comparing shared module knowledge stays linear",
+    `Quick,
+    () => {
+      let build = (~leaf_name, n) => {
+        let leaf = Known.at(Typ.temp(Var(TyVar.of_written(leaf_name))));
+        let rec go = (k, depth) =>
+          if (depth == 0) {
+            k;
+          } else {
+            let parent = Known.entries([k, k]);
+            go(
+              {
+                ...parent,
+                at:
+                  Some(
+                    Typ.temp(
+                      Var(TyVar.of_written("p" ++ Int.to_string(depth))),
+                    ),
+                  ),
+              },
+              depth - 1,
+            );
+          };
+        go(leaf, n);
+      };
+      let count = n => {
+        let a = build(~leaf_name="m", n);
+        let b = build(~leaf_name="m", n);
+        let steps = ref(0);
+        let equal =
+          Known.equal(
+            ~typ=
+              (x, y) => {
+                incr(steps);
+                Typ.equal(x, y);
+              },
+            a,
+            b,
+          );
+        Alcotest.(check(bool))("equal", true, equal);
+        steps^;
+      };
+      let small = count(6);
+      let large = count(12);
+      Alcotest.(check(bool))("linear", true, large <= 3 * small);
+      Alcotest.(check(bool))(
+        "distinct leaves differ",
+        false,
+        Known.equal(
+          ~typ=Typ.equal,
+          build(~leaf_name="m", 6),
+          build(~leaf_name="n", 6),
+        ),
+      );
+    },
+  );
+
 let cost = (shape, n) => {
   let items =
     List.init(
@@ -1154,7 +1216,7 @@ let costs =
 let tests = (
   "Statics.TypeGroups",
   examples
-  @ [guard_scaling]
+  @ [guard_scaling, known_equal_scaling]
   @ costs
   @ [
     Test_Statics_Modules.no_marks_test(
