@@ -2,9 +2,14 @@ module Model: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type state = Page.Model.t;
   [@deriving (show({ with_path: false }), sexp, yojson)]
-  type entry = {
+  type snapshot = {
     state,
     focus: option(Haz3lcore.FocusEffect.snapshot),
+  };
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type entry = {
+    target: snapshot,
+    departed: option(snapshot),
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {

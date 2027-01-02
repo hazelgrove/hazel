@@ -25,18 +25,26 @@ module Model = {
 
   let equal = phys_equal;
 
-  let tutorial_reference_of =
-      (editors: Editors.Model.t): option(TutorialReferencePanel.context) =>
+  let tutorial_lesson = (editors: Editors.Model.t) =>
     switch (editors) {
-    | Tutorial(t) =>
-      TutorialReferencePanel.of_lesson(
-        TutorialsMode.Model.get_current(t).editors,
-      )
+    | Tutorial(t) => Some(TutorialsMode.Model.get_current(t).editors)
     | Scratch(_)
     | Documentation(_)
     | Exercises(_)
     | Config(_) => None
     };
+
+  let tutorial_reference_of = editors =>
+    Option.bind(
+      tutorial_lesson(editors),
+      ~f=TutorialReferencePanel.of_lesson,
+    );
+
+  let sync_lesson = (~from: t, editors) =>
+    TutorialSlideInit.maybe_apply_on_change(
+      ~autoprobe=from.globals.settings.autoprobe_mode,
+      tutorial_lesson(editors),
+    );
 
   /* The page itself if nothing changes, so that undo gives back the very
      state it was taken from. */
@@ -585,19 +593,20 @@ module Update = {
       selection:
         Editors.Selection.clamp(~selection=model.selection, model.editors),
     };
-    /* Synchronize after every update, including startup and mode changes.
-       Only Probes lessons apply overrides; leaving restores user settings. */
-    let lesson =
-      switch (model.editors) {
-      | Tutorial(t) => Some(TutorialsMode.Model.get_current(t).editors)
-      | _ => None
-      };
-    TutorialSlideInit.maybe_apply_on_change(
-      ~autoprobe=model.globals.settings.autoprobe_mode,
-      ~set_autoprobe=m => schedule_action(Globals(Set(SetAutoprobe(m)))),
-      lesson,
-    );
-    model;
+    /* Scheduling a second settings action would add an undo step and
+       discard redo on the way into or out of a lesson. */
+    switch (Model.sync_lesson(~from=model, model.editors)) {
+    | None => model
+    | Some(mode) =>
+      update_model(
+        ~import_log,
+        ~get_log_and,
+        ~schedule_action,
+        Globals(Set(SetAutoprobe(mode))),
+        model,
+      ).
+        model
+    };
   };
 
   let calculate =

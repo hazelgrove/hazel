@@ -21,6 +21,52 @@ module Model = {
     | Config(_) => Config
     | Tutorial(_) => Tutorial;
 
+  /* Returning to a mode reloads only the visible slide. Keep the live
+     selection and any newly opened editors, but don't let placeholders
+     erase work that a later Undo or Redo must put back in the store.
+     Both models are at the same point in history: adding, removing or
+     renaming a slide would itself have been an edit. Only another tab can
+     have changed the list in the store meanwhile. Then the live one stays. */
+  let resume = (~saved: t, live: t): option(t) => {
+    let fill = (before, now, ~f) =>
+      switch (List.map2(before, now, ~f)) {
+      | Ok(filled) => filled
+      | Unequal_lengths => now
+      };
+    let slides = (before: ScratchMode.Model.t, now: ScratchMode.Model.t) => {
+      ...now,
+      scratchpads:
+        fill(before.scratchpads, now.scratchpads, ~f=(old, slide) =>
+          slide.dormant && String.equal(old.name, slide.name) ? old : slide
+        ),
+    };
+    switch (saved, live) {
+    | (Scratch(old), Scratch(now)) => Some(Scratch(slides(old, now)))
+    | (Documentation(old), Documentation(now)) =>
+      Some(Documentation(slides(old, now)))
+    | (Tutorial(old), Tutorial(now)) =>
+      let exercises =
+        fill(old.exercises, now.exercises, ~f=(before, lesson) =>
+          Lazy.is_val(lesson.model) ? lesson : before
+        );
+      Some(
+        Tutorial({
+          ...now,
+          exercises,
+        }),
+      );
+    | (Exercises(_), Exercises(_))
+    | (Config(_), Config(_)) => Some(live)
+    /* Each same-mode pair is handled above. A different mode can never
+       provide the editors for the saved mode. */
+    | (
+        Scratch(_) | Documentation(_) | Tutorial(_) | Exercises(_) | Config(_),
+        _,
+      ) =>
+      None
+    };
+  };
+
   let mode_string: t => string =
     fun
     | Scratch(_) => "Scratch"
@@ -422,13 +468,24 @@ module Update = {
     | (Exercises(_), Config(_))
     | (Exercises(_), Tutorial(_))
     | (Exercises(_), Documentation(_))
-    | (Configuration(_), _) => model |> raise_invalid_action
+    | (Configuration(_), Scratch(_))
+    | (Configuration(_), Documentation(_))
+    | (Configuration(_), Tutorial(_))
+    | (Configuration(_), Exercises(_)) => model |> raise_invalid_action
     | (SwitchMode(Scratch), Scratch(_))
     | (SwitchMode(Documentation), Documentation(_))
     | (SwitchMode(Config), Config(_))
     | (SwitchMode(Exercises), Exercises(_)) => model |> return_quiet
     | (SwitchMode(Tutorial), Tutorial(_)) => model |> raise_invalid_action
-    | (SwitchMode(mode), _) =>
+    /* Switching modes is navigation, like switching slides within a mode,
+       so it is not undoable: recording it would make the first Cmd+Z after
+       opening a slide restore the previous mode's editor instead of undoing
+       an edit. The same goes for ShowConfig below. */
+    | (SwitchMode(mode), Scratch(_))
+    | (SwitchMode(mode), Documentation(_))
+    | (SwitchMode(mode), Tutorial(_))
+    | (SwitchMode(mode), Exercises(_))
+    | (SwitchMode(mode), Config(_)) =>
       WorkerClient.cancel();
       (
         switch (mode) {
@@ -461,20 +518,23 @@ module Update = {
           )
         }
       )
-      |> return;
+      |> return(~historic=false);
     | (ShowConfig(config_type), Config(m)) =>
       let next = ConfigurationMode.Model.switch_config(config_type, m);
       if (next.current != m.current) {
         WorkerClient.cancel();
       };
-      Model.Config(next) |> return;
-    | (ShowConfig(config_type), _) =>
+      Model.Config(next) |> return(~historic=false);
+    | (ShowConfig(config_type), Scratch(_))
+    | (ShowConfig(config_type), Documentation(_))
+    | (ShowConfig(config_type), Tutorial(_))
+    | (ShowConfig(config_type), Exercises(_)) =>
       WorkerClient.cancel();
       let config = Store.load_config(~settings=globals.settings.core);
       Model.Config(
         ConfigurationMode.Model.switch_config(config_type, config),
       )
-      |> return;
+      |> return(~historic=false);
     };
   };
 

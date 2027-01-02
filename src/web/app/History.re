@@ -7,9 +7,15 @@ module Model = {
   type state = Page.Model.t;
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
-  type entry = {
+  type snapshot = {
     state,
     focus: option(Haz3lcore.FocusEffect.snapshot),
+  };
+
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type entry = {
+    target: snapshot,
+    departed: option(snapshot),
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -37,17 +43,86 @@ module Model = {
 module Update = {
   open Updated;
 
-  /* Undo and redo replace the page without Editors.Update.update. */
-  let restore = (~from: Model.state, state: Model.state): Model.state => {
+  let same_mode = (a: Model.state, b: Model.state) =>
+    EditorMode.equal(
+      Editors.Model.mode_of(a.editors),
+      Editors.Model.mode_of(b.editors),
+    );
+
+  /* Normally the live page is the other end of the top edit. Once we
+     leave its mode that page is no longer available. Remember it on
+     the edit itself, even if we visit several modes before returning. */
+  let other_end = (here: Model.snapshot, edit: Model.entry) =>
+    switch (edit.departed) {
+    | None => here
+    | Some(saved) =>
+      switch (
+        Editors.Model.resume(~saved=saved.state.editors, here.state.editors)
+      ) {
+      | None => saved
+      | Some(editors) => {
+          ...here,
+          state: {
+            ...here.state,
+            editors,
+          },
+        }
+      }
+    };
+
+  let leave =
+      (here: Model.snapshot, next, stack: list(Updated.t(Model.entry))) =>
+    switch (stack) {
+    | [x, ...rest] when !same_mode(here.state, next) =>
+      let departed = Some(other_end(here, x.model));
+      [
+        {
+          ...x,
+          model: {
+            ...x.model,
+            departed,
+          },
+        },
+        ...rest,
+      ];
+    | []
+    | [_, ..._] => stack
+    };
+
+  /* Undo and redo bypass Editors.Update. Save the mode we leave, then
+     account for any off-screen slides changed in the mode we restore.
+     Protect the next opposite edit before covering it with this one. */
+  let restore = (here: Model.snapshot, x: Updated.t(Model.entry), stack) => {
+    let state = x.model.target.state;
+    let target = other_end(here, x.model);
+    /* Even the same editor can have a request for different code, for
+       example after leaving its mode and returning before Redo. */
+    WorkerClient.cancel();
+    Haz3lcore.FocusEffect.restore(x.model.target.focus);
     SampleAnchor.restore_focus();
-    Editors.Store.save_left(~from=from.editors, state.editors);
-    Page.Model.keep_environment(~from, state);
+    Editors.Store.save_left(~from=here.state.editors, state.editors);
+    if (!same_mode(here.state, target.state)) {
+      Editors.Store.save_left(~from=target.state.editors, state.editors);
+    };
+    /* Keep lesson bookkeeping and sample settings in sync. The snapshot
+       already has the Auto Probe choice, including any manual change. */
+    ignore(Page.Model.sync_lesson(~from=here.state, state.editors));
+    let current = Page.Model.keep_environment(~from=here.state, state);
+    let reverse = {
+      ...x,
+      model:
+        Model.{
+          target,
+          departed: None,
+        },
+    };
+    (current, [reverse, ...leave(here, state, stack)]);
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Page.Update.t;
 
-  let navigate = (~focus, ~undo, model: Model.t) => {
+  let navigate = (~here: Model.snapshot, ~undo: bool, model: Model.t) => {
     let (source, destination) =
       undo
         ? (model.undo_stack, model.redo_stack)
@@ -56,22 +131,8 @@ module Update = {
     | [] =>
       print_endline(undo ? "Cannot undo" : "Cannot redo");
       model |> Updated.raise_invalid_action;
-    | [{ model: entry, _ } as x, ...rest] =>
-      WorkerClient.cancel();
-      Haz3lcore.FocusEffect.restore(entry.focus);
-      let current = restore(~from=model.current, entry.state);
-      let left =
-        Model.{
-          state: model.current,
-          focus,
-        };
-      let destination = [
-        {
-          ...x,
-          model: left,
-        },
-        ...destination,
-      ];
+    | [x, ...rest] =>
+      let (current, destination) = restore(here, x, destination);
       {
         ...x,
         model:
@@ -94,10 +155,14 @@ module Update = {
         model: Model.t,
       )
       : Updated.t(Model.t) => {
-    let focus = Haz3lcore.FocusEffect.capture();
+    let here =
+      Model.{
+        state: model.current,
+        focus: Haz3lcore.FocusEffect.capture(),
+      };
     switch (action) {
-    | Globals(Undo) => navigate(~focus, ~undo=true, model)
-    | Globals(Redo) => navigate(~focus, ~undo=false, model)
+    | Globals(Undo) => navigate(~here, ~undo=true, model)
+    | Globals(Redo) => navigate(~here, ~undo=false, model)
     /* Undo and redo restore snapshots. All other actions go through Page,
        which tells us whether to record the previous state. */
     | action =>
@@ -129,8 +194,8 @@ module Update = {
               ...updated,
               model:
                 Model.{
-                  state: model.current,
-                  focus,
+                  target: here,
+                  departed: None,
                 },
             },
             ...model.undo_stack,
@@ -150,9 +215,10 @@ module Update = {
             redo_stack: [],
           };
         } else {
-          {
-            ...model,
+          Model.{
             current,
+            undo_stack: leave(here, current, model.undo_stack),
+            redo_stack: leave(here, current, model.redo_stack),
           };
         }
       };
