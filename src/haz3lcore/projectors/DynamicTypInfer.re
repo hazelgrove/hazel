@@ -18,15 +18,29 @@ let type_of_sample = (~ctx: Ctx.t, sample: Sample.t): option(Typ.t) => {
      );
 };
 
+/* Keep the met type's identity stable across redraws while the samples and
+   context are unchanged, so TypeOutlineView's fold state survives redraws. */
+let inferred:
+  Util.PhysMemo.t(list(Sample.t), Util.PhysMemo.t(Ctx.t, option(Typ.t))) =
+  Util.PhysMemo.create();
+
 let dynamic_typ_of_samples =
     (~ctx: Ctx.t, samples: list(Sample.t)): option(Typ.t) =>
   switch (samples) {
   /* Nothing was observed. Meeting no types would report Unknown, which reads
      as runtime having found the type to be `?`. */
   | [] => None
-  | _ =>
-    Option.bind(
-      List.map(~f=type_of_sample(~ctx), samples) |> Option.all,
-      ~f=Typ.meet_all(~empty=Typ.fresh(Unknown(Internal)), ctx),
-    )
+  | [_, ..._] =>
+    let by_ctx =
+      Util.PhysMemo.find_or_add(
+        inferred,
+        samples,
+        ~compute=Util.PhysMemo.create,
+      );
+    Util.PhysMemo.find_or_add(by_ctx, ctx, ~compute=() =>
+      Option.bind(
+        List.map(~f=type_of_sample(~ctx), samples) |> Option.all,
+        ~f=Typ.meet_all(~empty=Typ.fresh(Unknown(Internal)), ctx),
+      )
+    );
   };

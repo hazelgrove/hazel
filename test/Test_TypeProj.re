@@ -1137,6 +1137,90 @@ let tests = (
       },
     ),
     test_case(
+      "dynamic type outline stays open across redraw",
+      `Quick,
+      () => {
+        let tuple = i0 =>
+          "("
+          ++ (
+            List.init(20, ~f=i => string_of_int(i + i0))
+            |> String.concat(~sep=", ")
+          )
+          ++ ")";
+        List.iter(
+          [
+            (
+              "tuple sample",
+              "(…)",
+              "Int",
+              "let f = fun x -> ^^statics(x) in f(" ++ tuple(0) ++ ")",
+            ),
+            (
+              "two samples with different written types",
+              "(…)",
+              "Int",
+              "let f = fun x -> ^^statics(x) in (f((1, ?, "
+              ++ (
+                List.init(18, ~f=string_of_int) |> String.concat(~sep=", ")
+              )
+              ++ ")), f((?, 1, "
+              ++ (
+                List.init(18, ~f=string_of_int) |> String.concat(~sep=", ")
+              )
+              ++ ")))",
+            ),
+          ],
+          ~f=((label, closed, opened_prefix, code)) => {
+            let (probes, statics) =
+              Test_DynamicTypInfer.evaluate_probes(code);
+            let (id, samples) =
+              switch (Id.Map.to_alist(probes)) {
+              | [(id, [_, ..._] as samples)] => (id, samples)
+              /* Each program has one probe that records at least one sample. */
+              | _ => fail(label ++ ": expected one probe with samples")
+              };
+            let info = Statics.Map.lookup(id, statics) |> Option.value_exn;
+            let globals = {
+              ...settings(false),
+              inject_global:
+                fun
+                | Redraw => Ui_effect.Ignore
+                /* Only Redraw is expected when toggling an outline fold. */
+                | _ => fail("a fold only requests a redraw"),
+            };
+            let dynamics: Language.Dynamics.Info.t = {
+              samples,
+              sample_focus: Sample.Focus.init,
+              pinned_interval: None,
+            };
+            let draw = () =>
+              cached_offside(~globals, ~model="Dynamic", ~dynamics, info);
+            let rows = () =>
+              H.select(draw(), ~selector=".fold-row")
+              |> List.map(~f=Test_ContextInspector.text);
+            Web.ProjectorView.ViewCache.clear();
+            check(
+              list(string),
+              label ++ ": starts closed",
+              [closed],
+              rows(),
+            );
+            Test_ProbeDrawer.click_fold(draw(), "");
+            check(
+              bool,
+              label ++ ": stays open after redraw",
+              true,
+              List.exists(
+                rows(),
+                ~f=String.is_prefix(~prefix=opened_prefix),
+              ),
+            );
+            Web.ProjectorView.ViewCache.clear();
+          },
+        );
+      },
+    ),
+    test_case(
       "debug sidebar groups InfoPat fields together",
       `Quick,
       () => {
