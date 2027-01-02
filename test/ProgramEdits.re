@@ -18,7 +18,7 @@ let at_place = (index: int, visit: (unit => bool) => Exp.t): option(Exp.t) => {
     });
   };
   ignore(edit_at(-1));
-  count^ > 0 ? Some(edit_at(index mod count^)) : None;
+  count^ > 0 ? Some(edit_at(index % count^)) : None;
 };
 
 /* At a place where `change` applies, which it does where it gives something */
@@ -351,6 +351,22 @@ let spell_out_type = (index, exp: Exp.t): option(Exp.t) => {
     Exp.map_term(~f_typ=change_if(is_here, meant), exp)
   );
 };
+
+/* Unlike Number, this always changes the chosen integer, even a 10. */
+let increment_integer = (index, exp) =>
+  change_exp(
+    index,
+    e =>
+      switch (e.term) {
+      | Atom(Int(n)) =>
+        Some({
+          ...e,
+          term: Atom(Int(Bigint.(n + of_int(1)))),
+        })
+      | _ => None
+      },
+    exp,
+  );
 
 /* Edit a number or a pattern literal, inside or outside derivation terms. */
 let edit_number = (index, ~quoted: bool, exp: Exp.t): option(Exp.t) => {

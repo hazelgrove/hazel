@@ -153,6 +153,9 @@ let hidden_law:
 /* Read, printed over several lines, and shrunk */
 let arb: options => QCheck.arbitrary(Exp.t);
 
+/* Also draw arbitrary syntax, including ill-typed expressions and loose rules. */
+let arb_for_elaboration: (~quick: bool) => QCheck.arbitrary(Exp.t);
+
 /* A type and two expressions of it, after `types`, which declares sums and
    aliases, some of them in a module: mostly the type, or a part of it, is named
    by one. A module brings no constructors into scope, so there `value` is

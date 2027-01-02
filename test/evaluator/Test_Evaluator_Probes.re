@@ -26,9 +26,9 @@ let format_sample_value = (value: Exp.t): string => {
 };
 
 /* Get probe samples organized by line number.
- * Returns a map from line number to list of formatted sample values.
+ * Returns a map from line number to list of sample values.
  * Uses TermData to look up probe positions. */
-let get_samples_by_line = (code: string): IntMap.t(list(string)) => {
+let get_samples_by_line = (code: string) => {
   /* Parse to zipper */
   switch (Parser.to_zipper(~root=Exp, code)) {
   | None => fail("Failed to parse: " ++ code)
@@ -69,10 +69,7 @@ let get_samples_by_line = (code: string): IntMap.t(list(string)) => {
         switch (TermData.extreme_measures(id, term_data, measured)) {
         | None => fail("probe has no source location in " ++ code)
         | Some((start, _)) =>
-          let values =
-            List.map(samples, ~f=(s: Sample.t) =>
-              format_sample_value(s.value)
-            );
+          let values = List.map(samples, ~f=(s: Sample.t) => s.value);
           let existing =
             IntMap.find_opt(start.row, acc) |> Option.value(~default=[]);
           IntMap.add(start.row, existing @ values, acc);
@@ -104,12 +101,32 @@ let check_rows = (testable, observe, name, code, expected) =>
     },
   );
 
-let probe_line_test = check_rows(list(string), Fn.id);
+let probe_line_test =
+  check_rows(list(string), List.map(~f=format_sample_value));
 let probe_count_test = check_rows(int, List.length);
 
 /* ===== Test Groups ===== */
 
+let binding_probe = (name, code, is_value) =>
+  check_rows(
+    list(bool),
+    List.map(~f=ValueChecker.is_value),
+    name,
+    code,
+    [(0, [is_value])],
+  );
+
 let basic_tests = [
+  binding_probe(
+    "A use of a recursive function is a value",
+    "let f = fun x -> f(x) in ^^probe(f)",
+    true,
+  ),
+  binding_probe(
+    "A conditional using a bound variable is stuck on its guard",
+    "let y = 1 in ^^probe(if ? then y else 2)",
+    false,
+  ),
   probe_line_test(
     "Simple arithmetic probe",
     {|let x = ^^probe(1 + 2) in x|},

@@ -598,6 +598,35 @@ fun n -> if n == 0 then false else even(n - 1))) in even(1)|},
         );
       },
     ),
+    test_case(
+      "Unrolling a recursive call preserves each fixpoint binder's annotation",
+      `Quick,
+      () => {
+        let seen = ref(false);
+        let rec go = (left, e) => {
+          Test_Statics_Prelude.iter_exp(
+            e =>
+              switch (e.term) {
+              | FixF({ term: Asc(_), _ }, _, _) =>
+                if (left < 10) {
+                  seen := true;
+                }
+              | FixF(_) =>
+                fail(
+                  "unannotated fixpoint in " ++ QCheck_Util.show_core_exp(e),
+                )
+              | _ => ()
+              },
+            e,
+          );
+          if (left > 0) {
+            Option.iter(single_step(e), ~f=next => go(left - 1, next));
+          };
+        };
+        go(10, elaborate(parse_exp("let f = fun _ -> f in f(1)")));
+        check(bool, "saw an annotated fixpoint after stepping", true, seen^);
+      },
+    ),
     /* A recursive call runs under the function's own environment, not the
        caller's: the inner `z = 100` must not reach the body's `z`. */
     test_case(

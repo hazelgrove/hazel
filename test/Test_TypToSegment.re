@@ -570,84 +570,72 @@ let unprinted_ids = (ty: Typ.t): Id.Set.t => {
   Id.Set.of_list(ids^);
 };
 
-/* The full grammar reaches more forms but often draws a leaf. Mix in the
-   nested types that exercise parentheses and ids below the root. */
-let printed_types = depth =>
-  closed(
-    QCheck.oneof([
-      QCheck_Util.arb_typ(~minimal_idents=false, depth),
-      QCheck_Util.arb_typ_full(),
-    ]),
-  );
+let printed_types = closed(QCheck_Util.arb_typ_full());
 
-let quick_types =
-  closed(
-    QCheck.oneof([
-      QCheck_Util.arb_typ(~minimal_idents=false, 5),
-      QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ()),
-    ]),
-  );
+let quick_types = closed(QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ()));
 
 /* SOUNDNESS. Every id in the set must appear somewhere in the segment. An id that
    appears nowhere describes nothing, and means the dynamic_ids and the segment were
    computed from different types. */
-let qcheck_dynamic_ids_are_emitted =
+let qcheck_dynamic_ids_are_emitted = {
+  let hidden = QuickAndSlow.aim("types with an unprinted single-piece hole");
   QuickAndSlow.law(
+    ~aims=[hidden],
     ~quick=20,
     ~count=300,
-    ~slow_cases=QCheck.pair(printed_types(12), printed_types(12)),
+    ~slow_cases=QCheck.pair(printed_types, printed_types),
     "every dynamic id appears in the printed segment",
     QCheck.pair(quick_types, quick_types),
     ((static_typ, dynamic_typ)) => {
       let { dynamic_ids, emitted, _ } =
         dynamic_ids_and_printed(~static_typ, ~dynamic_typ);
       let unprinted = unprinted_ids(dynamic_typ);
+      if (!Id.Set.is_empty(unprinted)) {
+        QuickAndSlow.reach(hidden);
+      };
       Id.Set.to_list(dynamic_ids)
       |> List.for_all(~f=id =>
            Id.Set.mem(emitted, id) || Id.Set.mem(unprinted, id)
          );
     },
   );
+};
 
-/* COMPLETENESS, in the case that needs no oracle. If statics knew nothing, the
-   whole type came from runtime, and every tile of its print is green. */
-let every_tile_is_green = (dynamic_typ: Typ.t): bool => {
+/* Against a static hole, the whole displayed type comes from runtime
+   unless it too is a hole. Even ?(Void) contributes visible structure. */
+let runtime_colours = dynamic_typ => {
   let { dynamic_ids, tiles, _ } =
     dynamic_ids_and_printed(
       ~static_typ=Typ.fresh(Unknown(Internal)),
       ~dynamic_typ,
     );
-  Id.Set.is_subset(tiles, ~of_=dynamic_ids);
+  Typ.is_unknown(Typ.strip_wrappers(Typ.as_displayed(dynamic_typ)))
+    ? Id.Set.is_empty(dynamic_ids)
+    : Id.Set.is_subset(tiles, ~of_=dynamic_ids);
 };
 
-/* Runtime learned nothing from an unknown type, nor from an application that is
-   one, `(abs t -> ?)(Int)`: nothing there should be green. */
-let rec says_nothing = (typ: Typ.t): bool => {
-  let is_unknown = (typ: Typ.t) =>
-    switch (Typ.term_of(typ)) {
-    | Unknown(_) => true
-    /* A name or a projection says something, whatever it stands for. */
-    | _ => false
-    };
-  switch (Typ.term_of(typ)) {
-  | TypParamAp(_) => is_unknown(Typ.head(Ctx.empty, typ))
-  | Parens(typ) => says_nothing(typ)
-  /* As above. */
-  | _ => is_unknown(typ)
-  };
-};
-
-let qcheck_fully_dynamic_colours_everything =
+let qcheck_runtime_colours =
   QuickAndSlow.law(
     ~quick=20,
     ~count=300,
-    ~slow_cases=printed_types(12),
-    "a wholly runtime-derived type has every tile green",
+    ~slow_cases=printed_types,
+    "runtime_colours: only new type information is green",
     quick_types,
-    dynamic_typ => {
-      QCheck.assume(!says_nothing(dynamic_typ));
-      every_tile_is_green(dynamic_typ);
-    },
+    runtime_colours,
+  );
+
+let runtime_colours_reduced_apps_test =
+  test_case("applications that display as unknown colour nothing", `Quick, () =>
+    List.iter(
+      [
+        "(abs a -> ?)(Int)",
+        "(abs a -> ^w^)(Int)",
+        "(abs a -> a)(^w^)",
+        "?(Void)",
+      ],
+      ~f=src =>
+      check(bool, src, true, runtime_colours(typ(src)))
+    )
   );
 
 /* A type runtime merely confirmed has nothing to colour. */
@@ -655,7 +643,7 @@ let qcheck_identical_colours_nothing =
   QuickAndSlow.law(
     ~quick=20,
     ~count=300,
-    ~slow_cases=printed_types(12),
+    ~slow_cases=printed_types,
     "a type identical to the static one dynamic_ids nothing",
     quick_types,
     typ => {
@@ -689,7 +677,7 @@ let qcheck_prepared_ids_are_sufficient =
   QuickAndSlow.law(
     ~quick=30,
     ~count=500,
-    ~slow_cases=printed_types(20),
+    ~slow_cases=printed_types,
     "a prepared type carries every id printing it consumes",
     quick_types,
     typ =>
@@ -1398,6 +1386,7 @@ let tests = [
       labeled_singleton_sum_entry_ids_emitted,
       repeated_written_parens_kept,
       repeated_incomplete_type_keeps_masks,
+      runtime_colours_reduced_apps_test,
       test_case(
         "closed shrink candidates contain no open signatures",
         `Quick,
@@ -1421,7 +1410,7 @@ let tests = [
               ignore(
                 dynamic_ids_and_printed(~static_typ=cand, ~dynamic_typ=cand),
               );
-              ignore(says_nothing(cand));
+              check(bool, "runtime colours", true, runtime_colours(cand));
             },
           );
           check(bool, "produced shrink candidates", true, count^ > 0);
@@ -1429,7 +1418,7 @@ let tests = [
       ),
     ]
     @ qcheck_dynamic_ids_are_emitted
-    @ qcheck_fully_dynamic_colours_everything
+    @ qcheck_runtime_colours
     @ qcheck_identical_colours_nothing
     @ qcheck_prepared_ids_are_sufficient,
   ),
