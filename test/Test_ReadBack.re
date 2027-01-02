@@ -1742,17 +1742,20 @@ let tests = [
           let bad_b =
             Option.value_exn(Typed.read("let x = 1 * 2 in w(1, 2)"));
           /* Build an explicit MultiHole [w, (1, 2)] as evaluation produces. */
-          let with_hole =
+          let with_argument_hole = input =>
             Exp.map_term(
               ~f_exp=
                 (continue, e) =>
                   switch (e.term) {
-                  | Ap(Forward, f, arg) =>
+                  | Ap(Forward, { term: Var("w"), _ } as f, arg) =>
                     Exp.fresh(MultiHole([Exp(f), Exp(arg)]))
+                  /* Only w marks the hole. Walk every other expression
+                     unchanged to keep its spelling in the comparison. */
                   | _ => continue(e)
                   },
-              ok_a,
+              input,
             );
+          let with_hole = with_argument_hole(ok_a);
           check(
             bool,
             "unchanged sibling passes",
@@ -1764,6 +1767,15 @@ let tests = [
             "broken sibling outside hole is caught",
             false,
             same_outside_argument_holes(with_hole, bad_b),
+          );
+          let nullary_a = Option.value_exn(Typed.read("(w (1, 2), f())"));
+          let unit_b = Option.value_exn(Typed.read("(w(1, 2), f(()))"));
+          let nullary_with_hole = with_argument_hole(nullary_a);
+          check(
+            bool,
+            "nullary application vs explicit unit argument is caught",
+            false,
+            same_outside_argument_holes(nullary_with_hole, unit_b),
           );
         },
       ),
