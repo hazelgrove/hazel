@@ -121,18 +121,18 @@ type store_freshness =
 let classify_store =
     (~writer, ~seq, ~base, ~allow_absent, found: option(stamp))
     : store_freshness =>
-  if (Option.equal(stamp_equal, found, base)) {
-    Matches_base;
-  } else {
-    switch (found) {
-    | None => allow_absent ? Own_earlier : Other_newer
-    | Some((w, s)) =>
-      if (String.equal(w, writer)) {
-        s < seq ? Own_earlier : Own_newer;
-      } else {
-        Other_newer;
-      }
-    };
+  switch (found) {
+  | Some((w, s)) when String.equal(w, writer) && s >= seq => Own_newer
+  | None
+  | Some(_) =>
+    if (Option.equal(stamp_equal, found, base)) {
+      Matches_base;
+    } else {
+      switch (found) {
+      | None => allow_absent ? Own_earlier : Other_newer
+      | Some((w, _)) => String.equal(w, writer) ? Own_earlier : Other_newer
+      };
+    }
   };
 
 type reconcile =

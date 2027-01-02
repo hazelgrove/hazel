@@ -1761,6 +1761,37 @@ let taken_cleared_after_autosave = () =>
     Alcotest.(check(int, "clean hide writes no journal", 0, DB.entries()));
   });
 
+/* An aborted earlier list-only batch (e.g. a slide switch) must be recognized
+   as Own_newer and skipped even after a newer list-only batch of the same tab
+   advanced both disk and t.committed to the newer stamp. */
+let retried_list_only_does_not_regress = () =>
+  DB.run(() => {
+    let s1 = DeckHistory.fresh("s1", 0);
+    let s2 = DeckHistory.fresh("s2", 1);
+    let s3 = DeckHistory.fresh("s3", 2);
+    let deck = (idx): SlideDeck.t => {
+      current: idx,
+      slides: [s1, s2, s3],
+    };
+    SlideStore.save_current(~autosave=true, Scratch, deck(0));
+    DB.drain();
+    /* Switch 0 -> 1 aborts. */
+    SlideStore.save_left(Scratch, ~from=deck(0), deck(1));
+    DB.abort();
+    /* Switch 1 -> 2 queues behind it; retry of 0 -> 1 aborts again, then
+       1 -> 2 commits, advancing both disk and t.committed. */
+    SlideStore.save_left(Scratch, ~from=deck(1), deck(2));
+    DB.abort();
+    DB.commit();
+    /* Next flush retries the older aborted 0 -> 1 switch. */
+    HazelDB.kv_batch(() => ());
+    DB.drain();
+    another_tab(() => {
+      let meta = Option.value_exn(SlideStore.load_meta(Scratch));
+      Alcotest.(check(int, "selection stays at s3", 2, meta.current));
+    });
+  });
+
 /* A store written before stamps existed (no stamp headers on any key) must
    open with every slide and setting intact; an edit of one is saved with a
    stamp and read back; a second tab opened before that save cannot undo it. */
@@ -2603,6 +2634,11 @@ let tests = (
       "clean hide after recovered edit and autosave writes no journal",
       `Quick,
       taken_cleared_after_autosave,
+    ),
+    Alcotest.test_case(
+      "retried aborted slide switch does not regress newer switch",
+      `Quick,
+      retried_list_only_does_not_regress,
     ),
     Alcotest.test_case(
       "pre-stamp store opens intact and resists stale tab",
