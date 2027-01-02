@@ -342,8 +342,9 @@ let form = (any: Any.t): Any.t => {
       | Prod(formed_entries) =>
         /* `((?), Int)` is not `(?, Int)`: only a bare `?` leaves its label
            open (TupleEntry.type_claim), so there the parentheses stay. */
+        let same_openness = TupleEntry.both_or_neither_open(entries);
         let entry = (written, formed) =>
-          TupleEntry.both_or_neither_open(written, formed)
+          same_openness(written, formed)
             ? formed : TupleEntry.map(t => rewrap(Parens(t)), formed);
         rewrap(Prod(List.map2_exn(entries, formed_entries, ~f=entry)));
       /* `continue` only goes to the parts, so it is still a Prod. */
