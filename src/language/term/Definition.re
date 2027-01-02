@@ -614,6 +614,7 @@ and after = (s, c, seen) => {
         ...seen.aliases,
       ],
     };
+  /* Only an unapplied non-module alias name extends the leading alias prefix. */
   | _ => {
       ...seen,
       calls,
