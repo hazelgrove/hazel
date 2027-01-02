@@ -575,7 +575,13 @@ let incompatible_import =
       );
     };
     /* A current envelope cannot vouch for the saved actions inside it. */
-    List.iter(["((1 Start))", "((3 (1 Start)))", "((4 (1 Unknown)))"], ~f=log =>
+    List.iter(
+      [
+        "((1 Start))",
+        "((3 (1 Start)))",
+        Printf.sprintf("((%d (1 Unknown)))", ExportFormat.version),
+      ],
+      ~f=log =>
       refuse(
         Export.to_json({
           ...all,
@@ -673,7 +679,15 @@ let saved_log_version =
     FakePage.with_props(
       FakePage.window, [("alert", Js.Unsafe.inject(record))], () =>
       Page.Store.export_submission(
-        ~get_log_and=f => f("((4 (1 Start)) (3 (2 Save)))", page),
+        ~get_log_and=
+          f =>
+            f(
+              Printf.sprintf(
+                "((%d (1 Start)) (3 (2 Save)))",
+                ExportFormat.version,
+              ),
+              page,
+            ),
         ~filename="refused.json",
       )
     );
@@ -681,26 +695,28 @@ let saved_log_version =
     check(bool, "before saving", true, phys_equal(stored, HazelDB.cache^));
   });
 
-/* Upgrading from a pre-versioned database starts a fresh local action log
-   while keeping saved work intact, so a later edit and export succeed. */
-let upgraded_log_allows_export =
+/* Upgrading an older database, whose log Hazel can't read any more, starts a
+   fresh local action log while keeping saved work intact, so a later edit and
+   export succeed. */
+let upgraded_log_allows_export = (~version: int, ~log_table, ~entry) =>
   with_clean_store(() => {
     module Js = Js_of_ocaml.Js;
-    /* Seed an old version-1 database with saved work and one legacy log row. */
+    /* Seed an old database with saved work and one legacy log row. */
     let seed_key = "upgrade-marker";
     let seed_val = "saved-work";
     let fake_idb =
-      Js.Unsafe.eval_string(
-        {|(() => {
+      Js.Unsafe.fun_call(
+        Js.Unsafe.eval_string(
+          {|((version, logTable, entry) => {
           const dbs = new Map();
           const queue = [];
           const enqueue = fn => queue.push(fn);
           const dbFor = name => {
             if (!dbs.has(name)) {
-              const stores = new Map([["kv", new Map([["upgrade-marker", "saved-work"]])], ["log", new Map([["1234", "(1234 Start)"]])]]);
+              const stores = new Map([["kv", new Map([["upgrade-marker", "saved-work"]])], [logTable, new Map([["1234", entry]])]]);
               const names = () => { const a = [...stores.keys()]; return { get length() { return a.length; }, item: i => a[i], contains: k => stores.has(k) }; };
               dbs.set(name, {
-                version: 1,
+                version,
                 stores,
                 get objectStoreNames() { return names(); },
                 createObjectStore(n) { stores.set(n, new Map()); return {}; },
@@ -746,7 +762,13 @@ let upgraded_log_allows_export =
             },
             flush() { while (queue.length) queue.shift()(); },
           };
-        })()|},
+        })|},
+        ),
+        [|
+          Js.Unsafe.inject(version),
+          Js.Unsafe.inject(Js.string(log_table)),
+          Js.Unsafe.inject(Js.string(entry)),
+        |],
       );
     let flush = () => ignore(Js.Unsafe.meth_call(fake_idb, "flush", [||]));
     let downloaded = ref(None);
@@ -814,6 +836,9 @@ let upgraded_log_allows_export =
     check(string, "no export refusal alert", "", alert^);
     check(option(bool), "submission downloaded", Some(true), downloaded^);
   });
+
+/* Version 4 logged a send of the assistant without the request's number. */
+let version_4_send = "(4 (1234 (Editors (Scratch (AgentAction (DispatchSend 00000000-0000-0000-0000-000000000000))))))";
 
 let with_undo_and_redo = () => {
   let m = run_all(open_in(Documentation), [paste, slide(1), paste, undo]);
@@ -1995,7 +2020,19 @@ let tests = (
     quick("check stored actions before exporting", saved_log_version),
     quick(
       "upgrading drops old local log entries while preserving saved work",
-      upgraded_log_allows_export,
+      upgraded_log_allows_export(
+        ~version=1,
+        ~log_table="log",
+        ~entry="(1234 Start)",
+      ),
+    ),
+    quick(
+      "upgrading drops a log with the assistant's former actions",
+      upgraded_log_allows_export(
+        ~version=4,
+        ~log_table="log_v4",
+        ~entry=version_4_send,
+      ),
     ),
     quick("leaving a code exercise", leaving_an_exercise(`Code)),
     quick("leaving a derivation exercise", leaving_an_exercise(`Derivation)),

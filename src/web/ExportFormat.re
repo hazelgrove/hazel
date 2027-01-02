@@ -1,7 +1,7 @@
 open Util;
 
 /* Bump this once for an incompatible change to any downloadable data. */
-let version = 4;
+let version = 5;
 
 let message = "This file was exported by a different version of Hazel and can't be imported.";
 let export_message = "Hazel can't read the saved action log. No submission was downloaded.";
