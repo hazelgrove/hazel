@@ -146,8 +146,8 @@ RERUN = HAZEL_TEST_RERUN="$$(date +%s)-$$$$"
 # checkout that is thrown away.
 
 # No `dune build --profile dev` first: dev is the lax profile (`-warn-error -A`,
-# see the (env) stanzas in src/*/dune), so it caught nothing the release build
-# misses, and runtest builds its own dependencies.
+# dune's default), so it caught nothing the release build misses, and runtest
+# builds its own dependencies.
 ci:
 	$(RERUN) dune build @runtest @test-perf
 
