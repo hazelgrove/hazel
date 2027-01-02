@@ -1320,9 +1320,75 @@ module ConversationLaw = {
 
 let quick = (name, f) => test_case(name, `Quick, f);
 
+/* Another tab can rename a slide or replace one (keeping the same count)
+   while this tab visits another mode. Returning and undoing must keep the
+   live dormant slide rather than overwriting it with the old slot by index. */
+let resume_keeps_renamed_or_replaced_slide =
+  with_clean_store(() => {
+    let confirming = f =>
+      FakePage.with_props(
+        FakePage.window,
+        [
+          (
+            "confirm",
+            Js_of_ocaml.Js.Unsafe.inject(
+              Js_of_ocaml.Js.wrap_callback(_ => Js_of_ocaml.Js._true),
+            ),
+          ),
+        ],
+        f,
+      );
+    let visit_docs = () =>
+      run_all(
+        open_in(Scratch),
+        [
+          Editors(Scratch(AddSlide)),
+          slide(0),
+          paste,
+          slide(1),
+          switch_mode(Documentation),
+        ],
+      );
+    /* Case 1: another tab renames Scratchpad 1 to Renamed. */
+    let tab1 = visit_docs();
+    let tab2 = run(open_in(Scratch), slide(0));
+    let tab2 =
+      answering(["Renamed"], () =>
+        run(tab2, Editors(Scratch(RenameSlide)))
+      );
+    let tab2 = run(tab2, slide(1));
+    Page.Store.save(tab2.current);
+    let redone = run_all(tab1, [switch_mode(Scratch), undo, redo]);
+    check(
+      list(string),
+      "renamed dormant slide stays after undo/redo",
+      ["Renamed", "Scratchpad 2"],
+      ScratchMode.Model.scratchpad_names(scratchpads(redone)),
+    );
+    /* Case 2: another tab deletes Scratchpad 1 and adds a new slide,
+       yielding [Scratchpad 2, Scratchpad 1] with the same length. */
+    HazelDB.kv_clear();
+    let tab1 = visit_docs();
+    let tab2 = run(open_in(Scratch), slide(0));
+    let tab2 = confirming(() => run(tab2, Editors(Scratch(DeleteSlide))));
+    let tab2 = run_all(tab2, [Editors(Scratch(AddSlide)), slide(0)]);
+    Page.Store.save(tab2.current);
+    let redone = run_all(tab1, [switch_mode(Scratch), undo, redo]);
+    check(
+      list(string),
+      "replaced dormant slide stays without duplicating another slide",
+      ["Scratchpad 2", "Scratchpad 1"],
+      ScratchMode.Model.scratchpad_names(scratchpads(redone)),
+    );
+  });
+
 let tests = (
   "SaveLeft",
   [
+    quick(
+      "history keeps live dormant slides renamed or replaced by another tab",
+      resume_keeps_renamed_or_replaced_slide,
+    ),
     quick(
       "history after reopening a mode on another slide or lesson",
       with_clean_store(() => {
