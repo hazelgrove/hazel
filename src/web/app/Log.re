@@ -47,17 +47,3 @@ let update = (action: Page.Update.t, result: Updated.t('a)): unit =>
   if (result.logged) {
     Entry.save(Entry.mk(action));
   };
-
-/* An imported submission already contains the preceding actions. Follow
-   that file through the same reader, before resetting for replay. */
-let read = file => {
-  let entries = data => Export.read(data, (_, entries) => entries);
-  let rec inner = (log: Entry.s, acc: Entry.s) =>
-    switch (log) {
-    | [] => acc
-    | [(_, Globals(FinishImportAll(Some(data)))), ..._] =>
-      inner(List.rev(entries(data)), acc)
-    | [x, ...rest] => inner(rest, [x, ...acc])
-    };
-  inner(List.rev(entries(file)), []);
-};

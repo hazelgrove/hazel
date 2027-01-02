@@ -10,6 +10,8 @@ type all = {
 };
 let to_json: all => Yojson.Safe.t;
 let read: (string, (all, ActionLog.Entry.s) => 'a) => 'a;
+/* Replay starts from the last imported history, followed by later actions. */
+let read_log: string => ActionLog.Entry.s;
 let parse_all: string => (all, Settings.Model.t, ActionLog.Entry.s);
 let mk_all:
   (

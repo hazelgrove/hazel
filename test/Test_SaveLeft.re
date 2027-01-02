@@ -546,10 +546,10 @@ let retry_log =
       bool,
       "same requests in order",
       true,
-      Poly.equal(entries, Log.read(file(log))),
+      Poly.equal(entries, Export.read_log(file(log))),
     );
     check_raises("unreadable action", ExportFormat.Refused, () =>
-      ignore(Log.read(file("((1 UnknownAction))")))
+      ignore(Export.read_log(file("((1 UnknownAction))")))
     );
   });
 
@@ -608,7 +608,12 @@ let saved_log_version =
         log,
       })
       |> Yojson.Safe.to_string;
-    check(bool, "replay", true, Poly.equal(entries, Log.read(file(log))));
+    check(
+      bool,
+      "replay",
+      true,
+      Poly.equal(entries, Export.read_log(file(log))),
+    );
     let nested = earlier => {
       let outer: Log.Entry.s = [
         (0., Save),
@@ -623,12 +628,12 @@ let saved_log_version =
       true,
       Poly.equal(
         entries @ [(3., Page.Update.Refresh)],
-        Log.read(nested(log)),
+        Export.read_log(nested(log)),
       ),
     );
     let incompatible = nested("((3 (1 Start)))");
     check_raises("nested log refused for replay", ExportFormat.Refused, () =>
-      ignore(Log.read(incompatible))
+      ignore(Export.read_log(incompatible))
     );
     let edited = run(open_in(Scratch), paste);
     let before = HazelDB.cache^;
@@ -1817,7 +1822,12 @@ let tests = (
           log,
         })
         |> Yojson.Safe.to_string;
-      check(bool, "same edits", true, Poly.equal(entries, Log.read(file)));
+      check(
+        bool,
+        "same edits",
+        true,
+        Poly.equal(entries, Export.read_log(file)),
+      );
     }),
     quick("log replay preserves retry requests", retry_log),
     quick(
