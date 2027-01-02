@@ -139,6 +139,26 @@ in f(5)|});
     },
   ),
   test_case(
+    "The call_stack names the functions called on the way to a probe",
+    `Quick,
+    () => {
+      let samples =
+        get_all_samples(
+          {|let f = fun x -> ^^probe(x) in
+let g = fun n -> if n == 0 then f(n) else g(n - 1) in
+g(1)|},
+        );
+      check(
+        list(list(option(string))),
+        "innermost first, a recursive function with a +",
+        [[Some("f"), Some("g+"), Some("g+")]],
+        List.map(samples, ~f=s =>
+          List.map(s.call_stack, ~f=(frame: CallStack.frame) => frame.name)
+        ),
+      );
+    },
+  ),
+  test_case(
     "Different calls to same function have different call_stacks",
     `Quick,
     () => {

@@ -76,6 +76,8 @@ let running: options;
    it shows one of the results, chosen at random. */
 let gen: (~one_result: bool=?, options) => QCheck.Gen.t(string);
 let parse: string => Exp.t;
+/* Alternating parity functions e and o, starting with e at the given depth. */
+let mutual_recursion: (~binder: string=?, int) => string;
 /* Read a member equal to 7 by its label, by let or by case. */
 let gen_member_read: QCheck.Gen.t(string);
 
