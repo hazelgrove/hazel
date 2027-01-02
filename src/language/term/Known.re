@@ -40,7 +40,13 @@ let members = ks =>
   | [] => nothing
   | ks => of_parts(Members(ks))
   };
-let result = k => is_nothing(k) ? nothing : of_parts(Result(k));
+let result = (~parameter=?, k) =>
+  is_nothing(k) ? nothing : of_parts(Result(parameter, k));
+let parameter = (k: t) =>
+  switch (k.parts) {
+  | Result(x, _) => x
+  | _ => None
+  };
 let elements = k => is_nothing(k) ? nothing : of_parts(Elements(k));
 
 /* `•.m = •`, `•(P) = •`: a part of a thing that depends on a hole does, too, unless it
@@ -82,7 +88,7 @@ let result_of = (k: t) =>
   part_of(
     k,
     switch (k.parts) {
-    | Result(k) => k
+    | Result(_, k) => k
     | Nothing
     | Entries(_)
     | Members(_)
@@ -134,7 +140,8 @@ let map_through =
     | Members(named) =>
       let (names, ks) = List.unzip(named);
       once(parts, ks, ks => members(List.zip_exn(names, ks)));
-    | Result(k) => once(parts, [k], ks => result(List.hd_exn(ks)))
+    | Result(parameter, k) =>
+      once(parts, [k], ks => result(~parameter?, List.hd_exn(ks)))
     | Elements(k) => once(parts, [k], ks => elements(List.hd_exn(ks)))
     }
   and once = (parts, ks, make) =>

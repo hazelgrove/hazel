@@ -1227,11 +1227,13 @@ let tests = [
         },
       ),
       test_case(
-        "a result that needs the parameter's type",
+        "the parameter type in a named result and in a positional pair",
         `Quick,
         () => {
+          let direct = "fun (m : { type T; let x : T }) -> { type T = m.T; let x = m.x }";
+          check(list(string), direct, [], errors_of(direct));
           reports(
-            "fun (m : { type T; let x : T }) -> { type T = m.T; let x = m.x }",
+            "fun (m : { type T; let x : T }, n : Int) -> { type T = m.T; let x = m.x }",
             "Type m.T is hidden.*poly a -> { type T = a; let x : a } -> a",
           );
           let first = "let first : poly a -> { type T = a; let x : a } -> a = typfun a -> fun m -> m.x in ";

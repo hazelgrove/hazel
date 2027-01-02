@@ -5,6 +5,7 @@ let only_itself = name =>
   ++ Language.BaseAtom.void_token;
 let comparison_stopped = "These two types may be equal. Hazel stopped comparing them. Use one definition for both.";
 let want_path = "A call in a type needs a stable path. Give this argument a name with let first";
+let result_path = "The result type needs this argument’s path. Give the argument a name with let first, or annotate the result with ? where it depends on the argument";
 let constructor_path = "A constructor needs a module path. Give the module a name first.";
 open Language;
 open Poly;
@@ -708,6 +709,7 @@ let exp_mark_to_string =
     | None => "Livelit unbound and not found"
     | Some(_) => "(internal)"
     }
+  | TypWantPath => result_path
   | TypFunApplyArityMismatch({ expected, actual }) =>
     prn(
       "The polymorphic value takes %d type argument%s, got %d",
@@ -721,7 +723,6 @@ let exp_mark_to_string =
   | TypParamApplyNonArrowKind(_)
   | TypParamApplyArityMismatch(_)
   | TypDuplicateConstructor(_)
-  | TypWantPath
   | TypWantTypeFoundAp
   | TypWantProduct(_)
   | ModuleTypeMemberNotFound(_)

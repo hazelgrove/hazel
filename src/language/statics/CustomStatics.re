@@ -902,7 +902,7 @@ let custom_statics_deferred_ap =
       ~casts=
         LabeledTupleStaticsHelpers.ascribe_partial_application(
           ctx,
-          ~ty_out=unknown,
+          ~from=ty => Typ.temp(Arrow(ty, unknown)),
           partial,
         ),
       ~elab_syn_ty,

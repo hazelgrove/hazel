@@ -352,9 +352,15 @@ f@<{ type T; ? }>(1).v + 1|},
         int("0"),
       ),
       row(
-        "in an if, with another module in the other branch",
+        "in an if, with the same module written out in the other branch",
         boxes
         ++ "let a = box@<A.T>(A) in\nlet b = if true then box@<A.T>(A) else box@<A.T>({ type T = A.T; let start = A.start; let next = A.next; let read = A.read }) in\nA.read(a.unwrap(b.wrap(A.start)))",
+        int("0"),
+      ),
+      row(
+        "in an if, with another module in the other branch",
+        boxes
+        ++ "let a = box@<A.T>(A) in\nlet b = if true then box@<A.T>(A) else box@<A.T>({ type T = A.T; let start = A.start; let next = fun x -> x; let read = A.read }) in\nA.read(a.unwrap(b.wrap(A.start)))",
         Errors([
           "b.wrap(A.start): Expecting type a.T but got inconsistent type b.T",
         ]),
@@ -644,17 +650,16 @@ f@<{ type T; ? }>(1).v + 1|},
     ],
   ),
   (
-    "what is left for a function type that names its parameter",
+    "a function type that names its parameter",
     [
       row(
         "a value of the hidden type of a set that the function makes",
         sets
         ++ "let singleton = typfun a -> fun (o : Ord(a)) -> fun (x : a) -> let s = make_set@<a>(o) in s.add(x, s.empty) in\nlet s = make_set@<Int>(IntOrd) in\ns.list(singleton@<Int>(IntOrd)(3))",
-        Errors([
-          /* The local name s can leave. The argument o of the call
-             it names must still be available at the returned function. */
-          "fun (x:a) -> let s = make_set @< a > (o) in s.add(x, s.empty): Type make_set@<a>(o).T is hidden and o goes out of scope here. Return it in a module together with o",
-        ]),
+        Gives({
+          ty: "[Int]",
+          value: "[3]",
+        }),
       ),
       row(
         "the same, given the set",
@@ -1411,7 +1416,8 @@ let argument_identities = {
     "type S={type T; let v:T} in type Arg={let n:Int} in "
     ++ "module A={let n=1} in module B=A in module B2={let n=1} in "
     ++ "let p=(a=A,b=A) in module W={module M=A} in "
-    ++ "let id=fun (m:Arg) -> m in fun (f:Arg -> S) -> ";
+    ++ "let id=fun (m:Arg) -> m in let mk=fun (_:Arg) -> {let n=1} in "
+    ++ "fun (f:Arg -> S) -> ";
   List.map(
     [
       ("B", true, true),
@@ -1424,8 +1430,10 @@ let argument_identities = {
       ("let q=A in q", false, true),
       ("if true then A else A", false, true),
       ("if true then A else B2", false, false),
-      ("(fun m -> m)(A)", false, false),
-      ("id(A)", true, false),
+      ("(fun m -> m)(A)", false, true),
+      ("id(A)", true, true),
+      ("(fun (_:Arg) -> {let n=1})(A)", false, false),
+      ("mk(A)", true, false),
     ],
     ~f=((e, path, same)) =>
     Alcotest.test_case(

@@ -483,6 +483,16 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
                 body,
               );
             Rec(tp, closed) |> rewrap;
+          | Arrow(left, body) when Option.is_some(TypWalk.parameter(left)) =>
+            let (x, node, input) =
+              Option.value_exn(TypWalk.parameter(left));
+            let input = close_in(~scope, ~own, ~known?, ctx, input);
+            let inner = Typ.under_argument(ctx, x, node, input);
+            Arrow(
+              Typ.domain(~written=left, node, input),
+              close_in(~scope, ~own, ~known?, inner, body),
+            )
+            |> rewrap;
           | Poly(tp, body) => Poly(tp, under(tp, body)) |> rewrap
           | TypAbs(tp, body) => TypAbs(tp, under(tp, body)) |> rewrap
           /* Terms as the user wrote them */

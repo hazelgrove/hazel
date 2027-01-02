@@ -30,6 +30,19 @@ let of_var = ({ name, known, _ }: Ctx.var_entry): Known.t => {
   ...known,
   at: Some(Typ.temp(Var(name))),
 };
+/* In the eta question alone an omitted domain can be read at the
+   callee's domain. An explicit annotation stays in the comparison.
+   The projected function supplies the same information in a signature. */
+let at_domain = (ctx, path, typ) =>
+  switch (Typ.term_of(typ)) {
+  | Arrow({ term: Unknown(Internal | SynSwitch), _ }, result) =>
+    open Util.OptUtil.Syntax;
+    let* fn = Typ.path_value_type(ctx, path());
+    let* (input, _) = MatchedTyp.arrow(ctx, fn);
+    Some(Typ.temp(Arrow(input, result)));
+  | _ => None
+  };
+
 let of_literal = (a: Atom.t) => Known.at(Typ.temp(Path(Literal(a))));
 
 let member = (e: Known.t, name) => {
@@ -47,32 +60,38 @@ let member = (e: Known.t, name) => {
 };
 
 /* `τ/P` for what a function gives, where `P(•) = •`, and `P@<τ̄> = •` for a `?` in a τᵢ. */
-let given = (ctx, fn, path): Known.t => {
-  let result = Known.result_of(fn);
-  Option.is_some(here(ctx, result))
-    ? result
-    : {
+let given = (ctx, result, path: option(Typ.t)): Known.t => {
+  switch (here(ctx, result), path) {
+  | (Some(shorter), Some({ term: Path(Call(_)), _ } as call)) => {
+      ...result,
+      at: Some(Typ.with_spelling(call, shorter)),
+    }
+  | (Some(_), _) => result
+  | (None, _) => {
       ...result,
       at:
         Option.map(path, ~f=by_first_name(ctx))
         |> Option.exists(~f=Known.is_a_hole)
           ? Known.hole.at : path,
-    };
+    }
+  };
 };
 /* The argument has already been checked. Its entries and their types
    are in parameter order, with the labels inferred there. */
-let call = (ctx, fn: Known.t, ty, arg: Known.t) =>
+let call = (ctx, fn: Known.t, argument) => {
+  let result = Typ.known_result(argument, fn);
   given(
     ctx,
-    fn,
-    Option.map2(fn.at, Definition.argument(ctx, ty, arg), ~f=(p, q) =>
-      Typ.temp(Path(Call(p, q)))
+    result,
+    Option.map2(fn.at, argument, ~f=(p, q) =>
+      Typ.temp(Path(Call(p, Typ.argument_path(q))))
     ),
   );
+};
 let instantiate = (ctx, fn: Known.t, ty) =>
   given(
     ctx,
-    fn,
+    Known.result_of(fn),
     Option.map(fn.at, ~f=p => Typ.temp(Path(Instantiate(p, ty)))),
   );
 
@@ -84,7 +103,13 @@ let entries_of = (ctx, ty) =>
   };
 let result_in = (ctx, ty) =>
   switch (Typ.term_of(Typ.head(ctx, ty))) {
-  | Arrow(_, ty) => Some((ctx, ty))
+  | Arrow(left, ty) =>
+    let inner =
+      switch (TypWalk.parameter(left)) {
+      | Some((x, node, input)) => Typ.under_argument(ctx, x, node, input)
+      | None => ctx
+      };
+    Some((inner, ty));
   | Poly(params, ty) =>
     let (ctx, _, ty) = Typ.under_binder(ctx, params, ty);
     Some((ctx, ty));
@@ -150,7 +175,25 @@ let own_parts =
       )
     | None => Known.nothing
     }
-  | Result(_) => one(Known.result, result_in, Known.result_of)
+  | Result(parameter, _) =>
+    switch (Typ.term_of(Typ.head(ctx, ty)), parameter) {
+    | (Arrow(left, body), Some(x)) =>
+      let (x, node, input) =
+        Option.value(
+          TypWalk.parameter(left),
+          ~default=(x, Typ.temp(Var(x)), left),
+        );
+      let inner = Typ.under_argument(ctx, x, node, input);
+      Known.result(
+        ~parameter=x,
+        f(
+          inner,
+          body,
+          Typ.known_result(Some(Typ.at_argument(inner, node))),
+        ),
+      );
+    | _ => one(k => Known.result(k), result_in, Known.result_of)
+    }
   | Elements(_) => one(Known.elements, element_in, Known.element_of)
   /* The members are parts of the module itself. */
   | Members(_)
@@ -198,13 +241,26 @@ let rec ascribed = (ctx, ty, k: Known.t): Known.t => {
   };
 };
 
-let exported = (entries: list((string, Ctx.var_entry))) =>
+type export = ((string, Known.t), option(Typ.t));
+let exported =
+    (
+      private_members: Ctx.TyVarMap.t(Known.t),
+      entries: list((string, Ctx.var_entry)),
+    ) =>
   List.map(
     entries,
     ~f=((label, entry)) => {
       let known =
         Option.is_none(entry.known.at) ? of_var(entry) : entry.known;
-      (label, Typ.resolved(~this=Typ.temp(Var(entry.name)), known));
+      let source =
+        Option.value(
+          Ctx.TyVarMap.find(private_members, entry.name),
+          ~default=entry.known,
+        );
+      (
+        (label, Typ.resolved(~this=Typ.temp(Var(entry.name)), known)),
+        source.at,
+      );
     },
   );
 
@@ -246,6 +302,93 @@ let first_of = (~is: 'a => choice, ~name: 'a => Typ.t, candidates) =>
     | Open => Some(hole)
     }
   );
+
+/* The whole of a module written out can be its source. Each value
+   must be the corresponding projection. The full signatures, including
+   the type equations at that path, must fit in argument mode. */
+let module_path =
+    (ctx, ~holes: Sig.holes, exports: list(export), items, typ, k: Known.t) => {
+  let fits = parent =>
+    switch (Typ.path_value_type(ctx, parent)) {
+    | None => Is_not
+    | Some(given) =>
+      let check = ty => {
+        let (fit, used) =
+          Compare.fits(
+            ~seal=false,
+            ~projections=true,
+            ~holes,
+            ctx,
+            Known.at(parent),
+            ty,
+            given,
+          );
+        Compare.does_fit(fit) ? Lazy.force(used) ? Open : Is : Is_not;
+      };
+      switch (check(typ)) {
+      | Open =>
+        let items =
+          Sig.map_values(items, ~f=(label, ty) =>
+            at_domain(
+              ctx,
+              () => Typ.project(~last=ModuleStep, parent, [label]),
+              ty,
+            )
+          );
+        check(Typ.temp(Sig(Closed(ClosedSig.of_items(items)))));
+      | is => is
+      };
+    };
+  let rec check = (parent, open_, rest: list(export)) =>
+    switch (rest) {
+    | [(_, Some(p)), ...rest] when Known.is_a_hole(p) =>
+      check(parent, true, rest)
+    | [((name, _), Some(source)), ...rest] =>
+      let spelling = Typ.written_spelling(ctx, source);
+      switch (Typ.term_of(spelling)) {
+      | Path(Select(p, ModuleStep, { term: Label(label), _ }))
+          when
+            String.equal(name, label)
+            && !TypWalk.holds_this(p)
+            && is_bound(ctx, p) =>
+        let q =
+          Option.value_or_thunk(parent, ~default=() => by_first_name(ctx, p));
+        let projection =
+          phys_equal(source, spelling)
+            ? Is : choice_of(Compare.paths(ctx, source, spelling));
+        switch (
+          and_(projection, () =>
+            Option.is_none(parent)
+              ? Is : choice_of(Compare.paths(ctx, p, q))
+          )
+        ) {
+        | Is_not => None
+        | Is => check(Some(q), open_, rest)
+        | Open => check(Some(q), true, rest)
+        };
+      | _ => None
+      };
+    | [_, ..._] => None
+    | [] =>
+      switch (parent) {
+      | None => open_ ? Some(hole) : None
+      | Some(p) =>
+        first_of(
+          ~is=q => and_(open_ ? Open : Is, () => fits(q)),
+          ~name=Fn.id,
+          [p],
+        )
+      }
+    };
+  let at =
+    List.length(exports)
+    == List.length(Sig.value_names(Sig.members(items)))
+      ? check(None, holes.values || holes.types, exports) : None;
+  {
+    ...k,
+    at,
+  };
+};
 
 type place = Known.place;
 let compare_places = Known.compare_places;
@@ -490,6 +633,79 @@ let from_inside = (ctx, ~ana) => {
   let outside =
     lazy(with_ended_in(ended_in_scope_of(Ctx.type_scope(ctx)), [ana]));
   List.filter(~f=x => !Ctx.TyVarMap.mem(Lazy.force(outside), x));
+};
+
+/* Deferring arguments makes a function too. Only the parts of its
+   result that still name the parameter need it at the next call. */
+let function_result = (~bound, returned) => {
+  let bound =
+    Option.filter(bound, ~f=x =>
+      List.mem(
+        TypWalk.mentioned_vars_in_known(returned),
+        x,
+        ~equal=TyVar.equal,
+      )
+    );
+  Known.result(~parameter=?bound, returned);
+};
+
+/* A function has the path of the function it calls exactly where the
+   two give equal paths at a fresh argument. The callee must be outside. */
+let function_path =
+    (
+      ~outer,
+      ~inner,
+      ~pat,
+      ~parameter,
+      ~input,
+      ~typ,
+      ~bound,
+      ~body: Known.t,
+      returned,
+    ) => {
+  let known = function_result(~bound, returned);
+  let candidate =
+    Option.bind(body.at, ~f=result =>
+      switch (Typ.term_of(Typ.written_spelling(inner, result))) {
+      | Path(Call(f, _)) => Some(f)
+      | _ => None
+      }
+    );
+  switch (candidate, body.at) {
+  /* Filling this hole may supply the forwarded path. */
+  | _ when Known.is_hole(body) => {
+      ...known,
+      at: Known.hole.at,
+    }
+  | (Some(f), Some(result))
+      when
+        is_bound(outer, f)
+        && List.is_empty(
+             from_inside(outer, ~ana=typ, names(TypWalk.hidden_in(f))),
+           ) =>
+    let typ =
+      switch (Pat.strip_wrappers(pat).term) {
+      | Var(_) => Option.value(at_domain(inner, () => f, typ), ~default=typ)
+      | _ => typ
+      };
+    switch (Definition.argument(inner, input, parameter())) {
+    | Some(argument) =>
+      switch (Compare.eta(inner, ~parameter=argument, ~body=result, ~typ, f)) {
+      | Yes(holes) when !Lazy.force(holes) => {
+          ...known,
+          at: Some(f),
+        }
+      | Yes(_) => {
+          ...known,
+          at: Known.hole.at,
+        }
+      | No
+      | Stopped => known
+      }
+    | None => known
+    };
+  | _ => known
+  };
 };
 
 /* A vector, as the start of a path. */
@@ -1475,8 +1691,24 @@ type ending = {
   known: Known.t,
 };
 
+let needed_names = (scope, ty) => {
+  let s = Definition.scope(scope);
+  Definition.needs(s, Definition.of_typ(s, ty))
+  |> List.filter_map(~f=({ what, _ }: Definition.need) =>
+       switch (what) {
+       | A_name(x) => Some(x)
+       | An_unknown(_)
+       | Of_nobody => None
+       }
+     );
+};
+/* Let a returned member name the parameter where it can. What is
+   still needed may refer to the parameter itself. The same binder is
+   available in known paths, even when the type needs no such name. */
 let result =
     (
+      ~argument=?,
+      ~leave=Fn.id,
       ~ctx,
       ~inner=ctx,
       ~only_type,
@@ -1486,6 +1718,21 @@ let result =
       k: Known.t,
     )
     : ending => {
+  /* The type can name an argument by an exported member. Only that
+     question needs its hidden name. In known paths the name is still
+     bound, so keep them as they stood at the end of the body. */
+  let closed = lazy(leave(k));
+  let is_argument = name => Option.exists(argument, ~f=TyVar.equal(name));
+  let restore =
+    lazy(
+      TypWalk.map_roots(path =>
+        switch (path.term) {
+        | Path(Hidden({ name, _ })) when is_argument(name) =>
+          Typ.temp(Var(name))
+        | _ => path
+        }
+      )
+    );
   let from_inside = from_inside(inner, ~ana);
   let own_in = tys =>
     List.concat_map(tys, ~f=TypWalk.hidden_in) |> names |> from_inside;
@@ -1495,23 +1742,14 @@ let result =
       (ty, None);
     } else {
       let (in_type, _, lost) = naming(ctx, ~own, ());
-      let { scope, _ } as part = part_in(ctx, ty, k);
+      let { scope, _ } as part = part_in(ctx, ty, Lazy.force(closed));
       let ty = in_type(part, ty);
-      let needed = {
-        let s = Definition.scope(scope);
-        Definition.needs(s, Definition.of_typ(s, ty))
-        |> List.filter_map(~f=({ what, _ }: Definition.need) =>
-             switch (what) {
-             | A_name(x) => Some(x)
-             | An_unknown(_)
-             | Of_nobody => None
-             }
-           );
-      };
+      let needed = needed_names(scope, ty);
       let is_needed = path =>
         names(TypWalk.hidden_in(path))
         |> List.find(~f=x =>
-             List.mem(own, x, ~equal=TyVar.equal)
+             !is_argument(x)
+             && List.mem(own, x, ~equal=TyVar.equal)
              && List.mem(needed, x, ~equal=TyVar.equal)
            )
         |> Option.map(~f=owner =>
@@ -1520,6 +1758,8 @@ let result =
                owner,
              }
            );
+      let ty =
+        List.exists(needed, ~f=is_argument) ? Lazy.force(restore, ty) : ty;
       (
         forget(~left?, scope, ~is_gone=speaks_of(own), ty),
         List.find_map(List.rev(lost^), ~f=is_needed),
@@ -1571,6 +1811,7 @@ let result =
      place itself it is said how the thing is made, as `F(ζ.K)`, if it is
      ([is_direct]). What has no place is forgotten. */
   let known = {
+    let k = Option.is_some(argument) ? k : Lazy.force(closed);
     let own = own_in(Known.paths(k));
     let (_, of_path, _) = naming(ctx, ~own, ());
     let same = Typ.same_path(~same_type=Typ.equal_up_to_aliases(ctx));

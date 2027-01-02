@@ -6,6 +6,45 @@ type t = Typ.t;
 
 let parts = TermBase.typ_parts;
 
+let rec parameter = (domain: t) =>
+  switch (domain.term) {
+  | Parens(t)
+  | Projector(_, t) => parameter(t)
+  | Path(Narrow({ term: Var(x), _ } as node, input)) =>
+    Some((x, node, input))
+  | _ => None
+  };
+
+/* Retain the ids of a written ascription and any outer parentheses
+   and projectors. A synthesized domain has no such source. */
+let rec domain = (~written=?, node, input): t => {
+  let temp = (term: Typ.term): t => {
+    term,
+    annotation: IdTagged.IdTag.temp(),
+  };
+  let asc: Typ.term = Path(Narrow(node, input));
+  switch (written) {
+  | None => temp(Parens(temp(asc)))
+  | Some(ty: t) =>
+    let inside = t => domain(~written=t, node, input);
+    let term: Typ.term =
+      switch (ty.term) {
+      | Parens(t) => Parens(inside(t))
+      | Projector(data, t) => Projector(data, inside(t))
+      | _ => asc
+      };
+    {
+      ...ty,
+      term,
+    };
+  };
+};
+let input = left =>
+  switch (parameter(left)) {
+  | Some((_, _, input)) => input
+  | None => left
+  };
+
 let map_parts = (~made=?, f: t => t, ty: t): t => {
   let changed = ref(false);
   let f = ty => {
@@ -374,6 +413,18 @@ let free_vars_by =
     List.filter(xs, ~f=x => !List.mem(names, var_of(x), ~equal=TyVar.equal));
   let union = (xs, ys) =>
     List.is_empty(ys) ? xs : xs @ without(List.map(xs, ~f=var_of), ys);
+  let distinct = several => {
+    let seen = Hash_set.create((module TyVar));
+    List.concat_map(
+      several,
+      ~f=
+        List.filter(~f=x => {
+          let is_new = !Hash_set.mem(seen, var_of(x));
+          Hash_set.add(seen, var_of(x));
+          is_new;
+        }),
+    );
+  };
   let rec of_parts = (ty: t): list('x) =>
     of_types(types_only ? types_in(ty) : parts(ty))
   and of_types = (tys: list(t)): list('x) =>
@@ -382,17 +433,7 @@ let free_vars_by =
     ) {
     | [] => []
     | [xs] => xs
-    | several =>
-      let seen = Hash_set.create((module TyVar));
-      List.concat_map(
-        several,
-        ~f=
-          List.filter(~f=x => {
-            let is_new = !Hash_set.mem(seen, var_of(x));
-            Hash_set.add(seen, var_of(x));
-            is_new;
-          }),
-      );
+    | several => distinct(several)
     }
   and free = (ty: t): list('x) =>
     switch (IdTagged.names(ty)) {
@@ -424,9 +465,28 @@ let free_vars_by =
       ObjectTable.find_or_add(table, ty, () =>
         without(TPat.tyvars_of(tp), of_parts(ty))
       )
+    | Arrow(domain, result) =>
+      ObjectTable.find_or_add(
+        table,
+        ty,
+        () => {
+          let (xs, ys) =
+            switch (parameter(domain)) {
+            | None => (free(domain), free(result))
+            | Some((x, _, input)) => (
+                free(input),
+                without([x], free(result)),
+              )
+            };
+          switch (xs, ys) {
+          | ([], names)
+          | (names, []) => names
+          | _ => distinct([xs, ys])
+          };
+        },
+      )
     | Prod(_)
     | Sum(_)
-    | Arrow(_)
     | TypParamAp(_)
     | TypTuple(_)
     | Sig(Closed(_))
@@ -468,7 +528,8 @@ let free_vars_by =
       | Nothing => []
       | Entries(ks) => of_parts(lazy(ks))
       | Members(ks) => of_parts(lazy(List.map(ks, ~f=snd)))
-      | Result(k)
+      | Result(Some(x), k) => without([x], of_parts(lazy([k])))
+      | Result(None, k)
       | Elements(k) => of_parts(lazy([k]))
       },
     );

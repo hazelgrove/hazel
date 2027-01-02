@@ -16,14 +16,30 @@ let rec atom = (ctx, ty) =>
   | _ => None
   };
 
-let rec arrow = (ctx, ty) =>
+let rec arrow_domain = (ctx, ty) =>
   switch (term_of(head(ctx, ty))) {
-  | Parens(ty) => arrow(ctx, ty)
+  | Parens(ty)
+  | Projector(_, ty) => arrow_domain(ctx, ty)
   | Arrow(ty_in, ty_out) => Some((ty_in, ty_out))
   | Unknown(SynSwitch) =>
     Some((Unknown(SynSwitch) |> temp, Unknown(SynSwitch) |> temp))
   /* No other head has the form of an arrow type. */
   | _ => None
+  };
+
+let arrow = (ctx, ty) =>
+  Option.map(arrow_domain(ctx, ty), ~f=((left, body)) =>
+    (TypWalk.input(left), body)
+  );
+
+let function_parts = (ctx, ty) =>
+  switch (arrow_domain(ctx, ty)) {
+  | Some((left, body)) =>
+    switch (TypWalk.parameter(left)) {
+    | None => (None, left, body)
+    | Some((x, node, input)) => (Some((x, node)), input, body)
+    }
+  | None => (None, temp(Unknown(Internal)), temp(Unknown(Internal)))
   };
 
 let arrow_tolerant = (ctx, ty) =>

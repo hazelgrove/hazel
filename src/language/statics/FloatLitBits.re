@@ -321,7 +321,7 @@ let rec known = (acc, { at, parts }: Known.t) => {
   | Nothing => acc
   | Entries(ks) => list(known, acc, ks)
   | Members(ks) => list(known, acc, List.map(ks, ~f=snd))
-  | Result(k)
+  | Result(_, k)
   | Elements(k) => known(acc, k)
   };
 };

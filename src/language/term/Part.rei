@@ -40,7 +40,7 @@ and form =
   /* One of a signature that is not in the type. */
   | Outside(int, Grammar.member_root)
   | List(t)
-  | Arrow(t, t)
+  | Arrow(t, option(TyVar.t), t)
   | Prod(tuple(t))
   | Sum(ConstructorMap.ordered(t))
   /* `abs`, `poly` and an application take their binders and arguments
@@ -133,6 +133,7 @@ and named_around = {
   this: option(int),
 }
 and named =
+  | A_value
   | A_param(int)
   | A_definition(definition);
 
@@ -143,9 +144,12 @@ and named =
    What is no type, as a `_` or a module, is `?`. A signature that is not closed
    raises [Sig.OpenSignature]. */
 let of_typ: TermBase.Typ.t => t;
+/* A tuple of paths is an argument too, although it is not a module. */
+let argument: TermBase.Typ.t => option(path);
 /* The same for a type or a path in what is known of a thing. That is the module of
    the one binder around it. */
-let of_known: TermBase.Typ.t => t;
+let of_known:
+  (~parameters: list(TyVar.t), ~relative: bool, TermBase.Typ.t) => t;
 
 /* For what the form of a part rules out, as a name without its binder. It
    fails: a `?` would agree with every type, and so hide the mistake. */

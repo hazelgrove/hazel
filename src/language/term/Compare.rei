@@ -39,6 +39,18 @@ let types:
 let paths:
   (~branching: Id.t=?, Ctx.t, TermBase.Typ.t, TermBase.Typ.t) => answer;
 
+/* Compare the function described by its result at the fresh parameter
+   with a path, by asking about their results at that same parameter. */
+let eta:
+  (
+    Ctx.t,
+    ~parameter: TermBase.Typ.t,
+    ~body: TermBase.Typ.t,
+    ~typ: TermBase.Typ.t,
+    TermBase.Typ.t
+  ) =>
+  answer;
+
 /* The one form of the question whether two types are consistent: two have the
    same if they are the same but for how their variables are called. Those of
    this question, in one order. */
@@ -66,11 +78,14 @@ let does_fit: fit => bool;
 /* Whether a thing of the first type, of which this is known, fits the second: as an
    argument, or with [seal] where the second is the type that is written at it, or
    that is expected of a module that is written out, with [holes] in it. The second
-   is said of a thing that fits. */
+   is said of a thing that fits. With [projections], all value members have
+   already been identified with the corresponding projections of the argument.
+   Holes in their common types do not count against that identity. */
 let fits:
   (
     ~seal: bool,
     ~holes: Sig.holes,
+    ~projections: bool=?,
     Ctx.t,
     Known.t,
     TermBase.Typ.t,

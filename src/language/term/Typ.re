@@ -1181,7 +1181,28 @@ let rec subst = (s: t, x: TPat.t): (t => t) => {
       | Unknown(Hole(MultiHole([Typ(ty)]))) =>
         Unknown(Hole(MultiHole([Typ(go(ty))]))) |> rewrap
       | Unknown(prov) => Unknown(prov) |> rewrap
-      | Arrow(ty1, ty2) => Arrow(go(ty1), go(ty2)) |> rewrap
+      | Arrow(ty1, ty2) =>
+        switch (TypWalk.parameter(ty1)) {
+        | None => Arrow(go(ty1), go(ty2)) |> rewrap
+        | Some((name, node, input)) =>
+          let input = go(input);
+          let tp = TPat.temp(Var(name));
+          let (node, body) =
+            if (binder_shadows_x(tp)) {
+              (node, ty2);
+            } else {
+              let (tp, body) = avoid_capture(tp, ty2);
+              let name = Option.value_exn(TPat.tyvar_of_utpat(tp));
+              (
+                {
+                  ...node,
+                  term: Var(name),
+                },
+                go(body),
+              );
+            };
+          Arrow(TypWalk.domain(~written=ty1, node, input), body) |> rewrap;
+        }
       | TypParamAp(ty1, ty2) => TypParamAp(go(ty1), go(ty2)) |> rewrap
       | TypTuple(ts) => TypTuple(List.map(~f=go, ts)) |> rewrap
       | Prod(tys) => Prod(map_entries(go, tys)) |> rewrap
@@ -1204,6 +1225,17 @@ let rec subst = (s: t, x: TPat.t): (t => t) => {
       | Parens(ty) => Parens(go(ty)) |> rewrap
       | Projector(data, ty) => Projector(data, go(ty)) |> rewrap
       | ProdProjection(t, l) => ProdProjection(go(t), l) |> rewrap
+      /* A call can put a tuple of paths at the root of a projection.
+         Keep the entry itself, as Definition.field does for paths. */
+      | Path(Select(owner, ModuleStep, { term: Label(label), _ } as l)) =>
+        let owner = go(owner);
+        let select = () => Path(Select(owner, ModuleStep, l)) |> rewrap;
+        switch (term_of(owner)) {
+        | Prod(entries) =>
+          LabeledTuple.find_label(TupleEntry.get_label, entries, label)
+          |> Option.value_map(~default=select(), ~f=TupleEntry.value)
+        | _ => select()
+        };
       | Path(_) => TypWalk.map_parts(~made, go, ty)
       | ProdExtension(t1, t2) => ProdExtension(go(t1), go(t2)) |> rewrap
       | Sig(Open(_)) => raise(Sig.OpenSignature)
@@ -1666,6 +1698,20 @@ let bind_var =
     ~custom_statics,
   );
 
+/* A domain is written with the existing parenthesized ascription. Its
+   name is a value binder only when this is the left child of Arrow. */
+let domain = TypWalk.domain;
+let under_argument = (ctx, x, node, input) =>
+  fst(
+    bind_value(
+      ctx,
+      ~name=x,
+      ~id=rep_id(node),
+      ~typ=input,
+      ~custom_statics=None,
+    ),
+  );
+
 let bind_sig_item = (ctx: Ctx.t, item: Sig.t) =>
   switch (item.term) {
   | SigType(tp, None) =>
@@ -1875,6 +1921,37 @@ let shared_binder =
   | (Some(x), _) => fresh_binder(x, tp1)
   | (None, Some(x)) => fresh_binder(x, tp2)
   | (None, None) => (tp2, body1, body2)
+  };
+};
+
+/* Join domains outside their binders and results under a common
+   argument. As for poly, choose a name free in neither other body. */
+let combine_arrows = (ctx, ~combine: (Ctx.t, t, t) => t, a, b, c, d): term => {
+  let split = left =>
+    switch (TypWalk.parameter(left)) {
+    | Some((x, node, input)) => (
+        {
+          term: Var(x),
+          annotation: node.annotation,
+        }: TPat.t,
+        input,
+      )
+    | None => (TPat.temp(EmptyHole), left)
+    };
+  switch (TypWalk.parameter(a), TypWalk.parameter(c)) {
+  | (None, None) => Arrow(combine(ctx, a, c), combine(ctx, b, d))
+  | _ =>
+    let (tp1, a) = split(a);
+    let (tp2, c) = split(c);
+    let input = combine(ctx, a, c);
+    let (tp, b, d) = shared_binder(~apart=true, ctx, tp1, b, tp2, d);
+    let x = Option.value_exn(TPat.tyvar_of_utpat(tp));
+    let node: t = {
+      term: Var(x),
+      annotation: tp.annotation,
+    };
+    let inner = under_argument(ctx, x, node, input);
+    Arrow(domain(node, input), combine(inner, b, d));
   };
 };
 
@@ -2851,8 +2928,16 @@ let occurrences_among =
     | Path(Instantiate(p, t) | Narrow(p, t)) =>
       occurrences(~as_root=true, ctx, p) @ occurrences(ctx, t)
     | List(ty) => occurrences(ctx, ty)
+    | Arrow(t1, t2) =>
+      switch (TypWalk.parameter(t1)) {
+      | None => occurrences(ctx, t1) @ occurrences(ctx, t2)
+      | Some((x, node, input)) =>
+        let inner = under_argument(ctx, x, node, input);
+        occurrences(~as_root=true, inner, node)
+        @ occurrences(ctx, input)
+        @ occurrences(inner, t2);
+      }
     | ProdExtension(t1, t2)
-    | Arrow(t1, t2)
     | TypParamAp(t1, t2) => occurrences(ctx, t1) @ occurrences(ctx, t2)
     | Sum(sm) => ConstructorMap.free_variables(occurrences(ctx), sm)
     | Prod(tys) =>
@@ -3850,6 +3935,11 @@ and put_in = (s, { part, env, _ }: Definition.closure): t => {
     by == 0 || !needs_owner(ty) ? ty : further_in(~by, ty);
   let stands_for = (binder_depth, named: Part.named) =>
     switch (named) {
+    | A_value =>
+      switch (frame(binder_depth)) {
+      | Self(p) => typ_of_path(s, p.called)
+      | Args(_) => Part.impossible("a path without its argument")
+      }
     | A_param(i) =>
       switch (frame(binder_depth)) {
       | Args(args) => typ_of(s, args[i])
@@ -3991,7 +4081,7 @@ and typ_of_head = (s, head: Definition.head): t => {
   | Variable(Named(x)) => temp(Var(x))
   | Variable(Unknown_var(_)) => temp(Unknown(Internal))
   | List(v) => temp(List(of_value(v)))
-  | Arrow(a, b) => temp(Arrow(of_value(a), of_value(b)))
+  | Arrow(a, Independent(b)) => temp(Arrow(of_value(a), of_value(b)))
   | Prod({ entries, _ }) =>
     let entry = ({ value, closed }: Part.entry(Definition.value)) =>
       closed_if(closed, TupleEntry.map(of_value, value));
@@ -4021,6 +4111,7 @@ and typ_of_head = (s, head: Definition.head): t => {
       ),
     )
   /* They stand where they are written. */
+  | Arrow(_, At_argument(_))
   | Abs(_)
   | Poly(_)
   | Sig(_) => Part.impossible("a binder that is not written")
@@ -4034,6 +4125,19 @@ let has_arguments_or_view = ty =>
   /* A root or a selection has no arguments of its own. */
   | _ => false
   };
+
+/* A shorter path can still be used through the checked call or
+   projection that produced it. Scope exit already tracks these names. */
+let with_spelling = (name, shorter) =>
+  IdTagged.with_called(
+    [
+      {
+        name,
+        args: [],
+      },
+    ],
+    shorter,
+  );
 
 /* The one path to a thing (Definition.path), whatever names lead to it. */
 let canonical_path = {
@@ -4081,14 +4185,11 @@ let canonical_path = {
          )
     ) {
     | Some(it) when !equal(it, path) =>
-      if (has_arguments_or_view(path)) {
-        let called: IdTagged.IdTag.called = {
-          name: path,
-          args: [],
-        };
-        first(s, IdTagged.with_called([called], it));
-      } else {
-        it;
+      switch (term_of(path)) {
+      | Path(Select(_, ModuleStep, _)) => first(s, with_spelling(path, it))
+      | _ when has_arguments_or_view(path) =>
+        first(s, with_spelling(path, it))
+      | _ => it
       }
     | Some(_) => first(s, path)
     | None => path
@@ -4748,19 +4849,35 @@ let normalize = (scope: Ctx.t, ty: t): t => {
   }
   /* The parts of a head. */
   and parts = (forms, ctx, ty: t): Trampoline.t(t) => {
+    let below = names =>
+      map_forms(forms, ~f=forms =>
+        {
+          ...forms,
+          made: TypWalk.under(names, forms.made),
+          recursive: TypWalk.under(names, forms.recursive),
+        }
+      );
     let under = (tp, body) => {
       let (inner, tp, body) = under_binder(ctx, tp, body);
       let names = TPat.tyvars_of(tp);
-      let under = forms => {
-        ...forms,
-        made: TypWalk.under(names, forms.made),
-        recursive: TypWalk.under(names, forms.recursive),
-      };
-      let forms = map_forms(forms, ~f=under);
+      let forms = below(names);
       let.trampoline body = Trampoline.Next(() => out(forms, inner, body));
       return((tp, body));
     };
     switch (ty.term) {
+    | Arrow(left, body) when Option.is_some(TypWalk.parameter(left)) =>
+      let (x, node, input) = Option.value_exn(TypWalk.parameter(left));
+      let.trampoline input = Trampoline.Next(() => out(forms, ctx, input));
+      let inner = under_argument(ctx, x, node, input);
+      let.trampoline body =
+        Trampoline.Next(() => out(below([x]), inner, body));
+      let left =
+        List.mem(free_vars(body), x, ~equal=TyVar.equal)
+          ? domain(~written=left, node, input) : input;
+      typ({
+        ...ty,
+        term: Arrow(left, body),
+      });
     | TypAbs(tp, body) =>
       let.trampoline (tp, body) = under(tp, body);
       typ({
@@ -4807,6 +4924,65 @@ let path_value_type = (ctx: Ctx.t, path: t): option(t) => {
   let s = Definition.scope(ctx);
   let* p = Definition.path_of_typ(s, path);
   Option.map(Lazy.force(p.typ), ~f=typ_of(s));
+};
+
+/* Read a checked argument once, only when the type or a known path
+   needs it. A path in a type follows the same rule in Definition.apply_path. */
+type argument = {
+  written: t,
+  read: Lazy.t((Definition.scope, option(Definition.path))),
+};
+let argument_path = (arg: argument) => arg.written;
+let at_argument = (ctx, ty) => {
+  written: ty,
+  read:
+    lazy({
+      let s = Definition.scope(ctx);
+      (s, Definition.argument_path(s, ty));
+    }),
+};
+
+let result_at = (argument, fn) => {
+  let (s, path) = Lazy.force(argument.read);
+  switch (Definition.head_of(s, Definition.of_typ(s, fn)), path) {
+  | (Arrow(_, body), Some(p)) =>
+    typ_of(s, Definition.result_at(s, body, p))
+  | _ => temp(Unknown(Internal))
+  };
+};
+
+let known_result = (argument, fn) => {
+  let result = Known.result_of(fn);
+  switch (Known.parameter(fn)) {
+  | None => result
+  | Some(x) =>
+    let at =
+      lazy(
+        Option.bind(
+          argument,
+          ~f=arg => {
+            let (s, path) = Lazy.force(arg.read);
+            Option.map(
+              path,
+              ~f=p => {
+                let member = Definition.result_member(s, x, p);
+                (ty => typ_of(s, member(ty)));
+              },
+            );
+          },
+        )
+      );
+    let has = names => List.mem(names, x, ~equal=TyVar.equal);
+    Known.map(
+      result,
+      ~through=parts => has(TypWalk.mentioned_vars_in_parts(parts)),
+      ~f=
+        path =>
+          has(mentioned_vars(path))
+            ? Option.map(Lazy.force(at), ~f=open_path => open_path(path))
+            : Some(path),
+    );
+  };
 };
 
 /* The head of the type of a module, where a path stands for one, and else of the
@@ -5270,6 +5446,23 @@ let rec resolve_vars =
       )
     | Path(Select(left, kind, label)) =>
       return(Path(Select(module_prefix(left), kind, label)) |> rewrap)
+    | Arrow(left, body) when Option.is_some(TypWalk.parameter(left)) =>
+      let (x, node, input) = Option.value_exn(TypWalk.parameter(left));
+      open Trampoline.Syntax;
+      let.trampoline input = Trampoline.Next(() => go(input));
+      let x = TyVar.named_at(x, rep_id(node));
+      let inner = under_argument(ctx, x, node, input);
+      let body = resolve_vars(~in_hole, ~on_line, inner, body);
+      let left =
+        domain(
+          ~written=left,
+          {
+            ...node,
+            term: Var(x),
+          },
+          input,
+        );
+      return(Arrow(left, body) |> rewrap);
     | Poly(tp, body) =>
       let (tp, body) = under(tp, body);
       return(Poly(tp, body) |> rewrap);
@@ -5592,7 +5785,7 @@ let erase_hidden = {
       | _ => false
       }
     );
-  (ctx, ty) =>
+  let rec erase = (ctx, ty) =>
     switch (term_of(ty)) {
     | Atom(_)
     | Unknown(_)
@@ -5614,6 +5807,17 @@ let erase_hidden = {
               ? t
               : ObjectTable.find_or_add(erased, t, () =>
                   switch (term_of(t)) {
+                  | Arrow(left, body)
+                      when Option.is_some(TypWalk.parameter(left)) =>
+                    let (x, node, input) =
+                      Option.value_exn(TypWalk.parameter(left));
+                    let inner = under_argument(ctx, x, node, input);
+                    let left =
+                      domain(~written=left, node, erase(ctx, input));
+                    {
+                      ...t,
+                      term: (Arrow(left, erase(inner, body)): term),
+                    };
                   | Path(Select(_, TypeStep, _))
                   | TypParamAp(_) =>
                     let (head, args) = head_and_args(t);
@@ -5650,6 +5854,7 @@ let erase_hidden = {
         ty,
       );
     };
+  erase;
 };
 
 let sig_module_member_names =
@@ -5735,9 +5940,10 @@ let leave_scope =
     && Option.is_none(folded_member(inner, ty));
   let is_bound = (inner, x) =>
     Option.is_some(Ctx.newest_tvar_or_var(inner, x));
-  /* One object for each name, whatever types it is in. */
-  let hidden = Hashtbl.Poly.create();
-  let first_names = Hashtbl.Poly.create();
+  /* One object for each name, whatever types it is in. Most scopes
+     leave no entries. Allocate their tables on the first such use. */
+  let hidden = lazy(Hashtbl.Poly.create());
+  let first_names = lazy(Hashtbl.Poly.create());
   /* A path by its first names, at the front of a type. */
   let rec by_first_names = (~inner, ty: t): t => {
     let with_ = (term): t => {
@@ -5765,8 +5971,8 @@ let leave_scope =
      A type that is in many places stays one object: what is known of a module is in
      each that holds the module. */
   let once = () => (TypWalk.visits(), Hashtbl.Poly.create());
-  let in_entries = once();
-  let entries = ObjectTable.create();
+  let in_entries = lazy(once());
+  let entries = lazy(ObjectTable.create());
   let known_in_entries = Known.made();
   /* [bound]: the type variables that binders around [ty] have, which are so in
      [inner] too. Where `type Q = {type F = S(Q)..F}` ends together with S, `Q` is
@@ -5823,7 +6029,7 @@ let leave_scope =
           go(
             /* It can be called by a view of x, as `(x : S)`. That ends with x, and
                would lead back here. */
-            Hashtbl.find_or_add(first_names, id, ~default=() =>
+            Hashtbl.find_or_add(Lazy.force(first_names), id, ~default=() =>
               map_names(
                 ~paths=true,
                 ~keep=
@@ -5904,7 +6110,7 @@ let leave_scope =
         }
       /* It is an entry, wherever it is written. */
       | Path(Hidden({ name, thing, typ, known })) =>
-        ObjectTable.find_or_add(entries, ty, (): t =>
+        ObjectTable.find_or_add(Lazy.force(entries), ty, (): t =>
           {
             ...ty,
             term:
@@ -5940,7 +6146,7 @@ let leave_scope =
   }
   and by_hidden_name = ({ name, id, typ, known, _ }: Ctx.var_entry) =>
     Hashtbl.find_or_add(
-      hidden,
+      Lazy.force(hidden),
       id,
       ~default=() => {
         let name =
@@ -5959,7 +6165,7 @@ let leave_scope =
       },
     )
   and in_an_entry = ty =>
-    leave(~keep=_ => false, ~bound=[], ~inner, in_entries, ty)
+    leave(~keep=_ => false, ~bound=[], ~inner, Lazy.force(in_entries), ty)
   and in_what_is_known = known =>
     Known.map(
       known,
@@ -6643,7 +6849,16 @@ let meet_of =
     | (_, Unknown(_)) => beside_a_hole(a)
     | (List(x), List(y)) => made(List(part(x, y)))
     | (Arrow(x1, y1), Arrow(x2, y2)) =>
-      made(Arrow(part(x1, x2), part(y1, y2)))
+      made(
+        combine_arrows(
+          ctx,
+          ~combine=meet(~making, ~bound, ~depth),
+          x1,
+          y1,
+          x2,
+          y2,
+        ),
+      )
     | (Prod(xs), Prod(ys)) => entries(~part, a, xs, ys)
     | (Sum(xs), Sum(ys)) =>
       ConstructorMap.meet(equal, (x, y) => Some(part(x, y)), xs, ys)
@@ -6976,7 +7191,17 @@ and match_within = (~ctx, ~filled, t1, t2) => {
      synswitches from. */
   | (TypTuple(_), _) => t1
   | (Arrow(ty1, ty2), Arrow(ty1', ty2')) =>
-    Arrow(match_synswitch(ty1, ty1'), match_synswitch(ty2, ty2')) |> rewrap1
+    combine_arrows(
+      Option.value(ctx, ~default=Ctx.empty),
+      ~combine=
+        (inner, x, y) =>
+          match_with(~ctx=Option.map(ctx, ~f=_ => inner), ~filled, x, y),
+      ty1,
+      ty2,
+      ty1',
+      ty2',
+    )
+    |> rewrap1
   | (Arrow(_), _) => t1
   | (Prod(tys1), Prod(tys2)) when List.length(tys1) == List.length(tys2) =>
     /* an unknown label takes t2's */
@@ -7288,7 +7513,8 @@ let rec needs_parens = (ty: t): bool =>
   | DrvQuoteTy(_)
   | List(_) /* is already wrapped in [] */
   | Var(_)
-  | TypeMember(_) => false
+  | TypeMember(_)
+  | Path(Narrow(_)) => false
   | Path(_)
   | ProdProjection(_, _)
   | ProdExtension(_, _)

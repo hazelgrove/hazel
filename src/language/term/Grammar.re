@@ -245,8 +245,8 @@ and known_parts('a) =
   | Entries(list(known('a)))
   /* Of a module: those of its values of which something is known. */
   | Members(list((string, known('a))))
-  /* Of what a function gives, whatever it is given. */
-  | Result(known('a))
+  /* Of what a function gives, in the scope of its argument if named. */
+  | Result(option(TyVar.t), known('a))
   /* Of each element of a list. */
   | Elements(known('a))
 and typ_t('a) = Annotated.t(typ_term('a), 'a)
@@ -345,7 +345,7 @@ let rec map_known: 'a 'b. (typ_t('a) => typ_t('b), known('a)) => known('b) =
     | Entries(ks) => Entries(List.map(~f=map_known(f), ks))
     | Members(ks) =>
       Members(List.map(~f=((name, k)) => (name, map_known(f, k)), ks))
-    | Result(k) => Result(map_known(f, k))
+    | Result(x, k) => Result(x, map_known(f, k))
     | Elements(k) => Elements(map_known(f, k))
     },
 };

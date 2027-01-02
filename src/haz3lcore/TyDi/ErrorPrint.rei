@@ -3,6 +3,7 @@ let comparison_stopped: string;
 /* Whether the comparison of two of these types was stopped. */
 let is_stopped: (Language.Ctx.t, list(Language.Typ.t)) => bool;
 let want_path: string;
+let result_path: string;
 let constructor_path: string;
 type part = Language.Message.part;
 /* [what] names the sort of member, e.g. "type member". */

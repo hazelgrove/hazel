@@ -4059,6 +4059,50 @@ let typ_infos_at =
   | [] => Alcotest.fail("No type node matches the predicate in " ++ source)
   | infos => infos
   };
+/* The editor can select the colon and both pairs of parentheses,
+   as well as the name between them. Each has its own typing info. */
+let domain_info =
+  Alcotest.test_case(
+    "the nodes of a named domain have typing info",
+    `Quick,
+    () => {
+      let source = "type F = ((p:{type T})) -> p.T in 0";
+      let infos = statics(parse_exp(source));
+      let left =
+        Language.Id.Map.to_alist(infos)
+        |> List.find_map(~f=((_, info: Language.Info.t)) =>
+             switch (info) {
+             | InfoTyp({ user_term: { term: Arrow(left, _), _ }, _ }) =>
+               Some(left)
+             | _ => None
+             }
+           )
+        |> Option.value_exn(~message=source);
+      let rec check = (ty: Language.Typ.t) => {
+        let id = Language.Typ.rep_id(ty);
+        Alcotest.(check(bool))(
+          "info for " ++ Language.Typ.pretty_print(ty),
+          true,
+          switch (Language.Id.Map.find(infos, id)) {
+          | Some(InfoTyp({ user_term, _ })) =>
+            Language.Id.equal(id, Language.Typ.rep_id(user_term))
+          | _ => false
+          },
+        );
+        switch (ty.term) {
+        | Parens(t)
+        | Projector(_, t) => check(t)
+        | Path(Narrow(n, input)) =>
+          check(n);
+          check(input);
+        | Var(_)
+        | Sig(_) => ()
+        | _ => Alcotest.fail(source)
+        };
+      };
+      check(left);
+    },
+  );
 let is_root = (name, info: Language.Info.typ) =>
   switch (info.user_term.term, info.expects) {
   | (Var(x), ProjectionExpected | EntryExpected) =>
@@ -6569,6 +6613,7 @@ let tests = (
     test_type_hole_head_stands_for_missing_members,
     test_hole_fn_shorthand_stands_for_missing_members,
     test_path_root_by_namespace,
+    domain_info,
     Alcotest.test_case(
       "Sealing hides a type even when a module or value of the same name stays visible",
       `Quick,

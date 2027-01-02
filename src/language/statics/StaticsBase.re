@@ -884,7 +884,14 @@ let refined_where_consistent =
             )
             |> Typ.temp
           | (Arrow(ana_in, ana_out), Arrow(syn_in, syn_out)) =>
-            Arrow(refine(ana_in, syn_in), refine(ana_out, syn_out))
+            Typ.combine_arrows(
+              ctx,
+              ~combine=go,
+              ana_in,
+              ana_out,
+              syn_in,
+              syn_out,
+            )
             |> Typ.temp
           | (List(ana_elem), List(syn_elem)) =>
             List(refine(ana_elem, syn_elem)) |> Typ.temp

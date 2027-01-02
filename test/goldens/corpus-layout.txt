@@ -5312,6 +5312,10 @@ let error3 = Other.read(one) in
 let count_to_two = fun (c : Counter) -> c.read(c.next(c.next(c.start))) in
 test count_to_two(A) == 2 end;
 
+# The result type can name the argument. At A, c.T means A.T. #
+let first : (c : Counter) -> c.T = fun c -> c.start in
+test A.read(first(A)) == 0 end;
+
 # An if can choose between two modules. #
 module Tens
   : Counter = {

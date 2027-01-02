@@ -930,28 +930,20 @@ module A : { let i:S;let n:Int } = { let (a=i,b=n) = (b=1,a={ type F(a) = a; let
         Errors(["a.start: Expecting type A.T but got inconsistent type a.T"]),
       ),
       row(
-        ~later=
-          Gives({
-            ty: "Int",
-            value: "0",
-          }),
         "a result of the argument's type",
         a ++ "let first = fun (m : Counter) -> m.start in\nA.read(first(A))",
-        Errors([
-          "m.start: Type m.T is hidden and m goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
-        ]),
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
       ),
       row(
-        ~later=
-          Gives({
-            ty: "Int",
-            value: "1",
-          }),
         "a set of an ordering's type",
         ordering ++ "let s = makeSet(Up) in\ns.size(s.add(Up.one, s.empty))",
-        Errors([
-          "S: Type o.T is hidden and o goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
-        ]),
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
       ),
       row(
         ~later=
@@ -1008,9 +1000,10 @@ fun (m : { type U }) -> ([] : F(m.U)..I..T)|},
         "a recursive member really uses the hidden argument",
         {|type F(a) = { type T = [(T,a)] } in
 fun (m : { type U }) -> ([] : F(m.U)..T)|},
-        Errors([
-          "([]:F(m.U)..T): Type m.U is hidden and m goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
-        ]),
+        Gives({
+          ty: "(m : { type U }) -> rec T -> [(T, m.U)]",
+          value: "fun (m:{ type U }):{ type U } -> ([]:(rec T -> [(T, ?)]))",
+        }),
       ),
       row(
         "a hidden argument occurs only in the name of a list element",
@@ -1033,9 +1026,10 @@ fun (m : { type T }) -> if true then (1 : Tag(m.T)) else 2|},
       row(
         "a list element still needs its owner when the argument matters",
         {|type Tag(a)=[a] in fun (m:{type T}) -> [([]:Tag(m.T)),[]]|},
-        Errors([
-          "[([]:Tag(m.T)), []]: Type m.T is hidden and m goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
-        ]),
+        Gives({
+          ty: "(m : { type T }) -> [[m.T]]",
+          value: "fun (m:{ type T }):{ type T } -> [([]:[?]), []:[?]]",
+        }),
       ),
       row(
         "a value",
@@ -1913,24 +1907,27 @@ R.Val.read(R.sum(R.add(R.Key.one, R.Val.zero, R.empty)))|},
         "no member is the first",
         two
         ++ "let mk = fun (m : Counter) -> fun (n : Int) -> { let y = m.start } in 1",
-        Errors([
-          "fun (n:Int) -> { let y = m.start }: Type m.T is hidden and m goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
-        ]),
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
       ),
       row(
         "the type of the second, which stands in no signature",
         two
         ++ "let mk = fun (m : Counter) -> fun (n : m.T) -> { module X = m; let y = n } in 1",
-        Errors([
-          "fun (n:m.T) -> { module X = m; let y = n }: Type m.T is hidden and m goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
-        ]),
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
       ),
       row(
         "an entry beside the module, as no type in a tuple can name another entry",
         two ++ "let mk = fun (m : Counter) -> ({ module X = m }, m.start) in 1",
-        Errors([
-          "({ module X = m }, m.start): Type m.T is hidden and m goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
-        ]),
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
       ),
     ],
   ),
@@ -2097,26 +2094,16 @@ R.Val.read(R.sum(R.add(R.Key.one, R.Val.zero, R.empty)))|},
         ]),
       ),
       row(
-        ~later=
-          Errors([
-            "first(O): Expecting type A.T but got inconsistent type O.T",
-          ]),
         "a result of another argument's type",
         two ++ "let first = fun (m : Counter) -> m.start in\nA.read(first(O))",
         Errors([
-          "m.start: Type m.T is hidden and m goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
+          "first(O): Expecting type A.T but got inconsistent type O.T",
         ]),
       ),
       row(
-        ~later=
-          Errors([
-            "true: Expecting type Up.T but got inconsistent type Bool",
-          ]),
         "a set of an ordering's type, a wrong element",
         ordering ++ "let s = makeSet(Up) in\ns.size(s.add(true, s.empty))",
-        Errors([
-          "S: Type o.T is hidden and o goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
-        ]),
+        Errors(["true: Expecting type Up.T but got inconsistent type Bool"]),
       ),
       row(
         ~instead=
@@ -2204,6 +2191,112 @@ R.Val.read(R.sum(R.add(R.Key.one, R.Val.zero, R.empty)))|},
         Errors([
           "o.T: Type o.T is hidden and o goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
         ]),
+      ),
+    ],
+  ),
+  (
+    "a result at the argument",
+    [
+      row(
+        "named with a different parameter",
+        a ++ "let f : (p:Counter) -> p.T = fun m -> m.start in A.read(f(A))",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "a cast through the unknown type",
+        a
+        ++ "let f : (p:Counter) -> p.T = ((fun (m:Counter) -> m.start) : ?) in A.read(f(A))",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "a hole in the result of one branch",
+        a
+        ++ "let f=if true then (fun (m:Counter) -> (m.start,1)) else (fun (q:Counter) -> ((q.start : ?),2)) in let (x,n)=f(A) in A.read(x)+n",
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
+      ),
+      row(
+        "a result that needs no path",
+        two
+        ++ "let f : (m:Counter) -> Int = fun m -> m.read(m.start) in f(if true then A else O)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "a pathless argument at a partial result annotation",
+        two
+        ++ "let f=fun (m:Counter) -> (m.start,1) in let (_,n)=(f(if true then A else O) : (?, Int)) in n",
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
+      ),
+      row(
+        "a pathless argument where the result needs its path",
+        two ++ "let f=fun (m:Counter) -> m.start in f(if true then A else O)",
+        Errors([
+          "f(if true then A else O): The result type needs this argument’s path. Give the argument a name with let first, or annotate the result with ? where it depends on the argument",
+        ]),
+      ),
+    ],
+  ),
+  (
+    "paths from a tuple argument",
+    [
+      row(
+        "a labeled projection",
+        two
+        ++ "let f=fun (p:(a=Counter,b=Counter)) -> p.a.start in A.read(f(a=A,b=O))",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "projection in the other order",
+        two
+        ++ "let f=fun (p:(a=Counter,b=Counter)) -> p.a.start in O.read(f(b=A,a=O))",
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
+      ),
+      row(
+        "the entry supplied now",
+        two
+        ++ "let f=fun (p:(a=Counter,b=Counter)) -> p.a.start in let g=f(a=A,b=_) in A.read(g(b=O))",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "the entry supplied later",
+        two
+        ++ "let f=fun (p:(a=Counter,b=Counter)) -> p.b.start in let g=f(a=A,b=_) in O.read(g(b=O))",
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
+      ),
+      row(
+        "a tuple of paths and a name for the tuple",
+        two
+        ++ "let f=fun (p:(a=Counter,b=Counter)) -> p.a.start in let p=(a=A,b=O) in A.read(f(p))",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
       ),
     ],
   ),
@@ -2721,58 +2814,87 @@ let shape_laws = {
     );
 };
 
-/* Whether a functor is accepted does not depend on how it takes its parameters: as a
-   pair, one after the other, or in the other order. */
+/* A result may name a labeled entry or a curried argument. */
 let same_for_each_way = {
   let ways = [
-    "fun (m : Counter, n : Int) -> ",
+    "fun (p : (a=Counter,b=Int)) -> let m=p.a in let n=p.b in ",
     "fun (m : Counter) -> fun (n : Int) -> ",
     "fun (n : Int) -> fun (m : Counter) -> ",
     "fun (m : Counter) -> let g = fun (n : Int) -> BODY in g",
   ];
-  let is_accepted = (body, way) => {
+  let errors = (body, way) => {
     let functor_ =
       String.is_substring(way, ~substring="BODY")
         ? String.substr_replace_all(way, ~pattern="BODY", ~with_=body)
         : way ++ body;
     read(counter ++ "let mk = " ++ functor_ ++ " in 1")
     |> Test_Statics_Prelude.statics
-    |> Haz3lcore.ErrorPrint.all
-    |> List.is_empty;
+    |> Haz3lcore.ErrorPrint.all;
   };
   let body = {
     open QCheck.Gen;
     let items = [
-      "module X = m",
-      "module Y = m",
-      "module N = { module Z = m; let w = m.start }",
-      "let y = m.start",
-      "let f = fun (t : m.T) -> m.read(t) + n",
-      "let g = fun (k : Int) -> { module V = m; let v = m.start }",
-      "let l = [m.start]",
+      ("module X = m", `Exports),
+      ("module Y = m", `Exports),
+      ("module N = { module Z = m; let w = m.start }", `Exports),
+      ("let y = m.start", `Needs),
+      ("let f = fun (t : m.T) -> m.read(t) + n", `Needs),
+      ("let g = fun (k : Int) -> { module V = m; let v = m.start }", `Closed),
+      ("let l = [m.start]", `Needs),
     ];
     let+ items = list_size(int_range(1, 4), oneof_list(items))
     and+ around =
       oneof_list(["BODY", "(BODY, 1)", "(a=BODY, b=n)", "[BODY]"]);
-    let items = List.dedup_and_sort(items, ~compare=String.compare);
-    String.substr_replace_all(
-      around,
-      ~pattern="BODY",
-      ~with_="{ " ++ String.concat(~sep="; ", List.rev(items)) ++ " }",
+    let has = tag =>
+      List.exists(items, ~f=((_, kind)) => Poly.equal(tag, kind));
+    let fields =
+      List.dedup_and_sort(List.map(items, ~f=fst), ~compare=String.compare);
+    let program =
+      String.substr_replace_all(
+        around,
+        ~pattern="BODY",
+        ~with_="{ " ++ String.concat(~sep="; ", List.rev(fields)) ++ " }",
+      );
+    (program, has(`Needs) && !has(`Exports));
+  };
+  /* In either order, every result here is expressible at a named argument. */
+  let named = body =>
+    List.iter(ways, ~f=way =>
+      switch (errors(body, way)) {
+      | [] => ()
+      | errs =>
+        QCheck.Test.fail_report(
+          way ++ body ++ "\n" ++ String.concat(~sep="\n", errs),
+        )
+      }
     );
+  /* The positional pair has no projection. The original rule for exporting
+     a parameter as a member still applies to that pair. */
+  let positional = (body, needs_path) => {
+    let way = "fun (m : Counter, n : Int) -> ";
+    switch (errors(body, way)) {
+    | [] when !needs_path => ()
+    | [e]
+        when
+          needs_path
+          && String.is_substring(e, ~substring="m goes out of scope") =>
+      ()
+    | errs =>
+      QCheck.Test.fail_report(
+        way ++ body ++ "\n" ++ String.concat(~sep="\n", errs),
+      )
+    };
   };
   QuickAndSlow.law(
-    ~quick=8,
+    ~quick=1,
     ~count=100,
-    "A functor is accepted however it takes its parameters",
-    QCheck.make(body, ~print=Fn.id),
-    body =>
-    switch (List.map(ways, ~f=is_accepted(body))) {
-    | [] => true
-    | [first, ...others] =>
-      List.for_all(others, ~f=Bool.equal(first))
-      || QCheck.Test.fail_report(body)
-    }
+    "results at a labeled pair, curried arguments and a positional pair",
+    QCheck.make(body, ~print=fst),
+    ((program, needs_path)) => {
+      named(program);
+      positional(program, needs_path);
+      true;
+    },
   );
 };
 

@@ -182,7 +182,7 @@ let cast_function = (d: DHExp.t): option((DHExp.t, Typ.t, Typ.t)) =>
   | Asc(d, _) when is_nullary(d) => None
   | Asc(d, ty) =>
     switch (Typ.term_of(head_of(ty))) {
-    | Arrow(t1, t2) => Some((d, t1, t2))
+    | Arrow(t1, t2) => Some((d, TypWalk.input(t1), t2))
     /* A cast to a type of any other form is no function's. */
     | _ => None
     }
@@ -1165,7 +1165,9 @@ let add_cast =
         ? d : recast(d, rest, one);
     | None => apart()
     };
-  | None => apart()
+  /* The first cast has no middle to remove. In particular, there is
+     no need to search the argument type for a possible lift. */
+  | None => cast(d, t)
   };
 };
 
@@ -1377,7 +1379,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
            phys_equal(d', d) ? e : Closure(ce, d') |> DHExp.fresh
          )
     | (Fun(p, body, closure_ty, name), Arrow(t1, t2)) =>
-      let p' = add_cast_pat(p, t1);
+      let p' = add_cast_pat(p, TypWalk.input(t1));
       let body' = add_cast_exp(body, t2);
       phys_equal(p', p) && phys_equal(body', body)
         ? Some(e)
@@ -1388,7 +1390,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
             ),
           );
     | (BuiltinFun(_) | DeferredAp(_), Arrow(t1, t2))
-        when Typ.is_unknown(t1) && Typ.is_unknown(t2) =>
+        when Typ.is_unknown(TypWalk.input(t1)) && Typ.is_unknown(t2) =>
       Some(e)
     | (Module(items), Sig(s)) =>
       switch (guard(t_head)) {

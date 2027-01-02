@@ -32,7 +32,10 @@ let of_parts: Grammar.known_parts(IdTagged.IdTag.t) => t;
 /* Nothing is kept of parts of which nothing is known. */
 let entries: list(t) => t;
 let members: list((string, t)) => t;
-let result: t => t;
+/* The result can also know which members are the argument.
+   This binder survives even if the type can use a sibling's name. */
+let result: (~parameter: TyVar.t=?, t) => t;
+let parameter: t => option(TyVar.t);
 let elements: t => t;
 
 /* What is known of a part. */

@@ -244,8 +244,13 @@ let binder_cases = {
       [],
     ),
     has_errors(
-      "a parameter's hidden type in the result",
+      "a single parameter's hidden type is bound in the result",
       Holes.s0 ++ "fun (m : S) -> m.x",
+      [],
+    ),
+    has_errors(
+      "a tuple parameter's hidden type in the result",
+      Holes.s0 ++ "fun (m : S, n : Int) -> m.x",
       [dependent("m.x")],
     ),
     has_errors(

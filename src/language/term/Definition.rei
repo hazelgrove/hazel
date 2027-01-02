@@ -72,7 +72,7 @@ and head =
   | Label(string)
   | Variable(variable)
   | List(value)
-  | Arrow(value, value)
+  | Arrow(value, result_body)
   | Prod(Part.tuple(value))
   | Sum(ConstructorMap.ordered(value))
   | Abs(option(int), Part.t, env)
@@ -82,6 +82,10 @@ and head =
   | Hidden(path, string)
   /* An abstract type function, or one that a variable stands for. */
   | Applied(head, list(value))
+/* The result is closed over a path just as a signature member is. */
+and result_body =
+  | Independent(value)
+  | At_argument(Part.t, env)
 and variable =
   | Named(TyVar.t)
   | Unknown_var(unknown)
@@ -96,6 +100,8 @@ and path = {
   typ: Lazy.t(option(value)),
   /* What is known of its parts, and of what it gives (Known). */
   about: Known.t,
+  /* Argument paths in scope in what is known of this result. */
+  parameters: list((TyVar.t, path)),
   /* The path that [about] calls [This], None if it is this one. */
   base: option(path),
   /* Whether all the modules that it names are in scope. */
@@ -224,6 +230,8 @@ let search: search;
 let scope: (~casts: bool=?, Ctx.t) => scope;
 
 let of_typ: (scope, Typ.t) => value;
+let result_at: (scope, result_body, path) => value;
+let result_member: (scope, TyVar.t, path, Typ.t) => value;
 /* [part], with the binders around it standing for these. */
 let value: (scope, Part.t, env) => value;
 /* The same with nothing known of them. */
@@ -233,6 +241,7 @@ let at_root: (~in_scope: bool=?, root, Lazy.t(option(value))) => path;
 /* The value of type [typ] that is at [root], or at the path that is known of it. */
 let at_known: (scope, root, Known.t, value) => path;
 /* The module that a value member of the one at the path is. */
+let apply_path: (scope, path, path) => path;
 let field: (scope, path, string) => path;
 
 let look: (scope, value) => seen;
@@ -247,6 +256,7 @@ let first_names: (scope, Typ.t) => ObjectTable.t(Typ.t, unit);
 let argument: (Ctx.t, Typ.t, Known.t) => option(Typ.t);
 /* The module that a type names as a path, None if it is no path to one. */
 let path_of_typ: (scope, Typ.t) => option(path);
+let argument_path: (scope, Typ.t) => option(path);
 /* How many types it takes, by its kind; None if that is not known. */
 let arity: (scope, head) => option(int);
 

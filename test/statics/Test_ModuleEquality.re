@@ -36,7 +36,7 @@
    names have ended.
 
       Left out (not faults): functor application at a module literal in place of
-   a path, results that name the parameter (#3838), and programs with holes. */
+   a path, and programs with holes. */
 
 open Language;
 module Laws = Test_ModuleNameLaws;
@@ -522,13 +522,34 @@ let prop_interchangeable_equality = (~limit=?, { pre, s, t, _ }: typ_pair) => {
   );
 };
 
-/* Law 3g: The result of a function may name its parameter if and only if an equal
-   type without the parameter exists, and s and t agree on it. A module's scope
-   ends nothing: there both are accepted, at one type. */
+/* A call without a path works exactly when the result can do without the
+   parameter. A module's own scope may still leave a hidden name. */
 let prop_interchangeable_escape =
     (~limit=?, { pre, s, t, witness, may_escape, _ }: escape_pair) => {
-  let via_fun = ty =>
-    fmt("%sfun (m : { type U; let u : U }) -> (%s : %s)", pre, witness, ty);
+  let via_fun = ty => {
+    let source =
+      pre
+      ++ fmt(
+           "type Input={type U;let u:U} in fun (x:Input,y:Input) -> (fun (m:Input) -> (%s:%s))(if true then x else y)",
+           witness,
+           ty,
+         );
+    switch (verdict_of(source)) {
+    | Clean(_) when may_escape => ()
+    | Refused([error])
+        when
+          !may_escape
+          && String.is_substring(
+               error,
+               ~substring=Haz3lcore.ErrorPrint.result_path,
+             ) =>
+      ()
+    | Limit => Option.iter(limit, ~f=QuickAndSlow.reach)
+    | Clean(_) => fail_prop("a path is needed", source, "accepted")
+    | Refused(errors) =>
+      fail_prop("a path is needed", source, String.concat(~sep="\n", errors))
+    };
+  };
   let block = ty =>
     fmt(
       "module m : { type U; let u : U } = { type U = Int; let u = 1 } in (%s : %s)",
@@ -547,14 +568,7 @@ let prop_interchangeable_escape =
       block(t),
     );
   };
-  let through_function = () =>
-    if (may_escape) {
-      ignore(accept(~property="escape fun s", ~limit?, via_fun(s)));
-      ignore(accept(~property="escape fun t", ~limit?, via_fun(t)));
-    } else {
-      refuse(~property="escape fun s refused", via_fun(s));
-      refuse(~property="escape fun t refused", via_fun(t));
-    };
+  let through_function = () => List.iter([s, t], ~f=via_fun);
   QuickAndSlow.share(
     ~quick=1,
     ~key=s ++ t,
@@ -1022,7 +1036,14 @@ let gen_typ_pair: Gen.t(typ_pair) = rs => {
   let a1 = gen_arg(rs);
   let base2 = oneof_list(["Int", "Bool", "String"], rs);
   let base3 = oneof_list(["Bool", "String", "Float"], rs);
-  switch (int_bound(27, rs)) {
+  switch (int_bound(28, rs)) {
+  | 28 => {
+      kind: "arrow renaming",
+      pre: a1.pre,
+      s: fmt("((p:%s) -> (p.T,%s))", sig0, a1.ty),
+      t: fmt("((q:%s) -> (q.T,%s))", sig0, a1.ty),
+      u: fmt("((r:%s) -> (r.T,%s))", sig0, a1.ty),
+    }
   | 0 =>
     /* Alias and chain of aliases (including inside a module) */
     {
@@ -2359,7 +2380,7 @@ let gen_escape_pair: Gen.t(escape_pair) = rs => {
         may_escape: true,
       },
     ];
-  let must_refuse_cases = [
+  let needs_path_cases = [
     {
       kind: "direct hidden type",
       pre: "type Id(a) = a in ",
@@ -2409,7 +2430,7 @@ let gen_escape_pair: Gen.t(escape_pair) = rs => {
       may_escape: false,
     },
   ];
-  oneof_list(may_escape_cases @ must_refuse_cases, rs);
+  oneof_list(may_escape_cases @ needs_path_cases, rs);
 };
 
 /* Generator of order-independence scenarios: an earlier expression touching
@@ -3087,6 +3108,16 @@ let gen_call = rs => {
           (f, arg) => fmt("%s(%s).read(%s(%s).x)", f, arg, f, arg),
         ),
         (
+          "the result of an argument's type",
+          (f, arg) =>
+            fmt(
+              "let project : (m:%s) -> m.T = fun n -> n.x in let u=%s(%s) in u.read(project(u))",
+              sig0,
+              f,
+              arg,
+            ),
+        ),
+        (
           "beside the names",
           (f, arg) => fmt("F(A).read(%s(%s).x)", f, arg),
         ),
@@ -3266,15 +3297,15 @@ let law_interchangeable = {
 };
 
 let law_escape = {
-  let allowed = QuickAndSlow.aim(~minimum=20, "escaping allowed");
-  let refused = QuickAndSlow.aim(~minimum=20, "escaping refused");
+  let allowed = QuickAndSlow.aim(~minimum=20, "the call needs no path");
+  let refused = QuickAndSlow.aim(~minimum=20, "the call needs a path");
   let limit = QuickAndSlow.aim(~maximum=10, "the comparison stopped");
   QuickAndSlow.law(
-    ~quick=3,
+    ~quick=1,
     ~count=200,
     ~parts=4,
     ~aims=[allowed, refused, limit],
-    "a function gives a type that names its parameter iff an equal one does not, and a module's scope ends nothing",
+    "equal results need a path at the same calls and agree outside a module",
     QCheck.make(
       ~print=
         (ep: escape_pair) =>
@@ -3506,9 +3537,630 @@ let a_scope_in_a_tuple =
     },
   );
 
+/* A returned member still has its argument's type, even beside the module. */
+let returned_member =
+  Alcotest.test_case("a module returned beside its member", `Quick, () =>
+    List.iter(
+      [
+        "type S = { type T; let x : T; let read : T -> Int } in module A : S = { type T = Int; let x = 1; let read = fun n -> n } in let f = fun (m : S) -> { module M = m; let v = m.x } in let k = f(A) in A.read(k.v)",
+        "type S = { type T; let x : T; let read : T -> Int } in module A : S = { type T = Int; let x = 1; let read = fun n -> n } in let f = fun (m : S) -> { module M = ?; let v = m.x } in let k = f(A) in A.read(k.v)",
+        decl_a0
+        ++ fmt(
+             "let f=fun (m:%s) -> {module M=m;let v=m.x} in f(A).M.read(A.x)",
+             sig0,
+           ),
+        decl_a0
+        ++ fmt(
+             "let f=fun (m:%s) -> fun (_:Int) -> {module M=m;let v=m.x} in let k=f(A)(0) in A.read(k.v)",
+             sig0,
+           ),
+      ],
+      ~f=source =>
+      ignore(Laws.clean(source))
+    )
+  );
+
+/* The result at A or any second name for A has the type of the body at A. */
+let call_is_body = (d: Laws.draw) => {
+  let body = x =>
+    switch (d.head) {
+    | Simple => x ++ ".x"
+    | Apply => "[" ++ x ++ ".x]"
+    | Field => fmt("(%s.x, %s.read)", x, x)
+    | Family => fmt("fun (_:Int) -> %s.x", x)
+    | Member => fmt("{type T=%s.T; let get:T=%s.x}", x, x)
+    | Both => fmt("{module N={let v=%s.x}}", x)
+    };
+  let pre = decl_a0 ++ fmt("let f=fun (m:%s) -> %s in ", sig0, body("m"));
+  let source =
+    pre
+    ++ Laws.by(d, "A", a =>
+         fmt(
+           "let actual=f(%s) in let want=%s in (actual,want)",
+           a,
+           body("A"),
+         )
+       );
+  let c = Laws.clean(source);
+  let (_, actual, _) = var_type(c, "actual");
+  let (ctx, want, _) = var_type(c, "want");
+  if (!Typ.equal_up_to_aliases(ctx, actual, want)) {
+    fail_prop(
+      "call is body",
+      source,
+      Typ.pretty_print(actual) ++ " vs " ++ Typ.pretty_print(want),
+    );
+  };
+};
+
+/* In a written type, a member returning the argument names its type at that call. */
+let returned_path = (d: Laws.draw) => {
+  let (member, path) =
+    d.shadow ? ("module M=m", "M") : ("module N={module M=m}", "N.M");
+  let f = fmt("let f=fun (m:%s) -> {%s;let v=m.x} in ", sig0, member);
+  let pre = decl_a0 ++ fmt("module Other:%s=%s in ", sig0, mod0) ++ f;
+  let through = a => fmt("f(%s).%s.T", a, path);
+  let source =
+    pre ++ Laws.by(d, "A", a => fmt("let it:%s=A.x in it", through(a)));
+  let (ctx, ty) = Laws.at_it(Laws.clean(source));
+  Laws.reads(source, ctx, ty, "A.T");
+  if (Typ.equal_up_to_aliases(
+        ctx,
+        ty,
+        Laws.Show.read(ctx, through("Other")),
+      )) {
+    fail_prop("returned path", source, "both calls name the same type");
+  };
+  let outside = decl_a0 ++ fmt("let it=(%sf(A).v) in it", f);
+  let (ctx, ty) = Laws.at_it(Laws.clean(outside));
+  Laws.reads(outside, ctx, ty, "A.T");
+};
+
+/* Reading the displayed type binds exactly the occurrences that the function binds. */
+let named_result_reads = (d: Laws.draw) => {
+  let source =
+    decl_a0
+    ++ fmt(
+         "fun (m:%s) -> let outside=m.x in let it=fun (m:%s) -> %s in it",
+         sig0,
+         sig0,
+         d.shadow ? "(m.x,outside)" : "{type T=m.T;let v:T=m.x}",
+       );
+  let (ctx, ty) = Laws.at_it(Laws.clean(source));
+  Laws.reads(source, ctx, ty, Laws.inspect(ctx, ty));
+};
+
+/* An eta expansion has the clients of f and stays distinct from g,
+   even when a field in the return type is a hole. */
+let eta_argument = (d: Laws.draw) => {
+  let (input, expansion) =
+    switch (d.head) {
+    | Simple => ("Int", "fun x -> f(x)")
+    | Field => ("(a=Int,b=Int)", "fun p -> f(p.a,p.b)")
+    | Apply => ("(Int,Int)", "fun (x,y) -> f(x,y)")
+    | Member => ("(Int,Int)", "fun p -> f(p)")
+    | Family => ("Int -> Int", "fun x -> fun y -> f(x)(y)")
+    | Both => ("Int -> (Int,Int)", "fun x -> fun (y,z) -> f(x)(y,z)")
+    };
+  let f = input ++ (d.shadow ? " -> {let y:?}" : " -> Int");
+  let source =
+    fmt(
+      "fun (f:%s,g:%s) -> fun (h:(%s) -> %s) -> let it=h(%s).x in ",
+      f,
+      f,
+      f,
+      sig0,
+      expansion,
+    );
+  let accepted = source ++ "h(f).read(it)";
+  let (ctx, ty) = Laws.at_it(Laws.clean(accepted));
+  Laws.reads(accepted, ctx, ty, "h(f).T");
+  refuse(~property="eta keeps distinct arguments", source ++ "h(g).read(it)");
+};
+
+/* Merely forwarding the same number of arguments is insufficient. */
+let permuted =
+  Alcotest.test_case(
+    "eta preserves argument order",
+    `Quick,
+    () => {
+      let pre =
+        fmt(
+          "fun (f:(Int,Int) -> Int) -> fun (h:((Int,Int) -> Int) -> %s) -> ",
+          sig0,
+        );
+      ignore(Laws.clean(pre ++ "h(f).read(h(fun (x,y) -> f(x,y)).x)"));
+      refuse(
+        ~property="eta preserves order",
+        pre ++ "h(f).read(h(fun (x,y) -> f(y,x)).x)",
+      );
+    },
+  );
+
+/* An already known result can have a path shorter than the call. */
+let eta_known =
+  Alcotest.test_case(
+    "eta at a result with its own name",
+    `Quick,
+    () => {
+      let test = (arrow, f, body) => {
+        let source =
+          decl_a0
+          ++ fmt(
+               "let f=%s in fun (h:(%s) -> %s) -> let it=h(fun x -> %s).x in h(f).read(it)",
+               f,
+               arrow,
+               sig0,
+               body,
+             );
+        let (ctx, ty) = Laws.at_it(Laws.clean(source));
+        Laws.reads(source, ctx, ty, "h(f).T");
+      };
+      test("Int -> " ++ sig0, "fun (_:Int) -> A", "f(x)");
+      test("Int -> " ++ sig0, "fun (_:Int) -> A", "let y=f(x) in y");
+      test(
+        "(m:" ++ sig0 ++ ") -> m.T",
+        "fun (m:" ++ sig0 ++ ") -> m.x",
+        "let y=f(x) in y",
+      );
+    },
+  );
+
+/* Expanding functions independently inside a tuple preserves the whole argument. */
+let eta_pair =
+  Alcotest.test_case(
+    "eta for functions in a tuple",
+    `Quick,
+    () => {
+      let source =
+        fmt(
+          "fun (f:Int -> Int,g:Bool -> Bool) -> fun (h:((Int -> Int),(Bool -> Bool)) -> %s) -> let it=h((fun x -> f(x)),(fun y -> g(y))).x in h(f,g).read(it)",
+          sig0,
+        );
+      let (ctx, ty) = Laws.at_it(Laws.clean(source));
+      Laws.reads(source, ctx, ty, "h(f,g).T");
+    },
+  );
+
+/* A supplied or deferred field has the same type when selected
+   directly or through a returned module member. */
+let tuple_result = (d: Laws.draw) => {
+  let (field, call) =
+    switch (d.head) {
+    | Simple => ("a", "f(a=A,b=B)")
+    | Field => ("b", "f(b=B,a=A)")
+    | Apply => ("a", "f(a=A,b=_)(b=B)")
+    | Family => ("b", "f(a=A,b=_)(b=B)")
+    | Member => ("a", "let pair=(a=A,b=B) in f(pair)")
+    | Both => ("b", "f(a=_,b=_)(a=A,b=B)")
+    };
+  let (body, result) =
+    d.shadow
+      ? (fmt("{module M=p.%s}", field), fmt("(%s).M.x", call))
+      : (fmt("p.%s.x", field), call);
+  let source =
+    decl_a0
+    ++ fmt(
+         "module B:%s=%s in let f=fun (p:(a=%s,b=%s)) -> %s in let it=%s in it",
+         sig0,
+         mod0,
+         sig0,
+         sig0,
+         body,
+         result,
+       );
+  let (ctx, ty) = Laws.at_it(Laws.clean(source));
+  let want = String.equal(field, "a") ? "A.T" : "B.T";
+  if (!Typ.equal_up_to_aliases(ctx, ty, Laws.Show.read(ctx, want))) {
+    fail_prop(
+      "projected result",
+      source,
+      Typ.pretty_print(ty) ++ " vs " ++ want,
+    );
+  };
+};
+
+/* Renaming the argument leaves its projections bound. */
+let rename_argument = (d: Laws.draw) => {
+  let ty = x =>
+    fmt("(%s:%s) -> (%s.T,%s)", x, sig0, x, d.shadow ? "A.T" : x ++ ".T");
+  prop_symmetric_assignment({
+    kind: "result",
+    pre: decl_a0,
+    s: ty("m"),
+    t: ty("p"),
+    u: ty("q"),
+  });
+};
+
+/* The unused binder can be dropped. Distinct used binders must stay apart. */
+let binder_examples =
+  Alcotest.test_case(
+    "unused, recursive and distinct parameters",
+    `Quick,
+    () => {
+      ignore(
+        Laws.clean(
+          assign("", fmt("(m:%s) -> Int", sig0), sig0 ++ " -> Int"),
+        ),
+      );
+      let rec_at = x => fmt("(%s:%s) -> R(%s.T)", x, sig0, x);
+      ignore(
+        Laws.clean(
+          assign("type R(a) = (a,R([a])) in ", rec_at("m"), rec_at("p")),
+        ),
+      );
+      refuse(
+        ~property="different parameters",
+        "type S="
+        ++ sig0
+        ++ " in "
+        ++ assign("", "(m:S) -> (n:S) -> m.T", "(x:S) -> (y:S) -> y.T"),
+      );
+    },
+  );
+
+let results = (~quick=2, name, property) =>
+  QuickAndSlow.law(
+    ~quick,
+    ~count=36,
+    name,
+    QCheck.make(~print=Laws.print, ~shrink=Laws.shrink, Laws.gen),
+    d => {
+      property(d);
+      true;
+    },
+  );
+/* Rebuilding every member from one module preserves its identity as an argument. */
+let module_argument = (d: Laws.draw) => {
+  let (pre, parent) = d.int_ ? (decl_a0, "A") : (decl_a1, "A1.N");
+  let use =
+    Laws.by(
+      d,
+      parent,
+      other => {
+        let x = fmt("let x=%s.x", other);
+        let read = fmt("let read=%s.read", parent);
+        let items = d.other_first ? x ++ ";" ++ read : read ++ ";" ++ x;
+        let body = fmt("{type T=%s.T;%s}", other, items);
+        let call =
+          switch (d.head) {
+          | Family =>
+            fmt(
+              "module Rebuilt:{type T=%s.T;let x:T;let read:T -> Int}=%s in F(Rebuilt).x",
+              parent,
+              body,
+            )
+          | _ when d.shadow => fmt("module Rebuilt=%s in F(Rebuilt).x", body)
+          | _ => fmt("F(%s).x", body)
+          };
+        fmt("let it=%s in it", call);
+      },
+    );
+  let source = pre ++ decl_f ++ use;
+  let (ctx, ty) = Laws.at_it(Laws.clean(source));
+  Laws.reads(source, ctx, ty, fmt("F(%s).T", parent));
+};
+
+/* Observing a different argument must distinguish the two calls themselves. */
+let separate_arguments = (pre, left, right) => {
+  let check = (a, b) => fmt("h(%s).read(h(%s).x)", a, b);
+  ignore(Laws.clean(pre ++ check(left, left)));
+  ignore(Laws.clean(pre ++ check(right, right)));
+  refuse(~property="different module arguments", pre ++ check(left, right));
+};
+
+/* A common type for all the projections does not imply a common source. */
+let different_module = (d: Laws.draw) => {
+  let pre =
+    "type S={let x:Int;let y:Int} in fun (p:S,q:S) -> "
+    ++ fmt("fun (h:? -> %s) -> ", sig0);
+  let other =
+    switch (d.head) {
+    | Simple => "{let x=p.x;let y=q.y}"
+    | Member => "{let x=p.y;let y=p.x}"
+    | Field => "{let x=p.x}"
+    | Family => "{let x=p.x;let y=p.y;let z=1}"
+    | Apply => "{let x=p.x;let y=p.y;type Extra=Int}"
+    | Both => "{let x=p.x;let y=p.y+1}"
+    };
+  separate_arguments(pre ++ "module N=" ++ other ++ " in ", "p", "N");
+};
+
+/* A second seal creates its own hidden type, even over the same module. */
+let sealed_again =
+  Alcotest.test_case("a fresh seal is a different argument", `Quick, () =>
+    separate_arguments(
+      decl_a0
+      ++ fmt("module B:%s=A in fun (h:%s -> %s) -> ", sig0, sig0, sig0),
+      "A",
+      "B",
+    )
+  );
+
+/* A partial view of the source cannot supply its whole identity. */
+let smaller_view =
+  Alcotest.test_case(
+    "all members of a smaller view are only some of the source", `Quick, () =>
+    separate_arguments(
+      "fun (p:{let x:Int;let y:Int}) -> module V:{let x:Int}=p in module N={let x=V.x} in "
+      ++ fmt("fun (h:? -> %s) -> ", sig0),
+      "p",
+      "N",
+    )
+  );
+
+/* A forwarded call must give the concrete parent's path. An unknown
+   identity could accidentally accept the use of the wrong function. */
+let forwarded_member =
+  Alcotest.test_case(
+    "the function member at its fresh argument",
+    `Quick,
+    () => {
+      let pre =
+        decl_a0
+        ++ decl_f
+        ++ "module N={type T=A.T;let x=A.x;let read=fun n -> A.read(n)} in ";
+      let source = pre ++ "let it=F(N).x in it";
+      let (ctx, ty) = Laws.at_it(Laws.clean(source));
+      Laws.reads(source, ctx, ty, "F(A).T");
+    },
+  );
+
+/* An application in a larger body is no longer a forwarding. */
+let changed_function =
+  Alcotest.test_case("the function changes the result", `Quick, () =>
+    separate_arguments(
+      "type S={let read:Int -> Int} in fun (p:S) -> module N={let read=fun n -> p.read(n)+1} in "
+      ++ fmt("fun (h:S -> %s) -> ", sig0),
+      "p",
+      "N",
+    )
+  );
+
+/* A comparison has one key under renaming. Capturing a different
+   argument must change the key even if its domain is the same. */
+let question_keys =
+  Alcotest.test_case(
+    "comparison keys distinguish the argument in scope",
+    `Quick,
+    () => {
+      let (ctx, _) =
+        Laws.at_it(Laws.clean("type S=" ++ sig0 ++ " in let it=1 in it"));
+      List.iter(
+        [false, true],
+        ~f=casts => {
+          let key = text =>
+            Compare.question(
+              ~casts,
+              ctx,
+              Laws.Show.read(ctx, text),
+              Typ.temp(Atom(Int)),
+            );
+          let same = (a, b) => {
+            let (x, xs) = key(a);
+            let (y, ys) = key(b);
+            String.equal(x, y) && List.equal(Definition.equal_needed, xs, ys);
+          };
+          let outer = "(m:S) -> (n:S) -> m.T";
+          Alcotest.(check(bool))(
+            "renaming",
+            true,
+            same(outer, "(x:S) -> (y:S) -> x.T"),
+          );
+          Alcotest.(check(bool))(
+            "capture",
+            false,
+            same(outer, "(x:S) -> (y:S) -> y.T"),
+          );
+          Alcotest.(check(bool))(
+            "unused",
+            true,
+            same("(m:S) -> Int", "S -> Int"),
+          );
+        },
+      );
+    },
+  );
+
+/* The parameter entries are identified by their labels in either order. */
+let labeled_eta = (d: Laws.draw) => {
+  let pre =
+    "type F=(a=Int,b=Int) -> Int in fun (f:F) -> "
+    ++ fmt("fun (h:F -> %s) -> ", sig0);
+  List.iter(
+    ["(b=y,a=x)", "(a=x,b=y)"],
+    ~f=pat => {
+      let g = (x, y) => {
+        let args =
+          d.shadow ? fmt("b=%s,a=%s", y, x) : fmt("a=%s,b=%s", x, y);
+        fmt("fun %s -> f(%s)", pat, args);
+      };
+      let use = fn => pre ++ fmt("h(f).read(h(%s).x)", fn);
+      ignore(Laws.clean(use(g("x", "y"))));
+      refuse(
+        ~property="swapping forwarded entries changes the argument",
+        use(g("y", "x")),
+      );
+    },
+  );
+};
+
+/* The returned argument still selects the same abstract type in a further
+   call, independently of any use of it in a second field. */
+let returned_client = (d: Laws.draw) => {
+  let items =
+    switch (d.head) {
+    | Simple => "module M=m"
+    | Field
+    | Family => "module M=m;let v=?"
+    | Member => "let v=?;module M=m"
+    | Apply
+    | Both => d.other_first ? "module M=m;let v=m.x" : "let v=m.x;module M=m"
+    };
+  let pre =
+    fmt(
+      "type C={type T;let x:T} in fun (a:C,b:C) -> fun (h:C -> %s) -> let f=fun (m:C) -> {%s} in ",
+      sig0,
+      items,
+    );
+  let source =
+    pre
+    ++ Laws.by(d, "a", x => fmt("let it=h(f(%s).M).x in h(a).read(it)", x));
+  let (ctx, ty) = Laws.at_it(Laws.clean(source));
+  Laws.reads(source, ctx, ty, "h(a).T");
+  refuse(
+    ~property="the result still distinguishes arguments",
+    pre ++ "h(b).read(h(f(a).M).x)",
+  );
+};
+
+/* Only projections of A can rebuild A, even when their values are literals. */
+let literal_members =
+  Alcotest.test_case(
+    "projections with known values still identify their source",
+    `Quick,
+    () => {
+      let pre =
+        fmt(
+          "module A={let x=1;let y=2} in fun (h:{let x:Int;let y:Int} -> %s) -> ",
+          sig0,
+        );
+      let source = pre ++ "let it=h({let x=A.x;let y=A.y}).x in h(A).read(it)";
+      let (ctx, ty) = Laws.at_it(Laws.clean(source));
+      Laws.reads(source, ctx, ty, "h(A).T");
+      separate_arguments(pre ++ "module N={let x=1;let y=2} in ", "A", "N");
+    },
+  );
+
+/* A hole in the type of a projection cannot change which module supplied it. */
+let projected_client = (d: Laws.draw) => {
+  let (field, forward) =
+    switch (d.head) {
+    | Simple
+    | Member => ("?", "p.y")
+    | Field
+    | Family => ("Int -> ?", "p.y")
+    | Apply
+    | Both => ("Int -> ?", "fun x -> p.y(x)")
+    };
+  let (decl, def) = d.shadow ? ("type T;", "type T=p.T;") : ("", "");
+  let source =
+    fmt(
+      "type W={%slet x:Int;let y:%s} in fun (p:W,q:W) -> fun (h:W -> %s) -> let it=h({%slet x=p.x;let y=%s}).x in ",
+      decl,
+      field,
+      sig0,
+      def,
+      forward,
+    );
+  let accepted = source ++ "h(p).read(it)";
+  let (ctx, ty) = Laws.at_it(Laws.clean(accepted));
+  Laws.reads(accepted, ctx, ty, "h(p).T");
+  refuse(
+    ~property="the projections still distinguish p from q",
+    source ++ "h(q).read(it)",
+  );
+};
+
+let dependent_results =
+  List.concat([
+    [
+      Alcotest.test_case(
+        "an unused parameter prints as an ordinary arrow",
+        `Quick,
+        () => {
+          let source =
+            decl_a0
+            ++ fmt("let it:(p:%s) -> Int = fun p -> p.read(p.x) in it", sig0);
+          let (ctx, ty) = Laws.at_it(Laws.clean(source));
+          let ordinary = Laws.Show.read(ctx, sig0 ++ " -> Int");
+          Alcotest.(check(string))(
+            "display",
+            Laws.inspect(ctx, ordinary),
+            Laws.inspect(ctx, ty),
+          );
+        },
+      ),
+    ],
+    [returned_member],
+    [
+      Alcotest.test_case(
+        "the same returned member in two branches",
+        `Quick,
+        () => {
+          let mk = n =>
+            fmt("fun (%s:%s) -> {module X=%s;let y=%s.x}", n, sig0, n, n);
+          ignore(
+            Laws.clean(
+              decl_a0
+              ++ fmt(
+                   "let f=if true then (%s) else (%s) in A.read(f(A).y)",
+                   mk("p"),
+                   mk("q"),
+                 ),
+            ),
+          );
+        },
+      ),
+    ],
+    results(
+      "a call has the type of its body at any equal path",
+      call_is_body,
+    ),
+    results(
+      ~quick=1,
+      "renaming the parameter preserves the arrow",
+      rename_argument,
+    ),
+    results(~quick=1, "an eta expansion is the same argument", eta_argument),
+    [permuted, eta_known, eta_pair, binder_examples],
+    results("a result selects the supplied entry", tuple_result),
+    results("a named result reads back under shadowing", named_result_reads),
+    results(
+      ~quick=1,
+      "a returned member names its argument at each call",
+      returned_path,
+    ),
+    results(
+      ~quick=1,
+      "all projections of a module give the same argument",
+      module_argument,
+    ),
+    results(
+      ~quick=1,
+      "changing a module projection changes the argument",
+      different_module,
+    ),
+    [
+      sealed_again,
+      smaller_view,
+      forwarded_member,
+      changed_function,
+      question_keys,
+    ],
+    results(
+      ~quick=1,
+      "eta preserves the binding of labeled arguments",
+      labeled_eta,
+    ),
+    results(
+      ~quick=1,
+      "a returned argument has the same clients with an unused or missing field",
+      returned_client,
+    ),
+    [literal_members],
+    results(
+      ~quick=1,
+      "a projection with a hole in its type still identifies the argument",
+      projected_client,
+    ),
+  ]);
+
 let tests = (
   "Module equality laws",
   List.concat([
+    dependent_results,
     [a_scope_in_a_tuple],
     law_equivalence,
     law_module_strengthening,

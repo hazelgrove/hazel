@@ -7,6 +7,8 @@ let arrow:
   option(
     (Grammar.typ_t(IdTagged.IdTag.t), Grammar.typ_t(IdTagged.IdTag.t)),
   );
+let function_parts:
+  (Ctx.t, Typ.t) => (option((TyVar.t, Typ.t)), Typ.t, Typ.t);
 let arrow_tolerant: (Ctx.t, Typ.t) => (Typ.t, Typ.t);
 /* The binder pattern and body of a `poly`; None of a type that is not one.
    For the synthetic expected type, `poly ? -> ?` with no binder pattern. */

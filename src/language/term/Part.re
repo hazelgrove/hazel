@@ -19,7 +19,7 @@ and form =
   | Own(int, string)
   | Outside(int, Grammar.member_root)
   | List(t)
-  | Arrow(t, t)
+  | Arrow(t, option(TyVar.t), t)
   | Prod(tuple(t))
   | Sum(ConstructorMap.ordered(t))
   | Abs(option(int), t)
@@ -83,6 +83,7 @@ and named_around = {
   this: option(int),
 }
 and named =
+  | A_value
   | A_param(int)
   | A_definition(definition);
 
@@ -175,6 +176,20 @@ let count = tp =>
   TPat.binds_any_number(tp)
     ? None : Some(List.length(TPat.binders_of(tp)));
 
+/* One path binder, like the self of a signature, but no sibling
+   references count it when they count enclosing signatures. */
+let under_value = (scope: scope, x, domain) => {
+  ...scope,
+  depth: scope.depth + 1,
+  binders: [Members(domain), ...scope.binders],
+  names: Ctx.TyVarMap.set(scope.names, ~key=x, ~data=(scope.depth, A_value)),
+  read: ObjectTable.create(),
+  paths: ObjectTable.create(),
+};
+
+let bound_path = (scope: scope, depth): path =>
+  This(Some(scope.depth - depth - 1));
+
 let under_params = (scope, tp) => {
   let binders = TPat.binders_of(tp);
   {
@@ -230,14 +245,25 @@ and form = (scope, ty: Typ.t): form => {
   | Atom(c) => Atom(c)
   | DrvQuoteTy(s) => DrvQuoteTy(s)
   | Label(l) => Label(l)
+  | Var(x) when phys_equal(scope, nowhere) => Name(x)
   | Var(x) =>
     switch (Ctx.TyVarMap.find(scope.names, x)) {
     | Some((depth, A_param(i))) => Param(scope.depth - depth - 1, i)
     | Some((depth, A_definition(d))) => Again(scope.depth - depth, d)
+    /* A returned member may be the entire argument. Read its root
+       in the same scope as the root of a longer path. */
+    | Some((depth, A_value)) => Type_of(bound_path(scope, depth))
     | None => Name(x)
     }
   | List(ty) => List(here(ty))
-  | Arrow(a, b) => Arrow(here(a), here(b))
+  | Arrow(a, b) =>
+    switch (TypWalk.parameter(a)) {
+    | None => Arrow(here(a), None, here(b))
+    | Some((x, _, input)) =>
+      let domain = here(input);
+      let inside = under_value(scope, x, Lazy.from_val(domain));
+      Arrow(domain, Some(x), read(inside, b));
+    }
   | Prod(entries) =>
     List.map(TupleEntry.without_repeated_labels(entries), ~f=entry =>
       {
@@ -408,7 +434,11 @@ and path_form = (scope, ty: Typ.t): option(path) => {
   switch (ty.term) {
   | Parens(ty)
   | Projector(_, ty) => here(ty)
-  | Var(x) => Some(Root(x))
+  | Var(x) =>
+    switch (Ctx.TyVarMap.find(scope.names, x)) {
+    | Some((depth, A_value)) => Some(bound_path(scope, depth))
+    | _ => Some(Root(x))
+    }
   | TypeMember({ up, root: ValueRoot(name) }) =>
     Some(
       switch (List.nth(scope.signatures, up)) {
@@ -456,10 +486,11 @@ and path_form = (scope, ty: Typ.t): option(path) => {
 };
 
 let of_typ = read(nowhere);
+let argument = path(nowhere);
 let of_known = {
   let no_signature =
     lazy(of_typ(IdTagged.fresh(Unknown(Internal): Typ.term)));
-  read({
+  let self = {
     binders: [Members(no_signature)],
     depth: 1,
     names: Ctx.TyVarMap.empty,
@@ -467,7 +498,14 @@ let of_known = {
     this: Some(0),
     read: ObjectTable.create(),
     paths: ObjectTable.create(),
-  });
+  };
+  (~parameters, ~relative) =>
+    read(
+      List.fold_right(
+        parameters, ~init=relative ? self : nowhere, ~f=(x, scope) =>
+        under_value(scope, x, no_signature)
+      ),
+    );
 };
 
 let operands = part =>

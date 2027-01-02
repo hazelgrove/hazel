@@ -11,7 +11,8 @@ let at_binder: (Ctx.TyVarMap.t(Known.t), TyVar.t, Ctx.t) => Ctx.t;
    definition of which this is known in [ctx]. The pattern comes with the infos of
       its parts, which say which entry of a tuple statics matched with which.
    [declared]: the variables that a signature around the binding gives a type
-   (ModuleHelpers.pat_expectation). */
+   (ModuleHelpers.pat_expectation). Their identities are returned separately
+   for checking the whole module and never installed in scope. */
 let note:
   (
     ~ctx: Ctx.t,
@@ -20,8 +21,9 @@ let note:
     (Pat.t, StaticsBase.Map.t),
     Known.t
   ) =>
-  Ctx.TyVarMap.t(Known.t);
+  (Ctx.TyVarMap.t(Known.t), Ctx.TyVarMap.t(Known.t));
 
+let parameter: (Ctx.t, StaticsBase.Map.t, Pat.t) => Known.t;
 let result_of: Exp.t => Exp.t;
 /* Bind the equations that still need an owner on the elaborated
    items. Recover such an equation when rechecking a step. */

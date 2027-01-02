@@ -1156,6 +1156,7 @@ let exp_mark_err_view =
         ),
       ),
     )
+  | TypWantPath => div_err([text(Haz3lcore.ErrorPrint.result_path)])
   | BadLivelitModel(_) => div_err([text("Bad internal livelit model")])
   | TypFreeTypeVariable(_)
   | TypVariableCalled(_)
@@ -1163,7 +1164,6 @@ let exp_mark_err_view =
   | TypParamApplyNonArrowKind(_)
   | TypParamApplyArityMismatch(_)
   | TypDuplicateConstructor(_)
-  | TypWantPath
   | TypWantTypeFoundAp
   | TypWantProduct(_)
   | ModuleTypeMemberNotFound(_)

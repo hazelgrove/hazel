@@ -373,7 +373,17 @@ let rec parts =
   | (Variable(Unknown_var(x)), Variable(Unknown_var(y))) =>
     when_(equal_unknown(x, y), [])
   | (List(x), List(y)) => Some([ask(x, y)])
-  | (Arrow(x1, y1), Arrow(x2, y2)) => Some([ask(x1, x2), ask(y1, y2)])
+  | (Arrow(x1, Independent(y1)), Arrow(x2, Independent(y2))) =>
+    Some([ask(x1, x2), ask(y1, y2)])
+  | (Arrow(x1, y1), Arrow(x2, y2)) =>
+    let self = new_(1, 0);
+    let open_result = (
+      fun
+      | Independent(y) => y
+      | At_argument(body, env) =>
+        Question.opened(s, body, env, ~by=_ => self, ~self)
+    );
+    Some([ask(x1, x2), ask(open_result(y1), open_result(y2))]);
   | (Prod(xs), Prod(ys)) =>
     entries(s, judgment, Lazy.force(xs.entries), Lazy.force(ys.entries))
   | (Sum(xs), Sum(ys)) => constructors(judgment, xs, ys)
@@ -691,7 +701,8 @@ let run = (~branching=?, s, question): answer => {
   let asked = Hash_set.Poly.create();
   /* The new variables are from 0 up. One below was in the question from the start. */
   let next = ref(0);
-  /* Of those that are the self of two signatures, these. */
+  /* A fresh path is typed by the two enclosing signatures or by
+     the two domains of the arrows whose results are being compared. */
   let selves = Hashtbl.create((module Int));
   let used = ref(false);
   let same_path = {
@@ -822,7 +833,7 @@ let run = (~branching=?, s, question): answer => {
      that a binder made only its place counts. So it does of a self, or a type that comes
      back to itself would not, but for a function that is called and its argument: these
      are told by their types too ([unique], [tuple_argument]). The form of the signature
-     says which types in it are, whatever its variables are. Two arguments that are asked
+     or argument type tells which types these are. Two arguments that are asked
      for alone have these types as their [inputs]: a pair can agree at `?` and differ at
      Int. */
   and told_by = (a, b) => {
@@ -891,7 +902,10 @@ let run = (~branching=?, s, question): answer => {
       };
       switch (head1, head2) {
       | (Sig(_), Sig(_)) => Hashtbl.set(selves, ~key=next^, ~data=(a, b))
-      /* No other head has a self. */
+      | (Arrow(x, At_argument(_)), Arrow(y, _))
+      | (Arrow(x, _), Arrow(y, At_argument(_))) =>
+        Hashtbl.set(selves, ~key=next^, ~data=(x, y))
+      /* No other head introduces a fresh path. */
       | _ => ()
       };
       switch (parts(s, ~next, ~same_path, judgment, head1, head2)) {
@@ -965,6 +979,34 @@ let paths = (~branching=?, ctx, p: TermBase.Typ.t, q: TermBase.Typ.t) => {
   };
 };
 
+/* In the scope of the fresh pattern variables the body is already
+   applied to them. Ask the ordinary path judgment about both results.
+   Checking the arrows too rules out a change of domain or a cast. */
+let eta = (ctx, ~parameter, ~body, ~typ, candidate) => {
+  let s = scope(ctx);
+  switch (
+    path_of_typ(s, candidate),
+    path_of_typ(s, body),
+    argument_path(s, parameter),
+  ) {
+  | (Some(f), Some(result), Some(argument)) =>
+    /* Equal arrows are a prerequisite. A hole in a field of their
+       common result type is not a hole in the paths being compared.
+       Only the latter can make the function's identity unknown. */
+    switch (Lazy.force(f.typ)) {
+    | None => No
+    | Some(actual) =>
+      switch (run(s, Types(Equal, actual, of_typ(s, typ)))) {
+      | Yes(_) =>
+        run(s, Paths(result, apply_path(s, f, argument), parameters([])))
+      | No => No
+      | Stopped => Stopped
+      }
+    }
+  | _ => No
+  };
+};
+
 type fit =
   | As_it_is
   | Entries(list(fit))
@@ -1012,8 +1054,20 @@ and found =
    fit, and it is not gone into. Coming back to a signature counts for the limit, as
    it is at a longer path each time.
 
-   [holes]: those of the module itself, where it is written out. */
-let fits = (~seal, ~holes, ctx, known, a: TermBase.Typ.t, b: TermBase.Typ.t) => {
+   [holes]: those of the module itself, where it is written out.
+   [projections]: the value members are already known to be the corresponding
+   projections. Check the names and equations as usual, but the same value
+   at the same type does not use a hole in that type to establish identity. */
+let fits =
+    (
+      ~seal,
+      ~holes,
+      ~projections=false,
+      ctx,
+      known,
+      a: TermBase.Typ.t,
+      b: TermBase.Typ.t,
+    ) => {
   let s = scope(ctx);
   let used = ref([]);
   let use = hole => used := [hole, ...used^];
@@ -1116,13 +1170,29 @@ let fits = (~seal, ~holes, ctx, known, a: TermBase.Typ.t, b: TermBase.Typ.t) => 
   let found = ref([]);
   /* What is found of a part, now or when it is its turn. [go_on]: whether it is of
      use to look at its parts. */
-  let look_at = (~go_on=true, ~holes=Sig.no_holes, p, a, b) => {
+  let look_at = (~go_on=true, ~holes=Sig.no_holes, ~whole=false, p, a, b) => {
     let finding = { is: Settled(Misfit) };
+    let by_parts = () => Queue.enqueue(queue, (finding, holes, p, a, b));
+    let signature = () =>
+      switch (head_of(s, b)) {
+      | Sig(_) => true
+      | _ => false
+      };
     switch (run(s, Types(Consistent, a, b))) {
+    | Yes(hole) when projections && whole && Lazy.force(hole) && signature() =>
+      by_parts()
     | Yes(hole) =>
-      use(hole);
+      if (projections && !whole && Lazy.force(hole)) {
+        switch (run(s, Types(Equal, a, b))) {
+        | Yes(_) => ()
+        | No
+        | Stopped => use(hole)
+        };
+      } else {
+        use(hole);
+      };
       finding.is = Settled(As_it_is);
-    | No when go_on => Queue.enqueue(queue, (finding, holes, p, a, b))
+    | No when go_on => by_parts()
     | No => ()
     /* No difference was found up to the limit. By parts the same is asked, at a
        path, and it would be stopped there too. */
@@ -1250,7 +1320,7 @@ let fits = (~seal, ~holes, ctx, known, a: TermBase.Typ.t, b: TermBase.Typ.t) => 
       go();
     };
   let (a, b) = (of_typ(s, a), of_typ(s, b));
-  let whole = look_at(~holes, at_new(known, a), a, b);
+  let whole = look_at(~whole=true, ~holes, at_new(known, a), a, b);
   go();
   /* A part was found after what it is a part of. So each is settled before that is
      asked for, however deep they are. */

@@ -512,7 +512,38 @@ and called_in_scope = (~written_out, ~definitions, scope, ty) => {
       Path(Select(argument(owner), step, label)) |> rewrap
     | Path(_) => TypWalk.map_parts(go, ty)
     | ProdExtension(t1, t2) => ProdExtension(go(t1), go(t2)) |> rewrap
-    | Arrow(t1, t2) => Arrow(go(t1), go(t2)) |> rewrap
+    | Arrow(t1, t2) =>
+      switch (TypWalk.parameter(t1)) {
+      | None => Arrow(go(t1), go(t2)) |> rewrap
+      | Some((x, node, input)) =>
+        /* The printed binder must not hide a free path. Number only
+           this binder, leaving names read in the outer scope alone. */
+        let written =
+          TyVar.written_apart([x, ...Typ.mentioned_vars(t2)], x);
+        let (x, node, t2) =
+          if (String.equal(written, TyVar.written(x))) {
+            (x, node, t2);
+          } else {
+            let name = TyVar.at(written, Binder(Typ.rep_id(node)));
+            let node: Typ.t = {
+              ...node,
+              term: Var(name),
+            };
+            (name, node, Typ.subst(node, TPat.temp(Var(x)), t2));
+          };
+        let inner = Typ.under_argument(ctx, x, node, input);
+        let result =
+          called(
+            ~written_out,
+            ~definitions,
+            new_scope(~around=(scope, [x]), inner),
+            t2,
+          );
+        let left =
+          List.mem(Typ.free_vars(result), x, ~equal=TyVar.equal)
+            ? Typ.domain(~written=t1, node, go(input)) : go(input);
+        Arrow(left, result) |> rewrap;
+      }
     | TypParamAp(fn, arg) =>
       /* What nothing binds here can have its name for the reader already. */
       let can_stay = x =>

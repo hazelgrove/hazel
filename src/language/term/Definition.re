@@ -44,7 +44,7 @@ and head =
   | Label(string)
   | Variable(variable)
   | List(value)
-  | Arrow(value, value)
+  | Arrow(value, result_body)
   | Prod(Part.tuple(value))
   | Sum(ConstructorMap.ordered(value))
   | Abs(option(int), Part.t, env)
@@ -52,6 +52,10 @@ and head =
   | Sig(Part.signature, env)
   | Hidden(path, string)
   | Applied(head, list(value))
+/* The result is closed over a path just as a signature member is. */
+and result_body =
+  | Independent(value)
+  | At_argument(Part.t, env)
 and variable =
   | Named(TyVar.t)
   | Unknown_var(unknown)
@@ -60,6 +64,8 @@ and path = {
   steps: list(step),
   typ: Lazy.t(option(value)),
   about: Known.t,
+  /* Argument paths in scope in what is known of this result. */
+  parameters: list((TyVar.t, path)),
   base: option(path),
   in_scope: bool,
   has_vectors: bool,
@@ -338,12 +344,44 @@ let value = (s, part: Part.t, env: env): value =>
   };
 
 let of_typ = (s, ty: Typ.t) => value(s, Part.of_typ(ty), []);
+let result_at = (s, body, argument) =>
+  switch (body) {
+  | Independent(v) => v
+  | At_argument(part, env) => value(s, part, [Self(argument), ...env])
+  };
+
+/* The path of a result can mention the arguments of enclosing
+   functions and, when selected, the module it belongs to. */
+let known_in = (~this=?, parameters) => {
+  let part =
+    Part.of_known(
+      ~parameters=List.map(parameters, ~f=fst),
+      ~relative=Option.is_some(this),
+    );
+  let env =
+    List.fold_right(
+      parameters,
+      ~init=Option.value_map(this, ~default=[], ~f=p => [Self(p)]),
+      ~f=((_, p), rest) =>
+      [Self(p), ...rest]
+    );
+  ty => (part(ty), env);
+};
+
+let result_member = (s, x, arg) => {
+  let read = known_in([(x, arg)]);
+  ty => {
+    let (p, env) = read(ty);
+    value(s, p, env);
+  };
+};
 
 let at_root = (~in_scope=true, root, typ) => {
   root,
   steps: [],
   typ,
   about: Known.nothing,
+  parameters: [],
   base: None,
   in_scope,
   has_vectors:
@@ -401,6 +439,11 @@ let step_into = (p: path, step, ~about, typ) => {
   steps: [step, ...p.steps],
   typ,
   about,
+  parameters:
+    switch (step, Known.parameter(p.about)) {
+    | (Argument(q, _), Some(x)) => [(x, q), ...p.parameters]
+    | _ => p.parameters
+    },
   base:
     switch (step) {
     | Field(_) => Some(Option.value(p.base, ~default=p))
@@ -732,7 +775,13 @@ and reduce = (s, { part, env, _ } as c: closure): outcome => {
   | DrvQuoteTy(q) => is(DrvQuoteTy(q))
   | Label(l) => is(Label(l))
   | List(ty) => is(List(here(ty)))
-  | Arrow(a, b) => is(Arrow(here(a), here(b)))
+  | Arrow(a, binder, b) =>
+    let result =
+      switch (binder) {
+      | None => Independent(here(b))
+      | Some(_) => At_argument(b, env)
+      };
+    is(Arrow(here(a), result));
   | Prod(entries) => is(Prod(Part.map_tuple(entries, ~f=here)))
   | Sum(ctrs) => is(Sum(ConstructorMap.map_preserving(here, ctrs)))
   | Abs(n, body) => is(Abs(n, body, env))
@@ -1055,7 +1104,7 @@ and arguments
   };
 }
 /* A path by its first name. One object of it is read once. */
-and path = (s, p: Part.path, env: env): path => {
+and path = (~argument_position=false, s, p: Part.path, env: env): path => {
   let known = typ => lazy(Some(typ));
   let part = part => value(s, part, env);
   let seen = lazy(ObjectTable.create());
@@ -1101,33 +1150,7 @@ and path = (s, p: Part.path, env: env): path => {
         called: View_of(p.called, signature),
       };
     | Tuple(es) => tuple_argument(List.map(es, ~f=TupleEntry.map(argument)))
-    | Call(f, x) =>
-      let f = read(f);
-      let head = lazy(type_at(s, f));
-      /* A hole in an argument still leaves the function's input. */
-      let input =
-        lazy(
-          switch (Lazy.force(head)) {
-          | Some(Arrow(input, _)) => Some(input)
-          | _ => None
-          }
-        );
-      let typ =
-        lazy(
-          switch (Lazy.force(head)) {
-          | Some(Arrow(_, result)) => Some(result)
-          | Some(Unknown(_) as head) => Some(Made(head))
-          | Some(_)
-          | None => None
-          }
-        );
-      step_into(
-        f,
-        Argument(argument(x), input),
-        ~about=Known.result_of(f.about),
-        typ,
-      )
-      |> by_first_name(s, typ);
+    | Call(f, x) => apply_path(s, read(f), argument(x))
     | Instantiate(p, args) =>
       let p = read(p);
       let args = List.map(args, ~f=part);
@@ -1144,7 +1167,29 @@ and path = (s, p: Part.path, env: env): path => {
       step_into(p, Types(args), ~about=Known.result_of(p.about), typ)
       |> by_first_name(s, typ);
     };
-  read(p);
+  argument_position ? argument(p) : read(p);
+}
+and apply_path = (s, f, arg) => {
+  let head = lazy(type_at(s, f));
+  /* A hole in an argument still leaves the function's input. */
+  let input =
+    lazy(
+      switch (Lazy.force(head)) {
+      | Some(Arrow(input, _)) => Some(input)
+      | _ => None
+      }
+    );
+  let typ =
+    lazy(
+      switch (Lazy.force(head)) {
+      | Some(Arrow(_, result)) => Some(result_at(s, result, arg))
+      | Some(Unknown(_) as head) => Some(Made(head))
+      | Some(_)
+      | None => None
+      }
+    );
+  step_into(f, Argument(arg, input), ~about=Known.result_of(f.about), typ)
+  |> by_first_name(s, typ);
 }
 /* The module [x], or the one that it is a second name of. */
 and module_named = (s, x) =>
@@ -1183,9 +1228,9 @@ and by_first_name = (s, typ, p: path): path => {
       typ,
     }
   | Some(first) =>
-    let (about, base) =
+    let (about, base, parameters) =
       switch (p.about.parts) {
-      | Nothing => (first.about, first.base)
+      | Nothing => (first.about, first.base, first.parameters)
       | Entries(_)
       | Members(_)
       | Result(_)
@@ -1195,6 +1240,7 @@ and by_first_name = (s, typ, p: path): path => {
             at: None,
           },
           p.base,
+          p.parameters,
         )
       };
     {
@@ -1202,13 +1248,20 @@ and by_first_name = (s, typ, p: path): path => {
       typ,
       about,
       base,
+      parameters,
       called: p.called,
-      known_as: Option.first_some(first.known_as, p.about.at),
+      /* A spelling in a result can name the formal argument. Only the
+         first path was read with its arguments in place. */
+      known_as:
+        List.is_empty(this.parameters)
+          ? Option.first_some(first.known_as, p.about.at) : first.known_as,
     };
   };
 }
-and path_of_known = (s, ~this, ty) =>
-  path_of_part(s, Part.of_known(ty), [Self(this)])
+and path_of_known = (s, ~this, ty) => {
+  let (part, env) = known_in(~this, this.parameters, ty);
+  path_of_part(s, part, env);
+}
 and path_of_part = (s, part, env) =>
   switch (part) {
   | { form: Unknown(p), _ } => Some(path(s, Unfinished(p), env))
@@ -1218,7 +1271,17 @@ and path_of_part = (s, part, env) =>
   | _ => None
   }
 /* A member of a module, or an entry of a tuple by its label. */
-and field = (s, p: path, name) => {
+and field = (s, p: path, name) =>
+  switch (p.root, p.steps) {
+  | (Tuple(entries), []) =>
+    let entries = TupleEntry.without_repeated_labels(entries);
+    switch (LabeledTuple.find_label(TupleEntry.get_label, entries, name)) {
+    | Some(entry) => TupleEntry.value(entry)
+    | None => selected(s, p, name)
+    };
+  | _ => selected(s, p, name)
+  }
+and selected = (s, p: path, name) => {
   let typ =
     lazy(
       switch (signature_at(s, p)) {
@@ -1294,6 +1357,10 @@ let argument = (ctx, ty, k: Known.t) =>
   };
 
 let path_of_typ = (s, ty) => path_of_part(s, Part.of_typ(ty), []);
+let argument_path = (s, ty) =>
+  Option.map(Part.argument(ty), ~f=p =>
+    path(~argument_position=true, s, p, [])
+  );
 
 let at_known = (s, root, known, typ) => {
   let typ = lazy(Some(typ));
@@ -1457,7 +1524,13 @@ let rec parts_of = (~casts, head: head): (string, list(child)) =>
       ],
     )
   | List(v) => ("[]", [Value(v)])
-  | Arrow(a, b) => ("->", [Value(a), Value(b)])
+  | Arrow(a, b) =>
+    let result =
+      switch (b) {
+      | Independent(v) => Value(v)
+      | At_argument(body, env) => Under(body, env)
+      };
+    ("->", [Value(a), result]);
   | Prod({ entries, _ }) =>
     let entries = Lazy.force(entries);
     let text = ({ value, closed }: Part.entry(value)) =>
@@ -1748,16 +1821,17 @@ let inside_of = (at, env) => [
   Self(at_root(The(New(0)), lazy(Some(at)))),
   ...env,
 ];
-/* What the types are made of that the head of [at] has, under its binder, at new types
-   or in the signature that it is. */
-let under = (s, ~at, body: Part.t, env) => {
+/* Read a body at fresh types or at a fresh path with the type
+   recorded by the enclosing signature or arrow. */
+let under = (s, body: Part.t, env) => {
   let env =
     switch (body.around) {
     | [Params(xs), ..._] => [
         Args(Array.init(List.length(xs), ~f=i => Unknown_type(New(i)))),
         ...env,
       ]
-    | [Members(_), ..._] => inside_of(at, env)
+    | [Members(signature), ..._] =>
+      inside_of(value(s, Lazy.force(signature), env), env)
     | [] => env
     };
   value(s, body, env);
@@ -1800,7 +1874,7 @@ let types_in_path = (p: path): list(value) => {
    that its paths are made with. */
 let is_in_tree =
     (~look, ~is_open, ~in_paths, ~is_here: head => bool, s, v): bool => {
-  let says = ((), { head, at, _ }: seen) =>
+  let says = ((), { head, _ }: seen) =>
     if (is_here(head)) {
       [Here()];
     } else {
@@ -1810,7 +1884,7 @@ let is_in_tree =
         ~f=
           fun
           | Value(v) => [part(v)]
-          | Under(body, env) => [part(under(s, ~at, body, env))]
+          | Under(body, env) => [part(under(s, body, env))]
           | In_a_path(v) => in_paths ? [part(v)] : []
           | An_argument(p) =>
             in_paths ? List.map(types_in_path(p), ~f=part) : []
@@ -2383,9 +2457,10 @@ let obstacle = s => {
     switch (head) {
     | Arrow(_)
     | Poly(_) when !Poly.equal(asked, `Equation) => [Here(A_function(at))]
-    | Arrow(a, b) => all([a, b])
+    | Arrow(a, Independent(b)) => all([a, b])
+    | Arrow(a, At_argument(body, env)) => all([a, under(s, body, env)])
     | Poly(_, body, env)
-    | Abs(_, body, env) => all([under(s, ~at, body, env)])
+    | Abs(_, body, env) => all([under(s, body, env)])
     | List(v) => all([v])
     | Prod(tuple) => all(entries(tuple))
     | Sum(ctrs) =>
@@ -2481,11 +2556,11 @@ let labels_end = (s, v): bool => {
    `poly` whose body is. The least set: `type F = poly a -> F` is none, and
    `type F(b) = poly a -> F([b])`, which grows, is none either. */
 let is_function = (s, v): bool => {
-  let says = ((), { head, at, _ }: seen) =>
+  let says = ((), { head, _ }: seen) =>
     switch (head) {
     | Unknown(_)
     | Arrow(_) => [Here()]
-    | Poly(_, body, env) => [In(None, (), under(s, ~at, body, env))]
+    | Poly(_, body, env) => [In(None, (), under(s, body, env))]
     /* No other type is applied to a value. */
     | _ => []
     };

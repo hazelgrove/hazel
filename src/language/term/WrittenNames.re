@@ -506,6 +506,16 @@ let apart =
         };
         switch (term) {
         | Var(x) => wrap(Var(TyVar.of_written(use(scope, x))))
+        | Arrow(left, body) when Option.is_some(TypWalk.parameter(left)) =>
+          let (x, node, input) = Option.value_exn(TypWalk.parameter(left));
+          let input = typ(scope, input);
+          let b = bind(x);
+          let node: T.t = {
+            ...node,
+            term: Var(TyVar.of_written(b.text)),
+          };
+          let left = TypWalk.domain(~written=left, node, input);
+          wrap(Arrow(left, typ(add_value(scope, b), body)));
         | Rec(tp, body) => under(tp, body, (p, t) => Rec(p, t))
         | TypAbs(tp, body) => under(tp, body, (p, t) => TypAbs(p, t))
         | Poly(tp, body) =>

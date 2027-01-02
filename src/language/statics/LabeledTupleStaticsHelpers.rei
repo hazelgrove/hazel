@@ -114,12 +114,22 @@ let partial_application:
     list(TupleEntry.t(Exp.t))
   ) =>
   partial_application;
+let deferred_argument:
+  (
+    Ctx.t,
+    ~node: Typ.t,
+    ~left: Typ.t,
+    ~input: Typ.t,
+    partial_application,
+    list(Info.exp)
+  ) =>
+  option(Typ.t);
 /* The casts around its elaboration, outermost first: to its own type, if it
    takes the rest, so that this is cast to that wherever it comes from. No other
    cast takes this one off. The cast is for the labels of the rest: where the type asks for none, it is left
    out, as it would take steps at each call, and the function has its own casts. */
 let ascribe_partial_application:
-  (Ctx.t, ~ty_out: Typ.t, partial_application, Exp.t) => list(Exp.t);
+  (Ctx.t, ~from: Typ.t => Typ.t, partial_application, Exp.t) => list(Exp.t);
 /* Match a tuple's entries with the tuple type it is expected to be: the
    entries as matched, with the labels they are inferred to have; their
    expected types; and whether the labels check_label marks are all that is

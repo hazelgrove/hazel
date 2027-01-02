@@ -72,6 +72,60 @@ let by_a_name = [
 let arguments = "type Arg={let n:Int} in module A={let n=1} in fun (f:Arg -> {type T;let x:T}) -> ";
 let rows = [
   row(
+    "one projection of a rebuilt module",
+    s0 ++ "fun (a:S) -> fun (f:S -> S) -> ",
+    "module B={type T=a.T;let x=a.x;let read=□} in f(a).read(f(B).x)",
+    "a.read",
+  ),
+  row(
+    "one item of a rebuilt module",
+    s0 ++ "fun (a:S) -> fun (f:S -> S) -> ",
+    "f(a).read(f({type T=a.T;let x=a.x;□}).x)",
+    "let read=a.read",
+  ),
+  row(
+    "the type equation of a rebuilt module",
+    s0 ++ "fun (a:S) -> fun (f:S -> S) -> ",
+    "f(a).read(f({type T=□;let x=a.x;let read=a.read}).x)",
+    "a.T",
+  ),
+  row(
+    "a module argument used in a named result",
+    a0,
+    "let f:(p:S) -> p.T = fun m -> m.x in A.read(f(□))",
+    "A",
+  ),
+  row(
+    "the result of a module function",
+    a0,
+    "let f:(p:S) -> □ = fun m -> m.x in A.read(f(A))",
+    "p.T",
+  ),
+  row(
+    "the parameter type of a module function",
+    a0,
+    "let f:(p:□) -> p.T = fun m -> m.x in A.read(f(A))",
+    "S",
+  ),
+  row(
+    "the domain of a forwarded function",
+    s0,
+    "fun (f:Int -> Int) -> fun (h:(Int -> Int) -> S) -> h(f).read(h(fun (x:□) -> f(x)).x)",
+    "Int",
+  ),
+  row(
+    "the body of a forwarded function",
+    s0,
+    "fun (f:Int -> Int) -> fun (h:(Int -> Int) -> S) -> h(f).read(h(fun x -> □).x)",
+    "f(x)",
+  ),
+  row(
+    "the argument forwarded in a function",
+    s0,
+    "fun (f:Int -> Int) -> fun (h:(Int -> Int) -> S) -> h(f).read(h(fun x -> f(□)).x)",
+    "x",
+  ),
+  row(
     "a label of a named tuple of modules",
     arguments,
     "let p=(□=A,b=A) in let _:f(A).T=f(p.a).x in 0",
@@ -382,6 +436,13 @@ let no_a =
   Test_HiddenTypesDesign.Errors([
     "a.P.x: Expecting type A.T but got inconsistent type a.P.T",
   ]);
+let recursive_call = other =>
+  a0
+  ++ n0
+  ++ fmt(
+       "let f : (m:S) -> Int -> m.T = fun (m:S) -> fun (n:Int) -> if n < 1 then m.x else f(%s)(n - 1) in A.read(f(A)(1))",
+       other,
+     );
 let says =
   Test_HiddenTypesDesign.[
     /* No hole says that they can be one with A. */
@@ -418,12 +479,18 @@ let says =
     ),
     row(
       "a function that calls itself at another module",
-      a0
-      ++ n0
-      ++ "let f = fun (m : S) -> fun (n : Int) -> if n < 1 then m.x else f(N)(n - 1) in A.read(f(A)(1))",
+      recursive_call("N"),
       Errors([
-        "fun (n:Int) -> if n < 1 then m.x else f(N)(n - 1): Type m.T is hidden and m goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
+        "f(N)(n - 1): Expecting type m.T but got inconsistent type N.T",
       ]),
+    ),
+    row(
+      "a function that calls itself at its own module",
+      recursive_call("m"),
+      Gives({
+        ty: "Int",
+        value: "1",
+      }),
     ),
     row(
       "a list beside an empty one",
@@ -638,7 +705,8 @@ let says =
       a0
       ++ "let f = fun (m : S) -> { let a = (? : Int); module M = m; let v = m.x } in f(A).v",
       Gives({
-        ty: "f(A).M.T",
+        /* f(A).M is the argument itself. */
+        ty: "A.T",
         value: "1",
       }),
     ),
