@@ -1018,14 +1018,15 @@ let can_put_down = z =>
 let delete = (d: Direction.t, z: t): option(t) =>
   z |> select(d) |> Option.map(~f=destroy_selection);
 
-let adjacent_monotile_id = (d: Direction.t, z: t): option(Id.t) =>
-  switch (Siblings.neighbors(z.relatives.siblings)) {
-  | (Some(Tile({ id, _ } as t)), _) when d == Left && Tile.arity(t) == 1 =>
-    Some(id)
-  | (_, Some(Tile({ id, _ } as t))) when d == Right && Tile.arity(t) == 1 =>
-    Some(id)
-  | _ => None
+let adjacent_monotile = (d: Direction.t, z: t): option(Tile.t) =>
+  switch (Siblings.neighbor(d, z.relatives.siblings)) {
+  | Some(Tile(t)) when Tile.arity(t) == 1 => Some(t)
+  | Some(Tile(_) | Grout(_) | Secondary(_) | Projector(_))
+  | None => None
   };
+
+let adjacent_monotile_id = (d, z) =>
+  Option.map(adjacent_monotile(d, z), ~f=(t: Tile.t) => t.id);
 
 let adjacent_monotile_or_new_id = (d, z) =>
   Option.value_or_thunk(adjacent_monotile_id(d, z), ~default=Id.mk);
