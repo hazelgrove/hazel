@@ -27,7 +27,7 @@ let probe_ids_of_zipper: Zipper.t => Language.Id.Map.t(unit);
 module Walks: {
   let reset: unit => unit;
   let during: (~key: string, unit => 'a) => 'a;
-  let keep: t => unit;
+  let keep: (~root: Language.Sort.t, t) => unit;
   let forget: t => unit;
   let previous: (~root: Language.Sort.t, t) => option(Language.Statics.cache);
 };

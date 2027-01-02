@@ -10296,53 +10296,6 @@ type cache = DefinitionWalk.cache;
 type answer = (Map.t, Exp.t, cache, changes);
 type check = {mutable resume: unit => progress(answer)};
 
-/* The pass and its pending finishes belong to this cursor only. The
-   completed cache is immutable. Dropping the cursor publishes nothing. */
-let start = (~ana=syn, ~probe_ids=Id.Map.empty, ~previous, ctx, e) => {
-  let key = (ana, ctx, e, probe_ids);
-  let first = () => {
-    let pass = DefinitionWalk.start(~previous, ~probe_ids);
-    let ( let* ) = bind;
-    let* (m, elab, cache, shards) = check_program(~pass=Some(pass), key);
-    let (cache, edits) =
-      DefinitionWalk.changes(pass, Option.value_exn(cache), shards);
-    Done((
-      m,
-      elab,
-      cache,
-      Option.is_none(previous) ? Replace(m) : Patch(edits),
-    ));
-  };
-  let rec protect = next =>
-    switch (next()) {
-    | Complete(_) as result => result
-    | More(next) => More(() => protect(next))
-    | exception DefinitionWalk.Overlap =>
-      let (m, elab) = mk_uncached(key);
-      Complete((
-        m,
-        elab,
-        DefinitionWalk.empty(~surrounding=m, probe_ids),
-        Replace(m),
-      ));
-    };
-  { resume: () => protect(() => begin_walk(first())) };
-};
-
-let advance = check => {
-  let resume = check.resume;
-  check.resume = (() => invalid_arg("finished type check"));
-  switch (resume()) {
-  | Complete(answer) => Some(answer)
-  | More(k) =>
-    check.resume = k;
-    None;
-  };
-};
-
-let incremental = (~ana=?, ~probe_ids=?, ~previous, ctx, e) =>
-  drain(start(~ana?, ~probe_ids?, ~previous, ctx, e).resume());
-
 /* Polymorphic compare and hash take 0.0 and -0.0 as equal, so a key holding
    a zero float literal (in `ana`, `ctx` or `e`) must also be told apart by
    `FloatLitBits.of_key`, the bits of every float literal: else an
@@ -10367,20 +10320,14 @@ let incremental = (~ana=?, ~probe_ids=?, ~previous, ctx, e) =>
    if its bits are equal, else recomputes and replaces it. The cache holds
    at most one result per key class, so the total stays within the bounds
    below. */
+type program = (Map.t, Exp.t, option(cache));
 type float_key =
-  | NoSignedZero(Map.t, Exp.t)
-  | SignedZero(ref((FloatLitBits.t, Map.t, Exp.t)));
+  | NoSignedZero(program)
+  | SignedZero(ref((FloatLitBits.t, program)));
 
 let bits_equal = (a: FloatLitBits.t, b: FloatLitBits.t) =>
   List.equal(Int64.equal, a.bits, b.bits)
   && List.equal(Int.equal, a.envs, b.envs);
-
-/* Set by `by_key` on a miss, only when the key holds a zero literal, so `mk`
-   knows its cell is fresh (comparing it with the bits it was just computed
-   under would be vacuous). Set after `mk_uncached` returns (which may
-   re-enter `mk`), and reset to `false` by `mk` before `by_key` and when it
-   consumes the flag. */
-let missed = ref(false);
 
 /* Give each tuple component its own hash budget: the default hash exhausts
    its budget on [ana] and [ctx] before reaching [e], putting every program
@@ -10391,7 +10338,7 @@ let missed = ref(false);
    apart: enough for the cells of an exercise, which are all asked for at
    every key. */
 let by_key =
-  BoundedMemo.by_size(
+  BoundedMemo.lookup_by_size(
     ~hash=
       ((ana, ctx, e, probe_ids)) =>
         Stdlib.Hashtbl.(
@@ -10401,63 +10348,131 @@ let by_key =
     ~large=16,
     ~is_large=
       (_, result) => {
-        let m =
+        let (m, _, _) =
           switch (result) {
-          | NoSignedZero(m, _) => m
-          | SignedZero(cell) =>
-            let (_, m, _) = cell^;
-            m;
+          | NoSignedZero(program) => program
+          | SignedZero(cell) => snd(cell^)
           };
         Id.Map.length(m) > 500;
       },
-    ((ana, ctx, e, probe_ids)) => {
-      let bits = FloatLitBits.of_key(~ana, ~ctx, e);
-      let (m, elab) = mk_uncached((ana, ctx, e, probe_ids));
-      FloatLitBits.has_signed_zero(bits)
-        ? {
-          missed := true;
-          SignedZero(ref((bits, m, elab)));
-        }
-        : NoSignedZero(m, elab);
-    },
   );
 
-let mk =
-    (
-      ~ana=Typ.temp(Unknown(SynSwitch)),
-      ~probe_ids=Id.Map.empty,
-      core: CoreSettings.t,
-      ctx,
-      exp,
-    ) =>
-  core.statics
-    ? switch (
-        {
-          missed := false;
-          by_key((ana, ctx, exp, probe_ids));
-        }
-      ) {
-      | NoSignedZero(m, elab) => (m, elab)
-      | SignedZero(cell) =>
-        let (cached_bits, m, elab) = cell^;
-        missed^
-          /* Just computed under this key's own bits. */
-          ? {
-            missed := false;
-            (m, elab);
-          }
-          : {
-            let bits = FloatLitBits.of_key(~ana, ~ctx, exp);
-            if (bits_equal(bits, cached_bits)) {
-              (m, elab);
-            } else {
-              let (m, elab) = mk_uncached((ana, ctx, exp, probe_ids));
-              cell := (bits, m, elab);
-              (m, elab);
-            };
-          };
-      }
-    : (Id.Map.empty, Exp.fresh(Tuple([])));
+let lookup = ((ana, ctx, e, _) as key) => {
+  open BoundedMemo;
+  let bits = () => FloatLitBits.of_key(~ana, ~ctx, e);
+  switch (by_key(key)) {
+  | Hit(NoSignedZero(program)) => Hit(program)
+  | Hit(SignedZero(cell)) =>
+    let (cached_bits, program) = cell^;
+    let now = bits();
+    bits_equal(now, cached_bits)
+      ? Hit(program) : Miss(program => cell := (now, program));
+  | Miss(add) =>
+    Miss(
+      program => {
+        let now = bits();
+        add(
+          FloatLitBits.has_signed_zero(now)
+            ? SignedZero(ref((now, program))) : NoSignedZero(program),
+        );
+      },
+    )
+  };
+};
+
+/* Undo can restore a displayed map without running the checker. Only
+   attach a walk if the memo still owns that very map. */
+let recalled = (~probe_ids, ctx, exp, shown) =>
+  switch (lookup((syn, ctx, exp, probe_ids))) {
+  | Hit((m, _, cache)) when phys_equal(m, shown) => cache
+  | _ => None
+  };
+
+let mk = (~ana=syn, ~probe_ids=Id.Map.empty, core: CoreSettings.t, ctx, exp) =>
+  if (!core.statics) {
+    (Id.Map.empty, Exp.fresh(Tuple([])));
+  } else {
+    let key = (ana, ctx, exp, probe_ids);
+    switch (lookup(key)) {
+    | Hit((m, elab, _)) => (m, elab)
+    | Miss(save) =>
+      let (m, elab) = mk_uncached(key);
+      save((m, elab, None));
+      (m, elab);
+    };
+  };
+
+/* The pass and its pending finishes belong to this cursor only. The
+   completed cache is immutable. Dropping the cursor publishes nothing. */
+let walk_program = (~previous, ~save, (_, _, _, probe_ids) as key) => {
+  let first = () => {
+    let pass = DefinitionWalk.start(~previous, ~probe_ids);
+    let ( let* ) = bind;
+    let* (m, elab, cache, shards) = check_program(~pass=Some(pass), key);
+    let (cache, edits) =
+      DefinitionWalk.changes(pass, Option.value_exn(cache), shards);
+    Done((
+      m,
+      elab,
+      cache,
+      Option.is_none(previous) ? Replace(m) : Patch(edits),
+    ));
+  };
+  let complete = ((m, elab, cache, _) as answer) => {
+    save((m, elab, Some(cache)));
+    Complete(answer);
+  };
+  let rec protect = next =>
+    switch (next()) {
+    | Complete(answer) => complete(answer)
+    | More(next) => More(() => protect(next))
+    | exception DefinitionWalk.Overlap =>
+      let (m, elab) = mk_uncached(key);
+      complete((
+        m,
+        elab,
+        DefinitionWalk.empty(~surrounding=m, probe_ids),
+        Replace(m),
+      ));
+    };
+  protect(() => begin_walk(first()));
+};
+
+/* Only a completed walk can enter the memo. A hit can come from any
+   earlier edit, so its old patch would have the wrong predecessor. */
+let start =
+    (~memoize=true, ~ana=syn, ~probe_ids=Id.Map.empty, ~previous, ctx, e) => {
+  let key = (ana, ctx, e, probe_ids);
+  let resume = () =>
+    if (!memoize) {
+      walk_program(~previous, ~save=ignore, key);
+    } else {
+      switch (lookup(key)) {
+      | Hit((m, elab, walk)) =>
+        let cache =
+          Option.value_or_thunk(walk, ~default=() =>
+            DefinitionWalk.empty(~surrounding=m, probe_ids)
+          );
+        Complete((m, elab, cache, Replace(m)));
+      | Miss(save) => walk_program(~previous, ~save, key)
+      };
+    };
+  { resume: resume };
+};
+
+let advance = check => {
+  let resume = check.resume;
+  check.resume = (() => invalid_arg("finished type check"));
+  switch (resume()) {
+  | Complete(answer) => Some(answer)
+  | More(k) =>
+    check.resume = k;
+    None;
+  };
+};
+
+let incremental = (~ana=?, ~probe_ids=?, ~previous, ctx, e) =>
+  drain(start(~ana?, ~probe_ids?, ~previous, ctx, e).resume());
 
 let whole = (~ana=syn, ~probe_ids=Id.Map.empty, ctx, exp) =>
   mk_uncached((ana, ctx, exp, probe_ids));

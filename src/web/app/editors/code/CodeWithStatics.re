@@ -360,7 +360,9 @@ module Update = {
       is_dynamic_term
         ? statics
         : CachedStatics.with_targets(~settings, editor.state.zipper, statics);
-    CachedStatics.Walks.keep(statics);
+    if (!is_dynamic_term && ctx == None && ana == None && settings.statics) {
+      CachedStatics.Walks.keep(~root=editor.root, statics);
+    };
     {
       editor,
       statics,

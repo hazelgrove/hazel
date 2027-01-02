@@ -369,14 +369,6 @@ module Walks = {
     | Some(_) as hit => hit
     | None => Option.bind(incoming^, ~f=lookup(_, s.info_map))
     };
-  let keep = (s: t) =>
-    switch (incoming^) {
-    | Some(table) =>
-      Option.iter(lookup(table, s.info_map), ~f=walk =>
-        ObjectTable.set(live^, s.info_map, Some(walk))
-      )
-    | None => ()
-    };
   let forget = (s: t) =>
     if (!Id.Map.is_empty(s.info_map)) {
       ObjectTable.set(live^, s.info_map, None);
@@ -391,6 +383,24 @@ module Walks = {
   let publish = (~root, m, cache) =>
     if (!Id.Map.is_empty(m)) {
       ObjectTable.set(live^, m, Some((root, cache)));
+    };
+  /* Undo or a slide change can restore the displayed answer directly.
+     Only recover its own walk, never an older version with the same ids. */
+  let restore = (~root, s: t) =>
+    switch (previous(~root, s)) {
+    | Some(_) as walk => walk
+    | None when Id.Map.is_empty(s.info_map) => None
+    | None =>
+      Statics.recalled(
+        ~probe_ids=s.probe_ids,
+        Builtins.ctx_init(Some(Int)),
+        s.term,
+        s.info_map,
+      )
+    };
+  let keep = (~root, s: t) =>
+    if (Option.is_none(lookup(live^, s.info_map))) {
+      Option.iter(restore(~root, s), ~f=publish(~root, s.info_map));
     };
 };
 
@@ -419,7 +429,7 @@ let from_term =
           && Option.is_none(ctx)
           && Option.is_none(ana)
           && settings.CoreSettings.statics =>
-      let previous = Walks.previous(~root, before);
+      let previous = Walks.restore(~root, before);
       let (m, elab, cache, _) =
         Statics.incremental(~previous, ~probe_ids, ctx_init, term);
       Walks.forget(before);

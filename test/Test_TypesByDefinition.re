@@ -407,6 +407,9 @@ let history_agrees = keys => {
         );
         let (cache, before) = prior^;
         prior := WholeCheck.after_edit(cache, before, st);
+        /* Also take the normal route, which can recover a whole answer
+           after a history or slide change. */
+        ignore(WholeCheck.changes_agree(~memoize=true, cache, before, st));
       },
     keys,
   );
@@ -1016,35 +1019,81 @@ let retained = () => {
     );
   let count = (walk): int =>
     Js.Unsafe.fun_call(mark, [|Js.Unsafe.inject(walk)|]);
-  let seg = segment("let a = 1 in let b = a in b");
-  let versions = [|
-    Zipper.unzip(seg),
-    Zipper.unzip(retoken(seg, "1", "2")),
-  |];
-  /* Keep all displayed results, just as the history does. */
+  /* History holds every displayed map. Only the memo and the active
+     editor should retain walks. Overfill both partitions with distinct keys. */
   let history = ref([CachedStatics.empty]);
-  for (n in 1 to 40) {
-    let previous = List.hd_exn(history^);
-    let st =
-      CachedStatics.init(
-        ~previous,
-        ~settings,
-        ~root=Exp,
-        ~is_dynamic_term=false,
-        ~stitch=Fn.id,
-        versions[n mod 2],
-      );
-    ignore(count(Option.value_exn(walk(st))));
-    history := [st, ...history^];
+  let fill = (size, bound) => {
+    let chain =
+      List.init(size, ~f=i => "let x" ++ Int.to_string(i) ++ " = 1 in ")
+      |> String.concat;
+    let term = Programs.parse(chain ++ "99");
+    for (n in 1 to bound + 2) {
+      let previous = List.hd_exn(history^);
+      let st =
+        CachedStatics.init_from_term(
+          ~previous,
+          ~settings,
+          ~is_dynamic_term=false,
+          token(~keep_id=true, "99", Int.to_string(n), term),
+        );
+      check(bool, "partition", size > 1, Id.Map.length(st.info_map) > 500);
+      ignore(count(Option.value_exn(walk(st))));
+      history := [st, ...history^];
+    };
   };
+  fill(1, 64);
+  fill(167, 16);
   let alive = count(0);
-  check(int, "displayed answers still live", 41, List.length(history^));
-  check(int, "only the current walk survives", 1, alive);
+  check(int, "displayed answers still live", 85, List.length(history^));
+  check(int, "64 small and 16 large walks", 80, alive);
   check(
     int,
-    "only the current answer has a walk",
+    "only the current answer has a live editor walk",
     1,
     List.count(history^, ~f=s => Option.is_some(walk(s))),
+  );
+};
+
+/* On a return key the answer, the replacement and the walk are from
+   the same edit. A restored slide uses that walk on the next key. */
+let returning = () => {
+  let a = Programs.parse("let a = 1 in let b = 2 in a + b");
+  let b = token(~keep_id=true, "1", "3", a);
+  let first = term_step(CachedStatics.empty, a);
+  let earlier = Option.value_exn(walk(first));
+  let changed = term_step(first, b);
+  let (steps, (m, _, cache, changes)) =
+    WholeCheck.through(
+      Statics.start(~previous=walk(changed), WholeCheck.ctx, a),
+    );
+  check(int, "no definition visited", 0, steps);
+  check(bool, "restored map", true, phys_equal(m, first.info_map));
+  check(bool, "restored walk", true, phys_equal(cache, earlier));
+  check(
+    bool,
+    "restored reader",
+    true,
+    Id.Map.equal(phys_equal, m, WholeCheck.apply(changed.info_map, changes)),
+  );
+  let back = term_step(changed, a);
+  check(bool, "undo", true, phys_equal(back.info_map, first.info_map));
+  let again = term_step(back, b);
+  check(bool, "redo", true, phys_equal(again.info_map, changed.info_map));
+  CachedStatics.Walks.reset();
+  let next = term_step(first, token(~keep_id=true, "2", "4", a));
+  let id =
+    switch (a.term) {
+    | Let(_, v, _) => Exp.rep_id(v)
+    | _ => fail("expected let")
+    };
+  check(
+    bool,
+    "continued from restored slide",
+    true,
+    phys_equal(
+      Id.Map.find_exn(first.info_map, id),
+      Id.Map.find_exn(next.info_map, id),
+    ),
   );
 };
 
@@ -1676,11 +1725,12 @@ let abandoned = () => {
   let edit = token(~keep_id=true, "2", "3", a);
   let newer = token(~keep_id=true, "1", "4", a);
   let (fresh, program) = Statics.whole(WholeCheck.ctx, newer);
-  let start = () => Statics.start(~previous=cache, WholeCheck.ctx, edit);
-  let (steps, _) = WholeCheck.through(start());
+  let start = memoize =>
+    Statics.start(~memoize, ~previous=cache, WholeCheck.ctx, edit);
+  let (steps, _) = WholeCheck.through(start(false));
   WholeCheck.require("pauses inside the nested literal", steps >= 8);
   for (stop in 1 to steps) {
-    let cursor = start();
+    let cursor = start(true);
     for (_i in 1 to stop) {
       WholeCheck.require(
         "unfinished prefix",
@@ -1688,8 +1738,10 @@ let abandoned = () => {
       );
     };
     WholeCheck.answer_agrees(previous, kept);
-    let (m, e, _, changes) =
-      Statics.incremental(~previous=cache, WholeCheck.ctx, newer);
+    let (_, (m, e, _, changes)) =
+      WholeCheck.through(
+        Statics.start(~memoize=false, ~previous=cache, WholeCheck.ctx, newer),
+      );
     let r = WholeCheck.relation(newer);
     WholeCheck.require(
       "elaboration after dropping a check",
@@ -1733,6 +1785,7 @@ let tests = (
       `Quick,
       refresh,
     ),
+    test_case("Returning to a program", `Quick, returning),
     test_case("Retained walks", `Slow, retained),
     test_case("Call paths", `Slow, tickets),
     test_case("Independent seals", `Quick, resealing),

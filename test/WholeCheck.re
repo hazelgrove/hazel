@@ -250,10 +250,17 @@ let through = cursor => {
 
 /* Applying the reported changes to the previous answer gives exactly
    the sites of the stepped check. Both must agree with the editor. */
-let changes_agree = (previous, before, actual: CachedStatics.t) => {
+let changes_agree =
+    (~memoize=false, previous, before, actual: CachedStatics.t) => {
   let (_, (m, e, cache, changes)) =
     through(
-      Statics.start(~previous, ~probe_ids=actual.probe_ids, ctx, actual.term),
+      Statics.start(
+        ~memoize,
+        ~previous,
+        ~probe_ids=actual.probe_ids,
+        ctx,
+        actual.term,
+      ),
     );
   let rebuilt = apply(before, changes);
   require(

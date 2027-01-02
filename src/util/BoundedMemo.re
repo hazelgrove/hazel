@@ -86,39 +86,51 @@ let table = bound => {
 
 /* A nested call can fill the same key. Don't insert a second queue entry
    for it, or evict another result to make space. */
-let memo = (~hash, ~find, ~choose, f) => {
+type lookup('v) =
+  | Hit('v)
+  | Miss('v => unit);
+
+let lookup = (~hash, ~find, ~choose) => {
   let inserted = ref(0);
   key => {
     let h = hash(key);
     switch (find(h, key)) {
-    | Some(value) => value
+    | Some(value) => Hit(value)
     | None =>
       let before = inserted^;
-      let value = f(key);
-      let add = choose(key, value);
-      if (inserted^ == before || Option.is_none(find(h, key))) {
-        add(h, key, value);
-        incr(inserted);
-      };
-      value;
+      Miss(
+        value => {
+          let add = choose(key, value);
+          if (inserted^ == before || Option.is_none(find(h, key))) {
+            add(h, key, value);
+            incr(inserted);
+          };
+        },
+      );
     };
   };
 };
+
+let compute = (lookup, f, key) =>
+  switch (lookup(key)) {
+  | Hit(value) => value
+  | Miss(save) =>
+    let value = f(key);
+    save(value);
+    value;
+  };
 
 let general = (~hash=Stdlib.Hashtbl.hash, ~bound, f) => {
   let (find, add) = table(bound);
   /* Like Core.Memo.general, remember exceptions too. */
   let cached =
-    memo(
-      ~hash,
-      ~find,
-      ~choose=(_, _) => add,
-      k => Result.try_with(() => f(k)),
+    compute(lookup(~hash, ~find, ~choose=(_, _) => add), k =>
+      Result.try_with(() => f(k))
     );
   key => Result.ok_exn(cached(key));
 };
 
-let by_size = (~hash=Stdlib.Hashtbl.hash, ~small, ~large, ~is_large, f) => {
+let lookup_by_size = (~hash, ~small, ~large, ~is_large) => {
   let (small_find, small_add) = table(small);
   let (large_find, large_add) = table(large);
   let find = (h, key) =>
@@ -127,5 +139,8 @@ let by_size = (~hash=Stdlib.Hashtbl.hash, ~small, ~large, ~is_large, f) => {
     | None => large_find(h, key)
     };
   let choose = (key, value) => is_large(key, value) ? large_add : small_add;
-  memo(~hash, ~find, ~choose, f);
+  lookup(~hash, ~find, ~choose);
 };
+
+let by_size = (~hash=Stdlib.Hashtbl.hash, ~small, ~large, ~is_large, f) =>
+  compute(lookup_by_size(~hash, ~small, ~large, ~is_large), f);

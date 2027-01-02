@@ -18,3 +18,18 @@ let by_size:
     'a
   ) =>
   'b;
+
+/* Miss supplies a commit for a completed computation. Dropping it takes
+   no space. Another check can fill the same key before the commit. */
+type lookup('v) =
+  | Hit('v)
+  | Miss('v => unit);
+let lookup_by_size:
+  (
+    ~hash: 'a => int,
+    ~small: int,
+    ~large: int,
+    ~is_large: ('a, 'b) => bool,
+    'a
+  ) =>
+  lookup('b);
