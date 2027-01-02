@@ -180,7 +180,7 @@ let in_child = ((source, depth)) => {
   |> enter;
 };
 
-let gen_line =
+let gen_expression =
   QCheck.Gen.(
     map(
       Test_TypingOrder.text_of,
@@ -189,6 +189,14 @@ let gen_line =
         Test_TypingOrder.gen_tree(E, 1),
       ]),
     )
+  );
+
+let gen_line =
+  QCheck.Gen.(
+    oneof_weighted([
+      (3, gen_expression),
+      (1, map(line => "^^probe(" ++ line ++ ")", gen_expression)),
+    ])
   );
 
 /* Many short lines put many cuts in one program without a deep tree. Half of the
@@ -683,13 +691,20 @@ let place_law = {
 };
 
 /* The visits that reading a text takes. */
-let visits_to_read = ({ text, root, child_of }) => {
+let visits_to_read = (~manuals=?, { text, root, child_of }) => {
   let zipper_init = Option.map(child_of, ~f=in_child);
   let before = TypingWork.total^;
   let checks = TypingWork.cut_checks^;
-  Haz3lcore.Parser.to_zipper(~zipper_init?, text, ~root)
-  |> Option.value_exn
-  |> ignore;
+  let z =
+    Haz3lcore.Parser.to_zipper(~zipper_init?, text, ~root) |> Option.value_exn;
+  Option.iter(manuals, ~f=n =>
+    Alcotest.check(
+      Alcotest.int,
+      "manuals read",
+      n,
+      List.length(z.refractors.manuals),
+    )
+  );
   (TypingWork.total^ - before, TypingWork.cut_checks^ - checks);
 };
 
@@ -730,7 +745,10 @@ let growth_law =
     ~count=120,
     "each further line costs the same to read, in any surroundings",
     QCheck.(
-      pair(make(gen_line), oneof_list(surroundings))
+      /* Expanding a trigger restores inner cuts (Parser.read) for a fresh
+         delimiter check. Measure probe growth at top level in probe_work.
+         The equivalence law above draws probes in all surroundings. */
+      pair(make(gen_expression), oneof_list(surroundings))
       |> set_print(((line, surrounding)) =>
            show_reading(surrounding([line])) ++ ", the line repeated"
          )
@@ -741,6 +759,98 @@ let growth_law =
     )
     |> Result.iter_error(~f=QCheck.Test.fail_report)
     |> (() => true)
+  );
+
+let probe_bindings = (~probed, n): reading => {
+  let line = i => {
+    let value = Int.to_string(1000 + i);
+    let rhs = probed ? "^^probe(" ++ value ++ ")" : value;
+    Printf.sprintf("let x%d = %s in\n", i, rhs);
+  };
+  {
+    text: String.concat(List.init(n, ~f=line)) ++ "x0",
+    root: Exp,
+    child_of: None,
+  };
+};
+
+/* The extra work of adding a probe per line grows with the number of lines. */
+let probe_work = () => {
+  let visits = (~probed, n) =>
+    fst(
+      visits_to_read(~manuals=probed ? n : 0, probe_bindings(~probed, n)),
+    );
+  let extra = n => visits(~probed=true, n) - visits(~probed=false, n);
+  grows_in_step(
+    "extra visits for probes",
+    64,
+    extra(64),
+    extra(128),
+    extra(256),
+  )
+  |> Result.iter_error(~f=Alcotest.fail);
+};
+
+/* Every snapshot agrees with a list of the latest manual for each id,
+   even after replacements, removals and a return to an older snapshot. */
+let manual_membership = edits => {
+  let ids = Array.init(4, ~f=_ => Id.mk());
+  let snapshot = ((z: Zipper.t, expected)) =>
+    Refractors.RefractorList.equal(expected, z.refractors.manuals)
+    && Array.for_all(ids, ~f=id =>
+         Bool.equal(
+           List.Assoc.mem(expected, id, ~equal=Id.equal),
+           Zipper.has_manual(z, id),
+         )
+       );
+  let edit = (history, (i, action, model)) => {
+    let (z, entries) = List.hd_exn(history);
+    let id = ids[i];
+    let without = List.Assoc.remove(_, id, ~equal=Id.equal);
+    let next =
+      switch (action) {
+      | None => (Zipper.update_manuals(without, z), without(entries))
+      | Some(probe) =>
+        let kind: ProjectorCore.Kind.t = probe ? Probe : Statics;
+        let added = Zipper.add_manual(~model, id, kind, z);
+        if (!List.Assoc.mem(entries, id, ~equal=Id.equal)) {
+          Alcotest.(check(bool))(
+            "insertion shares the old list",
+            true,
+            phys_equal(
+              List.tl_exn(added.refractors.manuals),
+              z.refractors.manuals,
+            ),
+          );
+        };
+        let entry: Refractors.entry = {
+          kind,
+          model,
+        };
+        (added, [(id, entry), ...without(entries)]);
+      };
+    [next, ...history];
+  };
+  List.fold(edits, ~init=[(Zipper.init(), [])], ~f=edit)
+  |> List.for_all(~f=snapshot);
+};
+
+let manual_law =
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=1000,
+    "manual membership and replacement follow each snapshot",
+    QCheck.(
+      list_size(
+        Gen.int_bound(16),
+        triple(
+          int_bound(3),
+          option(bool),
+          make(~print=x => x, gen_expression),
+        ),
+      )
+    ),
+    manual_membership,
   );
 
 /* KNOWN: [each_line_costs_the_same] fails for these. There is no place for a cut
@@ -1361,7 +1471,9 @@ let tests = (
   @ place_law
   @ lines_law
   @ growth_law
+  @ manual_law
   @ [
+    Alcotest.test_case("extra work per manual probe", `Slow, probe_work),
     Alcotest.test_case("inner bindings in a module member", `Slow, () =>
       each_line_costs_the_same(~n=64, n =>
         {
