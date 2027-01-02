@@ -1852,6 +1852,36 @@ let definition_openers = {
         deleted_opener_in(~prefix="if a then 1 else ", "let", " = in")
       ),
       test_case(
+        "delete empty let in labeled tuple entry matches fresh", `Quick, () =>
+        deleted_opener_in(~prefix="(a = ", "let", " = in)")
+      ),
+      test_case(
+        "delete empty type after non-tpat tuple element matches fresh",
+        `Quick,
+        () =>
+        deleted_opener_in(~prefix="1, ", "type", " = in")
+      ),
+      test_case(
+        "delete both lets when outer is occupied and inner is empty",
+        `Quick,
+        () => {
+          let deleted =
+            Test_Editing.perform(
+              Zipper.init(),
+              [Action.Paste("let x = let = in in"), Move(Start)],
+            )
+            |> delete_next_keyword("let")
+            |> delete_next_keyword("let")
+            |> complete_zipper;
+          check(
+            list(string),
+            "only the outer occupied let is offered",
+            ["let"],
+            insertion_texts(deleted),
+          );
+        },
+      ),
+      test_case(
         "delete two adjacent empty lets matches fresh",
         `Quick,
         () => {
@@ -1900,6 +1930,8 @@ let definition_openers = {
           ("let", " x : ? = in"),
           ("let", " x : Int -> ? = in"),
           ("let", " x : ? -> ? = in"),
+          ("let", " (a = ?) = in"),
+          ("type", " T, ? = in"),
         ],
         ~f=((keyword, rest)) =>
         test_case("restore " ++ keyword ++ rest, `Quick, () =>

@@ -2820,9 +2820,10 @@ let rec body_operand = (seg: t): bool =>
   | [p, ...rest] => piece_operand(p) || body_operand(rest)
   };
 
-/* Whether a concave-right tile can appear inside a definition's binder
-   slot, including inside a type ascription on the binder. */
-let fits_binder = (binder_sort: Sort.t, t: Tile.t): bool =>
+/* Whether a tile can mold at the definition's binder sort or inside a
+   type ascription on the binder (preserving compound family identity so
+   binary `Minus` does not match prefix `UnaryMinus`). */
+let fits_binder_sort = (binder_sort: Sort.t, t: Tile.t): bool =>
   Sort.equal(t.sort, Typ)
   || Sort.equal(t.sort, Drv(Typ))
   || (
@@ -2831,25 +2832,50 @@ let fits_binder = (binder_sort: Sort.t, t: Tile.t): bool =>
       List.exists(Form.defs_of(fam), ~f=(d: Form.def) =>
         Sort.equal(d.mold.out, binder_sort)
       )
-    | Form.Tok(_)
+    | Form.Tok(_) =>
+      List.exists(
+        Form.base_candidates(Tile.label(t)), ~f=((form, m: Mold.t)) =>
+        Sort.equal(m.out, binder_sort)
+        && (
+          switch (form) {
+          | Form.Tok(_) => true
+          | Form.Compound(_)
+          | Form.TokInfix(_) => false
+          }
+        )
+      )
     | Form.TokInfix(_) => false
     }
   );
 
+/* Whether a concave-right tile can appear unparenthesized inside a
+   definition's binder slot. A bare `=` (`TupleLabeled`) always closes
+   the binder slot itself rather than appearing inside it. */
+let fits_binder = (binder_sort: Sort.t, t: Tile.t): bool =>
+  !Tile.is_tuple_label_eq(t) && fits_binder_sort(binder_sort, t);
+
 /* Scan to the left of `=` (closest first), stopping at any
    concave-right tile that belongs to an enclosing form rather than the
-   binder slot. */
-let rec binder_operand = (~binder_sort: Sort.t, seg_rev: t): bool =>
+   binder slot, or at a non-binder tile beyond a binder-compatible
+   operator (such as `1` before `,` in `1, type = in`). */
+let rec binder_operand =
+        (~crossed_op=false, ~binder_sort: Sort.t, seg_rev: t): bool =>
   switch (seg_rev) {
   | [] => false
+  | [Tile({ form: Tok(word), _ }), ...rest] when Token.is_hole(word) =>
+    binder_operand(~crossed_op, ~binder_sort, rest)
   | [Tile(t) as p, ...rest] =>
     switch (snd(Tile.shapes(t))) {
     | Concave(_) when !fits_binder(binder_sort, t) => false
-    | Concave(_)
-    | Convex => piece_operand(p) || binder_operand(~binder_sort, rest)
+    | Concave(_) =>
+      piece_operand(p)
+      || binder_operand(~crossed_op=true, ~binder_sort, rest)
+    | Convex when crossed_op && !fits_binder_sort(binder_sort, t) => false
+    | Convex =>
+      piece_operand(p) || binder_operand(~crossed_op, ~binder_sort, rest)
     }
   | [(Grout(_) | Secondary(_) | Projector(_)) as p, ...rest] =>
-    piece_operand(p) || binder_operand(~binder_sort, rest)
+    piece_operand(p) || binder_operand(~crossed_op, ~binder_sort, rest)
   };
 
 /* For who completes the program: a form that lost its first token, and has a
