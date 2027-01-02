@@ -15,8 +15,10 @@ let read_input = path => {
    (PersistentZipper.parse_text); the difference is failure policy —
    a CLI caller wants a reported error (None → failwith below), where
    persistence loads an empty buffer rather than brick boot. */
-let parse_to_zipper = (s: string): option(Haz3lcore.Zipper.t) =>
-  Haz3lcore.(PersistentZipper.parse_text(~source="cli", ~root=Exp, s));
+let parse_to_zipper = (~spans=?, s: string): option(Haz3lcore.Zipper.t) =>
+  Haz3lcore.(
+    PersistentZipper.parse_text(~spans?, ~source="cli", ~root=Exp, s)
+  );
 
 let parse_program = (s: string) =>
   switch (parse_to_zipper(s)) {
@@ -40,22 +42,13 @@ let format_hazel = (implicit_hole: string, width, path) =>
   | Some(output) => print_endline(output)
   };
 
-/* The file includes the text inside folds and the invocation delimiters
-   around projectors and probes. Measure that text for all CLI excerpts. */
-let source_positions = (source, zipper: Haz3lcore.Zipper.t) => {
+let parse_with_positions = source => {
   open Haz3lcore;
-  let refractors = zipper.refractors.manuals;
-  let expanded =
-    Zipper.unselect_and_zip(~erase_buffer=true, zipper)
-    |> Printer.invocations(~refractors);
-  let segment =
-    List.is_empty(refractors)
-      ? expanded : FastParse.with_source_gaps(source, expanded);
-  Measured.of_segment(
-    segment,
-    ProjectorCore.Shape.Map.empty,
-    Util.Id.Map.empty,
-  );
+  let spans = ref(SourceSpans.empty);
+  parse_to_zipper(~spans, source)
+  |> Option.map(~f=z =>
+       (MakeTerm.from_zip_for_sem(z, ~root=Exp).term, spans^)
+     );
 };
 
 let analyze_hazel =
@@ -65,16 +58,13 @@ let analyze_hazel =
         | `Ok(unit)
       ] => {
   let program = read_input(path);
-  /* Parse to zipper to preserve structure for measurement */
-  switch (parse_to_zipper(program)) {
+  switch (parse_with_positions(program)) {
   | None =>
     prerr_endline("Failed to parse program");
     `Error((false, "Parse error"));
-  | Some(zipper) =>
+  | Some((term, spans)) =>
     open Language;
     open Util;
-    let term = Haz3lcore.MakeTerm.from_zip_for_sem(zipper, ~root=Exp).term;
-    let measured = source_positions(program, zipper);
 
     /* Run static analysis */
     let (static_map, _) =
@@ -100,7 +90,7 @@ let analyze_hazel =
           ~source=program,
           ~path,
           ~info_map=static_map,
-          measured,
+          spans,
         ),
       );
 
@@ -111,7 +101,7 @@ let analyze_hazel =
               ~source=program,
               ~path,
               ~info_map=static_map,
-              measured,
+              spans,
             ),
           )
         : [];
@@ -193,7 +183,7 @@ let extract_source_text =
 let format_test_result =
     (
       ~source: string,
-      ~measured: Haz3lcore.Measured.t,
+      ~spans: Haz3lcore.SourceSpans.t,
       ~verbose: bool,
       id: Util.Id.t,
       reports: list(Language.TestMap.instance_report),
@@ -218,7 +208,7 @@ let format_test_result =
       | Indet => "INDET"
       };
 
-    let position = Haz3lcore.Measured.find_opt_by_id(id, measured);
+    let position = Haz3lcore.SourceSpans.find(id, spans);
     let location =
       switch (position) {
       | Some({ origin, _ }) => "line " ++ string_of_int(origin.row + 1)
@@ -249,14 +239,12 @@ let test_hazel =
         | `Ok(unit)
       ] => {
   let program = read_input(path);
-  switch (parse_to_zipper(program)) {
+  switch (parse_with_positions(program)) {
   | None =>
     prerr_endline("Failed to parse program");
     `Error((false, "Parse error"));
-  | Some(zipper) =>
+  | Some((term, spans)) =>
     open Language;
-    let term = Haz3lcore.MakeTerm.from_zip_for_sem(zipper, ~root=Exp).term;
-    let measured = source_positions(program, zipper);
 
     /* Evaluate and get test results */
     let (_, test_results) = Run.evaluate_with_tests(term);
@@ -274,7 +262,7 @@ let test_hazel =
           ((id, reports)) =>
             format_test_result(
               ~source=program,
-              ~measured,
+              ~spans,
               ~verbose,
               id,
               reports,

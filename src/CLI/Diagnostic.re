@@ -3,14 +3,14 @@
 // Centralizes the source-location lookup, gutter/caret rendering, and
 // severity-prefix machinery used by every command that surfaces statics
 // output to the terminal. Callers supply the original program text, the
-// path string used in headers, a Measured.t for id->position lookups, and
+// path string used in headers, a SourceSpans.t for id->position lookups, and
 // either an `Info.t` (for the error/warning variants) or a raw message.
 
 /* Use the same line endings as the parser that assigned the rows. */
 let lines_of_string = (s: string): array(string) =>
   Array.of_list(String.split(Util.StringUtil.unix_linebreaks(s), ~on='\n'));
 
-/* `Measured` positions are display COLUMNS (a wide cluster counts two, same
+/* Source positions are display COLUMNS (a wide cluster counts two, same
    as a terminal cell), so padding by `col` spaces lines the carets up. Raw
    source lines, on the other hand, are bytes — see `slice_columns`. */
 let make_caret_line = (col: int, len: int): string => {
@@ -57,12 +57,12 @@ let format_diagnostic_with_location =
       ~fallback: option(string)=?,
       ~source: string,
       ~path: string,
-      measured: Haz3lcore.Measured.t,
+      spans: Haz3lcore.SourceSpans.t,
       id: Util.Id.t,
     )
     : string => {
   let header = severity ++ ": " ++ message;
-  switch (Haz3lcore.Measured.find_by_id(id, measured)) {
+  switch (Haz3lcore.SourceSpans.find(id, spans)) {
   | Some({ origin, last }) =>
     let lines = lines_of_string(source);
     let row = origin.row;
@@ -110,11 +110,15 @@ let format_diagnostic_with_location =
 let located_id =
     (
       ~info_map: Language.Statics.Map.t,
-      measured: Haz3lcore.Measured.t,
+      spans: Haz3lcore.SourceSpans.t,
       info: Language.Info.t,
     ) => {
   let id = Language.Info.id_of(info);
-  Haz3lcore.ErrorSites.located(~info_map, ~measured, id)
+  Haz3lcore.ErrorSites.located_by(
+    ~info_map,
+    ~is_measured=id => Option.is_some(Haz3lcore.SourceSpans.find(id, spans)),
+    id,
+  )
   |> Option.value(~default=id);
 };
 
@@ -123,7 +127,7 @@ let format_error_with_location =
       ~source: string,
       ~path: string,
       ~info_map: Language.Statics.Map.t,
-      measured: Haz3lcore.Measured.t,
+      spans: Haz3lcore.SourceSpans.t,
       info: Language.Info.t,
     )
     : option(string) =>
@@ -140,8 +144,8 @@ let format_error_with_location =
           ~fallback,
           ~source,
           ~path,
-          measured,
-          located_id(~info_map, measured, info),
+          spans,
+          located_id(~info_map, spans, info),
         ),
       );
     }
@@ -152,7 +156,7 @@ let format_warning_with_location =
       ~source: string,
       ~path: string,
       ~info_map: Language.Statics.Map.t,
-      measured: Haz3lcore.Measured.t,
+      spans: Haz3lcore.SourceSpans.t,
       info: Language.Info.t,
     )
     : option(string) =>
@@ -168,8 +172,8 @@ let format_warning_with_location =
           ~message,
           ~source,
           ~path,
-          measured,
-          located_id(~info_map, measured, info),
+          spans,
+          located_id(~info_map, spans, info),
         ),
       );
     }
