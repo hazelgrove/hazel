@@ -247,7 +247,7 @@ module Update = {
     /* Save probe results reference before result calculation */
     let probes_before = EvalResult.Model.probe_results(result);
     /* Calculate result (may produce new dynamics from worker) */
-    let result =
+    let calculate_result = (editor: CodeEditable.Model.t, result) =>
       EvalResult.Update.calculate(
         ~settings={
           ...settings,
@@ -259,6 +259,7 @@ module Update = {
         editor |> CodeEditable.Model.get_statics,
         result,
       );
+    let result = calculate_result(editor, result);
     let (editor, drawers_resized) =
       fit_drawers(~settings, ~measured=measured_drawers, result, editor);
     /* Detect if dynamics changed (ensures cursor aligns with render-time dynamics).
@@ -285,6 +286,7 @@ module Update = {
       || has_pending_cursor
       || dynamics_changed
       || drawers_resized;
+    let first_statics = editor.statics;
     let editor =
       if (needs_second_pass) {
         /* Pass autoprobe_mode to second pass to avoid clear_autoprobe removing the probe */
@@ -295,6 +297,8 @@ module Update = {
           ~test_drawers,
           ~proofs,
           ~is_edited=false, /* Not an edit, just resolving pending focus/cursor */
+          /* A forced check already ran. An explicit deferral still holds. */
+          ~statics_mode=statics_mode == StaticsMode.Defer ? Defer : Normal,
           ~stitch,
           ~ana?,
           ~dynamics=
@@ -308,6 +312,11 @@ module Update = {
       } else {
         editor;
       };
+    /* Resolving the cursor can also move an automatic probe. If that
+       changed the inputs, replace the request before the batch goes out. */
+    let result =
+      phys_equal(first_statics, editor.statics)
+        ? result : calculate_result(editor, result);
     {
       editor,
       result,

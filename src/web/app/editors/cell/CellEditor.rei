@@ -41,7 +41,7 @@ module Update: {
       ~measured_drawers: Util.Id.Map.t(int)=?,
       ~is_edited: bool,
       ~statics_mode: StaticsMode.t=?,
-      ~queue_worker: option(WorkerServer.Request.value => unit),
+      ~queue_worker: option(WorkerServer.Request.value => int),
       ~stitch: Language.Exp.t => Language.Exp.t,
       ~ana: Language.Typ.t=?,
       Model.t

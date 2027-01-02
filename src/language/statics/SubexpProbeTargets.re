@@ -2,10 +2,11 @@ open Util;
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
-  /* Each with the names of the variables that a sample there captures: an edit
-     can change those and leave the elaboration as it was, as that of `M.T` to
-     `Int` does. */
-  probe_ids: MerkleSet.t((Id.t, list(Var.t))),
+  /* Each with the variable bindings (name and binding-site id) that a sample
+     there captures: an edit can change a binding site or its names and leave
+     the elaboration equal for evaluation, as repasting a binder or changing
+     `M.T` to `Int` does. */
+  probe_ids: MerkleSet.t((Id.t, Binding.s)),
 };
 
 let empty: t = { probe_ids: MerkleSet.empty };
@@ -19,11 +20,12 @@ let union_all = (xs: list(t)): t =>
 
 let equal = (a: t, b: t): bool => MerkleSet.equal(a.probe_ids, b.probe_ids);
 
-/* Inject this id, with the names that a sample there captures, into the witness
- * if it's in the user's probe-targets map. Non-probed ids are not tracked here:
- * without a probe, whatever changes a result shows up in the elaboration. */
+/* Inject this id, with the bindings that a sample there captures, into the
+ * witness if it's in the user's probe-targets map. Non-probed ids are not
+ * tracked here: without a probe, whatever changes a result shows up in the
+ * elaboration. */
 let add_self =
-    (~is_probed: bool, ~captures: unit => list(Var.t), id: Id.t, t: t): t =>
+    (~is_probed: bool, ~captures: unit => Binding.s, id: Id.t, t: t): t =>
   is_probed
     ? {
       probe_ids:

@@ -258,11 +258,7 @@ module Update = {
       );
 
     let stitched_elabs = Tutorial.stitch_term(model.editors);
-    let worker_request = ref([]);
-    let queue_worker = (pos, req_value: WorkerServer.Request.value) => {
-      worker_request :=
-        worker_request^ @ [(pos |> Tutorial.key_for_statics, req_value)];
-    };
+    let requests = EvalRequest.mk();
     let cells =
       Tutorial.map2_stitched(
         (
@@ -281,33 +277,26 @@ module Update = {
                ~measured_drawers,
                ~is_edited,
                ~statics_mode,
-               ~queue_worker=Some(queue_worker(pos)),
+               ~queue_worker=
+                 Some(
+                   EvalRequest.queue(
+                     requests,
+                     Tutorial.key_for_statics(pos),
+                   ),
+                 ),
                ~stitch=_ =>
                term
              ),
         stitched_elabs,
         model.cells,
       );
-    EvalRequest.request(
-      worker_request^,
+    EvalRequest.send(
+      requests,
       ~pos_of_key=Tutorial.pos_of_key,
+      ~asked=pos => Tutorial.get_stitched(pos, cells).result.asked,
       ~dispatch=
         (pos, action) =>
           schedule_action(Editor(pos, ResultAction(action))),
-      ~on_timeout=
-        _ =>
-          ignore(
-            Tutorial.map_stitched(
-              (pos, _) =>
-                schedule_action(
-                  Editor(
-                    pos,
-                    ResultAction(UpdateResult(ResultFail(Timeout))),
-                  ),
-                ),
-              model.cells,
-            ),
-          ),
     );
     /* The following section pulls statics back from cells into the editors
        There are many ad-hoc things about this code, including the fact that

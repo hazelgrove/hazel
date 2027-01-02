@@ -294,6 +294,11 @@ module Update = {
       };
     let needs_refresh =
       statics_mode == StaticsMode.Force
+      /* Undoing a non-edit (e.g. a pin) can restore a deferred check
+         after its timer has fired. No further edit will be needed. */
+      || Option.is_some(statics.catch_up)
+      && statics_mode != StaticsMode.Defer
+      && !StaticsDebounce.pending()
       || probes_differ(editor.state.zipper, statics)
       || is_edited
       && statics_mode != StaticsMode.Defer;
