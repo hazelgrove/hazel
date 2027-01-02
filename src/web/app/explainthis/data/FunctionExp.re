@@ -84,8 +84,8 @@ let tuple3_fun_ex = {
 };
 let tuplabel_fun_ex = {
   sub_id: Fun(TupLabel),
-  term: mk_example("(fun x=y, y=z -> y)\n(1, 2)"),
-  message: "When given a 2-tuple of elements, the function evaluates to the first element (not the second).",
+  term: mk_example("(fun (a=x) -> x + 1)(a=2)"),
+  message: "Matches the argument labeled a against x and evaluates to 3. The label may also be omitted when inferred from the expected type.",
 };
 let ctr_fun_ex = {
   sub_id: Fun(Ctr),
@@ -310,9 +310,9 @@ let function_strlit_exp = (~pat_id: Id.t, ~body_id: Id.t, ~s: string): form => {
   expandable_id: Some((Piece.id(p), [pat("StringLit")])),
   explanation:
     sprintf(
-      "The only value that matches the [*argument pattern*](%s) is `%s`. When applied to an argument which matches the [*argument pattern*](%s), evaluates to the function [*body*](%s).",
+      "The only value that matches the [*argument pattern*](%s) is %s. When applied to an argument which matches the [*argument pattern*](%s), evaluates to the function [*body*](%s).",
       Id.to_string(pat_id),
-      s,
+      code_string_lit(s),
       Id.to_string(pat_id),
       Id.to_string(body_id),
     ),
@@ -448,12 +448,12 @@ let function_var_exp = (~pat_id: Id.t, ~body_id: Id.t, ~name: string): form => {
 
 let lp' = labeled_pat();
 let exp' = exp("e");
-let label = pat("x");
+let lab = label("x");
 let pat' = pat("y");
 let function_labeled_exp_coloring_ids =
     (~label_id: Id.t, ~pat_id: Id.t, ~body_id: Id.t): list((Id.t, Id.t)) => {
   [
-    (Piece.id(label), label_id),
+    (Piece.id(lab), label_id),
     (Piece.id(pat'), pat_id),
     (Piece.id(exp'), body_id),
   ];
@@ -461,7 +461,7 @@ let function_labeled_exp_coloring_ids =
 
 let function_labeled_exp_id: form_id = FunctionExp(TupLabel);
 let function_labeled_exp_form = [
-  mk_fun([[space(), label, lp', pat', space()]]),
+  mk_fun([[space(), lab, lp', pat', space()]]),
   space(),
   exp',
 ];
@@ -471,10 +471,10 @@ let function_labeled_exp =
   syntactic_form: function_labeled_exp_form,
   colorings: function_labeled_exp_coloring_ids(~label_id, ~pat_id, ~body_id),
   expandable_id:
-    Some((Piece.id(lp'), [pat("x"), labeled_pat(), pat("y")])),
+    Some((Piece.id(lp'), [label("x"), labeled_pat(), pat("y")])),
   explanation:
     sprintf(
-      "A function with one [*labeled argument*]. Only labeled arguments that match the [*label*](%s) 'x' are accepted, and are bound to the [*parameter*](%s) 'y' in the function [*body*](%s).",
+      "A function taking a single *labeled argument* with [*label*](%s) (which may be inferred from the expected type when omitted). Matches the field value against the [*pattern*](%s) and evaluates to the function [*body*](%s).",
       Id.to_string(label_id),
       Id.to_string(pat_id),
       Id.to_string(body_id),

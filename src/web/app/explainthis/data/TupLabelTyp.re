@@ -10,7 +10,7 @@ let labeled_example_1: example = {
 let unlabeled_example: example = {
   sub_id: Label2,
   term: mk_example("(_=1) : (_=Int)"),
-  message: "A singleton unlabeled tuple. Unlabeled tuple items are given explicitly with `_` in label position.",
+  message: "A singleton unlabeled tuple. Unlabeled tuple items are given explicitly with _ in label position.",
 };
 let labeled_example_2: example = {
   sub_id: Label3,
@@ -19,7 +19,7 @@ let labeled_example_2: example = {
   message: "Labels will be rearranged and inserted on tuple literals based on the type expectation.",
 };
 
-let lab = typ("x");
+let lab = label("x");
 let p = typ("p");
 
 let labeled_typs_coloring_ids =

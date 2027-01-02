@@ -1,15 +1,26 @@
 open ExplainThisForm;
 open Example;
 
+let label_piece = name => {
+  open Haz3lcore;
+  let short = abbreviate(name);
+  /* The dots stand for omitted text and do not participate in the
+     original label's spelling or sort. */
+  let text =
+    Token.is_quoted_label(Token.quote_label_when_necessary(name))
+      ? Token.label_quote(short) : short;
+  Piece.mk_tile((Form.Tok(text), Sort.Label), []);
+};
+
 let label = (n: string): form => {
   id: Label,
-  syntactic_form: [n |> abbreviate |> exp],
+  syntactic_form: [label_piece(n)],
   colorings: [],
   expandable_id: None,
   explanation:
     sprintf(
-      "`%s` is a label for an element within a Tuple or Tuple type.",
-      n,
+      "%s is a label for an element within a Tuple or Tuple type.",
+      code_label(n),
     ),
   examples: [],
 };
@@ -20,13 +31,13 @@ let labels = (n: string): group => singleton(label(n));
 let module_member = (n: string, ~what: string): group =>
   singleton({
     id: ModuleMember,
-    syntactic_form: [n |> abbreviate |> exp],
+    syntactic_form: [label_piece(n)],
     colorings: [],
     expandable_id: None,
     explanation:
       sprintf(
-        "`%s` names a %s. A single dot selects from a module and two dots select from a signature.",
-        n,
+        "%s names a %s. A single dot selects from a module and two dots select from a signature.",
+        code_label(n),
         what,
       ),
     examples: [],

@@ -13,7 +13,7 @@ let labeled_example_2 = {
   message: "A tuple with first element 1, second element 2, and third element 3 with the label 'y'.",
 };
 
-let lab = exp("x");
+let lab = label("x");
 let e = exp("e");
 
 let labeled_exps_coloring_ids =

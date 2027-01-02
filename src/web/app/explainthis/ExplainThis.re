@@ -146,7 +146,10 @@ let mk_translation_doc =
         );
       (List.append(msg, nodes), mapping);
     | Omd.Text(_, d) => (List.append(msg, [Node.text(d)]), mapping)
-    | Omd.Code(_, d) => (List.append(msg, [code_node(d)]), mapping)
+    | Omd.Code(attrs, d) => (
+        List.append(msg, [code_node(Example.decode_code_span(attrs, d))]),
+        mapping,
+      )
     | Omd.Link(_, { label, destination, _ }) =>
       let (d, mapping) = translate_inline(label, [], mapping, ~inject);
       let id = Option.value(Id.of_string(destination), ~default=Id.invalid);
@@ -522,14 +525,6 @@ let binder_names = (tpat: TPat.t): list((string, Id.t)) =>
        )
      );
 
-let rec bypass_parens_typ = (typ: Typ.t) => {
-  switch (typ.term) {
-  | Parens(t) => bypass_parens_typ(t)
-  /* Any form but parentheses is what they would be around. */
-  | _ => typ
-  };
-};
-
 /* The doc decision for one term: which group the cursor dispatched to, which of
    its forms is selected, that form's filled explanation, and the
    syntactic-form-piece -> user-term-id pairs used to highlight.
@@ -598,7 +593,7 @@ let decide_deduction =
     | Some({ res: PartialCorrect(specced), _ }) =>
       if (globals.settings.explainThis.highlight == All) {
         sprintf(
-          "❓ Correct until stop at a hole %s)",
+          "❓ Correct until stop at a hole %s",
           RuleVerify.show_linked(specced),
         );
       } else {
@@ -1040,7 +1035,9 @@ let decide =
             ~fallback=basic,
             FunctionExp.functions_empty_hole(~pat_id, ~body_id),
           )
-        | MultiHole(_) =>
+        | MultiHole(_)
+        | Invalid(_)
+        | LabelLit(_) =>
           leveled(
             ~fallback=basic,
             FunctionExp.functions_multi_hole(~pat_id, ~body_id),
@@ -1164,9 +1161,7 @@ let decide =
             ~fallback=basic,
             FunctionExp.functions_ctr(~pat_id, ~body_id, ~name=v),
           )
-        | Invalid(_)
         | Parens(_)
-        | LabelLit(_)
         | Projector(_)
         | Qualified(_)
         | TypeParams(_)
@@ -1187,6 +1182,7 @@ let decide =
                 ~tup_id=Exp.rep_id(left),
               ),
             )
+      | Tuple([]) => get_message(TerminalExp.triv_exps)
       | Tuple(entries) =>
         switch (indicated_labeled_entry(~indicated, entries)) {
         /* the cursor is on this labeled entry's `=` */
@@ -1242,7 +1238,9 @@ let decide =
            issue... */
         | EmptyHole =>
           leveled(~fallback=basic, LetExp.lets_emptyhole(~def_id, ~pat_id))
-        | MultiHole(_) =>
+        | MultiHole(_)
+        | Invalid(_)
+        | LabelLit(_) =>
           leveled(~fallback=basic, LetExp.lets_multihole(~def_id, ~pat_id))
         | Wild =>
           leveled(
@@ -1370,8 +1368,6 @@ let decide =
             ~fallback=basic,
             LetExp.lets_ctr(~def_id, ~pat_id, ~name=v, ~body_id),
           )
-        | LabelLit(_)
-        | Invalid(_) => NoDoc // Shouldn't get hit
         | Parens(_)
         | Projector(_)
         | Qualified(_)
@@ -1711,7 +1707,7 @@ let decide =
       NoDoc
     };
   | Some(InfoTyp({ user_term: term, cls, _ } as typ_info)) =>
-    let typ = bypass_parens_typ(term);
+    let typ = Typ.strip_wrappers(term);
     switch (typ.term) {
     | _ when Typ.is_void(typ) => get_message(TerminalTyp.void)
     | Unknown(SynSwitch)
@@ -1838,9 +1834,12 @@ let decide =
         | _ => basic(TupleTyp.tuple(~n))
         };
       }
-    | Var(c) when Info.typ_is_constructor_expected(typ_info) =>
+    /* Statics classifies only a bare name as a constructor (a wrapper clears
+       constructor expectations), whereas projection expectations pass through
+       wrappers. */
+    | Var(c) when Cls.equal(cls, Typ(Constructor)) =>
       get_message(SumTyp.sum_typ_nullary_constructor_defs(TyVar.written(c)))
-    | Var(v) when Cls.equal(cls, Typ(ModuleRef)) =>
+    | Var(v) when TypExpectation.equal(typ_info.expects, ProjectionExpected) =>
       get_message(ModulePathTyp.module_ref(TyVar.written(v)))
     | Var(v) =>
       get_message(
@@ -1859,36 +1858,36 @@ let decide =
     | Deferral => get_message(TypParamApTyp.deferral_typs)
     | ProdExtension(_) =>
       Prose("A product type with the entries of another product type added")
-    /* bypassed above */
-    | Parens(_) => NoDoc
-    | Sig(_) => message_single(SigTyp.single)
+    /* Stripped by Typ.strip_wrappers above. */
+    | Parens(_)
     | Projector(_) => NoDoc
+    | Sig(_) => message_single(SigTyp.single)
     | DrvQuoteTy(Jdmt) =>
-      Prose(
+      Markdown(
         "`DrvJdmt` is the type of derivation-mode judgements. Quote a judgement with `of_jdmt` to embed it as an expression.",
       )
     | DrvQuoteTy(Ctx) =>
-      Prose(
+      Markdown(
         "`DrvCtx` is the type of derivation-mode typing contexts, mapping ALFA variables to ALFA types. Quote a context with `of_ctx`.",
       )
     | DrvQuoteTy(Prop) =>
-      Prose(
+      Markdown(
         "`DrvProp` is the type of derivation-mode propositions (e.g., equalities between ALFA terms or types). Quote a proposition with `of_prop`.",
       )
     | DrvQuoteTy(Exp) =>
-      Prose(
+      Markdown(
         "`ALFAExp` is the type of ALFA expressions: terms in the object language of the derivation. Quote an ALFA expression with `of_alfa_exp`.",
       )
     | DrvQuoteTy(Pat) =>
-      Prose(
+      Markdown(
         "`DrvPat` is the type of ALFA patterns, used in binding positions within ALFA expressions.",
       )
     | DrvQuoteTy(Typ) =>
-      Prose(
+      Markdown(
         "`ALFATyp` is the type of ALFA types: the types of the object language of the derivation. Quote an ALFA type with `of_alfa_typ`.",
       )
     | DrvQuoteTy(TPat) =>
-      Prose(
+      Markdown(
         "`DrvTPat` is the type of ALFA type patterns, used in binding positions within ALFA type abstractions.",
       )
     };
@@ -1904,11 +1903,9 @@ let decide =
             /* Only that mark is sought. */
             | _ => false,
         );
-      Prose(
-        is_parameter
-          ? "A type parameter must be a name, such as `a`."
-          : "This is not a valid type name.",
-      );
+      is_parameter
+        ? Markdown("A type parameter must be a name, such as `a`.")
+        : Prose("This is not a valid type name.");
     | EmptyHole => get_message(HoleTPat.empty_hole_tpats)
     | MultiHole(_) => get_message(HoleTPat.multi_hole_tpats)
     | Var(v) =>
@@ -1963,7 +1960,9 @@ let view_doc =
   switch (decision) {
   | NoDoc => ([], ([text("No docs available")], ColorSteps.empty), [])
   | Prose(msg) => ([], ([text(msg)], ColorSteps.empty), [])
-  | Markdown(msg) => ([], mk_translation(~globals, ~inject=_ => (), msg), [])
+  | Markdown(msg) =>
+    let (nodes, color_map) = mk_translation(~globals, ~inject=_ => (), msg);
+    ([], ([div_c("explanation-contents", nodes)], color_map), []);
   | DrvSyntax(syntax, msg) => (
       [syntax |> CodeViewable.view_segment(~globals)],
       (
