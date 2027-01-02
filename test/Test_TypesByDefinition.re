@@ -19,8 +19,7 @@ let step = (~root, previous, z) => {
       ~is_dynamic_term=false,
       z,
     );
-  let (fresh, _) = WholeCheck.check(current);
-  ignore(WholeCheck.changes_agree(cache, previous.info_map, current, fresh));
+  ignore(WholeCheck.after_edit(cache, previous.info_map, current));
   current;
 };
 
@@ -37,8 +36,7 @@ let term_step = (~probes=Eval.no_probes, previous, term) => {
       ~is_dynamic_term=false,
       term,
     );
-  let (fresh, _) = WholeCheck.check(current);
-  ignore(WholeCheck.changes_agree(cache, previous.info_map, current, fresh));
+  ignore(WholeCheck.after_edit(cache, previous.info_map, current));
   current;
 };
 
@@ -407,9 +405,8 @@ let history_agrees = keys => {
           true,
           FloatLitBits.same_exp(st.term, current),
         );
-        let (fresh, _) = WholeCheck.check(st);
         let (cache, before) = prior^;
-        prior := WholeCheck.changes_agree(cache, before, st, fresh);
+        prior := WholeCheck.after_edit(cache, before, st);
       },
     keys,
   );
@@ -1662,9 +1659,16 @@ let changed_binding = () => {
 let abandoned = () => {
   let a =
     Programs.parse(
-      "module M : {module N : {let x:Int}} = {module N = {let a=1; let b=2; let c=?; let x=a+b}} in M.N.x",
+      "module M : {module N : {let x:Int}} = {module N = {let a=1; let b=?; let x=a+2}} in M.N.x",
     );
-  let previous = term_step(CachedStatics.empty, a);
+  let previous =
+    CachedStatics.init_from_term(
+      ~previous=CachedStatics.empty,
+      ~settings,
+      ~is_dynamic_term=false,
+      a,
+    );
+  let kept = WholeCheck.check(previous);
   let cache =
     Some(
       Option.value_exn(CachedStatics.Walks.previous(~root=Exp, previous)),
@@ -1683,7 +1687,7 @@ let abandoned = () => {
         Option.is_none(Statics.advance(cursor)),
       );
     };
-    ignore(WholeCheck.check(previous));
+    WholeCheck.answer_agrees(previous, kept);
     let (m, e, _, changes) =
       Statics.incremental(~previous=cache, WholeCheck.ctx, newer);
     let r = WholeCheck.relation(newer);

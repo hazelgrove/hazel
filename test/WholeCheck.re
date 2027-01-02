@@ -203,13 +203,19 @@ let relation = term => {
   left: Id.Map.empty,
   right: Id.Map.empty,
 };
-let check = (~ana=?, actual: CachedStatics.t) => {
+/* Use one correspondence for the entire answer, including ids shared
+   by an Info, a probe target and the elaborated program. */
+let answer_agrees = (actual: CachedStatics.t, (expected, _) as whole) => {
   let r = relation(actual.term);
-  let (expected, _) as whole =
-    Statics.whole(~ana?, ~probe_ids=actual.probe_ids, ctx, actual.term);
   programs_agree(r, whole, actual);
   diagnostics_agree(r, expected, actual);
   sites_agree(r, expected, actual.info_map);
+};
+
+let check = (~ana=?, actual: CachedStatics.t) => {
+  let whole =
+    Statics.whole(~ana?, ~probe_ids=actual.probe_ids, ctx, actual.term);
+  answer_agrees(actual, whole);
   whole;
 };
 
@@ -243,8 +249,8 @@ let through = cursor => {
 };
 
 /* Applying the reported changes to the previous answer gives exactly
-   the sites of this check, and agrees with a fresh check. */
-let changes_agree = (previous, before, actual: CachedStatics.t, fresh) => {
+   the sites of the stepped check. Both must agree with the editor. */
+let changes_agree = (previous, before, actual: CachedStatics.t) => {
   let (_, (m, e, cache, changes)) =
     through(
       Statics.start(~previous, ~probe_ids=actual.probe_ids, ctx, actual.term),
@@ -254,11 +260,12 @@ let changes_agree = (previous, before, actual: CachedStatics.t, fresh) => {
     "changes_agree: all and only current sites",
     Id.Map.equal(phys_equal, m, rebuilt),
   );
-  let r = relation(actual.term);
-  require(
-    "stopping at each step preserves elaboration",
-    agrees(r, actual.elaborated, e),
-  );
-  sites_agree(relation(actual.term), fresh, rebuilt);
+  answer_agrees(actual, (rebuilt, e));
   (Some(cache), rebuilt);
+};
+
+/* After each edit the editor agrees with both the fresh and patched answers. */
+let after_edit = (previous, before, actual) => {
+  ignore(check(actual));
+  changes_agree(previous, before, actual);
 };
