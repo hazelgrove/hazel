@@ -1370,17 +1370,13 @@ let read_finished =
               && Form.Expansion.is_taken(~is_next=false, token) =>
           None
         | (_, Some(_) | None) =>
-          let sum =
+          let (sum, leading_plus) =
             switch (sum) {
-            | `After_colon => String.equal(token, "+") ? `Leading_plus : `None
-            | `None
-            | `Leading_plus => sum
-            };
-          let leading_plus =
-            switch (sum) {
-            | `Leading_plus => true
-            | `None
-            | `After_colon => false
+            | `After_colon =>
+              String.equal(token, "+")
+                ? (`Leading_plus, true) : (`None, false)
+            | `Leading_plus => (`Leading_plus, true)
+            | `None => (`None, false)
             };
           let place = past_a_type(~leading_plus, place, token);
           let (sort, label) =
