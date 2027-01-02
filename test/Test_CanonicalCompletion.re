@@ -2090,7 +2090,8 @@ let tabs_vs_materialize = (~name, ~acts, ()) =>
         CanonicalCompletion.materialize_all(
           ~sort=Sort.Exp,
           Zipper.unselect_and_zip(~erase_buffer=true, z0),
-        )
+        ).
+          completed_seg
         |> print_seg;
       let rec tab_out = (z, fuel) =>
         fuel <= 0
@@ -2155,7 +2156,7 @@ let materialize_tests = [
         CanonicalCompletion.materialize_one(~sort=Exp, seg, id("("))
         |> Option.value_exn;
       let remaining =
-        Segment.incomplete_tiles_deep(closed)
+        Segment.incomplete_tiles_deep(closed.completed_seg)
         |> List.map(~f=(t: Tile.t) => t.id);
       check(
         bool,

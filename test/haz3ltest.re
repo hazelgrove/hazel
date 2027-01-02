@@ -121,6 +121,7 @@ let suites =
     @ Test_WorkerServer.tests
     @ [Test_AgentPersist.tests, Test_AgentHardening.tests]
     @ Test_AgentTools.tests
+    @ [Test_AgentContract.tests]
     @ Test_AgentMultiTool.tests
     @ Test_AgentControlFlow.tests
     @ [Test_AgentUX.tests]

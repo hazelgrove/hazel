@@ -74,13 +74,20 @@ module ActionKind = {
 
 let add_tool_result_to_active_subtask =
     (
+      ~session_mode: AgentGlobals.Model.session_mode,
       ~tool_result: AgentToolResult.tool_result,
       ~kind: ActionKind.t,
       ~model: Model.t,
       ~chat_id: Id.t,
     )
-    : Model.t =>
-  if (kind.in_subtask) {
+    : Model.t => {
+  let has_workbench =
+    switch (session_mode) {
+    | Converse => false
+    | Edit
+    | Plan => true
+    };
+  if (has_workbench && kind.in_subtask) {
     let chat_system =
       ChatSystem.Update.update(
         ChatSystem.Update.Action.ChatAction(
@@ -103,6 +110,7 @@ let add_tool_result_to_active_subtask =
   } else {
     model;
   };
+};
 
 let mk_diff =
     (
@@ -185,12 +193,23 @@ let execute_one_tool_call =
       ~chat_id: Id.t,
     )
     : (Model.t, Updated.t(CellEditor.Model.t), Message.Model.t) => {
-  switch (
-    CompositionUtils.Public.action_of(
-      ~tool_name=tool_call.name,
-      ~args=tool_call.args,
-    )
-  ) {
+  let action =
+    if (AgentSend.tool_enabled(
+          ~mode=settings.agent_globals.session_mode,
+          model.prompting,
+          tool_call.name,
+        )) {
+      CompositionUtils.Public.action_of(
+        ~tool_name=tool_call.name,
+        ~args=tool_call.args,
+      );
+    } else {
+      CompositionUtils.Failure(
+        tool_call.name
+        ++ " is disabled by the current session mode or tool settings.",
+      );
+    };
+  switch (action) {
   | Action(action) =>
     let kind = ActionKind.classify(action);
     let before_text = snapshot(kind, cell_editor.editor.editor);
@@ -254,6 +273,7 @@ let execute_one_tool_call =
         };
         let model =
           add_tool_result_to_active_subtask(
+            ~session_mode=settings.agent_globals.session_mode,
             ~tool_result,
             ~kind,
             ~model,
@@ -278,6 +298,7 @@ let execute_one_tool_call =
         };
         let model =
           add_tool_result_to_active_subtask(
+            ~session_mode=settings.agent_globals.session_mode,
             ~tool_result,
             ~kind,
             ~model=updated_model,
@@ -309,6 +330,7 @@ let execute_one_tool_call =
         };
         let model =
           add_tool_result_to_active_subtask(
+            ~session_mode=settings.agent_globals.session_mode,
             ~tool_result,
             ~kind,
             ~model,

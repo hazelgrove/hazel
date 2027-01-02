@@ -796,7 +796,8 @@ let open_comment =
                     segment(before),
                     one.adjacent_id,
                   ),
-                ),
+                ).
+                  completed_seg,
               ),
             );
             Alcotest.(check(string))(

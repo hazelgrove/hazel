@@ -522,7 +522,8 @@ let run_accept = (name: string, text: string): accept_outcome => {
                  order, compare against materialize-all */
               let joint =
                 tokens(
-                  CanonicalCompletion.materialize_all(~sort=Sort.Exp, seg),
+                  CanonicalCompletion.materialize_all(~sort=Sort.Exp, seg).
+                    completed_seg,
                 );
               let order =
                 entries

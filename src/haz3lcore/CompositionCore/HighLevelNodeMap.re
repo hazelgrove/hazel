@@ -503,18 +503,21 @@ let split_disambiguator = (path: string): (string, option(int)) => {
   };
 };
 
-/** Deterministic order for bindings sharing a name path: lowest
-    [[sibling_idx]] first (program order within a chain), [[Id.compare]] as
-    tiebreak. Defines the numbering used by the `#k` disambiguator. */
+/* Number equal name paths by the first siblings at which they differ.
+   In two successive x definitions, every x/y in the first precedes
+   every x/y in the second, regardless of y's local index. */
 let sort_ids_in_program_order = (node_map: t, ids: list(Id.t)): list(Id.t) => {
-  let cmp = (id1: Id.t, id2: Id.t): int => {
-    let n1 = find(node_map, id1);
-    let n2 = find(node_map, id2);
-    switch (Int.compare(n1.sibling_idx, n2.sibling_idx)) {
-    | 0 => Id.compare(id1, id2)
-    | c => c
-    };
-  };
+  let by_sibling = (a, b) =>
+    Int.compare(
+      find(node_map, a).sibling_idx,
+      find(node_map, b).sibling_idx,
+    );
+  let cmp = (a, b) =>
+    List.compare(
+      by_sibling,
+      find(node_map, a).path,
+      find(node_map, b).path,
+    );
   List.sort(~compare=cmp, ids);
 };
 

@@ -40,6 +40,7 @@ let elaborated_of_syntax = (syntax: CachedSyntax.t): Language.Exp.t =>
 let apply_overlay_action =
     (
       ~tool_label: string,
+      ~changes_syntax: bool,
       ~resolve_path: (HighLevelNodeMap.t, string) => option(Id.t),
       ~perform:
          (~info_map: _, ~syntax: CachedSyntax.t, Zipper.t, Id.t) =>
@@ -60,7 +61,12 @@ let apply_overlay_action =
       ),
     )
   | Some(node_map) =>
-    let syntax = CachedSyntax.init(z);
+    /* A preceding structural edit in the same reply leaves editor.syntax stale
+       until Editor.Update.calculate runs; otherwise reuse the current cache. */
+    let syntax =
+      Poly.equal(editor.editor.pending_edit, `Edited)
+      || editor.editor.syntax.old
+        ? CachedSyntax.init(z) : editor.editor.syntax;
     let (new_z, paths_to_expand, n_changed, unresolved) =
       List.fold_left(
         ~f=
@@ -78,7 +84,7 @@ let apply_overlay_action =
         ~init=(z, [], 0, []),
         paths,
       );
-    if (!List.is_empty(paths) && n_changed == 0) {
+    if (n_changed == 0) {
       let unresolved_sfx =
         switch (unresolved) {
         | [] => ""
@@ -96,10 +102,39 @@ let apply_overlay_action =
         ),
       );
     } else {
-      let new_z = Materialize.all(new_z, ~root=Exp);
-      let new_editor_model = Editor.Model.mk(new_z, ~root=Exp);
+      /* Syntax projectors already settle locally; probes and statics pins
+         only change refractors. Never materialize the whole program here,
+         which would commit unrelated virtual syntax. */
       let new_cws =
-        CodeWithStatics.Model.mk(~dynamics=editor.dynamics, new_editor_model);
+        if (changes_syntax) {
+          let new_editor_model = Editor.Model.mk(new_z, ~root=Exp);
+          CodeWithStatics.Model.mk(
+            ~dynamics=editor.dynamics,
+            new_editor_model,
+          );
+        } else {
+          let syntax =
+            CachedSyntax.calculate(
+              ~show_implicit_quantifiers=
+                syntax.shape_show_implicit_quantifiers,
+              new_z,
+              syntax.shape_info_map,
+              syntax.shape_dyn_map,
+              ~elaborated=syntax.shape_elaborated,
+              syntax,
+            );
+          {
+            ...editor,
+            editor: {
+              ...editor.editor,
+              state: {
+                ...editor.editor.state,
+                zipper: new_z,
+              },
+              syntax,
+            },
+          };
+        };
 
       if (!List.is_empty(paths_to_expand)) {
         let expand_action = AgentContext.Update.Expand(paths_to_expand);
@@ -333,6 +368,7 @@ let update =
       };
     apply_overlay_action(
       ~tool_label="Probe",
+      ~changes_syntax=false,
       ~resolve_path=HighLevelNodeMap.Public.path_to_id_opt,
       ~perform=
         (~info_map, ~syntax, z, id) =>
@@ -341,8 +377,7 @@ let update =
             let z = ProbePerform.add_manual(~syntax, id, info_map, z);
             Some((z, true));
           | RemoveProbe(_) =>
-            let target_ids = ProbeTargets.target_subterm_ids(id, info_map);
-            let z = ProbePerform.rm_manual(target_ids, z);
+            let z = ProbePerform.remove_probe_at(id, info_map, z);
             Some((z, false));
           | ToggleProbe(_) =>
             let z = ProbePerform.toggle_manual(~syntax, id, ~info_map, z);
@@ -363,6 +398,7 @@ let update =
       };
     apply_overlay_action(
       ~tool_label="Statics",
+      ~changes_syntax=false,
       ~resolve_path=HighLevelNodeMap.Public.path_to_id_opt,
       ~perform=
         (~info_map, ~syntax, z, id) => {
@@ -404,6 +440,7 @@ let update =
       };
     apply_overlay_action(
       ~tool_label="Syntax projector",
+      ~changes_syntax=true,
       ~resolve_path=HighLevelNodeMap.Public.path_to_syntax_projector_target_id_opt,
       ~perform=
         (~info_map as _, ~syntax, z, id) => {
