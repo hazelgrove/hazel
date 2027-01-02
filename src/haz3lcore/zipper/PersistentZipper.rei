@@ -14,15 +14,15 @@ type loaded = {
   segment: Segment.t,
   zipper: Zipper.t,
   dropped_refractors: Core.Int.Set.t,
+  grouping_parens: Util.Id.Set.t,
 };
 /* The fast reading before and after loading, without the file's final newline. */
 let fast_load: (~root: Sort.t, string) => Core.result(loaded, string);
 /* Measure every piece of `zipper` at its position in `source`, expanding
-   projectors and refractors and restoring dropped triggers and source gaps.
-   Pass `Some(dropped)` from `fast_load` (which may add grouping parens), or
-   `None` for a slow-parsed zipper (which never adds grouping parens). */
+   projectors and restoring refractor triggers and source gaps directly from
+   `source`. */
 let source_positions:
-  (~dropped: option(Core.Int.Set.t), string, Zipper.t) => Measured.t;
+  (~grouping_parens: Util.Id.Set.t=?, string, Zipper.t) => Measured.t;
 /* Parse text (fast-first) and measure its source positions in one pass. */
 let parse_with_positions:
   (~source: string, ~root: Sort.t, string) => option((Zipper.t, Measured.t));

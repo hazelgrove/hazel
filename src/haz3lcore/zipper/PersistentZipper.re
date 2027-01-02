@@ -111,6 +111,7 @@ type loaded = {
   segment: Segment.t,
   zipper: Zipper.t,
   dropped_refractors: Int.Set.t,
+  grouping_parens: Id.Set.t,
 };
 
 /* The segment before and the zipper after load-time molding. */
@@ -123,7 +124,9 @@ let fast_load = (~root, text) =>
     text,
   )
   |> Result.bind(
-       ~f=({ segment, refractors, dropped_refractors, _ }: FastParse.parsed) => {
+       ~f=(
+            { segment, refractors, dropped_refractors, grouping_parens, _ }: FastParse.parsed,
+          ) => {
        /* Caret starts at the top: unzip's default direction (Right) leaves
           the caret after the whole program, and the editor scrolls the caret
           into view on display — a freshly loaded slide would open at the
@@ -142,22 +145,31 @@ let fast_load = (~root, text) =>
              segment,
              zipper: loaded,
              dropped_refractors,
+             grouping_parens,
            })
          : Error("loading would take away a written hole");
      });
 
 /* The file includes the text inside folds and the invocation delimiters
    around projectors and probes. Measure that text for CLI excerpts and
-   position checks. */
+   position checks: keep refractor triggers absent from the segment and
+   weave them back directly from `source`, falling back to Printer.invocations
+   only if `source` cannot be woven. */
 let source_positions =
-    (~dropped, source: string, zipper: Zipper.t): Measured.t => {
+    (~grouping_parens=Id.Set.empty, source: string, zipper: Zipper.t)
+    : Measured.t => {
   let refractors = zipper.refractors.manuals;
-  let expanded =
-    Zipper.unselect_and_zip(~erase_buffer=true, zipper)
-    |> Printer.invocations(~refractors);
+  let raw = Zipper.unselect_and_zip(~erase_buffer=true, zipper);
+  let bare = Printer.invocations(raw);
   let segment =
-    List.is_empty(refractors)
-      ? expanded : FastParse.with_source_gaps(~dropped, source, expanded);
+    if (List.is_empty(refractors)) {
+      bare;
+    } else {
+      switch (FastParse.with_source_gaps(~grouping_parens, source, bare)) {
+      | Some(woven) => woven
+      | None => Printer.invocations(~refractors, raw)
+      };
+    };
   Measured.of_segment(segment, ProjectorCore.Shape.Map.empty, Id.Map.empty);
 };
 
@@ -169,13 +181,11 @@ let source_positions =
    sites (the CLI reports an error, persistence loads an empty buffer).
    Only the writer's final newline is stripped (see persist); all other
    edge whitespace is content — leading/trailing blank lines round-trip. */
-let parse_text_with_dropped =
-    (~source: string, ~root, text: string)
-    : option((Zipper.t, option(Int.Set.t))) => {
+let parse_text_with_grouping =
+    (~source: string, ~root, text: string): option((Zipper.t, Id.Set.t)) => {
   let text = StringUtil.strip_final_newline(text);
   switch (fast_load(~root, text)) {
-  | Ok({ zipper, dropped_refractors, _ }) =>
-    Some((zipper, Some(dropped_refractors)))
+  | Ok({ zipper, grouping_parens, _ }) => Some((zipper, grouping_parens))
   | Error(why) =>
     /* MarkerParse subsumes the plain typing parse and also turns
        `¿`/`⧖` markers back into Grout (fast-path bails land here). Console-visible: every slow parse names itself. */
@@ -191,20 +201,20 @@ let parse_text_with_dropped =
       Some((
         Zipper.unzip(~direction=Left, Zipper.unselect_and_zip(z))
         |> ZipperBase.update_refractors(_, _ => refractors),
-        None,
+        Id.Set.empty,
       ));
     };
   };
 };
 
 let parse_text = (~source: string, ~root, text: string): option(Zipper.t) =>
-  parse_text_with_dropped(~source, ~root, text) |> Option.map(~f=fst);
+  parse_text_with_grouping(~source, ~root, text) |> Option.map(~f=fst);
 
 let parse_with_positions =
     (~source: string, ~root, text: string): option((Zipper.t, Measured.t)) =>
-  parse_text_with_dropped(~source, ~root, text)
-  |> Option.map(~f=((zipper, dropped)) =>
-       (zipper, source_positions(~dropped, text, zipper))
+  parse_text_with_grouping(~source, ~root, text)
+  |> Option.map(~f=((zipper, grouping_parens)) =>
+       (zipper, source_positions(~grouping_parens, text, zipper))
      );
 
 /* Persistence never hard-fails: boot has no error channel, and one
