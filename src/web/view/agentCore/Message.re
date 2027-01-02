@@ -46,7 +46,7 @@ module Model = {
     | CostOutput(cost_output)
     | CreditsOutput(credits_output)
     | UsageOutput(usage_output)
-    | KeyOutput(string) // current OpenRouter API key; "" means none set
+    | KeyOutput(ApiKey.hint) // which OpenRouter API key is set; "" means none
     | HelpOutput(help_output)
     | Notice(string) // plain-text confirmation (e.g., toggle ack)
     | SlashError(string);
@@ -81,9 +81,7 @@ module Model = {
     api_message: option(OpenRouter.Message.Model.t),
     children: list(Id.t),
     current_child: option(Id.t),
-    [@yojson.default None] [@sexp.default None]
     reasoning: option(string),
-    [@yojson.default None] [@sexp.default None]
     reasoning_duration_ms: option(int),
   };
 };

@@ -111,6 +111,7 @@ let incremental_switch = () => {
 /* A rejected settings import must not overwrite the current switch. */
 let settings_format =
   TestStore.with_clean_store(() => {
+    let base = Test_LivePage.small_export(Off);
     let initial = Settings.Model.init;
     let off = {
       ...initial,
@@ -119,7 +120,25 @@ let settings_format =
         incremental_eval: false,
       },
     };
-    Settings.Store.import(Settings.Store.serialize(off));
+    let import = settings => {
+      let file =
+        {
+          ...base,
+          settings,
+        }
+        |> Export.to_json
+        |> Yojson.Safe.to_string;
+      Export.read(
+        file,
+        Export.prepare_import(
+          ~prepare_log=(_, ()) => (),
+          ~exercise_specs=ExerciseSettings.exercises,
+          ~tutorial_lessons=TutorialSettings.lessons,
+        ),
+        (),
+      );
+    };
+    import(Settings.Store.serialize(off));
     check(
       bool,
       "switch round trip",
@@ -142,13 +161,8 @@ let settings_format =
         "((format 2))",
       ],
       ~f=data => {
-        check_raises(
-          "reject unsupported format",
-          Settings.Store.Unsupported_format(
-            "Unsupported settings format. Expected format 2.",
-          ),
-          () =>
-          Settings.Store.import(data)
+        check_raises("reject unsupported format", ExportFormat.Refused, () =>
+          import(data)
         );
         check(
           bool,

@@ -1,6 +1,6 @@
 open Util;
 
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving yojson]
 type all = {
   settings: string,
   explainThisModel: string,
@@ -8,19 +8,7 @@ type all = {
   tutorial: string,
   exercise: string,
   documentation: string,
-  /* absent from exports that predate it */
-  [@default ""]
   configuration: string,
-  log: string,
-};
-
-// fallback for saved state prior to release of lang doc in 490F22
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type all_public = {
-  settings: string,
-  scratch: string,
-  exercise: string,
-  tutorial: string,
   log: string,
 };
 
@@ -60,53 +48,52 @@ let mk_all = (~core_settings, ~instructor_mode, ~log) => {
   };
 };
 
-let export_all = (~settings, ~instructor_mode, ~log) => {
-  mk_all(~core_settings=settings, ~instructor_mode, ~log) |> yojson_of_all;
-};
+let to_json = all => ExportFormat.write(yojson_of_all(all));
+let read = (file, decode) =>
+  ExportFormat.read(json => decode(all_of_yojson(json)), file);
+let parse_all = file => read(file, Fn.id);
 
-let parse_all = (data: string): all =>
-  try(data |> Yojson.Safe.from_string |> all_of_yojson) {
-  | _ =>
-    let all_public = data |> Yojson.Safe.from_string |> all_public_of_yojson;
-    {
-      settings: all_public.settings,
-      scratch: all_public.scratch,
-      documentation: "",
-      configuration: "",
-      exercise: all_public.exercise,
-      tutorial: all_public.tutorial,
-      log: all_public.log,
-      explainThisModel: "",
-    };
-  };
+let export_all = (~settings, ~instructor_mode, ~log) =>
+  mk_all(~core_settings=settings, ~instructor_mode, ~log) |> to_json;
 
-let import_all =
-    (~import_log: string => unit, data, ~exercise_specs, ~tutorial_lessons) => {
-  let all = parse_all(data);
-  Settings.Store.import(all.settings);
-  let settings = Settings.Store.load();
-  ExplainThisModel.Store.import(all.explainThisModel);
+/* A submission stores each component as text. Decode them all before
+   any write, including the save of the page that is about to be replaced.
+   Page supplies the log reader since its actions are part of a log. */
+let prepare_import =
+    (~prepare_log, ~exercise_specs, ~tutorial_lessons, all: all) => {
+  let settings = Settings.Store.decode(all.settings);
+  let explain = ExplainThisModel.Store.decode(all.explainThisModel);
+  let scratch = ScratchMode.Persist.decode(all.scratch);
+  let documentation =
+    String.is_empty(all.documentation)
+      ? None : Some(ScratchMode.Persist.decode(all.documentation));
+  let configuration =
+    String.is_empty(all.configuration)
+      ? None : Some(ConfigurationMode.StoreConfig.decode(all.configuration));
   let instructor_mode = settings.instructor_mode;
-  ScratchMode.Persist.import_all("scratch", all.scratch);
-  if (!String.equal(all.documentation, "")) {
-    ScratchMode.Persist.import_all("doc", all.documentation);
+  let exercises =
+    ExercisesMode.Store.prepare_import(
+      ~settings,
+      all.exercise,
+      ~exercise_specs,
+      ~instructor_mode,
+    );
+  let tutorials =
+    TutorialsMode.Store.prepare_import(
+      ~settings=settings.core,
+      all.tutorial,
+      ~tutorial_lessons,
+      ~instructor_mode,
+    );
+  let log = prepare_log(all.log);
+  () => {
+    Settings.Store.save(settings);
+    ExplainThisModel.Store.save(explain);
+    ScratchMode.Persist.import_all("scratch", scratch);
+    Option.iter(documentation, ~f=ScratchMode.Persist.import_all("doc"));
+    Option.iter(configuration, ~f=ConfigurationMode.StoreConfig.save);
+    exercises();
+    tutorials();
+    log();
   };
-  if (!String.equal(all.configuration, "")) {
-    ConfigurationMode.StoreConfig.import(all.configuration);
-  };
-  ExercisesMode.Store.import(
-    ~settings,
-    all.exercise,
-    ~exercise_specs,
-    ~instructor_mode,
-  );
-  TutorialsMode.Store.import(
-    ~settings=settings.core,
-    all.tutorial,
-    ~tutorial_lessons,
-    ~instructor_mode,
-  );
-  import_log(all.log);
 };
-
-let import_just_log = (data: string) => parse_all(data).log;

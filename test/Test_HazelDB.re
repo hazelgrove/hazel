@@ -47,8 +47,8 @@ let fake_storage = () =>
 /* The journal tests share HazelDB's global state, so each starts from a
    fresh one: a test that fails midway (say between kv_clear and
    kv_cleared, leaving every key unsettled) can't fail the ones after it. */
-let fresh = () => {
-  fake_storage();
+let forget_memory = () => {
+  HazelDB.forget_connection_for_tests();
   HazelDB.cache := Util.Maps.StringMap.empty;
   HazelDB.committed := Util.Maps.StringMap.empty;
   HazelDB.pending := Util.Maps.StringMap.empty;
@@ -56,6 +56,11 @@ let fresh = () => {
   HazelDB.journaled := Util.Maps.StringMap.empty;
   HazelDB.journaling := false;
   HazelDB.saves_suspended := false;
+};
+
+let fresh = () => {
+  fake_storage();
+  forget_memory();
 };
 
 /* (This test library has no js_of_ocaml ppx, so no `##`.) */

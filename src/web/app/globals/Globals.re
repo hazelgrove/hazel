@@ -175,7 +175,17 @@ module Model = {
 
   let load = () => {
     let settings = Settings.Store.load();
-    init(~settings, ());
+    let agent_globals = {
+      ...settings.agent_globals,
+      api_key: ApiKeyStore.load(),
+    };
+    init(
+      ~settings={
+        ...settings,
+        agent_globals,
+      },
+      (),
+    );
   };
 
   let save = model => {

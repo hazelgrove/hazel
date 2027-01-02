@@ -26,6 +26,7 @@ module Model = {
     quiver_flagpole: bool,
     quiver: bool, /* Show completion visualization (quiver arrows) */
     autoprobe_mode: Haz3lcore.AutoProbe.t,
+    [@sexp.default AgentGlobals.init()]
     agent_globals: AgentGlobals.Model.t,
     line_numbers: bool,
     relative_line_numbers: bool,
@@ -158,15 +159,7 @@ module Model = {
 };
 
 module Store = {
-  exception Unsupported_format(string);
-
   let version = "2";
-  let reject = () =>
-    raise(
-      Unsupported_format(
-        "Unsupported settings format. Expected format " ++ version ++ ".",
-      ),
-    );
 
   include Store.F({
     [@deriving (show({ with_path: false }), yojson)]
@@ -186,16 +179,12 @@ module Store = {
       | List([header, ...fields]) when Sexplib.Sexp.equal(header, format) =>
         Model.persistent_of_sexp(List(fields))
       | List(_)
-      | Atom(_) => reject()
+      | Atom(_) => raise(ExportFormat.Refused)
       };
 
     let key = Store.Settings;
     let default = () => Model.init;
   });
-
-  /* An unreadable import must leave the user's current preferences intact. */
-  let import = data => save(deserialize(data, reject));
-  let export = () => serialize(load());
 };
 
 module Update = {
