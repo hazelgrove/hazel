@@ -715,12 +715,46 @@ let page = () => {
   );
 };
 
+/* Returning the function forces all its saved environments to open.
+   The result has one function for each definition, ending in identity. */
+let nested_values = () => {
+  let n = 200;
+  let text =
+    List.init(n, ~f=i =>
+      Printf.sprintf(
+        "let f%d = fun x -> %s in ",
+        i + 1,
+        i == 0 ? "x" : Printf.sprintf("f%d(x)", i),
+      )
+    )
+    |> String.concat;
+  let st =
+    EditorWork.statics(
+      EditorWork.zipper_of(text ++ "f" ++ Int.to_string(n)),
+    );
+  check_true("well typed", List.is_empty(st.error_ids));
+  let (result, _) =
+    Evaluator.evaluate(~env=Builtins.env_init, st.elaborated);
+  let rec depth = (i, e: Exp.t) =>
+    switch (Exp.strip_value_wrappers(e).term) {
+    | Fun(_, body, _, _) =>
+      switch (Exp.strip_value_wrappers(body).term) {
+      | Ap(_, f, _) => depth(i + 1, f)
+      | Var("x") => i + 1
+      | _ => fail("expected a call or the innermost variable")
+      }
+    | _ => fail("expected an expanded function")
+    };
+  check(int, "expanded functions", n, depth(0, result));
+};
+
 let worker = (
   "Long evaluation",
   [
     test_case("collect the last step", `Slow, stream),
     test_case("edit and run the last line", `Slow, page),
     test_case("reuse and edit 1000 lets", `Slow, reuse(1000)),
+    test_case("return 200 nested functions", `Slow, nested_values),
   ]
   @ comparisons,
 );
