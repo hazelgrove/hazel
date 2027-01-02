@@ -300,16 +300,19 @@ let named = (name: string, label: Info.label): bool =>
   | _ => false
   };
 
+let render_cursor = cursor =>
+  cursor
+  |> Web.CursorInspector.view(
+       ~globals=Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
+     )
+  |> H.unsafe_convert_exn;
+
 let inspector_text = (z, info_map) => {
-  Web.CursorInspector.view(
-    ~globals=Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
-    {
-      ...Web.Cursor.empty,
-      inspected: Haz3lcore.Indicated.presented_ci(z, info_map),
-      entry_value: Haz3lcore.Indicated.entry_value(z, info_map),
-    },
-  )
-  |> H.unsafe_convert_exn
+  render_cursor({
+    ...Web.Cursor.empty,
+    inspected: Haz3lcore.Indicated.presented_ci(z, info_map),
+    entry_value: Haz3lcore.Indicated.entry_value(z, info_map),
+  })
   |> H.inner_text
   |> String.split_on_chars(~on=[' ', '\n'])
   |> List.filter(~f=word => !String.is_empty(word))
@@ -331,13 +334,6 @@ let editor_model = z =>
     ~statics=editor_statics(z),
     Haz3lcore.Editor.Model.mk(~root=Exp, z),
   );
-
-let render_cursor = cursor =>
-  cursor
-  |> Web.CursorInspector.view(
-       ~globals=Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
-     )
-  |> H.unsafe_convert_exn;
 
 /* The inspector's bar with the caret at the ¦ in [code]. */
 let bar_at =
