@@ -1539,7 +1539,7 @@ let nested_disagreements = {
         "an element of a named list",
         {|module J={type T=Bool} in module M:{let i:{type T=Int};let y:i.T}={let [i]=(let p=[J] in p);let y=true} in M.y|},
         Errors([
-          "let [i] = (let p = [J] in p): Match is not exhaustive",
+          "let [i] = (let p = [J] in p): Let definition is inexhaustive. An example of a missing pattern is _:: _:: _",
           "p: Expecting type [{ type T = Int }] but got inconsistent type [{ type T = Bool }]",
         ]),
       ),
@@ -1597,7 +1597,7 @@ let nested_disagreements = {
         {|module M:{let i:{type T=Int};let y:i.T}={let [i]=[{type T=Bool}];let y=true} in M|},
         Errors([
           bool,
-          "let [i] = [{ type T = Bool }]: Match is not exhaustive",
+          "let [i] = [{ type T = Bool }]: Let definition is inexhaustive. An example of a missing pattern is _:: _:: _",
         ]),
       ),
       line(
@@ -4491,7 +4491,10 @@ let paired_entries = {
         line(
           "coverage of both constructors of " ++ v,
           before ++ match_ ++ " end",
-          Errors([match_ ++ " end: Match is not exhaustive"]),
+          Errors([
+            match_
+            ++ " end: Case expression is inexhaustive. An example of a missing pattern is Y(_)",
+          ]),
         ),
       ];
     },

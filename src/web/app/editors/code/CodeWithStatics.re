@@ -403,13 +403,13 @@ module View = {
     /* shared by the error and warning arms */
     let completion = Arms.lazy_completion(z);
     let error_decos =
-      Arms.Errors.of_ids(
+      Arms.Errors.of_targets(
         ~refine_sort,
         ~simple_indication=globals.settings.simple_indication,
         ~font_metrics=globals.live.font_metrics,
         ~syntax=model.editor.syntax,
         ~completion,
-        ErrorSites.drawn(
+        ErrorSites.targets(
           ~info_map=model.statics.info_map,
           ~measured=model.editor.syntax.measured,
           model.statics.error_ids,
@@ -418,14 +418,15 @@ module View = {
     let warning_ids =
       globals.settings.core.display_warnings ? model.statics.warning_ids : [];
     let warning_decos =
-      Arms.Errors.of_ids(
+      Arms.Errors.of_targets(
         ~refine_sort,
         ~is_warning=true,
         ~simple_indication=globals.settings.simple_indication,
         ~font_metrics=globals.live.font_metrics,
         ~syntax=model.editor.syntax,
         ~completion,
-        ErrorSites.drawn(
+        ErrorSites.targets(
+          ~coverage=false,
           ~info_map=model.statics.info_map,
           ~measured=model.editor.syntax.measured,
           warning_ids,

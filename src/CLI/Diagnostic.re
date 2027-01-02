@@ -58,11 +58,16 @@ let format_diagnostic_with_location =
       ~source: string,
       ~path: string,
       measured: Haz3lcore.Measured.t,
-      id: Util.Id.t,
+      (id, span): Haz3lcore.ErrorSites.target,
     )
     : string => {
+  let position =
+    switch (span) {
+    | Some(_) => span
+    | None => Haz3lcore.Measured.find_by_id(id, measured)
+    };
   let header = severity ++ ": " ++ message;
-  switch (Haz3lcore.Measured.find_by_id(id, measured)) {
+  switch (position) {
   | Some({ origin, last }) =>
     let lines = lines_of_string(source);
     let row = origin.row;
@@ -105,17 +110,18 @@ let format_diagnostic_with_location =
   };
 };
 
-/* Prefer the term itself, including inside a fold. Implicit syntax can
-   still need the nearest enclosing term with a source position. */
-let located_id =
+/* CLI positions include the text inside folds. Prefer a measured binder
+   or case keyword for coverage and the term itself for other diagnostics. */
+let target =
     (
+      ~coverage=false,
       ~info_map: Language.Statics.Map.t,
       measured: Haz3lcore.Measured.t,
       info: Language.Info.t,
     ) => {
   let id = Language.Info.id_of(info);
-  Haz3lcore.ErrorSites.located(~info_map, ~measured, id)
-  |> Option.value(~default=id);
+  Haz3lcore.ErrorSites.target(~coverage, ~info_map, ~measured, id)
+  |> Option.value(~default=(id, None));
 };
 
 let format_error_with_location =
@@ -141,7 +147,7 @@ let format_error_with_location =
           ~source,
           ~path,
           measured,
-          located_id(~info_map, measured, info),
+          target(~coverage=true, ~info_map, measured, info),
         ),
       );
     }
@@ -169,7 +175,7 @@ let format_warning_with_location =
           ~source,
           ~path,
           measured,
-          located_id(~info_map, measured, info),
+          target(~info_map, measured, info),
         ),
       );
     }

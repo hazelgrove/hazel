@@ -874,7 +874,7 @@ let other_sorts_no_syntax_error = () =>
           [[Mark.BadToken("?")], [Mark.IsMulti], [Mark.TypParseFailure]],
         ),
     List.map(~f=s => Language.Sort.Drv(s), Language.DrvSort.all)
-    @ [Any, TPat, Rul, Mod],
+    @ [Any, Rul],
   );
 
 /* A broken item of a module or of a signature is listed once, as what it is,
@@ -938,6 +938,52 @@ let broken_items_of_a_signature =
   );
 
 let is_syntax_error_cases = [
+  test_case(
+    "Broken type binders have one syntax problem",
+    `Quick,
+    () => {
+      List.iter(
+        [
+          ("type 123 = Int in 1", Language.Mark.BadToken("123")),
+          ("type ((1)) = Int in 0", BadToken("1")),
+          ("type T((1)) = Int in 0", TPatNotAVar(NotAParameter)),
+          ("type T((a b)) = Int in 0", TPatNotAVar(NotAParameter)),
+          ("type A B = Int in 1", IsMulti),
+          ("type T(1) = Int in 1", TPatNotAVar(NotAParameter)),
+          ("type T(a b) = Int in 0", TPatNotAVar(NotAParameter)),
+          ("typfun 1 -> 2", TPatNotAVar(NotAParameter)),
+          ("typfun a b -> 2", TPatNotAVar(NotAParameter)),
+        ],
+        ~f=((src, expected)) => {
+          let (_, problems) = from_string_exn(src);
+          /* A structural problem at the same gap would hide the advice
+             in the sidebar. Count all syntax problems before grouping. */
+          check(int, src, 1, count_by_category(Syntax, problems));
+          check(
+            bool,
+            src ++ " has the right advice",
+            true,
+            List.exists(problems, ~f=(p: ProblemCollection.problem) =>
+              switch (p.source) {
+              | FromInfo(info) =>
+                List.mem(
+                  Language.Info.marks_of(info),
+                  expected,
+                  ~equal=Test_Statics_Prelude.equal_mark,
+                )
+              | Structural(_)
+              | FromProjector(_) => false
+              }
+            ),
+          );
+          check(int, src, 0, count_by_category(Static, problems));
+        },
+      );
+      let (_, problems) = from_string_exn("type Int = Bool in 1");
+      check(int, "shadowing Int", 1, count_by_category(Static, problems));
+      check(int, "valid syntax", 0, count_by_category(Syntax, problems));
+    },
+  ),
   test_case("Broken items of a module", `Quick, () =>
     List.iter(~f=broken_item, broken_items_of_a_module)
   ),
