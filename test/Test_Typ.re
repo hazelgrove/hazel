@@ -5858,6 +5858,8 @@ module PrecisionLaw = {
               ...t,
               term: Prod(TupleEntry.without_repeated_labels(es)),
             })
+          /* Only product types carry entry labels; preserve every other type
+             form while traversing its children. */
           | _ => cont(t)
           }
         ),

@@ -413,8 +413,10 @@ let numbered_arms = arms =>
 /* Statics without the check for unresolved types, which is worth its time once
    for a program: for laws that draw from the programs of another, and for tests
    of the time that statics takes. */
-let statics_unchecked = (term): Statics.Map.t =>
-  fst(Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term));
+let statics_unchecked = (~ana=?, term): Statics.Map.t =>
+  fst(
+    Statics.mk(~ana?, CoreSettings.on, Builtins.ctx_init(Some(Int)), term),
+  );
 
 /* Statics gives the same map for a term it is asked about again, whose types
    are then not gone through again. */
