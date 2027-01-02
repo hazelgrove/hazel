@@ -83,7 +83,7 @@ let mk =
     let change = (key, choice) => {
       switch (close, key, choice) {
       | (Some(close), "", ValueOutline.Open(false)) => close()
-      | (Some(_) | None, _, _) =>
+      | (Some(_) | None, _, ValueOutline.Open(_) | Show(_)) =>
         state.folds = ValueOutline.change(state.folds, key, choice)
       };
       redraw();
