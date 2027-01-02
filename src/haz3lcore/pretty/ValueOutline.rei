@@ -16,14 +16,25 @@ type node('source);
 /* The caller can attach the original item for its ordinary, linked
    one-line view. A truncated row never carries that item. */
 let from: ('source, node('source)) => node('source);
+/* Preserve a labeled row's prefix segment (plus its plain separator) so
+   mismatch marks on a tuple label survive multiline layout. */
+let with_label_segment:
+  (Lazy.t(Segment.t), string, node('source)) => node('source);
 let leaf:
-  (~inline: int => option(string), int => Segment.t) => node('source);
+  (
+    ~reveal: bool=?,
+    ~segment: Lazy.t(Segment.t)=?,
+    ~inline: int => option(string),
+    int => Segment.t
+  ) =>
+  node('source);
 /* [brief] stands for a folded group too wide for one line, by default an
    ellipsis between the delimiters.
    In a signature, an entry can introduce a name for the rest of
    this page. The adapter gets precisely the prefix being drawn. */
 let group_by:
   (
+    ~reveal: bool=?,
     ~reference: string=?,
     ~noun: string=?,
     ~inline: int => option(string),
@@ -38,6 +49,7 @@ let group_by:
 
 let group:
   (
+    ~reveal: bool=?,
     ~reference: string=?,
     ~noun: string=?,
     ~inline: int => option(string),
@@ -52,15 +64,17 @@ let group:
 
 type body('source) =
   | Text(string, option('source))
+  | Segment(Segment.t)
   | Summary(string, string)
   | Pretty(string, Segment.t, int)
   | More(string, int, int, string);
 type out('source) =
-  | Row(string, body('source), string)
+  | Row(string, option((Segment.t, string)), body('source), string)
   | Block(block('source))
 and block('source) = {
   key: string,
   label: string,
+  label_seg: option((Segment.t, string)),
   opener: string,
   kids: list(out('source)),
   closer: string,

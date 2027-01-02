@@ -8,7 +8,9 @@ type place =
   | Bar
   | Context(Id.t)
   | Probe(Id.t)
-  | Panel(string, int, int);
+  | Panel(string, int, int)
+  | Comparison(string, int, int, OutlineDifference.side, Typ.t);
+let comparison_open: (Typ.t, Typ.t) => ref(bool);
 let in_editor: string => unit;
 type activate = (Ctx.t, Typ.t) => list(Attr.t);
 let mk:

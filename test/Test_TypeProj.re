@@ -290,9 +290,10 @@ let cursor_status = (~globals, info) => {
       },
     )
     |> H.unsafe_convert_exn;
-  switch (bar) {
-  | Element({ children: [Element({ children: [_, first, ..._], _ })], _ }) => first
-  /* Any other outer DOM shape means the inspector did not render. */
+  /* The toggle shares the bar with the inspector. Read the status
+     from the inspector itself, after its header. */
+  switch (H.select(bar, ~selector="#cursor-inspector")) {
+  | [Element({ children: [_, first, ..._], _ })] => first
   | _ => fail("missing inspector")
   };
 };

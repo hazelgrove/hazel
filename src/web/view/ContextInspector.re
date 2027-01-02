@@ -197,7 +197,9 @@ let ctx_sorts_view = (~width=?, ~globals, ctx: Language.Ctx.t): list(Node.t) => 
 let ctx_view = (~width=?, ~globals, ctx: Language.Ctx.t): Node.t =>
   div_c("context-inspector", ctx_sorts_view(~width?, ~globals, ctx));
 
-let view = (~globals: Globals.t, ci: option(Language.Statics.Info.t)): Node.t => {
+let view =
+    (~width=?, ~globals: Globals.t, ci: option(Language.Statics.Info.t))
+    : Node.t => {
   let clss =
     clss(
       ["context-inspector"]
@@ -205,7 +207,10 @@ let view = (~globals: Globals.t, ci: option(Language.Statics.Info.t)): Node.t =>
     );
   switch (ci) {
   | Some(ci) when globals.settings.context_inspector =>
-    div(~attrs=[clss], ctx_sorts_view(~globals, Language.Info.ctx_of(ci)))
+    div(
+      ~attrs=[clss],
+      ctx_sorts_view(~width?, ~globals, Language.Info.ctx_of(ci)),
+    )
   | _ => div([])
   };
 };

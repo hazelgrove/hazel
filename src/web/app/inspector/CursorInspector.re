@@ -143,20 +143,8 @@ let cls_view = (ci: Info.t): Node.t => {
   div_c("syntax-class", [text(cls_text)]);
 };
 
-let ctx_toggle = (~globals: Globals.t): Node.t =>
-  div(
-    ~attrs=[
-      Attr.on_click_js_of_ocaml(_ =>
-        globals.inject_global(Set(ContextInspector))
-      ),
-      clss(
-        ["gamma"] @ (globals.settings.context_inspector ? ["visible"] : []),
-      ),
-    ],
-    [Icons.gamma],
-    //[text("Γ")],
-  );
-
+let ctx_toggle = (~globals: Globals.t) =>
+  InspectorPanel.context_toggle(~globals);
 let term_view = (~globals: Globals.t, ~status, ci) => {
   /* Drv(_) sorts have verbose type-level names like "DrvJdmt"/"DrvProp"
      via Sort.to_string (needed for pretty-printing `DrvQuoteTy`). For the
@@ -197,6 +185,7 @@ let view_any = (~globals, any: Any.t) =>
    (CodeViewable.own_typ). */
 let view_type =
     (
+      ~place,
       ~globals: Globals.t,
       ~ctx: Ctx.t,
       ~together=?,
@@ -205,7 +194,7 @@ let view_type =
     )
     : Node.t => {
   CodeViewable.view_linked_typ(
-    ~outline=Bar,
+    ~outline=place,
     ~globals,
     ~ctx,
     ~together?,
@@ -227,11 +216,12 @@ let view_typ_name = (~globals, name: string): Node.t =>
 /* What follows the types of a message where a label is at fault that they do
    not show */
 let hidden_label_view =
-    (~globals: Globals.t, ~ctx, ~ana=?, tys: list(Typ.t)): list(Node.t) =>
+    (~place, ~globals: Globals.t, ~ctx, ~ana=?, tys: list(Typ.t))
+    : list(Node.t) =>
   LabeledTupleStaticsHelpers.hidden_label_message(ctx, ~ana?, tys)
   |> Option.value_map(~default=[], ~f=parts =>
        parts_view(
-         ~view_type=view_type(~globals, ~ctx),
+         ~view_type=view_type(~place, ~globals, ~ctx),
          [Message.Text("; "), ...parts],
        )
      );
@@ -272,6 +262,7 @@ let for_label_view = (label: option(LabeledTuple.label)): list(Node.t) =>
 
 let core_mark_err_view =
     (
+      ~place,
       ~globals,
       ~show_type_colon=true,
       ~introduced_labels: list(LabeledTuple.label),
@@ -282,7 +273,7 @@ let core_mark_err_view =
       cls: Cls.t,
       m: Mark.t,
     ) => {
-  let view_type = view_type(~globals, ~ctx);
+  let view_type = view_type(~place, ~globals, ~ctx);
   let view_any = view_any(~globals);
   let shape_mismatch = (~written_size, ~ana, ~syn) =>
     LabeledTupleStaticsHelpers.shape_mismatch_message(
@@ -311,17 +302,20 @@ let core_mark_err_view =
     | (None, _, _) =>
       let together = [syn, ana, ...Option.to_list(lifted_ty)];
       colon_prefix(show_type_colon)
-      @ [
-        view_type(~together, syn) |> code_box_container,
-        text("inconsistent with expected type"),
-        view_type(~together, ana) |> code_box_container,
-      ]
+      @ TypeComparisonView.draw(
+          ~place, ~globals, ~ctx, ~expected=ana, ~actual=syn, () =>
+          [
+            view_type(~together, syn) |> code_box_container,
+            text("inconsistent with expected type"),
+            view_type(~together, ana) |> code_box_container,
+          ]
+        )
       @ lifted_view(
           ~view_type=view_type(~together),
           ~lifted_ty,
           ~introduced_labels,
         )
-      @ hidden_label_view(~globals, ~ctx, ~ana, [syn]);
+      @ hidden_label_view(~place, ~globals, ~ctx, ~ana, [syn]);
     };
   (
     switch (m) {
@@ -377,7 +371,7 @@ let core_mark_err_view =
              ~sep=text(","),
            ),
       ]
-      @ hidden_label_view(~globals, ~ctx, tys);
+      @ hidden_label_view(~place, ~globals, ~ctx, tys);
     | NoMeet(wrap, _) =>
       let syn: Typ.t = SynTy.meet_of(wrap, Unknown(Internal) |> Typ.temp);
       switch (Typ.meet(ctx, ana, syn)) {
@@ -477,6 +471,7 @@ let warning_view = (~in_sidebar, warnings) => {
 
 let common_ok_view =
     (
+      ~place,
       ~globals,
       ~show_type_colon=true,
       ~inferred_label,
@@ -484,7 +479,12 @@ let common_ok_view =
       { ctx, types, lifted_ty, introduced_labels, reordered, _ } as readings: Readings.t,
     ) => {
   let view_type =
-    view_type(~globals, ~ctx, ~together=?Readings.together(readings));
+    view_type(
+      ~place,
+      ~globals,
+      ~ctx,
+      ~together=?Readings.together(readings),
+    );
   /* Why [ty], shown before this, goes by no name. */
   let names_disagree = ty =>
     Naming.disagreement(ctx, ty)
@@ -568,18 +568,21 @@ let common_ok_view =
       @ (List.is_empty(tail) ? [] : [span(tail)]);
     | (_, Inconsistent(syn, ana)) =>
       colon_prefix(show_type_colon)
-      @ [
-        view_type(syn),
-        text("inconsistent with expected type"),
-        view_type(ana),
-      ]
+      @ TypeComparisonView.draw(
+          ~place, ~globals, ~ctx, ~expected=ana, ~actual=syn, () =>
+          [
+            view_type(syn),
+            text("inconsistent with expected type"),
+            view_type(ana),
+          ]
+        )
       @ lifted_view(
           ~view_type=view_type(~of_constructor=false),
           ~lifted_ty,
           ~introduced_labels,
         )
       @ (reordered ? [text(" after reordering by labels")] : [])
-      @ hidden_label_view(~globals, ~ctx, ~ana, [syn])
+      @ hidden_label_view(~place, ~globals, ~ctx, ~ana, [syn])
     }
   )
   @ for_label_view(inferred_label);
@@ -592,8 +595,13 @@ let entry_depends_on_itself = (view_type, ty) => [
 ];
 
 let underdetermined_typ_view =
-    (~globals, ~ctx: Ctx.t, underdetermined: Message.underdetermined_typ) => {
-  let view_type = view_type(~globals, ~ctx);
+    (
+      ~place,
+      ~globals,
+      ~ctx: Ctx.t,
+      underdetermined: Message.underdetermined_typ,
+    ) => {
+  let view_type = view_type(~place, ~globals, ~ctx);
   switch (underdetermined) {
   | EntryDependsOnItself(ty) =>
     entry_depends_on_itself(t => view_type(t), ty)
@@ -633,11 +641,11 @@ let underdetermined_typ_view =
   };
 };
 
-let typ_ok_view = (~globals, info: Info.typ, ok: Message.ok_typ) => {
+let typ_ok_view = (~place, ~globals, info: Info.typ, ok: Message.ok_typ) => {
   let { ctx, cls, _ }: Info.typ = info;
   let view_definition = (name, ty) =>
-    view_type(~globals, ~ctx=Naming.defining(ctx, name), ty);
-  let view_type = view_type(~globals, ~ctx);
+    view_type(~place, ~globals, ~ctx=Naming.defining(ctx, name), ty);
+  let view_type = view_type(~place, ~globals, ~ctx);
   switch (ok) {
   | Default => []
   | Type(_) when cls == Typ(EmptyHole) => [text("Fillable by any type")]
@@ -709,15 +717,15 @@ let typ_ok_view = (~globals, info: Info.typ, ok: Message.ok_typ) => {
       view_type(sum_ty),
     ]
   | TypeUnderdetermined(underdetermined) =>
-    underdetermined_typ_view(~globals, ~ctx, underdetermined)
+    underdetermined_typ_view(~place, ~globals, ~ctx, underdetermined)
   };
 };
 
-let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
+let typ_mark_err_view = (~place, ~globals, info: Info.typ, m: Mark.t) => {
   let ctx = Haz3lcore.ErrorPrint.definition_context(info.ctx, m);
   let as_root = Cls.equal(info.cls, Typ(ModuleRef));
   let projection = TypExpectation.equal(info.expects, EntryExpected);
-  let view_type = view_type(~globals, ~ctx);
+  let view_type = view_type(~place, ~globals, ~ctx);
   switch (m) {
   | ModuleTypeMemberMismatch({ name, expected, actual }) =>
     parts_view(
@@ -859,12 +867,15 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
     ) {
     | Some(parts) => parts_view(~view_type, parts)
     | None =>
-      [
-        view_type(~together=[syn, ana], syn),
-        text("inconsistent with expected type"),
-        view_type(~together=[syn, ana], ana),
-      ]
-      @ hidden_label_view(~globals, ~ctx, ~ana, [syn])
+      TypeComparisonView.draw(
+        ~place, ~globals, ~ctx, ~expected=ana, ~actual=syn, () =>
+        [
+          view_type(~together=[syn, ana], syn),
+          text("inconsistent with expected type"),
+          view_type(~together=[syn, ana], ana),
+        ]
+      )
+      @ hidden_label_view(~place, ~globals, ~ctx, ~ana, [syn])
     }
   /* Not marks statics puts on a type. The marks on a label in it are on the
      label's own node. */
@@ -917,6 +928,7 @@ let inexhaustive_view = (~globals, what: string, example): list(Node.t) => {
 
 let exp_mark_err_view =
     (
+      ~place,
       ~globals,
       ~show_type_colon=true,
       cls: Cls.t,
@@ -926,10 +938,11 @@ let exp_mark_err_view =
     ) => {
   let ctx = Haz3lcore.ErrorPrint.definition_context(ctx, m);
   let inferred_label = info.inferred_label;
-  let view_type = view_type(~globals, ~ctx);
+  let view_type = view_type(~place, ~globals, ~ctx);
   let ana = info.ana;
   let from_core = () =>
     core_mark_err_view(
+      ~place,
       ~globals,
       ~show_type_colon,
       ~introduced_labels,
@@ -1024,7 +1037,7 @@ let exp_mark_err_view =
                List.map(~f=ty => view_type(~together=tys, ty), tys),
                ~sep=text(","),
              )
-             @ hidden_label_view(~globals, ~ctx, tys),
+             @ hidden_label_view(~place, ~globals, ~ctx, tys),
         ])
         |> code_box_container,
         text(". "),
@@ -1224,13 +1237,21 @@ let exp_mark_err_view =
   };
 };
 
-let exp_view = (~globals, ~show_type_colon=true, info: Info.exp) => {
+let exp_view = (~place, ~globals, ~show_type_colon=true, info: Info.exp) => {
   let cls = info.cls;
   let readings = Readings.exp(~with_subject=!show_type_colon, info);
   switch (readings.mark) {
   | Some(m) =>
     let view = m =>
-      exp_mark_err_view(~globals, ~show_type_colon, cls, m, info, readings);
+      exp_mark_err_view(
+        ~place,
+        ~globals,
+        ~show_type_colon,
+        cls,
+        m,
+        info,
+        readings,
+      );
     switch (Mark.beside_members(info.marks)) {
     | [] => view(m)
     | beside =>
@@ -1246,19 +1267,19 @@ let exp_view = (~globals, ~show_type_colon=true, info: Info.exp) => {
     | (Exp(AnaDeferralConsistent(_)), Expected(ana)) =>
       div_ok([
         text("Expecting type"),
-        view_type(~globals, ~ctx=readings.ctx, ana),
+        view_type(~place, ~globals, ~ctx=readings.ctx, ana),
       ])
     | (Exp(ModuleMemberNotFound(not_found)), _) =>
       div_ok(
         parts_view(
-          ~view_type=view_type(~globals, ~ctx=info.ctx),
+          ~view_type=view_type(~place, ~globals, ~ctx=info.ctx),
           Haz3lcore.ErrorPrint.member_not_found_parts("member", not_found),
         ),
       )
     | (Exp(ModuleMemberIsType(name)), _) =>
       div_ok(
         parts_view(
-          ~view_type=view_type(~globals, ~ctx=info.ctx),
+          ~view_type=view_type(~place, ~globals, ~ctx=info.ctx),
           Haz3lcore.ErrorPrint.module_member_is_type_parts(name),
         ),
       )
@@ -1266,6 +1287,7 @@ let exp_view = (~globals, ~show_type_colon=true, info: Info.exp) => {
       div_ok_or_neutral(
         readings.types,
         common_ok_view(
+          ~place,
           ~globals,
           ~show_type_colon,
           ~inferred_label=info.inferred_label,
@@ -1279,6 +1301,7 @@ let exp_view = (~globals, ~show_type_colon=true, info: Info.exp) => {
 
 let pat_marks_err_view =
     (
+      ~place,
       ~globals,
       ~show_type_colon=true,
       cls: Cls.t,
@@ -1296,6 +1319,7 @@ let pat_marks_err_view =
       div_err([
         div_err(
           core_mark_err_view(
+            ~place,
             ~globals,
             ~show_type_colon,
             ~inferred_label,
@@ -1320,6 +1344,7 @@ let pat_marks_err_view =
     | Some(m) =>
       div_err(
         core_mark_err_view(
+          ~place,
           ~globals,
           ~show_type_colon,
           ~inferred_label,
@@ -1335,13 +1360,14 @@ let pat_marks_err_view =
   };
 };
 
-let pat_view = (~globals, ~show_type_colon=true, info: Info.pat) => {
+let pat_view = (~place, ~globals, ~show_type_colon=true, info: Info.pat) => {
   let cls = info.cls;
   let readings = Readings.pat(info);
   List.is_empty(info.marks)
     ? div_ok_or_neutral(
         readings.types,
         common_ok_view(
+          ~place,
           ~globals,
           ~show_type_colon,
           ~inferred_label=info.inferred_label,
@@ -1349,22 +1375,29 @@ let pat_view = (~globals, ~show_type_colon=true, info: Info.pat) => {
           readings,
         ),
       )
-    : pat_marks_err_view(~globals, ~show_type_colon, cls, info, readings);
+    : pat_marks_err_view(
+        ~place,
+        ~globals,
+        ~show_type_colon,
+        cls,
+        info,
+        readings,
+      );
 };
 
-let typ_view = (~globals: Globals.t, info: Info.typ): Node.t => {
+let typ_view = (~place, ~globals: Globals.t, info: Info.typ): Node.t => {
   let { marks, message, _ }: Info.typ = info;
   switch (marks) {
   | [] =>
     switch (message) {
-    | Some(TypOk(o)) => div_ok(typ_ok_view(~globals, info, o))
+    | Some(TypOk(o)) => div_ok(typ_ok_view(~place, ~globals, info, o))
     | Some(Pat(_) | Exp(_) | TPatOk(_)) =>
       div_err([text("(internal) expected TypOk")])
     | None => div_err([text("(internal) missing type ok payload")])
     }
   | ms =>
     switch (Mark.highest(ms)) {
-    | Some(m) => div_err(typ_mark_err_view(~globals, info, m))
+    | Some(m) => div_err(typ_mark_err_view(~place, ~globals, info, m))
     | None => div_err([text("(internal) missing type mark")])
     }
   };
@@ -1372,6 +1405,7 @@ let typ_view = (~globals: Globals.t, info: Info.typ): Node.t => {
 
 let mod_view =
     (
+      ~place,
       ~globals,
       ~ctx: Ctx.t,
       cls: Cls.t,
@@ -1478,12 +1512,13 @@ let mod_view =
         | ModuleMod(_)
         | ModVal(_) => ":"
         };
-      div_ok(subject @ [text(sep), view_type(~globals, ~ctx, ty)]);
+      div_ok(subject @ [text(sep), view_type(~place, ~globals, ~ctx, ty)]);
     };
   };
 
 let tpat_view =
     (
+      ~place,
       ~globals: Globals.t,
       ~ctx: Ctx.t,
       _: Cls.t,
@@ -1491,7 +1526,7 @@ let tpat_view =
       ~message: option(Message.t),
     )
     : Node.t => {
-  let view_type = view_type(~globals, ~ctx);
+  let view_type = view_type(~place, ~globals, ~ctx);
   let kind_view = kind => [
     text("has kind "),
     code(TypKind.to_string(kind)),
@@ -1609,8 +1644,12 @@ let tpat_view =
 };
 
 let label_info_view =
-    (~globals, { user_term, cls, ctx, marks, dot_labels, _ }: Info.label) => {
-  let parts_view = parts_view(~view_type=view_type(~globals, ~ctx));
+    (
+      ~place,
+      ~globals,
+      { user_term, cls, ctx, marks, dot_labels, _ }: Info.label,
+    ) => {
+  let parts_view = parts_view(~view_type=view_type(~place, ~globals, ~ctx));
   let listed = (~as_part, sort, name, of_) =>
     parts_view(
       Message.[
@@ -1748,12 +1787,17 @@ let label_info_view =
 /* A signature item: the member it declares, as a module item shows its
    own, or the error the signature attributes to it. */
 let sig_view =
-    (~globals, { cls, marks, member, ctx, user_term, _ }: Info.sig_): Node.t =>
+    (~place, ~globals, { cls, marks, member, ctx, user_term, _ }: Info.sig_)
+    : Node.t =>
   switch (Mark.highest(marks)) {
   | None =>
     switch (member) {
     | Some(Val(name, ty)) =>
-      div_ok([code(name), text(":"), view_type(~globals, ~ctx, ty)])
+      div_ok([
+        code(name),
+        text(":"),
+        view_type(~place, ~globals, ~ctx, ty),
+      ])
     | Some(TypeAbstract(name, _)) =>
       let head =
         switch (user_term.term) {
@@ -1762,7 +1806,11 @@ let sig_view =
         };
       div_ok([text("Hidden type "), code(head)]);
     | Some(TypeManifest(name, ty)) =>
-      div_ok([code(name), text("="), view_type(~globals, ~ctx, ty)])
+      div_ok([
+        code(name),
+        text("="),
+        view_type(~place, ~globals, ~ctx, ty),
+      ])
     | None =>
       switch (cls) {
       | Sig(EmptyHole) => div_ok([text("Fillable by any signature item")])
@@ -1913,7 +1961,8 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
   };
 
 /* A well-formed label of a tuple's entry, with its value's type: `b : Int` */
-let entry_view = (~globals, label: Info.label, value: Info.t): option(Node.t) => {
+let entry_view =
+    (~place, ~globals, label: Info.label, value: Info.t): option(Node.t) => {
   open Util.OptUtil.Syntax;
   let+ (ctx, ty) =
     switch (value) {
@@ -1937,12 +1986,18 @@ let entry_view = (~globals, label: Info.label, value: Info.t): option(Node.t) =>
   div_ok(
     [view_any(~globals, Label(label.user_term))]
     @ colon_prefix(true)
-    @ [view_type(~globals, ~ctx, ty)],
+    @ [view_type(~place, ~globals, ~ctx, ty)],
   );
 };
 
 let view_of_info =
-    (~globals: Globals.t, ~entry_value: option(Info.t), ci): list(Node.t) => {
+    (
+      ~place: TypeOutlineView.place,
+      ~globals: Globals.t,
+      ~entry_value: option(Info.t),
+      ci,
+    )
+    : list(Node.t) => {
   let wrapper = status_view =>
     [status_view]
     @ (
@@ -1958,8 +2013,8 @@ let view_of_info =
   switch (ci) {
   | Secondary(_) => wrapper(div([]))
   | InfoMod({ cls, user_term, marks, ty, ctx, _ }) =>
-    wrapper(mod_view(~globals, ~ctx, cls, ~user_term, ~marks, ~ty))
-  | InfoSig(info) => wrapper(sig_view(~globals, info))
+    wrapper(mod_view(~place, ~globals, ~ctx, cls, ~user_term, ~marks, ~ty))
+  | InfoSig(info) => wrapper(sig_view(~place, ~globals, info))
   | InfoMPat({ cls, user_term, marks, _ }) =>
     wrapper(mpat_view(cls, user_term, marks))
   | InfoHyp({ cls, marks, _ }) =>
@@ -1972,14 +2027,16 @@ let view_of_info =
     )
   | InfoLabel(info) =>
     wrapper(
-      Option.bind(entry_value, ~f=entry_view(~globals, info))
-      |> Option.value(~default=label_info_view(~globals, info)),
+      Option.bind(entry_value, ~f=entry_view(~place, ~globals, info))
+      |> Option.value(~default=label_info_view(~place, ~globals, info)),
     )
-  | InfoExp(ie) => wrapper(exp_view(~globals, ie))
-  | InfoPat(ip) => wrapper(pat_view(~globals, ip))
-  | InfoTyp(info) => wrapper(typ_view(~globals, info))
+  | InfoExp(ie) =>
+    wrapper(exp_view(~place, ~show_type_colon=place == Bar, ~globals, ie))
+  | InfoPat(ip) =>
+    wrapper(pat_view(~place, ~show_type_colon=place == Bar, ~globals, ip))
+  | InfoTyp(info) => wrapper(typ_view(~place, ~globals, info))
   | InfoTPat({ cls, marks, message, ctx, _ }) =>
-    wrapper(tpat_view(~globals, ~ctx, cls, ~marks, ~message))
+    wrapper(tpat_view(~place, ~globals, ~ctx, cls, ~marks, ~message))
   | InfoDrv(ci) => wrapper(DrvCursorInspector.drv_view(~globals, ci))
   };
 };
@@ -2009,21 +2066,31 @@ let hidden_errors_view = (~own_error, folded_error_ids) =>
     ];
   };
 
-let inspector_view =
+/* The panel and the bar share diagnostic priority and the hidden count. */
+let inspector_contents =
     (
+      ~place,
       ~globals: Globals.t,
-      ~entry_value,
-      ~projector_error: option(Haz3lcore.ProjectorBase.error),
-      ~folded_error_ids,
+      cursor: Cursor.cursor(Editors.Update.t),
       ci,
     ) => {
+  let folded_error_ids = cursor.folded_error_ids;
+  /* Look up projector error for the indicated piece */
+  let projector_error =
+    switch (cursor.indicated_piece, cursor.editor) {
+    | (Some(Projector({ id, _ })), Some(editor)) =>
+      Id.Map.find(editor.syntax.projector_errors, id)
+    | (Some(Projector(_)), None)
+    | (Some(Tile(_) | Grout(_) | Secondary(_)) | None, _) => None
+    };
   let statics_error = Info.is_error(ci);
   let own_error = statics_error || Option.is_some(projector_error);
   /* A statics error takes precedence over the projector's own message. */
   let contents =
     switch (statics_error, projector_error, folded_error_ids) {
     | (true, _, _)
-    | (false, None, []) => view_of_info(~globals, ~entry_value, ci)
+    | (false, None, []) =>
+      view_of_info(~place, ~globals, ~entry_value=cursor.entry_value, ci)
     | (false, Some(err), _) => [div_err([text(err.message)])]
     | (false, None, [_, ..._]) => []
     };
@@ -2032,15 +2099,15 @@ let inspector_view =
       ? errc
       : Info.is_warning(ci) && globals.settings.core.display_warnings
           ? warnc : okc;
-  div(
-    ~attrs=[Attr.id("cursor-inspector"), clss([status])],
-    [term_view(~globals, ~status, ci), ...contents]
-    @ hidden_errors_view(~own_error, folded_error_ids),
-  );
+  (status, contents @ hidden_errors_view(~own_error, folded_error_ids));
 };
 
 let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
-  let bar_view = div(~attrs=[Attr.id("bottom-bar")]);
+  let bar_view = contents =>
+    div(
+      ~attrs=[Attr.id("bottom-bar")],
+      contents @ [InspectorPanel.details_toggle(~globals)],
+    );
   let err_view = err =>
     bar_view([
       div(
@@ -2048,29 +2115,53 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
         [div_c("icon", [Icons.magnify]), text(err)],
       ),
     ]);
-  /* Look up projector error for the indicated piece */
-  let projector_err =
-    switch (cursor.indicated_piece, cursor.editor) {
-    | (Some(Projector({ id, _ })), Some(editor)) =>
-      Id.Map.find(editor.syntax.projector_errors, id)
-    | (Some(Projector(_)), None)
-    | (Some(Tile(_) | Grout(_) | Secondary(_)) | None, _) => None
-    };
   if (!globals.settings.core.statics) {
     div_empty;
   } else {
     switch (info_for_view(~quiver=globals.settings.quiver, cursor)) {
     | None => err_view("Whitespace or Comment")
     | Some(ci) =>
+      let (status, contents) =
+        inspector_contents(~place=Bar, ~globals, cursor, ci);
       bar_view([
-        inspector_view(
-          ~globals,
-          ~entry_value=cursor.entry_value,
-          ~projector_error=projector_err,
-          ~folded_error_ids=cursor.folded_error_ids,
-          ci,
+        div(
+          ~attrs=[Attr.id("cursor-inspector"), clss([status])],
+          [term_view(~globals, ~status, ci), ...contents],
         ),
-      ])
+      ]);
     };
   };
 };
+
+/* Matthew Hammer's #2676. Render the same status, including warnings,
+   in the panel's available rows. */
+let expanded_view =
+    (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) =>
+  InspectorPanel.view(
+    ~globals,
+    ~details=
+      (~width, ~rows) =>
+        switch (info_for_view(~quiver=globals.settings.quiver, cursor)) {
+        | None => [text("Whitespace or Comment")]
+        | Some(ci) =>
+          let place =
+            TypeOutlineView.Panel(
+              Id.to_string(Info.id_of(ci)),
+              width,
+              rows,
+            );
+          snd(inspector_contents(~place, ~globals, cursor, ci));
+        },
+    ~context=
+      (~width) => ContextInspector.view(~width, ~globals, cursor.info),
+  );
+
+/* The one-line views also serve the problems sidebar. */
+let view_type = view_type(~place=Bar);
+let exp_view = exp_view(~place=Bar);
+let pat_view = pat_view(~place=Bar);
+let typ_view = typ_view(~place=Bar);
+let mod_view = mod_view(~place=Bar);
+let sig_view = sig_view(~place=Bar);
+let tpat_view = tpat_view(~place=Bar);
+let label_info_view = label_info_view(~place=Bar);

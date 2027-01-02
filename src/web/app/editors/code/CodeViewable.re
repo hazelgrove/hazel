@@ -213,6 +213,7 @@ let names_in_row = (ctx, typ) => {
    [~part]: what to show of the type, whose names are read in the whole. */
 let view_typ_shown =
     (
+      ~marked,
       ~activate: option(TypeOutlineView.activate)=?,
       ~globals: Globals.t,
       ~settings: ExpToSegment.Settings.t,
@@ -299,7 +300,9 @@ let view_typ_shown =
       })
     | (_, existing) => existing
     };
-  let classes = id => Id.Set.mem(dynamic_ids, id) ? ["dynamic"] : [];
+  let classes = id =>
+    (Id.Set.mem(dynamic_ids, id) ? ["dynamic"] : [])
+    @ (Id.Set.mem(marked, id) ? ["mismatch-part"] : []);
   view_segment(~classes, ~extras, ~globals, segment);
 };
 
@@ -349,8 +352,15 @@ let view_typ =
             },
           )
         );
+      let marked =
+        switch (outline) {
+        | Some(TypeOutlineView.Comparison(_, _, _, side, _)) => side.marks
+        | None
+        | Some(Bar | Context(_) | Probe(_) | Panel(_)) => Id.Set.empty
+        };
       let inline = (~ctx=ctx, ~activate=?, ~part, ~together, ~against, ty) =>
         view_typ_shown(
+          ~marked,
           ~activate?,
           ~globals,
           ~settings,
@@ -375,7 +385,8 @@ let view_typ =
             | Bar => None
             | Context(_)
             | Probe(_)
-            | Panel(_) => Some(activate)
+            | Panel(_)
+            | Comparison(_) => Some(activate)
             };
           phys_equal(ty, body)
             ? inline(~activate?, ~part, ~against, ~together, plain_typ)
@@ -395,7 +406,12 @@ let view_typ =
           ~place,
           ~original=typ,
           ~view_inline,
-          ~view_seg=seg => view_segment(~globals, seg),
+          ~view_seg=
+            seg => {
+              let classes = id =>
+                Id.Set.mem(marked, id) ? ["mismatch-part"] : [];
+              view_segment(~classes, ~globals, seg);
+            },
           body,
         );
       };

@@ -40,6 +40,9 @@ let child_key = (key, i) =>
    for the tail nor asks a printer about its members. */
 type node('source) = {
   origin: option('source),
+  segment: option(Lazy.t(Segment.t)),
+  label_segment: option((Lazy.t(Segment.t), string)),
+  reveal: bool,
   inline: int => option(string),
   shape: shape('source),
 }
@@ -63,13 +66,21 @@ let from = (value, n) => {
   ...n,
   origin: Some(value),
 };
-let leaf = (~inline, pretty) => {
+let with_label_segment = (seg, sep, n) => {
+  ...n,
+  label_segment: Some((seg, sep)),
+};
+let leaf = (~reveal=false, ~segment=?, ~inline, pretty) => {
+  reveal,
   origin: None,
+  segment,
+  label_segment: None,
   inline,
   shape: Leaf(pretty),
 };
 let group_by =
     (
+      ~reveal=false,
       ~reference=?,
       ~noun="item",
       ~inline,
@@ -81,6 +92,9 @@ let group_by =
       items,
     ) => {
   origin: None,
+  segment: None,
+  label_segment: None,
+  reveal,
   inline,
   shape:
     Group({
@@ -97,6 +111,7 @@ let group_by =
 
 let group =
     (
+      ~reveal=false,
       ~reference=?,
       ~noun=?,
       ~inline,
@@ -108,6 +123,7 @@ let group =
       items,
     ) =>
   group_by(
+    ~reveal,
     ~reference?,
     ~noun?,
     ~inline,
@@ -121,16 +137,18 @@ let group =
 
 type body('source) =
   | Text(string, option('source))
+  | Segment(Segment.t)
   | Summary(string, string)
   | Pretty(string, Segment.t, int)
   | More(string, int, int, string);
 
 type out('source) =
-  | Row(string, body('source), string)
+  | Row(string, option((Segment.t, string)), body('source), string)
   | Block(block('source))
 and block('source) = {
   key: string,
   label: string,
+  label_seg: option((Segment.t, string)),
   opener: string,
   kids: list(out('source)),
   closer: string,
@@ -147,8 +165,8 @@ let closing_row = (b: block('source)) =>
 
 let rec rows = (o: out('source)): int =>
   switch (o) {
-  | Row(_, Pretty(_, _, r), _) => max(1, r)
-  | Row(_, Text(_) | Summary(_) | More(_), _) => 1
+  | Row(_, _, Pretty(_, _, r), _) => max(1, r)
+  | Row(_, _, Text(_) | Segment(_) | Summary(_) | More(_), _) => 1
   | Block(b) =>
     let ends = Option.is_some(closing_row(b)) ? 2 : 1;
     List.fold_left(~f=(acc, k) => acc + rows(k), ~init=ends, b.kids);
@@ -212,10 +230,22 @@ let layout = (~width, ~rows, ~folds, root) => {
   let chunk = max(1, rows - 3);
   let rec emit = (key, indent, label, n, suffix) => {
     let room = width - indent - cols(label) - cols(suffix);
+    let room = n.reveal ? max(20, room) : room;
     let auto = Paths.mem(key, base.opened);
     let choice = Paths.find_opt(key, folds.opened);
-    let opened = Option.value(choice, ~default=auto);
-    let row = body => Row(label, body, suffix);
+    /* The diagnostic can request the path to a marked row even if
+       that takes it below the fold. An explicit close still wins. */
+    let reveal =
+      n.reveal
+      && !auto
+      && Option.is_none(choice)
+      && Option.is_none(flat(n, room));
+    let opened = Option.value(choice, ~default=auto || reveal);
+    let label_seg =
+      Option.map(n.label_segment, ~f=((seg, sep)) =>
+        (Lazy.force(seg), sep)
+      );
+    let row = body => Row(label, label_seg, body, suffix);
     switch (n.shape) {
     | Group(g) when opened =>
       let count = Lazy.force(g.count);
@@ -245,6 +275,7 @@ let layout = (~width, ~rows, ~folds, root) => {
           ? [
             Row(
               "",
+              None,
               More(key, count - shown, min(count, shown + chunk), g.noun),
               "",
             ),
@@ -253,6 +284,7 @@ let layout = (~width, ~rows, ~folds, root) => {
       Block({
         key,
         label,
+        label_seg,
         opener: g.opener,
         kids: kids @ more,
         closer: g.closer,
@@ -266,7 +298,11 @@ let layout = (~width, ~rows, ~folds, root) => {
       }
     | Leaf(pretty) =>
       switch (flat(n, room)) {
-      | Some(s) => row(Text(s, n.origin))
+      | Some(s) =>
+        switch (n.segment) {
+        | Some(seg) => row(Segment(Lazy.force(seg)))
+        | None => row(Text(s, n.origin))
+        }
       | None
           when
             opened

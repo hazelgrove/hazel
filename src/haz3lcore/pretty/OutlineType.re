@@ -22,7 +22,11 @@ let prefix = (~settings, item) =>
   Sig.map_typ(_ => slot, item)
   |> item_to_segment(~settings)
   |> text
-  |> String.chop_suffix(~suffix="…");
+  |> String.chop_suffix(~suffix="…")
+  |> Option.map(~f=s =>
+       String.is_suffix(s, ~suffix=":")
+         ? String.chop_suffix_exn(s, ~suffix=":") ++ " : " : s
+     );
 
 /* Ask the parenthesizer about just the exposed operator. A shared
    argument can be far larger than the visible rows. Tuples already have
@@ -74,26 +78,52 @@ let operand = (~settings: ExpToSegment.Settings.t, place, t: Typ.t) => {
   phys_equal(grouped, outer) ? t : Typ.fresh(Parens(t));
 };
 
-let fragment = seg =>
+let fragment = (~compare=false, seg) =>
   leaf(
+    ~segment=?compare ? Some(seg) : None,
     ~inline=_ => Some(text(Lazy.force(seg))),
     width => Lazy.force(seg) |> PrettySegment.prettify(~width),
   );
 
-let rec make = (~settings, ~ctx, ty: Typ.t) => {
+/* Parentheses added for the rows have ids of their own, so ask about the
+   type inside them as well. Every other form is asked about by its id. */
+let rec leads_to = (reveal, ty: Typ.t) =>
+  Id.Set.mem(reveal, Typ.rep_id(ty))
+  || (
+    switch (ty.term) {
+    | Parens(t) => leads_to(reveal, t)
+    | _ => false
+    }
+  );
+
+let rec make = (~compare, ~reveal, ~settings, ~ctx, ty: Typ.t) => {
   let print = TypToSegment.named_to_segment(~settings);
-  let child = (~ctx=ctx, t) => make(~settings, ~ctx, t);
+  let child = (~ctx=ctx, t) => make(~compare, ~reveal, ~settings, ~ctx, t);
+  let visible = leads_to(reveal, ty);
   let inline = limit =>
-    Abbreviate.small_type(~limit, ty) ? Some(text(print(ty))) : None;
+    !(compare && Typ.is_sig(ty)) && Abbreviate.small_type(~limit, ty)
+      ? Some(text(print(ty))) : None;
   let atom = () =>
-    leaf(~inline, width => print(ty) |> PrettySegment.prettify(~width));
+    leaf(~reveal=visible, ~inline, width =>
+      print(ty) |> PrettySegment.prettify(~width)
+    );
   let parts = (~noun=?, ~opener, ~closer, ~separator="", ~brief=?, ~child, xs) =>
-    group(~noun?, ~inline, ~opener, ~closer, ~separator, ~brief?, ~child, xs);
+    group(
+      ~reveal=visible,
+      ~noun?,
+      ~inline,
+      ~opener,
+      ~closer,
+      ~separator,
+      ~brief?,
+      ~child,
+      xs,
+    );
   let one = t => ("", child(t));
   let entry = (ctx, item: Sig.t) => {
     let whole = () => (
       "",
-      fragment(lazy(item_to_segment(~settings, item))),
+      fragment(~compare, lazy(item_to_segment(~settings, item))),
     );
     switch (Sig.typ_of_item(item)) {
     | Some(t) when !Sig.has_unknown_type(item) =>
@@ -106,21 +136,31 @@ let rec make = (~settings, ~ctx, ty: Typ.t) => {
     };
   };
   let component = (~single, it: TupleEntry.t(Typ.t)) => {
-    let label =
-      switch (it) {
-      | Unlabeled(_) => single ? "_ = " : ""
-      | Labeled(_, l, _) =>
-        text(ExpToSegment.any_to_segment(~settings, ~ctx, Label(l)))
-        ++ " = "
-      };
-    (label, child(operand(~settings, Entry, TupleEntry.value(it))));
+    let body = child(operand(~settings, Entry, TupleEntry.value(it)));
+    switch (it) {
+    | Unlabeled(_) => (single ? "_ = " : "", body)
+    | Labeled(_, l, _) =>
+      let seg = lazy(ExpToSegment.any_to_segment(~settings, ~ctx, Label(l)));
+      let label = text(Lazy.force(seg)) ++ " = ";
+      (label, compare ? with_label_segment(seg, " = ", body) : body);
+    };
   };
   let variant = (v: ConstructorMap.variant(Typ.t)) =>
     switch (v) {
     | BadEntry(t) => one(operand(~settings, SumEntry, t))
-    | Variant(name, _, None) => (
+    | Variant(name, ann, None) => (
         "",
-        fragment(lazy(print(Typ.temp(Var(TyVar.of_written(name)))))),
+        fragment(
+          ~compare,
+          lazy(
+            print(
+              IdTagged.mk_internal(
+                ann.ids,
+                Var(TyVar.of_written(name)): Typ.term,
+              ),
+            )
+          ),
+        ),
       )
     | Variant(name, _, Some(t)) => (name, child(Typ.fresh(Parens(t))))
     };
@@ -141,6 +181,7 @@ let rec make = (~settings, ~ctx, ty: Typ.t) => {
     switch (ty.term) {
     | Sig(s) when !List.is_empty(Sig.items(s)) =>
       group_by(
+        ~reveal=visible,
         ~inline,
         ~opener="{",
         ~closer="}",
@@ -222,5 +263,8 @@ let rec make = (~settings, ~ctx, ty: Typ.t) => {
     };
   from((ctx, ty), node);
 };
-let make = (~settings, ~ctx, ty) =>
-  from((ctx, ty), make(~settings, ~ctx, Typ.members_as_written(ty)));
+let make = (~compare=false, ~reveal=Id.Set.empty, ~settings, ~ctx, ty) =>
+  from(
+    (ctx, ty),
+    make(~compare, ~reveal, ~settings, ~ctx, Typ.members_as_written(ty)),
+  );
