@@ -160,6 +160,7 @@ INDEX_OWNERS = [
     ("test/haz3ltest.re", "test/.haz3ltest.eobjs/cctx.ocaml-index"),
     ("test/perf_budgets.re", "test/.haz3ltest.eobjs/cctx.ocaml-index"),
     ("test/runner_standin.re", "test/.haz3ltest.eobjs/cctx.ocaml-index"),
+    ("test/browser_programs.re", "test/.haz3ltest.eobjs/cctx.ocaml-index"),
     ("test/", "test/.hazelTests.objs/cctx.ocaml-index"),
 ]
 

@@ -364,3 +364,51 @@ jobs:
           retention-days: 30
           # A re-run of the job replaces its artifact instead of failing.
           overwrite: true
+
+  # Runs alongside Full tests when run-full is asked for, against a release
+  # build of this commit. Not required by the ruleset and not a dependency of
+  # Full, so it holds up no landing.
+  Browser:
+    name: Browser tests
+    if: ${{ !cancelled() && inputs.run-full }}
+    # A failure turns only dev's own run red.
+    continue-on-error: ${{ github.ref_name != 'dev' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the hazel repo
+        uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup-hazel-toolchain
+
+      - name: Read Playwright version
+        id: playwright
+        run: |
+          echo "version=$(node -p 'require("./node_modules/playwright-core/package.json").version')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright Chromium
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+
+      - name: Install Chromium
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npx playwright-core install --with-deps chromium
+
+      - name: Install Chromium system libraries
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: npx playwright-core install-deps chromium
+
+      - name: Build release
+        env:
+          DUNE_CACHE: enabled
+        run: dune build src --profile release
+
+      - name: Run browser tests
+        env:
+          DUNE_CACHE: enabled
+        run: make test-browser

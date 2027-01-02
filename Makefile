@@ -1,7 +1,7 @@
 HTML_DIR="$(shell pwd)/_build/default/src/web/www"
 SERVER="http://localhost:8000/"
 
-.PHONY: all deps change-deps setup-instructor setup-student dev dev-helper dev-student fmt rei watch watch-release release release-student echo-html-dir serve serve2 hot repl test test-quick test-perf watch-test coverage generate-coverage-html coverage-web coverage-web-report coverage-web-diff ci ci-quick ci-test-quick ci-test-perf ci-coverage ci-check ci-extended lint-css update-css-defaults dead-code dead-code-json dead-code-summary clean install-hooks
+.PHONY: all deps change-deps setup-instructor setup-student dev dev-helper dev-student fmt rei watch watch-release release release-student echo-html-dir serve serve2 hot repl test test-quick test-perf test-browser watch-test coverage generate-coverage-html coverage-web coverage-web-report coverage-web-diff ci ci-quick ci-test-quick ci-test-perf ci-coverage ci-check ci-extended lint-css update-css-defaults dead-code dead-code-json dead-code-summary clean install-hooks
 
 all: dev
 
@@ -102,6 +102,13 @@ test-quick:
 # evaluator's cache gives no stale results. No other test target runs them.
 test-perf:
 	dune build @test-perf --profile dev
+
+# Headless Chromium tests, including the random browser laws,
+# against a release build served on a free loopback port. Uses $CHROMIUM if
+# set, otherwise the pinned browser installed by playwright-core.
+test-browser:
+	dune build src test/browser_programs.bc.js --profile release
+	node test/run_browser.js $(BROWSER_PARTS)
 
 watch-test:
 	dune build @ocaml-index @fmt @runtest @default --profile dev --auto-promote --watch

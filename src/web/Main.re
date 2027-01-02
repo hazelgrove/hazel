@@ -354,6 +354,20 @@ let start = default_model => {
 };
 
 CoverageExport.install();
+/* The DOM cannot distinguish a deferred calculation or an unacknowledged
+   request from a dropped result. Expose only outstanding work to browser tests. */
+if (Js.Optdef.test(Js.Unsafe.get(Dom_html.window, "__hazelBrowserTest"))) {
+  Js.export(
+    "hazelBusy",
+    Js.wrap_callback(() =>
+      Js.bool(
+        CodeWithStatics.StaticsDebounce.pending()
+        || Option.is_some(WorkerClient.latest_request^)
+        || AfterLayout.has_pending(),
+      )
+    ),
+  );
+};
 
 /* Booted through JsUtil.when_browser_ready (below), so only once the
    browser check in index.html allows it. */

@@ -8,7 +8,7 @@
 
 (library
  (name hazelTests)
- (modules :standard \ haz3ltest perf_budgets runner_standin)
+ (modules :standard \ haz3ltest perf_budgets runner_standin browser_programs)
  (flags
   (:standard -open Core))
  (libraries
@@ -31,8 +31,8 @@
 ; (docs/performance.md). runner_standin is for test_run_node.js.
 
 (executables
- (names haz3ltest perf_budgets runner_standin)
- (modules haz3ltest perf_budgets runner_standin)
+ (names haz3ltest perf_budgets runner_standin browser_programs)
+ (modules haz3ltest perf_budgets runner_standin browser_programs)
  (flags
   (:standard -open Core -open HazelTests))
  (libraries core hazelTests)
@@ -198,7 +198,8 @@
     %{exe:../scripts/check_test_linkage.exe}
     haz3ltest
     perf_budgets
-    runner_standin))))
+    runner_standin
+    browser_programs))))
 
 (alias
  (name test-linkage)

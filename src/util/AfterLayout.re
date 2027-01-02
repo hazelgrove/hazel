@@ -19,6 +19,7 @@ type request =
   | Scroll(unit => unit)
   | Read(read);
 let pending: ref(list(request)) = ref([]);
+let has_pending = () => !List.is_empty(pending^);
 let watchers: ref(array((change, watcher))) = ref([||]);
 
 /* Clients can raise any exception, including one from the browser.

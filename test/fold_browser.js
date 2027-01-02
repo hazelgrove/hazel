@@ -1,9 +1,9 @@
-// Run like layout_browser.js with playwright-core and Chromium. Use the actual
-// import order and both shapes produced by FoldProj.view.
+// Run via `make test-browser` or `node test/fold_browser.js [PART...]`.
+// Uses the actual import order and both shapes produced by FoldProj.view.
 "use strict";
 const assert = require("node:assert/strict");
-const { chromium } = require("playwright-core");
 const path = require("node:path");
+const { launchBrowser } = require("./run_browser.js");
 
 async function check(page) {
   await page.goto(require("node:url").pathToFileURL(__filename).href);
@@ -35,11 +35,56 @@ async function check(page) {
   assert(hover > checked && checked > closed, "hovered first preview wins");
 }
 
-(async () => {
-  const browser = await chromium.launch({executablePath: process.env.CHROMIUM || "/usr/bin/chromium"});
+const PARTS = [
+  {name: "check", run: check},
+];
+
+function selectParts(names) {
+  if (!names.length) return PARTS;
+  const byName = new Map(PARTS.map(p => [p.name, p]));
+  const unknown = names.filter(n => !byName.has(n));
+  if (unknown.length) {
+    throw new Error("Unknown part(s): " + unknown.join(", ") +
+      ". Available: " + PARTS.map(p => p.name).join(", "));
+  }
+  return names.map(n => byName.get(n));
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  if (args.includes("--list")) {
+    console.log(PARTS.map(p => p.name).join("\n"));
+    return;
+  }
+  const selected = selectParts(args);
+  const browser = await launchBrowser();
+  const failures = [];
   try {
-    await check(await browser.newPage());
+    for (const part of selected) {
+      const context = await browser.newContext();
+      try {
+        await part.run(await context.newPage());
+        console.log("PASS", part.name);
+      } catch (e) {
+        const message = e.message || String(e);
+        failures.push({name: part.name, message});
+        console.error("FAIL", part.name + ":", message);
+      } finally {
+        await context.close();
+      }
+    }
   } finally {
     await browser.close();
   }
-})().catch(e => { console.error(e); process.exitCode = 1; });
+  if (failures.length) {
+    console.error("\nFailed (" + failures.length + "):");
+    for (const f of failures) console.error("  - " + f.name + ": " + f.message);
+    process.exitCode = 1;
+  }
+}
+
+module.exports = { PARTS };
+
+if (require.main === module) {
+  main().catch(e => { console.error(e); process.exitCode = 1; });
+}

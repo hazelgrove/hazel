@@ -20,6 +20,7 @@
   "devDependencies": {
     "@types/node": "^22.14.0",
     "esbuild": "^0.28.2",
+    "playwright-core": "1.66.1",
     "vite": "^8.4.1",
     "vite-plugin-static-copy": "^4.1.1"
   }

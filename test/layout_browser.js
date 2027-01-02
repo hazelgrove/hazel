@@ -1,9 +1,10 @@
-// Run with playwright-core and a Chromium executable. Serve the two release
-// builds separately, then run node test/layout_browser.js URL [DEV_URL].
-// Each browser counts its own layouts. Read positions only after the count.
+// Run via `make test-browser`, or serve the release build(s) by hand and run:
+//   node test/layout_browser.js URL [DEV_URL] [PART...]
+//   node test/layout_browser.js --list
+// Each part runs in a fresh browser context. Read positions only after counting layouts.
 "use strict";
 const assert = require("node:assert/strict");
-const { chromium } = require("playwright-core");
+const { launchBrowser, shortcut } = require("./run_browser.js");
 
 const frames = page => page.evaluate(() => new Promise(resolve =>
   requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
@@ -92,10 +93,10 @@ async function scratch(page, source, token) {
   // Let the click take effect before Select All.
   await page.locator(".code-editor.selected").first().waitFor();
   await frames(page);
-  await page.keyboard.press("Control+a");
+  await page.keyboard.press(shortcut("a"));
   await frames(page);
   await page.evaluate(text => navigator.clipboard.writeText(text), source);
-  await page.keyboard.press("Control+v");
+  await page.keyboard.press(shortcut("v"));
   await code(page).getByText(token, {exact: true}).first().waitFor();
   await settle(page);
   const pasted = await code(page).innerText();
@@ -110,7 +111,7 @@ async function emptyCopy(page) {
   await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("ArrowLeft");
   await frames(page);
-  for (const key of ["Control+c", "Control+x"]) {
+  for (const key of [shortcut("c"), shortcut("x")]) {
     await page.keyboard.press(key);
     await frames(page);
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "678", key + " keeps the clipboard");
@@ -128,7 +129,7 @@ async function focus(page, name, nth = 0) {
 
 async function probe(page, name, nth) {
   await focus(page, name, nth);
-  await page.keyboard.press("Control+e");
+  await page.keyboard.press(shortcut("e"));
   const display = page.locator(".offside-wrapper .live-offside").first();
   await display.locator(".sample").first().waitFor();
   await settle(page);
@@ -159,9 +160,12 @@ function near(actual, expected, label) {
   assert(Math.abs(actual - expected) <= 1, label + " was " + actual + ", expected " + expected);
 }
 
-async function harness(browser, url, check) {
-  const page = await browser.newPage({permissions: ["clipboard-read", "clipboard-write"],
-    viewport: {width: 820, height: 400}});
+async function harness(browser, url, check, counts = {}, scrolls = {}) {
+  const context = await browser.newContext({
+    permissions: ["clipboard-read", "clipboard-write"],
+    viewport: {width: 820, height: 400},
+  });
+  const page = await context.newPage();
   page.setDefaultTimeout(15000);
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
@@ -170,11 +174,10 @@ async function harness(browser, url, check) {
   });
   await page.addInitScript(audit);
   await page.goto(url);
-  const session = await page.context().newCDPSession(page);
+  const session = await context.newCDPSession(page);
   await session.send("Performance.enable");
   const total = async () => (await session.send("Performance.getMetrics")).metrics
     .find(m => m.name === "LayoutCount").value;
-  const counts = {};
   async function key(group, name, evaluates = false) {
     const done = evaluates && await page.evaluate(() => layout.acknowledged);
     const before = await total();
@@ -190,18 +193,19 @@ async function harness(browser, url, check) {
     (counts[group] ??= []).push(await total() - before);
     return position(page);
   }
-  return {page, key, counts, check, errors, scrolls: {}};
+  return {context, page, key, counts, check, errors, scrolls};
 }
 
 // Exercise the pointer click counter as well as the selection actions.
 async function statementClicks(page) {
+  await page.setViewportSize({width: 820, height: 400});
   await scratch(page, "a; b; c; d", "d");
   const r = await code(page).getByText(";", {exact: true}).nth(1).boundingBox();
   for (let click = 1; click <= 4; ++click) {
     await page.mouse.click(r.x + r.width / 3, r.y + r.height / 2);
     await frames(page);
     if (click >= 3) {
-      await page.keyboard.press("Control+c");
+      await page.keyboard.press(shortcut("c"));
       await frames(page);
       assert.equal(await page.evaluate(() => navigator.clipboard.readText()),
         click === 3 ? "b;" : "b; c; d", "selection after click " + click);
@@ -290,6 +294,7 @@ async function firstRow(page) {
 }
 
 async function editing({page, key, scrolls, check}) {
+  await page.setViewportSize({width: 820, height: 400});
   await scratch(page, "let x = 1 in\nlet y = x + 2 in\nx + y", "y");
   await probe(page, "x", 0);
   await focus(page, "x", 2);
@@ -384,7 +389,7 @@ async function firstFit({page, scrolls}, numbered = false) {
     window.drawerEdges = () => { observer.disconnect(); return edges; };
   });
   await settle(page);
-  await page.keyboard.press("Control+ArrowDown");
+  await page.keyboard.press(shortcut("ArrowDown"));
   await settle(page);
   const edges = await page.evaluate(() => drawerEdges());
   assert(edges.length, "editor resized on opening the drawer");
@@ -405,10 +410,10 @@ async function samples({page, key, scrolls, check}) {
   assert(first.sample && second.sample && third.sample, "each selected sample fits");
   assert(second.left > first.left && third.left < second.left, "follow the long line and back");
   scrolls.samples = [first.left, second.left, third.left];
-  const open = await key("drawer", "Control+ArrowDown");
+  const open = await key("drawer", shortcut("ArrowDown"));
   const taller = await key("value", "ArrowLeft");
   const shorter = await key("value", "ArrowLeft");
-  const close = await key("drawer", "Control+ArrowUp");
+  const close = await key("drawer", shortcut("ArrowUp"));
   assert(taller.drawer > open.drawer && shorter.drawer < taller.drawer && !close.drawer, "grow, shrink and close the drawer");
   for (const v of [open, taller, shorter, close]) {
     near(v.top, first.top, "page at the top");
@@ -421,6 +426,7 @@ async function samples({page, key, scrolls, check}) {
 
 // Grow the same drawer in the middle of a scrolled program.
 async function scrolledDrawer({page, scrolls}) {
+  await page.setViewportSize({width: 820, height: 520});
   const body = cards.replace("\n(f(", "\nlet _ = (f(");
   const source = "let _ = 0 in\n".repeat(20) + body + " in\n" + "1+\n".repeat(16) + "1";
   await scratch(page, source, "Rank");
@@ -433,7 +439,7 @@ async function scrolledDrawer({page, scrolls}) {
   assert(first.top > 0 && first.sample, "probe in a scrolled pane");
   scrolls.scrolledDrawer = [first.top];
   const heights = [];
-  for (const k of ["Control+ArrowDown", "ArrowRight", "ArrowRight", "Control+ArrowUp"]) {
+  for (const k of [shortcut("ArrowDown"), "ArrowRight", "ArrowRight", shortcut("ArrowUp")]) {
     await page.keyboard.press(k);
     await settle(page);
     const next = await position(page);
@@ -458,10 +464,10 @@ async function one({page, check, scrolls}) {
   await page.locator(".code-scroll").first().evaluate(box => { box.scrollLeft = box.scrollWidth; });
   await settle(page);
   const before = await position(page);
-  await page.keyboard.press("Control+ArrowDown");
+  await page.keyboard.press(shortcut("ArrowDown"));
   await settle(page);
   const open = await position(page);
-  await page.keyboard.press("Control+ArrowUp");
+  await page.keyboard.press(shortcut("ArrowUp"));
   await settle(page);
   const close = await position(page);
   assert(before.sample && before.left > 0 && open.drawer && !close.drawer, "probe on 1");
@@ -476,7 +482,7 @@ async function rows({page, check, scrolls}) {
   await page.setViewportSize({width: 820, height: 400});
   const source = Array.from({length: 55}, (_, i) => "let x" + i + " = " + i + " in");
   await scratch(page, source.join("\n") + "\nx54", "x0");
-  await page.keyboard.press("Control+p");
+  await page.keyboard.press(shortcut("p"));
   await page.locator(".offside-wrapper").first().waitFor({state: "attached"});
   await settle(page);
   scrolls.rows = [];
@@ -508,7 +514,7 @@ async function rows({page, check, scrolls}) {
   }
   if (check) await taller(page);
   assert(scrolls.rows[2][1] > scrolls.rows[0][2], "scroll beyond the first range");
-  await page.keyboard.press("Control+p");
+  await page.keyboard.press(shortcut("p"));
   await settle(page);
 }
 
@@ -725,13 +731,23 @@ async function slides({page, check, scrolls}) {
 }
 
 async function undoDrawer({page, check}) {
+  await page.setViewportSize({width: 620, height: 500});
+  await page.evaluate(() => document.documentElement.style.removeProperty("--base-font-size"));
+  await scratch(page, cards, "Rank");
+  const display = await probe(page, "s", 1);
+  await display.focus();
+  await page.keyboard.press("ArrowRight");
+  await settle(page);
+  await page.keyboard.press(shortcut("ArrowDown"));
+  await settle(page);
   // The hand is open. Closing it and undoing retains keyboard focus.
-  for (const key of ["ArrowRight", "ArrowLeft", "Control+ArrowUp", "Control+z", "Control+Shift+z"]) {
+  const undo = shortcut("z");
+  for (const key of ["ArrowRight", "ArrowLeft", shortcut("ArrowUp"), undo, shortcut("Shift+z")]) {
     await page.keyboard.press(key);
     await settle(page);
     if (key.endsWith("+z")) {
       const state = await position(page);
-      assert.equal(!!state.drawer, key === "Control+z", key + " changes the drawer");
+      assert.equal(!!state.drawer, key === undo, key + " changes the drawer");
       assert(await page.locator(".live-offside:focus").count(), key + " keeps focus");
       if (check) assert(state.sample, key + " keeps the focused sample visible");
     }
@@ -874,6 +890,7 @@ async function tinyPane({page, scrolls}) {
 
 // Reproduce a result cell's isolation with a panel overlapping the menu.
 async function editorMenu(page) {
+  await page.setViewportSize({width: 900, height: 600});
   await scratch(page, "1", "1");
   const editor = page.locator(".code-editor.selected").first();
   await editor.evaluate(e => e.style.isolation = "isolate");
@@ -926,65 +943,164 @@ async function editorMenu(page) {
   await editor.evaluate(e => e.style.removeProperty("isolation"));
 }
 
-async function run(url, check) {
-  const browser = await chromium.launch({executablePath: process.env.CHROMIUM || "/usr/bin/chromium"});
+const PARTS = [
+  {name: "emptyCopy", checkOnly: true, run: h => emptyCopy(h.page)},
+  {name: "statementClicks", checkOnly: true, run: h => statementClicks(h.page)},
+  {name: "firstRow", checkOnly: true, run: h => firstRow(h.page)},
+  {name: "editing", run: editing},
+  {name: "fontAndScroll", run: fontAndScroll},
+  {name: "samples", run: samples},
+  {name: "scrolledDrawer", run: scrolledDrawer},
+  {name: "one", run: one},
+  {name: "rows", run: rows},
+  {name: "cells", run: cells},
+  {name: "firstFit", run: h => firstFit(h)},
+  {name: "undoDrawer", run: undoDrawer},
+  {name: "slides", run: slides},
+  {name: "breadcrumbs", checkOnly: true, run: h => breadcrumbs(h.page)},
+  {name: "editorMenu", checkOnly: true, run: h => editorMenu(h.page)},
+  {name: "firstFitNumbered", checkOnly: true, run: h => firstFit(h, true)},
+  {name: "pageEnd", checkOnly: true, run: h => pageEnd(h.page)},
+  {name: "menuAtPointer", checkOnly: true, run: h => menuAtPointer(h.page)},
+  {name: "tinyPane", checkOnly: true, run: tinyPane},
+];
+
+function selectParts(names) {
+  if (!names.length) return PARTS;
+  const byName = new Map(PARTS.map(p => [p.name, p]));
+  const unknown = names.filter(n => !byName.has(n));
+  if (unknown.length) {
+    throw new Error("Unknown part(s): " + unknown.join(", ") +
+      ". Available: " + PARTS.map(p => p.name).join(", "));
+  }
+  return names.map(n => byName.get(n));
+}
+
+async function run(url, check, names = []) {
+  const selected = selectParts(names);
+  const browser = await launchBrowser();
   try {
-    const h = await harness(browser, url, check);
-    if (check) await statementClicks(h.page);
-    if (check) await firstRow(h.page);
-    await editing(h);
-    await fontAndScroll(h);
-    await samples(h);
-    await scrolledDrawer(h);
-    await one(h);
-    await rows(h);
-    await cells(h);
-    await firstFit(h);
-    await undoDrawer(h);
-    await slides(h);
-    if (check) {
-      await breadcrumbs(h.page);
-      await editorMenu(h.page);
-      await firstFit(h, true);
-      await pageEnd(h.page);
-      await menuAtPointer(h.page);
-      await tinyPane(h);
+    const counts = {};
+    const scrolls = {};
+    const errors = [];
+    const stats = {passes: 0, frames: 0, displays: 0, bar: 0, outside: 0, duplicate: 0};
+    const failures = [];
+    const prefix = check ? "" : "dev/";
+    for (const part of selected) {
+      if (!check && part.checkOnly) continue;
+      const h = await harness(browser, url, check, counts, scrolls);
+      let partError = null;
+      try {
+        await part.run(h);
+      } catch (e) {
+        partError = e;
+      }
+      if (h.errors.length) {
+        errors.push(...h.errors.map(err => part.name + ": " + err));
+      }
+      try {
+        const partStats = await h.page.evaluate(() => {
+          const {calls, owner, displays, bar, outside, duplicate} = layout;
+          const passes = calls.filter(a => a[1] === owner).map(a => a[0]);
+          return {passes: passes.length, frames: new Set(passes).size,
+            displays, bar, outside, duplicate};
+        });
+        for (const k of Object.keys(stats)) stats[k] += partStats[k];
+        if (!partError) {
+          assert.deepEqual(h.errors, [], "page errors");
+          if (check) {
+            assert.equal(partStats.frames, partStats.passes, "one page pass per frame");
+            assert.equal(partStats.outside, 0, "measure displays and bar only after layout");
+            assert.equal(partStats.duplicate, 0, "one read per display and bar per frame");
+          }
+        }
+      } catch (e) {
+        if (!partError) partError = e;
+      } finally {
+        await h.context.close();
+      }
+      if (partError) {
+        const message = partError.message || String(partError);
+        failures.push({name: prefix + part.name, message});
+        console.error("FAIL", prefix + part.name + ":", message);
+      } else {
+        console.log("PASS", prefix + part.name);
+      }
     }
-    const stats = await h.page.evaluate(() => {
-      const {calls, owner, displays, bar, outside, duplicate} = layout;
-      const passes = calls.filter(a => a[1] === owner).map(a => a[0]);
-      return {passes: passes.length, frames: new Set(passes).size,
-        displays, bar, outside, duplicate};
-    });
     console.log(check ? "branch" : "dev", browser.version(),
-      JSON.stringify({counts: h.counts, scroll: h.scrolls, stats, errors: h.errors}));
-    if (check) {
-      assert(stats.passes && stats.displays, "exercise the page observer and display reads");
-      assert.equal(stats.frames, stats.passes, "one page pass per frame");
-      assert(stats.bar > 0, "exercise the bar measurement");
-      assert.equal(stats.outside, 0, "measure displays and bar only after layout");
-      assert.equal(stats.duplicate, 0, "one read per display and bar per frame");
-      await emptyCopy(h.page);
+      JSON.stringify({counts, scroll: scrolls, stats, errors}));
+    const checkFinal = (label, fn) => {
+      try {
+        fn();
+      } catch (e) {
+        const message = e.message || String(e);
+        failures.push({name: prefix + label, message});
+        console.error("FAIL", prefix + label + ":", message);
+      }
+    };
+    if (!failures.length) {
+      checkFinal("page errors", () => assert.deepEqual(errors, [], "page errors"));
     }
-    assert.deepEqual(h.errors, [], "page errors");
-    return {counts: h.counts, scroll: h.scrolls};
+    if (check && !names.length) {
+      checkFinal("layout stats", () => {
+        assert(stats.passes && stats.displays, "exercise the page observer and display reads");
+        assert.equal(stats.frames, stats.passes, "one page pass per frame");
+        assert(stats.bar > 0, "exercise the bar measurement");
+        assert.equal(stats.outside, 0, "measure displays and bar only after layout");
+        assert.equal(stats.duplicate, 0, "one read per display and bar per frame");
+      });
+    }
+    return {counts, scroll: scrolls, failures};
   } finally {
     await browser.close();
   }
 }
 
 async function main() {
-  const [url, dev] = process.argv.slice(2);
-  assert(url, "node test/layout_browser.js URL [DEV_URL]");
-  const [branch, base] = await Promise.all([run(url, true), dev && run(dev, false)]);
-  if (!dev) return;
-  for (const [name, keys] of Object.entries(branch.counts)) {
-    assert.equal(keys.length, base.counts[name].length, name);
-    keys.forEach((n, i) => assert(n <= base.counts[name][i],
-      name + " key " + i + " used " + n + " layouts against " + base.counts[name][i]));
+  const args = process.argv.slice(2);
+  if (args.includes("--list")) {
+    console.log(PARTS.map(p => p.name).join("\n"));
+    return;
   }
-  for (const group of ["samples", "rows", "cells"]) {
-    assert.deepEqual(branch.scroll[group], base.scroll[group], group + " scrolled place");
+  const [url, ...rest] = args;
+  assert(url, "node test/layout_browser.js URL [DEV_URL] [PART...]");
+  const isUrl = s => /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(s);
+  const dev = rest[0] && isUrl(rest[0]) ? rest[0] : undefined;
+  const names = dev ? rest.slice(1) : rest;
+  const [branch, base] = await Promise.all([
+    run(url, true, names),
+    dev && run(dev, false, names),
+  ]);
+  const failures = [...branch.failures, ...(base ? base.failures : [])];
+  if (dev && !failures.length) {
+    for (const [name, keys] of Object.entries(branch.counts)) {
+      try {
+        assert(base.counts[name], "dev missing counts for " + name);
+        assert.equal(keys.length, base.counts[name].length, name);
+        keys.forEach((n, i) => assert(n <= base.counts[name][i],
+          name + " key " + i + " used " + n + " layouts against " + base.counts[name][i]));
+      } catch (e) {
+        failures.push({name: "compare/" + name, message: e.message || String(e)});
+      }
+    }
+    for (const group of ["samples", "rows", "cells"]) {
+      if (names.length && !(group in branch.scroll) && !(group in base.scroll)) continue;
+      try {
+        assert.deepEqual(branch.scroll[group], base.scroll[group], group + " scrolled place");
+      } catch (e) {
+        failures.push({name: "compare/" + group, message: e.message || String(e)});
+      }
+    }
+  }
+  if (failures.length) {
+    console.error("\nFailed (" + failures.length + "):");
+    for (const f of failures) console.error("  - " + f.name + ": " + f.message);
+    process.exitCode = 1;
   }
 }
-main().catch(e => { console.error(e); process.exitCode = 1; });
+
+module.exports = { PARTS };
+
+if (require.main === module) {
+  main().catch(e => { console.error(e); process.exitCode = 1; });
+}
