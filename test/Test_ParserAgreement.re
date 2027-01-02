@@ -851,7 +851,12 @@ let found = [
 let agree = [
   (
     "unit arguments and payloads",
-    ["1 : T()", "type S = + A() + B(()) in 1", "1 : M.T()()"],
+    [
+      "1 : T()",
+      "type S = + A() + B(()) in 1",
+      "1 : M.T()()",
+      "x : { module M : T() }",
+    ],
   ),
   (
     "a type definition owns its commas up to the next member",
@@ -1103,8 +1108,11 @@ let tests = (
   @ table(agree, ~must_load=true)
   @ [
     Alcotest.test_case(
-      "A module keeps its type before a stray unit", `Quick, () =>
-      List.iter(["x:{module M : Int ()}", "x:{module _ : Int ()}"], ~f=text =>
+      "A module keeps its type before a stray unit after a missing separator",
+      `Quick,
+      () =>
+      List.iter(
+        ["x:{module M : Int ⧖ ()}", "x:{module _ : Int ⧖ ()}"], ~f=text =>
         ignore(module_with_int_type(text))
       )
     ),

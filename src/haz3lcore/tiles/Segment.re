@@ -836,23 +836,20 @@ and remold_typ_uni =
       /* Such as the `;` after `type T = Int` in a module, which the parent
          reads. */
       | None => (acc, shape, seg)
-      /* In {module M : Int ()}, start a new operand as after a
-         signature separator. Passing on Int's convex shape would
-         make () a call on the annotation. */
+      /* In {module M : Int ⧖ ()}, start a new operand after a missing
+         signature separator. Passing on a convex shape would make () a
+         call on the annotation; without the separator, () applies the type. */
       | Some(t)
           when
             parent_sorts == [Sort.MPat, Sig]
             && Tile.is_empty_tuple_shaped(t)
             && (
-              shape == Convex
-              || (
-                /* The marker of a missing separator is still a tile
-                   while loading. It becomes grout after this pass. */
-                switch (List.drop_while(acc, ~f=Piece.is_secondary)) {
-                | [prev, ..._] => item_hole(prev)
-                | _ => false
-                }
-              )
+              /* The marker of a missing separator is still a tile
+                 while loading. It becomes grout after this pass. */
+              switch (List.drop_while(acc, ~f=Piece.is_secondary)) {
+              | [prev, ..._] => item_hole(prev)
+              | [] => false
+              }
             ) => (
           acc,
           Nib.Shape.concave(),
