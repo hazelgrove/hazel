@@ -472,6 +472,8 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
     (path_arguments, "x : A (", ")"),
     (path_arguments, "x : (", ")"),
     (typ, "type t =", "in 1"),
+    (typ_entries, "type t = ^^fold(¿) ,", "in 1"),
+    (typ_entries, "use", ", ^^fold(¿) in 1"),
     (typ, "let x :", "= 1 in 2"),
     (typ, "fun x :", "-> 1"),
     (typ, "case 1 | x :", "=> 1 end"),
@@ -649,6 +651,7 @@ let random_texts = {
 /* What the law found, or a review did, by the reason in Parser.mly or
    Lexer.mll. Giving up is as good as agreeing, so either passes. */
 let found = [
+  ("Folded grout in a tuple type", ["type T = ^^fold(¿), Int in 1"]),
   (
     "literals outside a call cannot form a tuple type",
     ["x:(1,2)", "x:(a=1,B)", "x:[Int,2]", "x@<A,2>"],
@@ -942,6 +945,16 @@ let found = [
 
 /* These the editor reads as it reads any program, so Menhir must too. */
 let agree = [
+  (
+    "a type definition owns its commas up to the next member",
+    [
+      "module M = {type T = Int, Bool} in 1",
+      "module M : {type T = Int, Bool} = {} in 1",
+      "{type T = a=Int, b=Bool -> Int; let x = 1}",
+      "type S = {type T = a=Int, b=Bool -> Int; type U} in 1",
+      "{let x = 1 : Int, true}",
+    ],
+  ),
   (
     "a sum type inside a trigger",
     ["let f : ^^statics(+ A + B) -> Int = ? in ^^probe(1+2)*3"],
