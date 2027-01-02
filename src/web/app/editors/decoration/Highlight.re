@@ -946,9 +946,11 @@ let color =
     ) =>
   switch (TermData.segment(id, syntax.term_data)) {
   /* A term inside a projector is not on screen, but the explainer may still
-     ask to color it: with the caret on a fold it colors the parts of the
-     folded term. A segment is laid out whole or not at all, so its first
-     piece answers for it. */
+     ask to color it: a folded type pattern looks like any other to the form
+     around it (MakeTerm keeps no Projector term for it), so with the caret on
+     the `typfun` of `typfun ^^fold((a, b)) -> e` it links `a` and `b`. A
+     segment is laid out whole or not at all, so its first piece answers for
+     it. */
   | Some([first, ..._] as segment)
       when Measured.is_laid_out(first, syntax.measured) =>
     of_segment(
