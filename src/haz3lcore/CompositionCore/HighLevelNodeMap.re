@@ -225,6 +225,7 @@ module Namer = {
     switch (tpat.term) {
     | Var(name) => TyVar.written(name)
     | Invalid(name) => name
+    | Nonrec(head)
     | Param(head, _) => mk_name_from_tpat(head)
     | Tuple(tps) =>
       "("

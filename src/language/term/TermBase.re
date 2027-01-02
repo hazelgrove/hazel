@@ -99,6 +99,34 @@ type filter = Grammar.filter(IdTagged.IdTag.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type deferral_position_t = Grammar.deferral_position_t;
 
+/* The heads whose names can be read by an earlier definition. */
+let module_equations = (items: list(mod_t)) =>
+  List.filter_map(items, ~f=item =>
+    switch (item.term) {
+    | ModType(tp, def) => Some((tp, def))
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | ModLet(_)
+    | ModExp(_)
+    | ModuleMod(_)
+    | ModRenamed(_)
+    | ModVal(_) => None
+    }
+  );
+let signature_heads = (items: list(sig_t)) =>
+  List.filter_map(items, ~f=item =>
+    switch (item.term) {
+    | SigType(tp, _) => Some(tp)
+    | SigLet(_)
+    | SigModule(_)
+    | SigHole(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => None
+    }
+  );
+
 /* The type a signature's item is written with: a type member's definition, or
    what a `let` or `module` item is ascribed, under parentheses and projectors.
    None if it is written without one. */
@@ -201,6 +229,7 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
     | Invalid(_)
     | EmptyHole
     | Var(_) => false
+    | Nonrec(head) => in_tpat(head)
     | Param(head, tps) => List.exists([head, ...tps], ~f=in_tpat)
     | Tuple(tps) => List.exists(tps, ~f=in_tpat)
     | Parens(tp) => in_tpat(tp)
@@ -1047,6 +1076,10 @@ and Typ: {
 
   type sum_map = ConstructorMap.t(t);
 
+  /* Parens and Projector are transparent: code that inspects the head or
+     shape of a type without normalizing it must look through them. */
+  let strip_wrappers: t => t;
+
   let map_term:
     (
       ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
@@ -1071,6 +1104,32 @@ and Typ: {
   type t = typ_t;
 
   type sum_map = ConstructorMap.t(t);
+
+  let rec strip_wrappers = (ty: t): t =>
+    switch (ty.term) {
+    | Parens(ty)
+    | Projector(_, ty) => strip_wrappers(ty)
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Prod(_)
+    | Deferral
+    | Label(_)
+    | Rec(_)
+    | Poly(_)
+    | Path(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Sig(_)
+    | TypeMember(_) => ty
+    };
 
   let map_term =
       (
@@ -1358,6 +1417,13 @@ and TPat: {
      binds it, and the parameters, for `T`, `T(a, b)` and either in parentheses.
      None when it names no alias. */
   let alias_head: t => option((TyVar.t, t, list(t)));
+  let alias_names: list(t) => list(TyVar.t);
+
+  /* A literal re-export: T = T or T(a,b) = T(a,b). Its right hand side
+     sees the previous binding, as in an ordinary use of T here. */
+  let reexports: (t, typ_t) => bool;
+  let explicit_nonrec: t => bool;
+  let in_previous_scope: (t, typ_t) => bool;
 } = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = tpat_term;
@@ -1418,6 +1484,7 @@ and TPat: {
         | Invalid(_)
         | Var(_) => term
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
+        | Nonrec(inner) => Nonrec(tpat_map_term(inner))
         | Param(head, params) =>
           Param(tpat_map_term(head), List.map(~f=tpat_map_term, params))
         | Tuple(tps) => Tuple(List.map(~f=tpat_map_term, tps))
@@ -1446,6 +1513,7 @@ and TPat: {
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
+    | Nonrec(_)
     | Param(_, _) => [tpat]
     };
 
@@ -1456,6 +1524,7 @@ and TPat: {
     switch (tp.term) {
     | Parens(inner) => unwrap_parens(inner)
     | Var(_)
+    | Nonrec(_)
     | Param(_, _)
     | Tuple(_)
     | Invalid(_)
@@ -1467,6 +1536,7 @@ and TPat: {
     switch (tpat.term) {
     | Var(name) => Some(name)
     | Param(head, _) => head_name_of(head)
+    | Nonrec(inner)
     | Parens(inner) => head_name_of(inner)
     | Invalid(_)
     | EmptyHole
@@ -1474,9 +1544,10 @@ and TPat: {
     | Tuple(_) => None
     };
 
-  let alias_head = (tpat: t): option((TyVar.t, t, list(t))) => {
+  let rec alias_head = (tpat: t): option((TyVar.t, t, list(t))) => {
     let tpat = unwrap_parens(tpat);
     switch (tpat.term) {
+    | Nonrec(inner) => alias_head(inner)
     | Var(name) => Some((name, tpat, []))
     | Param(head, params) =>
       let head = unwrap_parens(head);
@@ -1488,6 +1559,55 @@ and TPat: {
     | MultiHole(_) => None
     };
   };
+
+  let alias_names = heads =>
+    List.filter_map(heads, ~f=tp =>
+      Option.map(alias_head(tp), ~f=((x, _, _)) => x)
+    );
+
+  let explicit_nonrec = tp =>
+    switch (unwrap_parens(tp).term) {
+    | Nonrec(_) => true
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Var(_)
+    | Param(_)
+    | Tuple(_)
+    | Parens(_) => false
+    };
+  let reexports = (tp, def) => {
+    let names = (x, ty) =>
+      switch (Typ.strip_wrappers(ty).term) {
+      | Var(y) => String.equal(TyVar.written(x), TyVar.written(y))
+      /* A literal re-export requires the bare variable itself, even if another form denotes the same type. */
+      | _ => false
+      };
+    switch (alias_head(tp), Typ.strip_wrappers(def).term) {
+    | (Some((x, _, [])), _) => names(x, def)
+    | (Some((x, _, params)), TypParamAp(fn, args)) =>
+      let args =
+        switch (args.term) {
+        | TypTuple(args) => args
+        /* Only TypTuple separates arguments. Every other type occupies one argument slot. */
+        | _ => [args]
+        };
+      names(x, fn)
+      && !
+           List.contains_dup(
+             List.filter_map(params, ~f=tyvar_of_utpat),
+             ~compare=TyVar.compare,
+           )
+      && List.length(params) == List.length(args)
+      && List.for_all2_exn(params, args, ~f=(p, arg) =>
+           Option.exists(tyvar_of_utpat(p), ~f=y => names(y, arg))
+         );
+    /* With parameters only a literal application can repeat the head. */
+    | _ => false
+    };
+  };
+  let in_previous_scope = (tp, def) =>
+    explicit_nonrec(tp) || reexports(tp, def);
 }
 and Rul: {
   [@deriving (show({ with_path: false }), sexp, yojson)]

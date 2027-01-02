@@ -1022,6 +1022,21 @@ let tests = [
           "Expected a variable name in a signature",
         )
       ),
+      test_case("a value before a type item", `Quick, () =>
+        List.iter(
+          [
+            "{ let x : Forest = 0; type Forest = Int }",
+            "type S = { let x : Forest; type Forest = Int } in 0",
+            "{ let x : Forest.T = 0; type Forest = { type T = Int } }",
+            "{ module M = { let x : Forest(Int) = 0 }; type Forest(a) = a }",
+          ],
+          ~f=program =>
+          check_has(
+            program,
+            "Forest is not in scope here. It is defined further down",
+          )
+        )
+      ),
       module_in_signature(
         "a definition of another type",
         "module M : { % n : { let x : Int; let z : Bool }; let y : Int } = { % n = { let x = true; let z = true }; let y = 1 } in M",

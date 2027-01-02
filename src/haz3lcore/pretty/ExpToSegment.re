@@ -618,6 +618,7 @@ let rec sides = (piece: Any.t): sides => {
     }
   | TPat(tp) =>
     switch (tp.term) {
+    | Nonrec(_) => prefix(Precedence.fun_)
     | Param(_) => postfix(Precedence.ap)
     | Tuple(_) => infix(Precedence.comma)
     | Parens(_)
@@ -2615,6 +2616,7 @@ and parenthesize_tpat =
     Param(parenthesize_tpat(head), List.map(~f=parenthesize_tpat, params))
     |> rewrap
   | Tuple(tps) => Tuple(List.map(~f=parenthesize_tpat, tps)) |> rewrap
+  | Nonrec(tp) => Nonrec(parenthesize_tpat(tp)) |> rewrap
   | Parens(tp) => Parens(parenthesize_tpat(tp)) |> rewrap
   | MultiHole(xs) =>
     MultiHole(
@@ -5302,6 +5304,10 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
       tpat,
       text_to_pretty(tpat |> TPat.rep_id, Sort.TPat, TyVar.written(v)),
     )
+  | Nonrec(tp) =>
+    let mk_form = mk_form(~secondary=settings.secondary, ~sort=Sort.TPat);
+    let+ inner = tpat_to_pretty(~settings, tp);
+    wrap(tpat, [mk_form(Nonrec, TPat.rep_id(tpat), [])] @ inner);
   | Param(head, params) =>
     let app_id = tpat |> TPat.rep_id;
     let mk_form = mk_form(~secondary=settings.secondary, ~sort=Sort.TPat);

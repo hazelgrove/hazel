@@ -5551,6 +5551,7 @@ and uexp_to_info_map_core =
         leaving(~inner).typ(Typ.signature_member(inner, ty));
       let rec go_items =
               (
+                ~resolve: TypeDecl.reader,
                 ~ctx,
                 /* The members the items before these export: the name each is
                    bound as, and its label. */
@@ -5581,7 +5582,8 @@ and uexp_to_info_map_core =
           let go_rest = (~changes=?, ~ctx, ~siblings, m) =>
             switch (changes) {
             | None
-            | Some((_, [])) => go_items(~ctx, ~siblings, ~redefined, rest, m)
+            | Some((_, [])) =>
+              go_items(~resolve, ~ctx, ~siblings, ~redefined, rest, m)
             | Some((inner, changes)) =>
               /* A disputed definition can mention a sibling the public
                  signature leaves out. Read that name while it is in scope. */
@@ -5602,7 +5604,8 @@ and uexp_to_info_map_core =
                   | TypeRoot(_) => [d, ...acc]
                   }
                 );
-              let (c, m) = go_items(~ctx, ~siblings, ~redefined, rest, m);
+              let (c, m) =
+                go_items(~resolve, ~ctx, ~siblings, ~redefined, rest, m);
               (
                 {
                   ...c,
@@ -5674,7 +5677,7 @@ and uexp_to_info_map_core =
                 ~only_type,
                 ~ctx,
                 ~ancestors,
-                ~decl=TypeDecl.resolve(ctx, tpat, def),
+                ~decl=resolve(ctx, tpat, def),
                 tpat,
                 def,
                 m,
@@ -5729,15 +5732,8 @@ and uexp_to_info_map_core =
                       || Option.is_some(
                            differs_from(expected_with(fst, redefined)),
                          ) =>
-                  add_info(
-                    IdTagged.ids(def),
-                    Info.InfoTyp({
-                      ...d.def_info,
-                      marks: [mark, ...d.def_info.marks],
-                      message: None,
-                    }),
-                    m,
-                  )
+                  append_mark_typ(m, def, [mark])
+                  |> Option.value(~default=m)
                 | None
                 | Some(_) => m
                 };
@@ -5813,7 +5809,7 @@ and uexp_to_info_map_core =
                   item,
                   ModType(
                     TPat.to_written(decl.binder),
-                    embedded_typ(ctx, decl.typ),
+                    embedded_typ(decl.at, decl.typ),
                   ),
                 );
               (
@@ -5825,7 +5821,7 @@ and uexp_to_info_map_core =
                         Sig.type_item(
                           ~id=TPat.rep_id(decl.binder),
                           label,
-                          Typ.signature_member(ctx, decl.typ),
+                          Typ.signature_member(ctx, decl.equation),
                         ),
                         ...c.members,
                       ]
@@ -5999,13 +5995,15 @@ and uexp_to_info_map_core =
             );
           };
         };
-      let (c, m) =
+      let check_items = (ctx, resolve) =>
         go_items(
+          ~resolve,
           ~ctx,
           ~siblings=Ctx.TyVarMap.empty,
           ModuleHelpers.exported_names(items),
           m,
         );
+      let (c, m) = TypeDecl.with_module(ctx, items, check_items);
       /* After a step the module itself can stand in place of a
          variable. A sealed type is then erased, not a manifest
          definition of ?. Read the public view left by the seal. */
@@ -8734,9 +8732,8 @@ and resolved_utyp_to_info_map_once =
   };
   /* A signature with its items. */
   let of_signature = (s: Grammar.signature(IdTagged.IdTag.t), m) => {
-    /* Written items scope sequentially, each read where the earlier ones
-       are bound; a closed item refers to an earlier one by where it is. An
-       item that binds nothing is marked where it is written. */
+    /* TypeDecl supplies the scope at each line, including forward
+       references in type equations. Mark a bad item where it is written. */
     let marks = (closed: TypeDecl.sig_item_closed): list(Mark.t) =>
       switch (closed) {
       | Item(_)
@@ -8765,31 +8762,50 @@ and resolved_utyp_to_info_map_once =
           Sig(Closed(TypeDecl.closed_of_scopes(scopes))) |> rewrap,
         );
       | Closed(items) =>
-        /* Recheck a closed path through the sibling it names. Its
-           signature alone cannot stand in for the value in I.T.
-           Inferred signatures can refer to a later value too. */
+        /* Recheck the original equations, not their expansions. A
+           recursive selection expands to a projection of this same
+           signature. Both kinds of sibling can be used before their
+           declaration in an inferred signature. */
+        let items = ClosedSig.items(items);
         let siblings =
-          List.fold(
-            ClosedSig.items(items),
-            ~init=Ctx.TyVarMap.empty,
-            ~f=(siblings, item) =>
-            switch (Sig.declared_value(item)) {
-            | Some((name, id)) =>
-              Ctx.TyVarMap.set(
-                siblings,
-                ~key=TyVar.at(name, Binder(id)),
-                ~data=Grammar.ValueRoot(name),
-              )
+          List.fold(items, ~init=Ctx.TyVarMap.empty, ~f=(siblings, item) =>
+            switch (Sig.declared_by(item)) {
+            | Some((label, name)) =>
+              let root: Grammar.member_root =
+                Sig.declares_type(item)
+                  ? TypeRoot(label) : ValueRoot(label);
+              Ctx.TyVarMap.set(siblings, ~key=name, ~data=root);
             | None => siblings
             }
           );
         let as_vars = Typ.of_member_refs(~siblings);
-        let items =
-          Typ.resolved_items(
-            ~ctx,
-            Closed(ClosedSig.map(Sig.map_typ(as_vars), items)),
-          );
+        let items = List.map(items, ~f=Sig.map_typ(as_vars));
+        /* Look up a definition inside the signature. A projection
+           from outside would hide its use of an abstract sibling. */
+        let member = Typ.sig_member(~ctx, s);
+        /* A manifest alias can use a later abstract family. Install the
+           fixed kinds and value bindings before judging any equations. */
         let ctx = List.fold(items, ~init=ctx, ~f=Typ.bind_sig_item);
+        let ctx =
+          List.fold(items, ~init=ctx, ~f=(ctx, item: Sig.t) =>
+            switch (item.term, Sig.declared_by(item)) {
+            | (SigType(tp, Some(_)), Some((label, name))) =>
+              switch (member(TypeRoot(label))) {
+              | Manifest(def) =>
+                let typ = as_vars(def);
+                let typ_kind = Kinding.kind_of_typ(ctx, typ);
+                Typ.bind_named(ctx, ~name, ~typ_kind, tp, Singleton(typ));
+              | Abstract(_)
+              | Missing => ctx
+              }
+            | (SigType(_), _)
+            | (
+                SigLet(_) | SigModule(_) | SigHole(_) | Invalid(_) | EmptyHole |
+                MultiHole(_),
+                _,
+              ) => ctx
+            }
+          );
         (
           List.map(items, ~f=item =>
             (ctx, item, [], Sig.member_of_item(item), None)
@@ -9144,6 +9160,11 @@ and utpat_to_info_map =
        parens tile shows the inner node's info (class and message),
        matching the exp/pat/typ convention. */
     | Parens(inner) => status_for_node(inner)
+    | Nonrec(inner) when at_alias_head && !TPat.explicit_nonrec(inner) => (
+        [],
+        Some(Message.Default),
+      )
+    | Nonrec(_) => ([TPatNotAVar(NotAParameter)], None)
     | EmptyHole => ([], Some(Message.Empty))
     | Var(name) when Ctx.is_base_typ(name) => (
         [TPatShadowsType(TyVar.written(name), BaseTyp)],
@@ -9213,6 +9234,7 @@ and utpat_to_info_map =
         | Invalid(_)
         | MultiHole(_) => ([], Some(Message.Default))
         | Var(_)
+        | Nonrec(_)
         | Param(_)
         | Tuple(_)
         | Parens(_)
@@ -9271,6 +9293,7 @@ and utpat_to_info_map =
        list is marked. Only `abs` writes a curried type function. */
     let head_is_name =
       switch (TPat.unwrap_parens(head).term) {
+      | Nonrec(_)
       | Param(_) => false
       | Var(_)
       | Tuple(_)
@@ -9384,6 +9407,7 @@ and utpat_to_info_map =
         },
       );
     add(~co_ctx=CoCtx.union(co_ctxs), m);
+  | Nonrec(inner)
   | Parens(inner) =>
     /* `Parens` is transparent — propagate `at_alias_head` and `alias_kind`
        so e.g. `type (T(a)) = …` recognizes the inner `T(a)` as an alias
@@ -9617,7 +9641,7 @@ and type_decl_to_info_map =
               ]),
           ),
         ~only_type,
-        ~ctx=TypeDecl.bind_in_def(ctx, decl),
+        ~ctx=TypeDecl.bind_in_def(decl),
         ~ancestors,
         ~expects=TypExpectation.AnyKindExpected,
         decl.def,
@@ -9631,6 +9655,19 @@ and type_decl_to_info_map =
         decl.def,
         Lazy.force(decl.needs_entries_of_itself),
       );
+    let m =
+      decl.circle
+        ? append_mark_typ(
+            m,
+            decl.def,
+            [
+              TypEntryDependsOnItself(
+                Typ.temp(Var(decl.previous ? decl.written : decl.name)),
+              ),
+            ],
+          )
+          |> Option.value(~default=m)
+        : m;
 
     (
       {
@@ -9773,7 +9810,7 @@ and sig_to_info_map =
         ~only_type,
         ~ctx,
         ~ancestors,
-        ~at_alias_head=true,
+        ~at_alias_head=!TPat.explicit_nonrec(tp),
         ~alias_kind=Sig.hidden_kind(snd(Typ.head_and_params(tp))),
         TPat.to_written(tp),
         m,

@@ -88,6 +88,7 @@ let necessary_ids: Typ.t => int = ty =>
 let necessary_tpat_ids: TPat.t => int = tp =>
   switch (tp.term) {
   | Tuple(tps) => List.length(tps) - 1
+  | Nonrec(_) => 1
   | Param(_, params) => 1 + max(0, List.length(params) - 1)
   | Var(_)
   | Parens(_)

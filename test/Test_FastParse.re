@@ -216,6 +216,17 @@ let tests = (
     semantic("nullary binding and call", "let f() = 1 in f()"),
     semantic("capitalized label", "x.A"),
     semantic("ascribed module item", "{ x : Int }"),
+    semantic("nonrec on a family", "type nonrec T(a) = [T(a)] in 1"),
+    semantic("a nonrec module item", "{ type A = T; type nonrec T = Int }"),
+    semantic(
+      "a nonrec signature item",
+      "type S = { type nonrec T = [T] } in 1",
+    ),
+    semantic(
+      "nonrec as a value and label",
+      "let nonrec = 1 in (nonrec=nonrec, y=0)",
+    ),
+    verbatim("nonrec around grouped names", "type nonrec (T) = [(T)] in 0"),
     verbatim(
       "interleaved parameters",
       "module F@<a>(X : S(a)) = { let k(x:a)@<b>(y:b) = x } in F",

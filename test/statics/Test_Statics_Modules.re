@@ -2963,11 +2963,11 @@ f({ let x = 1; type x = { type U = Bool } })(true)|},
     Some(bool()),
   );
 
-/* `type T = T` is an error, and T is unknown. */
+/* `type T = Id(T)` is an error, and T is unknown. */
 let test_self_looping_type_member_is_a_mismatch =
   has_mark_test(
     "A type member that is only itself is an error, and fits any type",
-    {|let g = fun (m : { type T = T; let v : T }) -> (m.v : { let q : Int }) in g|},
+    {|type Id(a) = a in let g = fun (m : { type T = Id(T); let v : T }) -> (m.v : { let q : Int }) in g|},
     fun
     | Language.Mark.TypOnlyItself("T") => true
     | _ => false,
@@ -4607,25 +4607,35 @@ let test_sig_module_unknown =
     {|module M : { module N } = { module N = { let x = 1 } } in M.N.x + 1|},
   );
 
-let test_sig_shadowing_does_not_capture_outer_poly =
+let test_sig_type_shadows_parameter =
   reports_errors(
-    1,
-    "A signature's type member does not capture a type parameter around it that an earlier member names",
+    0,
+    "A signature's type member hides an outer parameter in an earlier type member",
     {|let f : poly a -> { type F(b) = (a, b); type a = Bool; type G(b) = F(b); let x : G(String) } = typfun a -> { type F(b) = (a, b); type a = Bool; type G(b) = F(b); let x = (true, "hi") } in (f@<Int>).x|},
   );
 
-let test_sig_shadowing_does_not_capture_outer_sig_member =
+let test_sig_type_shadows_outer_member =
   fully_consistent_typecheck(
-    "A signature's type member does not capture one of the signature around it that an earlier member names",
-    {|let m : { type T = Int; let n : { type A = T; type T = Bool; type C = A; let x : C } } = { type T = Int; let n = { type A = T; type T = Bool; type C = A; let x = 1 } } in m.n.x + 1|},
-    Some(int()),
+    "An earlier type member sees the local type in a nested signature",
+    {|let m : { type T = Int; let n : { type A = T; type T = Bool; type C = A; let x : C } } = { type T = Int; let n = { type A = T; type T = Bool; type C = A; let x = true } } in m.n.x|},
+    Some(bool()),
   );
 
-let test_sig_unbound_not_captured_by_later_member =
-  reports_errors(
-    1,
-    "A name that a signature's type member leaves unbound is not one declared below it",
-    {|type S = { type A = B; type B = Int; type C = A; let x : C } in fun (m : S) -> (m.x : Bool)|},
+let test_sig_type_refers_forward =
+  Alcotest.test_case(
+    "A later type determines the mismatch at a use of the earlier one",
+    `Quick,
+    () => {
+      let source = {|type S = { type A = B; type B = Int; type C = A; let x : C } in fun (m : S) -> (m.x : Bool)|};
+      let check = (where, marks) =>
+        Alcotest.(check(list(string)))(
+          where,
+          ["ExpectationMismatch"],
+          List.map(marks, ~f=Language.Mark.Variants.to_name),
+        );
+      check("at m.x", marks_at(source, is_dot));
+      check("in the whole program", marks_of(source));
+    },
   );
 
 let test_sig_recursive_sig_member =
@@ -4825,7 +4835,9 @@ let test_nested_module_definitions_checked_once = {
    signature, so it is the member's definition. */
 let test_sig_type_member_in_scope =
   Alcotest.test_case(
-    "a signature's type member is in scope in the items after it", `Quick, () =>
+    "a signature's type member scopes over type items and later values",
+    `Quick,
+    () =>
     List.iter(
       [
         (
@@ -4861,19 +4873,19 @@ let test_sig_type_member_in_scope =
           "Int",
           {|type T = Bool in module M : { type T = Int; let x : T } = { type T = Int; let x = 3 } in M.x|},
         ),
-        /* [U] is the outer [T], also where the member [T] shadows it */
+        /* The local [T] is visible in the earlier definition of [U]. */
         (
-          "Bool",
-          {|type T = Bool in module M : { type U = T; type T = Int; let x : U; let y : T } = { type U = T; type T = Int; let x = true; let y = 3 } in M.x && true|},
+          "Int",
+          {|type T = Bool in module M : { type U = T; type T = Int; let x : U; let y : T } = { type U = T; type T = Int; let x = 2; let y = 3 } in M.x + 1|},
         ),
         (
           "Bool",
           {|type T = Bool in type U = T in let m : { type T = Int; let x : U; let y : T } = { type T = Int; let x = true; let y = 2 } in m.x && true|},
         ),
-        /* a nested signature sees the outer signature's members */
+        /* The nested signature has its own group. */
         (
-          "Int",
-          {|module M : { type T = Int; let n : { type U = T; type T = Bool; let y : U; let z : T } } = { type T = Int; let n = { type U = T; type T = Bool; let y = 3; let z = true } } in M.n.y|},
+          "Bool",
+          {|module M : { type T = Int; let n : { type U = T; type T = Bool; let y : U; let z : T } } = { type T = Int; let n = { type U = T; type T = Bool; let y = false; let z = true } } in M.n.y|},
         ),
         (
           "(Bool, Int)",
@@ -5664,7 +5676,7 @@ let test_path_root_by_namespace =
           [],
         ),
         (
-          {|module M = { type T = Int } in type S = { type M = M; let x : M.T } in fun (m : S) -> m.x + 1|},
+          {|type Id(a) = a in module M = { type T = Int } in type S = { type M = Id(M); let x : M.T } in fun (m : S) -> m.x + 1|},
           ["TypOnlyItself"],
         ),
         (
@@ -5680,7 +5692,10 @@ let test_path_root_by_namespace =
           {|module M = { type T = Int } in type M = + Nil + Cons(M) in let x : M.T = 1 in x|},
           [],
         ),
-        ({|type S = { type M = M; let x : M..T } in 1|}, ["TypOnlyItself"]),
+        (
+          {|type Id(a) = a in type S = { type M = Id(M); let x : M..T } in 1|},
+          ["TypOnlyItself"],
+        ),
       ],
       ~f=((program, marks)) =>
       Alcotest.(check(list(string)))(
@@ -6400,9 +6415,9 @@ let tests = (
     test_sig_module_names_types_above,
     test_sig_module_unknown,
     test_name_twice_in_pattern,
-    test_sig_shadowing_does_not_capture_outer_poly,
-    test_sig_shadowing_does_not_capture_outer_sig_member,
-    test_sig_unbound_not_captured_by_later_member,
+    test_sig_type_shadows_parameter,
+    test_sig_type_shadows_outer_member,
+    test_sig_type_refers_forward,
     test_sig_recursive_sig_member,
     test_module_shadowing_tvar_keeps_variable_types,
     test_ascription_under_shadowing_module_keeps_expected_type,

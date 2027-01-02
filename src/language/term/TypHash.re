@@ -285,6 +285,9 @@ and tpat = (p: TermBase.TPat.t): option(t) => {
     | Var(x) => Some(combine(21, [of_tyvar(x)]))
     | EmptyHole => Some(tag(22))
     | Invalid(s) => Some(combine(23, [of_string(s)]))
+    | Nonrec(p) =>
+      let+ hp = tpat(p);
+      combine(30, [hp]);
     | Param(head, ps) =>
       let* hh = tpat(head);
       let+ hps = Option.all(List.map(ps, ~f=tpat));

@@ -375,3 +375,6 @@ let is_open: (scope, path) => bool;
    module `Σ..m` on the way to one of its types, which can need less. Given Σ, it is
    looked at once for all that are asked of it. */
 let hidden_by: (~through: bool=?, scope, Typ.t, string) => option(string);
+
+/* All parts along a circular demand, including calls to a sibling. */
+let head_circle: (scope, value) => list(Part.t);

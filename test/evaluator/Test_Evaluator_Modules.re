@@ -1404,6 +1404,29 @@ let test_nested_modules_in_entries =
         ~x="1",
         {|type R = { module A : { module Inner : { let x : Int; ? } }; let self : () -> R } in let mk : () -> R = fun () -> { module A = { module Inner = { let x = 1; ? } }; let self = mk } in let f = fun (n : { module A : ?; let self : ? }) -> (n.A.Inner : { let x : Int }).x in f(mk())|},
       );
+      let group = (~extra="", ty) =>
+        "module Types = { type R = S; "
+        ++ extra
+        ++ "type S = { module A : "
+        ++ ty
+        ++ {|; let self : () -> R } } in
+          let mk : () -> Types.R = fun () -> {
+            module A = { module Inner = { let x = 1; ? } }; let self = mk
+          } in |};
+      let nested = "{ module Inner : { let x : Int; ? } }";
+      let recursive = group(nested);
+      let client = {|let f = fun (n : { module A : ?; let self : ? }) ->
+            (n.A.Inner : { let x : Int }).x
+          in f(mk())|};
+      waits(~x="1", recursive ++ client);
+      /* Opening S leaves a projection onto its nonrecursive sibling U. */
+      let named = group(~extra="type U = " ++ nested ++ "; ", "U");
+      waits(~x="1", named ++ client);
+      waits(
+        ~x="1",
+        recursive
+        ++ {|((mk() : ?) : {module A : {module Inner : {let x : Int}}}).A.Inner.x|},
+      );
       /* A guard on p leaves the surrounding hole in place. */
       check_results(
         ~expected=
@@ -1978,6 +2001,7 @@ let retained_module_interfaces =
       "{module N = {type T = Int; let x : T = 1 + 1}}",
       "({type T = Int; let x = 1 + 1} : {type T = Int; let x : T})",
       "{type T = Int; let x = 1 + 1; type U = T}",
+      "{type T = [U]; type U = [T]; let x:T = if true then [] else []}",
     ],
     ~f=code =>
     test_case("Each step keeps the interface of " ++ code, `Quick, () =>

@@ -543,6 +543,17 @@ and called_in_scope = (~written_out, ~definitions, scope, ty) => {
       } else {
         let written_out =
           comes_back ? [called_.name, ...written_out] : written_out;
+        /* A hidden recursive member has a finite spelling as a
+           projection of its equations. Expanding even one more turn
+           can make the printer cut off what the reader needs. */
+        let definition =
+          switch (called_.name.term) {
+          | Path(Select(_)) when comes_back =>
+            let folded = Typ.normalize(ctx, applied(called_));
+            TypWalk.has_module_path(folded) ? definition : folded;
+          /* Only a selection has a receiver whose equations can replace this path. */
+          | _ => definition
+          };
         called(~written_out, ~definitions, scope, definition);
       };
     };
@@ -634,44 +645,66 @@ and closed_items =
   /* One of each for all the items, which can have parts in common. */
   let opened = Typ.of_member_refs(~siblings);
   let closed = Typ.to_member_refs(~siblings);
+  let extend = (scope, declared, typ) =>
+    switch (declared, typ) {
+    | (Some({ name, _ } as d), Some(typ)) =>
+      new_scope(~around=(scope, [name]), bind(scope.ctx, d, typ))
+    | (Some({ name, root: TypeRoot(_), _ } as d), None) =>
+      new_scope(
+        ~around=(scope, [name]),
+        bind_type(~kind=Abstract, scope.ctx, d),
+      )
+    | (None, _)
+    | (Some({ root: ValueRoot(_), _ }), None) => scope
+    };
+  /* Values and equations naming an outer homonym use just the preceding
+     scope. A later sibling can be printed by name only in a type equation. */
   List.folding_map(
     items,
-    ~init=new_scope(~around=(scope, names), ctx),
-    ~f=(inside, (item, declared)) => {
+    ~init=(new_scope(~around=(scope, names), ctx), scope),
+    ~f=((inside, before), (item, declared)) => {
       let item = Sig.map_typ(opened, item);
-      let below =
-        switch (declared, Sig.typ_of_item(item)) {
-        | (Some({ name, _ } as declared), Some(typ)) =>
-          new_scope(
-            ~around=(inside, [name]),
-            bind(inside.ctx, declared, typ),
-          )
-        | (Some(_), None)
-        | (None, _) => inside
+      let typ = Sig.typ_of_item(item);
+      let at =
+        switch (item.term) {
+        | SigType(_, Some(ty))
+            when
+              List.exists(Typ.mentioned_vars(ty), ~f=x =>
+                Ctx.TyVarMap.mem(siblings, x) && !Typ.is_bound(before.ctx, x)
+              ) => inside
+        | SigType(_)
+        | SigLet(_)
+        | SigModule(_)
+        | SigHole(_)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_) => before
         };
-      (
-        below,
+      let shown =
         Sig.map_typ(
-          ty => closed(called(~written_out, ~definitions, inside, ty)),
+          ty => closed(called(~written_out, ~definitions, at, ty)),
           item,
-        ),
+        );
+      (
+        (extend(inside, declared, typ), extend(before, declared, typ)),
+        shown,
       );
     },
   )
-  |> ClosedSig.of_items;
+  |> ClosedSig.of_items
+  |> WrittenNames.for_display;
 }
-/* Of a signature in a type as written, each item is read below those before
-   it. */
-and written_items = (~written_out, ~definitions, scope, items: list(Sig.t)) =>
+and written_items = (~written_out, ~definitions, scope, items: list(Sig.t)) => {
+  let ahead = Typ.forward_scope(TermBase.signature_heads(items));
   List.folding_map(
     items,
     ~init=scope.ctx,
     ~f=(ctx, item: Sig.t) => {
       let shown = ctx => called(~written_out, ~definitions, new_scope(ctx));
       switch (item.term) {
-      | SigType(tp, _) =>
-        let (head, params) = Typ.head_and_params(tp);
-        let (inside, ctx) = Typ.bind_alias(ctx, head, ~params);
+      | SigType(tp, def) =>
+        let forward = c => Option.value_map(def, ~default=c, ~f=ahead(c));
+        let (inside, ctx) = Typ.bind_alias(~forward, ctx, tp, def);
         (ctx, Sig.map_typ(shown(inside), item));
       | SigLet(_)
       | SigModule(_)
@@ -685,6 +718,7 @@ and written_items = (~written_out, ~definitions, scope, items: list(Sig.t)) =>
       };
     },
   );
+};
 
 /* The signatures in [ty], itself among them. */
 let signatures_in = (ty: Typ.t): list(Typ.t) => {
@@ -774,9 +808,8 @@ let exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
     {
       f_typ,
       f_binder: (ctx, tp) => Typ.bind_binders(ctx, TPat.binders_of(tp)),
-      f_decl: (ctx, tp, def) => {
-        let (head, params) = Typ.head_and_params(tp);
-        let (inside, below) = Typ.bind_alias(ctx, head, ~params);
+      f_decl: (~forward, ctx, tp, def) => {
+        let (inside, below) = Typ.bind_alias(~forward, ctx, tp, Some(def));
         /* In an elaborated module even a type function is a plain binder
            followed by its closed definition. Its original binding site is
            still on the pattern. The definition itself cannot use this name. */
@@ -790,6 +823,7 @@ let exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
               Singleton(def),
             )
           | Var(_)
+          | Nonrec(_)
           | Param(_)
           | Tuple(_)
           | Parens(_)

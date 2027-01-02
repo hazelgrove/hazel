@@ -310,6 +310,7 @@ let rows_of: family => list(row) =
     ]
   | Theorem => [mk_pre_c(L, P.let_, Exp, [Hyp, Exp])]
   | TypeAlias => [mk_pre_c(L, P.let_, Exp, [TPat, Typ])]
+  | Nonrec => [mk_pre_c(L, P.fun_, TPat, [])]
   | ModBody => [mk_op_c(LT, Exp, [Mod]), mk_op_c(LT, Typ, [Sig])]
   | ModLet => [mk_pre_c'(L, P.let_, Mod, [Pat], Exp)]
   | ModType => [
@@ -684,7 +685,7 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
   | EmptyModule => (Token.is_empty_module, [op(Exp), op(Typ)])
   | Deferral => (Token.is_wild, [op(Exp)])
   | TyVar => (Token.is_typ_var, [op(Typ)])
-  | TyVarP => (Token.is_typ_var, [op(TPat)])
+  | TyVarP => (Token.is_tpat_var, [op(TPat)])
   | Ctr => (Token.is_ctr, [op(Exp), op(Pat)])
   | MPatName => ((t => Token.is_var(t) || Token.is_ctr(t)), [op(MPat)])
   | LabelName => (Token.is_label_name, [op(Label)])

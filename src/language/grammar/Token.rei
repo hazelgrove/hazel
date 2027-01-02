@@ -98,6 +98,7 @@ let quote_label_when_necessary: string => string;
 let base_typs: list(string);
 let is_base_typ: string => bool;
 let is_typ_var: string => bool;
+let is_tpat_var: string => bool;
 let listlit_lbl: list(string);
 let empty_list: string;
 let is_empty_list: string => bool;

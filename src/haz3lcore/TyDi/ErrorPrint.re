@@ -265,6 +265,11 @@ let dot_requires_module_or_tuple_parts: list(part) = [
   Text("Expected a module or tuple on the left of the dot"),
 ];
 
+let defined_later_parts = (name: string): list(part) => [
+  Code(name),
+  Text(" is not in scope here. It is defined further down"),
+];
+
 /* The root of a type path (`N` in `N.T`). */
 let free_path_root_parts = (name: Var.t): list(part) => [
   Text("Module "),
@@ -792,6 +797,9 @@ let pat_marks_to_string =
 let typ_mark_string =
     (~as_root=false, ~projection=false, ctx: Ctx.t, m: Mark.t): string =>
   switch (m) {
+  | TypFreeTypeVariable(name)
+      when List.mem(ctx.type_items, name, ~equal=String.equal) =>
+    string_of_parts(ctx, defined_later_parts(name))
   | TypFreeTypeVariable(name) when as_root =>
     string_of_parts(ctx, free_path_root_parts(name))
   | TypFreeTypeVariable(name)
@@ -1045,11 +1053,12 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
     | None => "(static error)"
     }
   | InfoExp({ ana, cls, user_term, _ } as exp) =>
-    switch (Mark.highest(marks)) {
-    | Some(m) =>
+    switch (Mark.for_display(marks)) {
+    | [] => "(static error)"
+    | [_, ..._] as ms =>
       String.concat(
         ~sep="; ",
-        List.map([m, ...Mark.beside_members(marks)], ~f=m =>
+        List.map(ms, ~f=m =>
           exp_mark_to_string(
             ~cls,
             ~term=user_term,
@@ -1059,24 +1068,20 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
           )
         ),
       )
-    | None => "(static error)"
     }
   | InfoPat({ ctx, ana, cls, _ }) =>
     pat_marks_to_string(~cls, ctx, ana, marks)
   | InfoTyp({ ctx, cls, expects, _ }) =>
-    switch (marks) {
+    switch (Mark.for_display(marks)) {
     | [] => "(static error)"
-    | ms =>
-      switch (Mark.highest(ms)) {
-      | Some(m) =>
+    | [_, ..._] as ms =>
+      let show =
         typ_mark_string(
           ~as_root=Cls.equal(cls, Typ(ModuleRef)),
           ~projection=TypExpectation.equal(expects, EntryExpected),
           ctx,
-          m,
-        )
-      | None => ""
-      }
+        );
+      List.map(ms, ~f=show) |> String.concat(~sep="; ");
     }
   | InfoTPat(_) =>
     switch (marks) {

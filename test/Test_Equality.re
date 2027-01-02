@@ -1936,6 +1936,7 @@ let tests = (
             Param(head, List.map(ps, ~f=_ => fresh_tvar(next()))),
           )
         | Parens(inner) => Language.TPat.fresh(Parens(go_tpat(inner)))
+        | Nonrec(_)
         | Var(_)
         | Tuple(_)
         | Invalid(_)

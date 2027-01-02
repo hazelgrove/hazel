@@ -97,6 +97,7 @@ type tpat =
   | BinHoleTPat(tpat, tpat)
   | VarTPat(string)
   | ParamTPat(string, list(tpat))
+  | NonrecTPat(tpat)
   | TupleTPat(list(tpat))
   | ParenTPat(tpat);
 type typ =
@@ -269,7 +270,7 @@ let gen_typ_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(typ);
 let gen_exp_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(exp);
 let gen_item_exp_full:
   (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(exp);
-/* A module and a signature with one member each. */
+/* One arbitrary member, sometimes alongside mutually recursive types. */
 let gen_module_member:
   (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(exp);
 let gen_signature_member:

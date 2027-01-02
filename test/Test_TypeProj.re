@@ -554,7 +554,7 @@ let projector_shows_what_the_inspector_shows = ((reveal, program)) => {
   let (globals, read) = observe(settings(reveal));
   let (map, elab) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), program);
-  let infos = Test_CursorInspector.infos_in(map);
+  let infos = Test_Statics_Prelude.infos_in(map);
   let count = (aim, f) =>
     if (List.exists(infos, ~f)) {
       QuickAndSlow.reach(aim);

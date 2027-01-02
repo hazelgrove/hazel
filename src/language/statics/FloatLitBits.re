@@ -236,6 +236,7 @@ and tpat = (acc, tp: TermBase.tpat_t) =>
   | Var(_) => acc
   | MultiHole(l) => list(any, acc, l)
   | Parens(tp) => tpat(acc, tp)
+  | Nonrec(head) => tpat(acc, head)
   | Param(head, params) => list(tpat, tpat(acc, head), params)
   | Tuple(l) => list(tpat, acc, l)
   }

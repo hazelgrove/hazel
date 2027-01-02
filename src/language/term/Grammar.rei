@@ -211,6 +211,7 @@ and tpat_term('a) =
   | MultiHole(list(any_t('a)))
   | Var(TyVar.t)
   | Param(tpat_t('a), list(tpat_t('a)))
+  | Nonrec(tpat_t('a))
   /* the binder list of `poly a, b -> …` (also `typfun`, `abs`) */
   | Tuple(list(tpat_t('a)))
   | Parens(tpat_t('a))

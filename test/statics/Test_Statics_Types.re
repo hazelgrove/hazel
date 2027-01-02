@@ -706,10 +706,11 @@ let x : T = (output=[B(A)]) in
       Some(FTemp.Typ.int()),
     ),
     fully_consistent_typecheck(
-      "the same shadowing inside a module (haz3lcore's Skel.Stacks)",
+      "name the outer type before the group to keep haz3lcore's Skel.Stacks",
       {|type T = + A + B(T) in
+type Outer = T in
 module Stacks = {
-  type Skel = T;
+  type Skel = Outer;
   type T = (output=[Skel]);
   let x : T = (output=[B(A)])
 } in
@@ -972,17 +973,18 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
       ),
     ),
     test_case(
-      "A self-referential alias is an error and does not loop (#1621)",
-      `Quick,
-      () =>
+      "A missing re-export is an error and does not loop (#1621)", `Quick, () =>
       annotated_tree_test(
         ~source="type y = y in type ? = y in ?",
         "Marks and warnings",
         FTemp.Typ.unknown(Internal),
         FIError.Exp.(
           ty_alias(
-            FIError.TPat.var(~ann=only_itself("y"), "y"),
-            FIError.Typ.var("y"),
+            FIError.TPat.var("y"),
+            FIError.Typ.var(
+              ~ann=Some(Marks([TypFreeTypeVariable("y")])),
+              "y",
+            ),
             ty_alias(
               FIError.TPat.empty_hole(),
               FIError.Typ.var("y"),
@@ -999,13 +1001,17 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
         let loop = FTemp.Typ.unknown(Internal);
         annotated_tree_test(
           ~source=
-            "type T = T in let a : T = 1 in let b : T = [1] in let c : T = fun (x : Int) -> x in (a, b, c)",
+            "type T = rec t -> t in let a : T = 1 in let b : T = [1] in let c : T = fun (x : Int) -> x in (a, b, c)",
           "Marks and warnings",
           FTemp.Typ.(prod([parens(loop), parens(loop), parens(loop)])),
           FIError.Exp.(
             ty_alias(
-              FIError.TPat.var(~ann=only_itself("T"), "T"),
-              FIError.Typ.var("T"),
+              FIError.TPat.var("T"),
+              FIError.Typ.rec_(
+                ~ann=only_itself("t"),
+                FIError.TPat.var("t"),
+                FIError.Typ.var("t"),
+              ),
               let_(
                 FIError.Pat.(asc(var("a"), FIError.Typ.var("T"))),
                 int(1),
@@ -1037,13 +1043,17 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
       () => {
         let loop = FTemp.Typ.unknown(Internal);
         annotated_tree_test(
-          ~source="type T = T in fun (x : T) -> ((x : T), (? : T))",
+          ~source="type T = rec t -> t in fun (x : T) -> ((x : T), (? : T))",
           "Marks and warnings",
           FTemp.Typ.(arrow(loop, prod([parens(loop), parens(loop)]))),
           FIError.Exp.(
             ty_alias(
-              FIError.TPat.var(~ann=only_itself("T"), "T"),
-              FIError.Typ.var("T"),
+              FIError.TPat.var("T"),
+              FIError.Typ.rec_(
+                ~ann=only_itself("t"),
+                FIError.TPat.var("t"),
+                FIError.Typ.var("t"),
+              ),
               fn(
                 FIError.Pat.(parens(asc(var("x"), FIError.Typ.var("T")))),
                 parens(

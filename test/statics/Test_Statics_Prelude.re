@@ -442,6 +442,12 @@ let statics = term => {
    StaticsBase since nothing in production code consumes them. */
 type errors_map = Id.Map.t(list(Mark.t));
 
+/* Each info in the statics map, once. */
+let infos_in = map =>
+  Id.Map.fold(map, ~init=[], ~f=(~key as id, ~data as info, infos) =>
+    Id.equal(id, Info.id_of(info)) ? [info, ...infos] : infos
+  );
+
 let errors = (map: Statics.Map.t): list((Id.t, list(Mark.t))) =>
   Id.Map.fold(map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
     switch (Info.marks_of(info)) {

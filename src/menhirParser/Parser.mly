@@ -193,7 +193,7 @@ let hole_pat p1 p2 =
 let has_hole_or_invalid = function
   | InvalidTPat _ | EmptyHoleTPat -> true
   | BinHoleTPat _ -> false (* hole_tpat checked both operands *)
-  | VarTPat _ | ParamTPat _ | TupleTPat _ | ParenTPat _ -> false
+  | VarTPat _ | ParamTPat _ | NonrecTPat _ | TupleTPat _ | ParenTPat _ -> false
 
 let hole_tpat t1 t2 =
   if has_hole_or_invalid t1 || has_hole_or_invalid t2 then give_up ()
@@ -292,6 +292,7 @@ let mod_exp e =
 %token <string> LIVELIT_IDENT
 %token MOD_SEMI
 %token TYP
+%token NONREC
 %token TYP_FUN
 %token TYP_ABS
 %token FIX
@@ -527,6 +528,7 @@ expIdent:
     | TYP_ABS { "abs" }
     | POLY { "poly" }
     | REC { "rec" }
+    | NONREC { "nonrec" }
 
 (* The keywords the lexer makes of the base types' names, `Unknown` and
    `Internal`. As in the editor, each is an ordinary name where an
@@ -549,6 +551,7 @@ expIdent:
 
 label:
     | l = IDENT { LabelName l }
+    | NONREC { LabelName "nonrec" }
     | l = CONSTRUCTOR_IDENT { LabelName l }
     | l = QUOTED_LABEL { LabelName l }
     | WILD { NonLabel }
@@ -641,6 +644,7 @@ typ_no_hole:
     | t = typAtom { t }
     | c = CONSTRUCTOR_IDENT { TypVar(c) }
     | c = IDENT { TypVar(c) }
+    | NONREC { TypVar("nonrec") }
     | PROJECTOR_INVOKE; OPEN_PAREN; t = typ; CLOSE_PAREN; { t }
     | t = tupleType { t }
     | OPEN_TRIPLE_CURLY; t = typ; CLOSE_TRIPLE_CURLY { IndicationTyp(t) }
@@ -905,6 +909,10 @@ filterAction:
     | HIDE { Hide }
     | EVAL { Eval }
 
+%inline alias_head:
+    | tp = tpat { tp }
+    | NONREC; tp = tpat { NonrecTPat(tp) }
+
 tpat:
     | TP_TPAT; s = STRING {InvalidTPat(s)}
     | p = PROJECTOR_INVOKE {InvalidTPat(p)}
@@ -995,7 +1003,7 @@ exp:
     | e = exp; TYP_AP_SYMBOL; ty = typArgs; GREATER_THAN; { TypAp(after_asc e, ty) }
     | e = exp; TYP_AP_SYMBOL; ty = typArgs; GREATER_THAN_FLOAT; label = exp
         { Dot(TypAp(after_asc e, ty), label) } %prec DOT
-    | TYP; tp = tpat; SINGLE_EQUAL; ty = delimitedTyp; IN; e = exp {TyAlias(tp, ty, e)} %prec LET_EXP
+    | TYP; tp = alias_head; SINGLE_EQUAL; ty = delimitedTyp; IN; e = exp {TyAlias(tp, ty, e)} %prec LET_EXP
     | ERROR_HOLE; e = exp; QUESTION; s = QUOTED_LABEL; GREATER_THAN; GREATER_THAN {
         (* Conversion runs after the parser's fallback handler. Only pass it
            names that decode to an error. *)
@@ -1049,13 +1057,13 @@ modItem:
     | LET; i = pat; SINGLE_EQUAL; e = bareTupleExp { ModItemLet(i, e) }
     | LET; p = bareTuplePat; SINGLE_EQUAL; e = bareTupleExp { ModItemLet(p, e) }
     | MODULE; mp = mpat; SINGLE_EQUAL; e = exp { ModItemModule(mp, e) }
-    | TYP; tp = tpat; SINGLE_EQUAL; ty = delimitedTyp { ModItemType(tp, ty) }
+    | TYP; tp = alias_head; SINGLE_EQUAL; ty = delimitedTyp { ModItemType(tp, ty) }
     | e = exp { mod_exp e }
 
 sigItem:
     | QUESTION { SigItemHole }
     | LET; p = pat { SigItemLet p }
-    | TYP; tp = tpat; SINGLE_EQUAL; ty = delimitedTyp { SigItemType(tp, ty) }
+    | TYP; tp = alias_head; SINGLE_EQUAL; ty = delimitedTyp { SigItemType(tp, ty) }
     | TYP; tp = tpat { SigItemTypeAbstract(tp) }
     | MODULE; mp = mpat {
         (* Here a gap can separate signature items, as in {module M:A ⧖ ()}.

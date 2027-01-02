@@ -2178,7 +2178,7 @@ let needs = (s, v: value): list(need) => {
    end. It has no kind, and [on_endless] is told. [on_look]: is told each look. */
 let at_new =
     (
-      ~on_endless=() => (),
+      ~on_endless=_ => (),
       ~on_look=(_: seen) => (),
       s,
       ~params=0,
@@ -2187,6 +2187,13 @@ let at_new =
     )
     : (int, head) => {
   let rec go = (~opened=[], n, then_, { head, _ } as seen) => {
+    let repeats = id =>
+      switch (List.findi(opened, ~f=(_, p: Part.t) => p.id == id)) {
+      | None => false
+      | Some((i, _)) =>
+        on_endless(List.take(opened, i + 1));
+        true;
+      };
     on_look(seen);
     switch (then_) {
     | [name, ...then_] when n >= params =>
@@ -2197,14 +2204,11 @@ let at_new =
     | []
     | [_, ..._] =>
       switch (head) {
-      | Abs(Some(_), { id, _ }, _)
-          when List.mem(opened, id, ~equal=Int.equal) =>
-        on_endless();
-        (n, unknown);
+      | Abs(Some(_), { id, _ }, _) when repeats(id) => (n, unknown)
       | Abs(Some(k), body, env) =>
         let args = Array.init(k, ~f=i => Unknown_type(New(n + i)));
         go(
-          ~opened=[body.id, ...opened],
+          ~opened=[body, ...opened],
           n + k,
           then_,
           look(s, value(s, body, [Args(args), ...env])),
@@ -2212,13 +2216,9 @@ let at_new =
       /* A hole for the parameters: how many come here is not known, so none that
          comes later is counted, but it can come to itself as any other. */
       | Abs(None, body, env) =>
-        if (!List.mem(opened, body.id, ~equal=Int.equal)) {
+        if (!repeats(body.id)) {
           let under = look(s, value(s, body, [Args([||]), ...env]));
-          ignore(
-            go(~opened=[body.id, ...opened], n, [], under): (int, head),
-          );
-        } else {
-          on_endless();
+          ignore(go(~opened=[body, ...opened], n, [], under): (int, head));
         };
         (n, head);
       | _ => (n, head)
@@ -2252,15 +2252,28 @@ let on_the_way = (s, seen: seen): list(closure) => {
   of_seen(seen);
 };
 
-let circle = (s, v): list(Part.t) => {
+let head_circle = (s, v): list(Part.t) => {
   let found = ref([]);
-  let on_look = ({ stuck, _ }: seen) =>
+  /* An endless kind repeats an abstraction rather than getting stuck
+     looking for a head. Keep the parts so sibling starts agree on the
+     same cycle even when they encounter different abstractions first. */
+  let on_look = ({ stuck, _ }: seen) => {
     switch (stuck) {
     | Some(Needs_itself({ circle, _ })) => found := found^ @ circle
     | Some(Misapplied)
     | None => ()
     };
-  ignore(at_new(~on_look, s, v): (int, head));
+  };
+  ignore(
+    at_new(~on_look, ~on_endless=opened => found := opened, s, v): (
+                                                                    int,
+                                                                    head,
+                                                                  ),
+  );
+  found^;
+};
+
+let circle = (s, v) => {
   let rec taken = (part: Part.t) =>
     switch (part.form) {
     | Project(_)
@@ -2269,7 +2282,7 @@ let circle = (s, v): list(Part.t) => {
     /* An entry is taken by no other form. */
     | _ => []
     };
-  List.concat_map(found^, ~f=taken);
+  List.concat_map(head_circle(s, v), ~f=taken);
 };
 
 let is_unknown_applied = (s, v): bool => {
@@ -2277,7 +2290,7 @@ let is_unknown_applied = (s, v): bool => {
   let why = ref(None);
   let (_, head) =
     at_new(
-      ~on_endless=() => is_endless := true,
+      ~on_endless=_ => is_endless := true,
       ~on_look=({ stuck, _ }) => why := stuck,
       s,
       v,
@@ -2306,10 +2319,10 @@ let is_contractive = (ctx, ty: Typ.t): bool =>
       | None => ()
       };
     ignore(
-      at_new(~on_endless=not_, ~on_look, s, value(s, part, [])): (
-                                                                   int,
-                                                                   head,
-                                                                 ),
+      at_new(~on_endless=_ => not_(), ~on_look, s, value(s, part, [])): (
+                                                                    int,
+                                                                    head,
+                                                                    ),
     );
     is_contractive^;
   /* Only a definition comes back to itself. */

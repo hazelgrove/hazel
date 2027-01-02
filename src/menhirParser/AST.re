@@ -391,6 +391,7 @@ type tpat =
   /* These hold type patterns. gen_tpat and gen_ppx_binders, below, generate
      them. */
   | ParamTPat([@gen Var.gen] string, list(tpat))
+  | NonrecTPat(tpat)
   | TupleTPat(list(tpat))
   | ParenTPat(tpat);
 
@@ -419,6 +420,14 @@ let gen_tpat = {
     (1, paren(oneof([leaf, param]))),
   ]);
 };
+/* Keep the existing sample of the rest of the grammar (Test_Grammar).
+   Draw this independent choice on a branch of the same stream. */
+let sometimes = (change, gen, rs) => {
+  let local = Stdlib.Random.State.split(Stdlib.Random.State.copy(rs));
+  let x = gen(rs);
+  QCheck.Gen.int_bound(4, local) == 0 ? change(x) : x;
+};
+let gen_alias_head = sometimes(tp => NonrecTPat(tp));
 let gen_ppx_binders = {
   open QCheck.Gen;
   let binders = map(tps => TupleTPat(tps), gen_ppx_list(~min=2, gen_tpat));
@@ -646,7 +655,7 @@ and exp =
     )
   /* Stripped on print. */
   | DynamicErrorHole(exp, [@gen gen_ppx_error] string)
-  | TyAlias(tpat, typ, exp)
+  | TyAlias([@gen gen_alias_head(gen_tpat)] tpat, typ, exp)
   | Use(typ, exp)
   | IndicationExp(exp)
   | TupleExtension(exp, exp)
@@ -655,7 +664,7 @@ and exp =
 
 and mod_item =
   | ModItemLet(pat, exp)
-  | ModItemType(tpat, typ)
+  | ModItemType([@gen gen_alias_head(gen_tpat)] tpat, typ)
   | ModItemExp(exp)
   /* The annotation on a nested module needs both this and AscMPat. */
   | [@weight 4] ModItemModule(mpat, exp)
@@ -672,7 +681,7 @@ and mpat =
 and sig_item =
   | SigItemHole
   | SigItemLet(pat)
-  | SigItemType(tpat, typ)
+  | SigItemType([@gen gen_alias_head(gen_tpat)] tpat, typ)
   | SigItemTypeAbstract(tpat)
   | SigItemModule(mpat);
 
@@ -727,14 +736,34 @@ let gen_full =
 };
 let gen_typ_full = gen_full(gen_typ_sized);
 let gen_pat_full = gen_full(gen_pat_sized);
+/* A pair with a real cycle. Arbitrary type names almost never give
+   two definitions that mention each other. */
+let module_group = items => [
+  ModItemType(VarTPat("Even"), ArrayType(TypVar("Odd"))),
+  ModItemType(VarTPat("Odd"), ArrayType(TypVar("Even"))),
+  ...items,
+];
+let signature_group = items => [
+  SigItemType(VarTPat("Odd"), ArrayType(TypVar("Even"))),
+  SigItemType(VarTPat("Even"), ArrayType(TypVar("Odd"))),
+  ...items,
+];
 /* Exercise both sorts of item without spending the first level of
    fuel reaching the enclosing module or signature. */
-let gen_module_member =
-  gen_full(n =>
-    QCheck.Gen.map(item => Module([item]), gen_mod_item_sized(n))
+let gen_member = n =>
+  sometimes(
+    module_group,
+    QCheck.Gen.map(item => [item], gen_mod_item_sized(n)),
   );
+let gen_sig_member = n =>
+  sometimes(
+    signature_group,
+    QCheck.Gen.map(item => [item], gen_sig_item_sized(n)),
+  );
+let gen_module_member =
+  gen_full(n => QCheck.Gen.map(items => Module(items), gen_member(n)));
 let gen_signature_member =
-  gen_full(n => QCheck.Gen.map(item => Sig([item]), gen_sig_item_sized(n)));
+  gen_full(n => QCheck.Gen.map(items => Sig(items), gen_sig_member(n)));
 /* A closing angle immediately before a dot or equals can become a
    comparison. Draw the pair together, including in shallow programs. */
 let after_angle = (~allow_sum=true, name, label) => {
@@ -794,10 +823,10 @@ let gen_item_exp_full =
   gen_full(fuel =>
     QCheck.Gen.(
       oneof([
-        map(item => Module([item]), gen_mod_item_sized(fuel)),
+        map(items => Module(items), gen_member(fuel)),
         map(
-          item => TyAlias(VarTPat("S"), Sig([item]), TupleExp([])),
-          gen_sig_item_sized(fuel),
+          items => TyAlias(VarTPat("S"), Sig(items), TupleExp([])),
+          gen_sig_member(fuel),
         ),
       ])
     )
@@ -1092,7 +1121,7 @@ let rec gen_exp_sized =
   let gen_pat_sized = n => gen_pat_sized(~with_makers, ~minimal_idents, n);
   let gen_typ_sized = n => gen_typ_sized(~with_makers, ~minimal_idents, n);
   let gen_tpat_binder = gen_tpat_binder(~minimal_idents);
-  let gen_tpat_alias = gen_tpat_alias(~minimal_idents);
+  let gen_tpat_alias = gen_alias_head(gen_tpat_alias(~minimal_idents));
   let leaf =
     oneof([
       map(x => Atom(Int(x |> Bigint.of_int)), nat_small),
@@ -1369,11 +1398,13 @@ let rec gen_exp_sized =
               );
             let* name_earlier =
               array_size(return(Array.length(items)), bool);
+            let* group = int_bound(3);
             let+ body = self((n - 1) / 2);
             let rec name_of = (
               fun
               | VarTPat(x)
               | ParamTPat(x, _) => Some(x)
+              | NonrecTPat(tp)
               | ParenTPat(tp) => name_of(tp)
               /* The generator makes no other alias. */
               | _ => None
@@ -1396,6 +1427,7 @@ let rec gen_exp_sized =
                 | _ => (earlier, item)
                 }
               );
+            let items = group == 0 ? module_group(items) : items;
             Let(VarPat(name), Module(items), body);
           },
           {
@@ -1557,6 +1589,7 @@ and gen_typ_sized
             },
             {
               let* sizes = gen_non_empty_array(n - 1);
+              let* group = int_bound(3);
               let+ items =
                 flatten_array(
                   Array.map(
@@ -1574,7 +1607,7 @@ and gen_typ_sized
                             SigItemLet(p);
                           },
                           {
-                            let* tp = gen_tpat_alias;
+                            let* tp = gen_alias_head(gen_tpat_alias);
                             let+ t = self(size);
                             SigItemType(tp, t);
                           },
@@ -1590,7 +1623,8 @@ and gen_typ_sized
                     sizes,
                   ),
                 );
-              Sig(Array.to_list(items));
+              let items = Array.to_list(items);
+              Sig(group == 0 ? signature_group(items) : items);
             },
           ];
           oneof(forms @ (with_makers ? [gen_module_path, ...rest] : rest));

@@ -380,6 +380,7 @@ let keywords = [
 /* Keywords reserved only in type position: valid as variables and record
    labels in expressions/patterns, so kept out of the global [keywords] list. */
 let typ_keywords = ["poly", "abs", "rec"];
+let is_tpat_keyword = String.equal("nonrec");
 
 let is_keyword = match(regexp("^(" ++ concat("|", keywords) ++ ")$"));
 let is_typ_keyword =
@@ -391,9 +392,9 @@ let is_keyword_for_sort = (sort: Sort.t, t: t): bool =>
     switch (sort) {
     | Typ
     | Drv(Typ) => is_typ_keyword(t)
+    | TPat => is_tpat_keyword(t)
     | Any
     | Pat
-    | TPat
     | Rul
     | Exp
     | Mod
@@ -635,6 +636,7 @@ let base_typs = BaseAtom.base_typs;
 let is_base_typ = match(regexp("^(" ++ concat("|", base_typs) ++ ")$"));
 let is_typ_var = str =>
   is_var(str) || unicode_match(capitalized_name_regexp, str);
+let is_tpat_var = str => is_typ_var(str) && !is_tpat_keyword(str);
 
 /* List literals */
 let list_start = "[";

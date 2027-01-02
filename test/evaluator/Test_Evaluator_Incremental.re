@@ -2538,6 +2538,7 @@ let test_malformed_type_pattern_edit = () => {
               term: Var(TyVar.of_written("c")),
             }
           | Var(_)
+          | Nonrec(_)
           | Param(_)
           | Tuple(_)
           | Parens(_)

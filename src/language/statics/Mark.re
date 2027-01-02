@@ -214,13 +214,28 @@ let highest = (marks: list(t)): option(t) =>
     )
   };
 
-let beside_members = (marks: list(t)): list(t) =>
-  switch (highest(marks)) {
-  | Some(m) when is_modulemissingmembers(m) =>
-    List.filter(marks, ~f=is_expectationmismatch)
-  | Some(_)
+let for_display = (~primary=?, marks: list(t)): list(t) => {
+  let selected =
+    switch (primary) {
+    | Some(_) => primary
+    | None => highest(marks)
+    };
+  switch (selected) {
   | None => []
+  | Some(m) =>
+    let beside =
+      switch (m) {
+      | ModuleMissingMembers(_) =>
+        List.filter(marks, ~f=is_expectationmismatch)
+      | HiddenType(MemberKind(_)) =>
+        List.filter(marks, ~f=is_typentrydependsonitself)
+      /* Only independent checks on the same member share a diagnostic.
+         Otherwise the highest mark supersedes the others. */
+      | _ => []
+      };
+    [m, ...beside];
   };
+};
 
 /* The marks that report malformed syntax rather than a static (type) error.
    Exhaustive so that a new mark must be classified explicitly. */

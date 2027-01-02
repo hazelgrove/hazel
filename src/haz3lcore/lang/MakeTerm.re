@@ -847,6 +847,7 @@ let rec binder_of_tpat = (tpat: TPat.t): TPat.t =>
     }
   | MultiHole(_)
   | Var(_)
+  | Nonrec(_)
   | Param(_)
   | Tuple(_)
   | Invalid(_)
@@ -2460,7 +2461,7 @@ and tpat_term: unsorted => TPat.term = {
     | ([(_id, tile)], []) =>
       ret(
         switch (tile) {
-        | (F(Tok(t)), []) when Token.is_typ_var(t) =>
+        | (F(Tok(t)), []) when Token.is_tpat_var(t) =>
           Var(TyVar.of_written(t))
         | (F(Tok(t)), []) when is_hole_label(t) =>
           set_lexeme(t);
@@ -2475,6 +2476,8 @@ and tpat_term: unsorted => TPat.term = {
       )
     | _ => ret(hole(tm))
     }
+  | Pre(([(_id, (F(Compound(Nonrec)), []))], []), TPat(head)) =>
+    ret(Nonrec(head))
   | Post(TPat(head), tiles) as tm =>
     switch (tiles) {
     | ([(_id, (F(Compound(Ap | Parens)), [TPat(params)]))], []) =>

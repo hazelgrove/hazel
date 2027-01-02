@@ -6,12 +6,6 @@ open Language;
 open Test_Statics_Prelude;
 module H = Virtual_dom_test_helpers.Node_helpers;
 
-/* Each info in the statics map, once. */
-let infos_in = map =>
-  Id.Map.fold(map, ~init=[], ~f=(~key as id, ~data as info, infos) =>
-    Id.equal(id, Info.id_of(info)) ? [info, ...infos] : infos
-  );
-
 let term_infos = term => infos_in(statics(term));
 let infos = code => term_infos(parse_exp(code));
 
@@ -1983,6 +1977,30 @@ let tests = (
         )
         |> subject,
       )
+    ),
+    test_case(
+      "a re-export links to the alias in scope before it",
+      `Quick,
+      () => {
+        let infos = infos("type T = Int in type T = T in 1");
+        check(
+          token,
+          "re-export",
+          {
+            text: "T",
+            jumps_to: Some(binder(infos, "T", ~shadows=false)),
+            tag: None,
+          },
+          find(infos, ~f=info =>
+            switch (info) {
+            | InfoTyp({ message: Some(TypOk(TypeAlias(_))), _ }) => true
+            /* Only the alias use can witness the jump under test. */
+            | _ => false
+            }
+          )
+          |> subject,
+        );
+      },
     ),
     test_case(
       "a type variable links to the binding it refers to",

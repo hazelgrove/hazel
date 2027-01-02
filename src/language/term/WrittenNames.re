@@ -86,6 +86,46 @@ let members =
     | _ => [],
   );
 
+/* Only a member reference names a sibling. A free variable with the
+   same spelling is from outside. Use nonrec if the current or a later
+   declaration would capture it. If the equation also needs a later
+   member, keep the forward scope and name the outer binder apart. */
+let for_display = items => {
+  let name = item =>
+    Sig.declares_type(item)
+      ? Option.map(Sig.declared_by(item), ~f=fst) : None;
+  let later =
+    ref(
+      String.Set.of_list(List.filter_map(ClosedSig.items(items), ~f=name)),
+    );
+  ClosedSig.map(
+    (item: Sig.t): Sig.t => {
+      let future = later^;
+      Option.iter(name(item), ~f=x => later := Set.remove(future, x));
+      switch (item.term) {
+      | SigType(tp, Some(ty))
+          when
+            !TPat.in_previous_scope(tp, ty)
+            && List.exists(TypWalk.type_dependencies(ty), ~f=x =>
+                 Set.mem(future, TyVar.written(x))
+               )
+            && !Set.exists(members(ty), ~f=Set.mem(future)) => {
+          ...item,
+          term: SigType(TPat.temp(Nonrec(tp)), Some(ty)),
+        }
+      | SigType(_)
+      | SigLet(_)
+      | SigModule(_)
+      | SigHole(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_) => item
+      };
+    },
+    items,
+  );
+};
+
 /* Whether [ty] is written alike in both scopes: all that it looks up is the
    same in them. A type can be in more places than we can afford to visit, and
    under other binders in each, so it is written once for all such scopes. */
@@ -413,25 +453,68 @@ let apart =
       let (inside, p, _) = parameters(scope, tp);
       (inside, p);
     };
+    /* Start with the first declaration of each name. As we walk the
+       items, a preceding declaration takes priority over a later one. */
+    let ahead = (~member, ~sibling=?, scope, heads) => {
+      let all =
+        List.fold_right(heads, ~init=scope, ~f=(tp, scope) =>
+          switch (TPat.alias_head(tp)) {
+          | Some((x, head, _)) =>
+            add(
+              scope,
+              bind(~member, ~sibling?, ~site=TPat.declared_name(head, x), x),
+            )
+          | None => scope
+          }
+        );
+      ref(all.types);
+    };
     /* The head is in scope in the definition and below the item. The
        parameters belong to the definition alone. */
-    let declaration = (~member=?, ~sibling=?, scope, tp: TPat.t) => {
+    let declaration =
+        (~member=?, ~sibling=?, ~future=?, ~previous=false, scope, tp: TPat.t) => {
       let rec head = (tp: TPat.t) =>
         switch (tp.term) {
         | Var(x) =>
           let site = TPat.declared_name(tp, x);
           let b = bind(~member?, ~sibling?, ~site, x);
           let below = add(scope, b);
-          (below, below, TPat.rename(TyVar.of_written(b.text), tp));
+          let inside =
+            switch (future) {
+            | Some(types) =>
+              let inside =
+                add(
+                  {
+                    ...scope,
+                    types: types^,
+                  },
+                  b,
+                );
+              types := inside.types;
+              inside;
+            | None => below
+            };
+          let inside = previous ? scope : inside;
+          (below, inside, TPat.rename(TyVar.of_written(b.text), tp));
         | Param(p, ps) =>
-          let (below, _, p) = head(p);
-          let (inside, ps) = List.fold_map(ps, ~init=below, ~f=binders);
+          let (below, inside, p) = head(p);
+          let (inside, ps) = List.fold_map(ps, ~init=inside, ~f=binders);
           (
             below,
             inside,
             {
               ...tp,
               term: Param(p, ps),
+            }: TPat.t,
+          );
+        | Nonrec(p) =>
+          let (below, inside, p) = head(p);
+          (
+            below,
+            inside,
+            {
+              ...tp,
+              term: Nonrec(p),
             }: TPat.t,
           );
         | Parens(p) =>
@@ -444,7 +527,10 @@ let apart =
               term: Parens(p),
             }: TPat.t,
           );
-        | _ => (scope, scope, tp)
+        | Tuple(_)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_) => (scope, scope, tp)
         };
       head(tp);
     };
@@ -584,13 +670,15 @@ let apart =
           let result: TermBase.signature =
             switch (s) {
             | Open(items) =>
+              let future =
+                ahead(~member, scope, TermBase.signature_heads(items));
               Open(
                 List.folding_map(
                   items,
                   ~init=scope,
-                  ~f=signature(~member, ~sibling=None),
+                  ~f=signature(~member, ~future, ~sibling=None),
                 ),
-              )
+              );
             | Closed(items) =>
               /* In a closed signature only TypeMember refers to a sibling.
                  A plain variable, even one with the same spelling, refers
@@ -601,11 +689,20 @@ let apart =
                   ...scope,
                   depth,
                 });
+              let items = for_display(items);
+              let heads = TermBase.signature_heads(ClosedSig.items(items));
+              let future = ahead(~member, ~sibling=depth, local^, heads);
               let items =
                 ClosedSig.map(
                   item => {
                     let (next, item) =
-                      signature(~member, ~sibling=Some(depth), local^, item);
+                      signature(
+                        ~member,
+                        ~future,
+                        ~sibling=Some(depth),
+                        local^,
+                        item,
+                      );
                     local := next;
                     item;
                   },
@@ -629,10 +726,18 @@ let apart =
         | _ => go(t)
         };
       }
-    and signature = (~member, ~sibling, scope, item: Sig.t) =>
+    and signature = (~member, ~future, ~sibling, scope, item: Sig.t) =>
       switch (item.term) {
       | SigType(tp, def) =>
-        let (below, inside, tp) = declaration(~member, ~sibling?, scope, tp);
+        let (below, inside, tp) =
+          declaration(
+            ~member,
+            ~future,
+            ~sibling?,
+            ~previous=Option.exists(def, ~f=TPat.in_previous_scope(tp)),
+            scope,
+            tp,
+          );
         (
           below,
           {
@@ -975,7 +1080,8 @@ let apart =
         );
         wrap(TypFun(tp, body, n));
       | TyAlias(tp, def, body) =>
-        let (below, inside, tp) = declaration(scope, tp);
+        let (below, inside, tp) =
+          declaration(~previous=TPat.in_previous_scope(tp, def), scope, tp);
         let member = empty();
         let below = constructors(below, member, def);
         outside(
@@ -988,7 +1094,10 @@ let apart =
           ...scope,
           in_definition: true,
         };
-        let items = List.folding_map(items, ~init=inside, ~f=item(~member));
+        let heads = List.map(TermBase.module_equations(items), ~f=fst);
+        let future = ahead(~member, inside, heads);
+        let items =
+          List.folding_map(items, ~init=inside, ~f=item(~member, ~future));
         outside(member, wrap(Module(items)));
       /* These read the constructors in them as text. With the declaration
          of one around it, the projector would have nothing to show. */
@@ -1002,7 +1111,7 @@ let apart =
         ~f_typ=in_type(scope),
         e,
       )
-    and item = (~member, scope, item: Mod.t) =>
+    and item = (~member, ~future, scope, item: Mod.t) =>
       switch (item.term) {
       | ModVal(x, d) =>
         let name = TyVar.at(x, PathRoot(Mod.rep_id(item)));
@@ -1034,7 +1143,14 @@ let apart =
           }: Mod.t,
         );
       | ModType(tp, def) =>
-        let (below, inside, tp) = declaration(~member, scope, tp);
+        let (below, inside, tp) =
+          declaration(
+            ~member,
+            ~future,
+            ~previous=TPat.in_previous_scope(tp, def),
+            scope,
+            tp,
+          );
         let below = constructors(below, member, def);
         (
           below,

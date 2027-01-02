@@ -90,10 +90,15 @@ type t =
     use_mode: option(Operators.mode), // None if elaboration has already occurred
     entries: list(entry),
     size: int,
+    /* Names declared by surrounding modules and signatures, for the hint
+       at an unbound type name. These introduce no bindings. */
+    type_items: list(string),
   };
 
 /* Entries are newest first. The use mode is absent after elaboration. */
 let of_entries: (~use_mode: option(Operators.mode)=?, list(entry)) => t;
+let with_type_items: (t, list(string)) => t;
+let at_type_item: (t, string) => t;
 let empty: t;
 let empty_pre_elaboration: t;
 let empty_post_elaboration: t;

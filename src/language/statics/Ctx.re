@@ -120,13 +120,15 @@ type names = {
 type t = {
   use_mode: option(Operators.mode), // None if elaboration has already occurred
   entries: list(entry), // the newest first
-  size: int // how many entries
+  size: int, // how many entries
+  type_items: list(string),
 };
 
 let empty: t = {
   use_mode: None,
   entries: [],
   size: 0,
+  type_items: [],
 };
 
 let extend = (ctx: t, entry): t => {
@@ -139,6 +141,7 @@ let of_entries = (~use_mode=None, entries: list(entry)): t => {
   use_mode,
   entries,
   size: List.length(entries),
+  type_items: [],
 };
 
 let no_names: names = {
@@ -636,7 +639,14 @@ let retail = (~from: t, ~onto: t): (t => option(t)) => {
         r;
       };
     };
-  ctx => Option.map(go(ctx.entries), ~f=set_use_mode(_, ctx.use_mode));
+  ctx =>
+    Option.map(go(ctx.entries), ~f=rebuilt =>
+      {
+        ...ctx,
+        entries: rebuilt.entries,
+        size: rebuilt.size,
+      }
+    );
 };
 
 let is_alias = (ctx: t, name: TyVar.t): bool =>
@@ -869,6 +879,23 @@ let is_base_typ = (x: TyVar.t): bool =>
   Option.exists(TyVar.as_written(x), ~f=name =>
     List.mem(Token.base_typs, name, ~equal=String.equal)
   );
+
+/* A free type name in the items can only be one of these if it is
+   declared further down. This is for the diagnostic alone. */
+let with_type_items = (ctx, names) =>
+  switch (names) {
+  | [] => ctx
+  | [_, ..._] => {
+      ...ctx,
+      type_items: names @ ctx.type_items,
+    }
+  };
+
+let at_type_item = (ctx, name) => {
+  ...ctx,
+  type_items:
+    List.filter(ctx.type_items, ~f=other => !String.equal(name, other)),
+};
 
 let empty_pre_elaboration =
   set_use_mode(empty, Some(Operators.default_mode));

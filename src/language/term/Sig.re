@@ -135,6 +135,7 @@ let read_item = (item: t): reading =>
   switch (item.term) {
   | SigLet(p) => read_name(name_in_pat(p))
   | SigModule(mp) => read_name(name_in_mpat(mp))
+  | SigType({ term: Nonrec({ term: Var(name), _ }), _ }, Some(ty))
   | SigType({ term: Var(name), _ }, Some(ty)) =>
     Member(TypeManifest(TyVar.written(name), ty))
   | SigType(tp, None) =>
@@ -198,6 +199,7 @@ let rec has_hole_head = (tp: TermBase.TPat.t): bool =>
   switch (tp.term) {
   | EmptyHole
   | MultiHole(_) => true
+  | Nonrec(inner)
   | Parens(inner) => has_hole_head(inner)
   | Param(head, _) => has_hole_head(head)
   | Var(_)
@@ -609,30 +611,50 @@ let lookup = {
 
 /* Force only the declarations a lookup needs. Reading Next in
    { module Next : R; type U = ... Next.U ... } must not ask for U.
-   The index of an item limits its view to the prefix before it. */
+   A recursive equation stays folded where it is already being read. */
 type prefix = {
   items: Lazy.t(list(t)),
   lookup: Grammar.member_root => meaning,
 };
-let read_in_order = (items, ~f) => {
+let read_in_order = (~recursive=(~busy as _, _) => None, items, ~f) => {
   let table = Index.create(List.length(items));
   let read = (before, k) =>
     switch (Index.find_opt(table, k)) {
-    | Some((pos, m)) when pos < before => Lazy.force(m)
-    | _ => Missing
+    | Some((pos, reading, m)) =>
+      switch (k) {
+      | Grammar.TypeRoot(label) when pos >= before || reading^ =>
+        switch (recursive(~busy=reading^, label)) {
+        | Some(answer) => answer
+        | None => reading^ ? Missing : Lazy.force(m)
+        }
+      | ValueRoot(_) when pos >= before || reading^ => Missing
+      | TypeRoot(_)
+      | ValueRoot(_) => Lazy.force(m)
+      }
+    | None => Missing
     };
   let each =
     List.mapi(
       items,
       ~f=(pos, item) => {
-        let result = lazy(f(read(pos), item));
+        let reading = ref(false);
+        let result =
+          lazy(
+            {
+              reading := true;
+              Exn.protect(
+                ~f=() => f(read(pos), item),
+                ~finally=() => reading := false,
+              );
+            }
+          );
         Option.iter(
           member_of_item(item),
           ~f=m => {
             let k = key(m);
             if (!Index.mem(table, k)) {
               let m = lazy(meaning(member_of_item(Lazy.force(result))));
-              Index.add(table, k, (pos, m));
+              Index.add(table, k, (pos, reading, m));
             };
           },
         );
