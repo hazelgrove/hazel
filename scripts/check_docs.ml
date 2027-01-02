@@ -993,11 +993,26 @@ let parse_node_token raw =
       (id, Some libs)
   | None -> (s, None)
 
-let split_arrow line =
+let split_arrows line =
   let n = String.length line in
   let arrows = [ "-->"; "-.->"; "==>"; "->" ] in
-  let rec find i =
+  let skip_edge_label j =
+    let rec skip_sp k =
+      if k < n && (line.[k] = ' ' || line.[k] = '\t') then skip_sp (k + 1)
+      else k
+    in
+    let k = skip_sp j in
+    if k < n && line.[k] = '|' then
+      match String.index_from_opt line (k + 1) '|' with
+      | Some stop -> stop + 1
+      | None -> k
+    else k
+  in
+  let rec find_arrow i in_bracket =
     if i >= n then None
+    else if line.[i] = '[' then find_arrow (i + 1) true
+    else if line.[i] = ']' then find_arrow (i + 1) false
+    else if in_bracket then find_arrow (i + 1) true
     else
       match
         List.find_opt
@@ -1006,24 +1021,24 @@ let split_arrow line =
             i + k <= n && String.sub line i k = a)
           arrows
       with
-      | Some a ->
-          let lhs = String.sub line 0 i in
-          let after = i + String.length a in
-          let rhs_raw = String.trim (String.sub line after (n - after)) in
-          (* Strip optional Mermaid edge label |...| *)
-          let rhs =
-            if starts_with ~prefix:"|" rhs_raw then
-              match String.index_from_opt rhs_raw 1 '|' with
-              | Some stop ->
-                  String.sub rhs_raw (stop + 1)
-                    (String.length rhs_raw - stop - 1)
-              | None -> rhs_raw
-            else rhs_raw
-          in
-          Some (lhs, rhs)
-      | None -> find (i + 1)
+      | Some a -> Some (i, i + String.length a)
+      | None -> find_arrow (i + 1) false
   in
-  find 0
+  let rec split acc start =
+    match find_arrow start false with
+    | None -> List.rev (String.sub line start (n - start) :: acc)
+    | Some (pos, after) ->
+        let seg = String.sub line start (pos - start) in
+        split (seg :: acc) (skip_edge_label after)
+  in
+  match split [] 0 with
+  | [] | [ _ ] -> []
+  | parts ->
+      let rec pairs acc = function
+        | a :: (b :: _ as tl) -> pairs ((a, b) :: acc) tl
+        | [] | [ _ ] -> List.rev acc
+      in
+      pairs [] parts
 
 let is_diagram_header s =
   let has_kw kw =
@@ -1033,7 +1048,7 @@ let is_diagram_header s =
        let c = s.[String.length kw] in
        c = ' ' || c = '\t'
   in
-  split_arrow s = None && (has_kw "flowchart" || has_kw "graph")
+  split_arrows s = [] && (has_kw "flowchart" || has_kw "graph")
 
 let is_mermaid_id s =
   let n = String.length s in
@@ -1073,19 +1088,22 @@ let extract_first_mermaid_diagram lines =
           && (not (starts_with ~prefix:"%%" trimmed))
           && not (is_diagram_header trimmed)
         then
-          match split_arrow trimmed with
-          | Some (lhs, rhs) ->
-              let src_id, src_lbl = parse_node_token lhs in
-              let dst_id, dst_lbl = parse_node_token rhs in
-              Option.iter
-                (fun ls -> labels := StringMap.add src_id ls !labels)
-                src_lbl;
-              Option.iter
-                (fun ls -> labels := StringMap.add dst_id ls !labels)
-                dst_lbl;
-              if src_id <> "" && dst_id <> "" then
-                arrows := { lineno; src_id; dst_id } :: !arrows
-          | None ->
+          match split_arrows trimmed with
+          | _ :: _ as edges ->
+              List.iter
+                (fun (lhs, rhs) ->
+                  let src_id, src_lbl = parse_node_token lhs in
+                  let dst_id, dst_lbl = parse_node_token rhs in
+                  Option.iter
+                    (fun ls -> labels := StringMap.add src_id ls !labels)
+                    src_lbl;
+                  Option.iter
+                    (fun ls -> labels := StringMap.add dst_id ls !labels)
+                    dst_lbl;
+                  if src_id <> "" && dst_id <> "" then
+                    arrows := { lineno; src_id; dst_id } :: !arrows)
+                edges
+          | [] ->
               let id, lbl = parse_node_token trimmed in
               if is_mermaid_id id && id <> "end" then (
                 standalone := (lineno, id) :: !standalone;

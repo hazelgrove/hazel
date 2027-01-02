@@ -271,6 +271,17 @@ Library names starting with `graph` and hyphenated Mermaid IDs are preserved.
   $ rmdir src/graph_utils
   $ sed -e 's/util --> language/my-node["util"]\n  my-node --> language/' overview.md.bak > docs/overview.md
   $ ./check_docs.exe .
+  $ cat > docs/overview.md <<'EOF'
+  > # Overview
+  > ```mermaid
+  > flowchart LR
+  >   util -->|uses| language --> slides["slides_a / slides_b"] --> web --> CLI
+  > ```
+  > Dirs: `src/util`, `src/language`, `src/slides_a`, `src/slides_b`, `src/web`,
+  > `src/CLI`, `src/ppx_fuse_fun`.
+  > Docs: [topic.md](topic.md).
+  > EOF
+  $ ./check_docs.exe .
   $ mv overview.md.bak docs/overview.md
 
 A destination can start on the next line, and quoting preserves both targets
