@@ -863,20 +863,17 @@ let fast_paste_blocker =
    caret's neighbours. Only direct targets can move here. Wrapping one
    preserves its root and all pins inside it. Keep the right siblings on
    the right even when several pieces on the left become one. */
-let group_pasted_targets = (~root, targets, z) =>
-  switch (targets) {
-  | [] => z
-  | _ =>
-    let settled = Zipper.remold_regrout(Left, z, ~root);
-    let (l, r) = settled.relatives.siblings;
-    switch (FastParse.group_targets(~sort=Sort.Exp, targets, l @ r)) {
-    | None => z
-    | Some(seg) =>
-      let siblings = List.split_n(seg, List.length(seg) - List.length(r));
-      Zipper.update_siblings(_ => siblings, settled)
-      |> Zipper.remold_regrout(Left, ~root);
-    };
+let group_pasted_targets = (~root, targets, z) => {
+  let settled = Zipper.remold_regrout(Left, z, ~root);
+  let (l, r) = settled.relatives.siblings;
+  switch (FastParse.group_targets(~sort=Sort.Exp, targets, l @ r)) {
+  | None => z
+  | Some(seg) =>
+    let siblings = List.split_n(seg, List.length(seg) - List.length(r));
+    Zipper.update_siblings(_ => siblings, settled)
+    |> Zipper.remold_regrout(Left, ~root);
   };
+};
 
 /* Fast paste: Menhir zip of the clipboard spliced at the caret.
    A failed attempt costs ~1ms, and a hit turns the worst paste case (a
@@ -908,7 +905,7 @@ let fast_paste =
         let z =
           switch (targets) {
           | [] => z
-          | _ => group_pasted_targets(~root, targets, z)
+          | [_, ..._] => group_pasted_targets(~root, targets, z)
           };
         Ok(Triggers.apply_refractors(refractors, z));
       }
