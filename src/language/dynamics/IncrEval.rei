@@ -86,7 +86,8 @@ let set_outbox_current:
   (~id: Util.Id.t, ~state: 'state, outbox('state)) => outbox('state);
 let add_stream: (t('state), t('state)) => t('state);
 let merge_outbox: (outbox('state), outbox('state)) => outbox('state);
-/* Add an entry reused in `scope`, and those of all in it, from `prev`. */
+/* Add an entry reused in `scope`, and those of all in it, from `prev`,
+   returning the rebased root entry alongside the updated cache. */
 let keep_entries:
   (
     ~id: Util.Id.t,
@@ -95,7 +96,7 @@ let keep_entries:
     entry('state),
     t('state)
   ) =>
-  t('state);
+  (entry('state), t('state));
 let visible_ids: (~finished: t('state), t('state)) => list(Util.Id.t);
 let frozen_ids: t('state) => list(Util.Id.t);
 /* Whether two reuse maps bind the same names in the same way. */

@@ -376,17 +376,9 @@ let rec evaluate =
         )
       ) {
       | Some(entry) =>
-        // Evaluation cache hit: reuse previous result
-        switch (outbox) {
-        | Some(outbox) =>
-          outbox := IncrEval.add_outbox_reused(expr_id, entry, outbox^)
-        | None => ()
-        };
-        state := EvaluatorState.append(state^, entry.state);
-        update_outbox_current(state^);
-        // Add the entry to the next incremental evaluation cache, with those
-        // for all descendants skipped by this hit
-        cache :=
+        // Evaluation cache hit: reuse previous result and rebase its entries
+        // onto the current scope for both cache and streaming outbox
+        let (entry, next_cache) =
           IncrEval.keep_entries(
             ~id=expr_id,
             ~scope=reuse_map,
@@ -394,6 +386,14 @@ let rec evaluate =
             entry,
             cache^,
           );
+        cache := next_cache;
+        switch (outbox) {
+        | Some(outbox) =>
+          outbox := IncrEval.add_outbox_reused(expr_id, entry, outbox^)
+        | None => ()
+        };
+        state := EvaluatorState.append(state^, entry.state);
+        update_outbox_current(state^);
         Trampoline.return(entry.value);
       | None =>
         // Evaluation cache miss: evaluate the expression from scratch

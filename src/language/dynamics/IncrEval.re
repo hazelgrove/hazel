@@ -251,13 +251,14 @@ let keep_entries =
       entry: entry('state),
       incr: t('state),
     )
-    : t('state) => {
+    : (entry('state), t('state)) => {
   let rebase = rebase(~from=entry.prev_dependencies.scope, ~into=scope);
   let rebased = entry => {
     ...entry,
     prev_dependencies: rebase(entry.prev_dependencies),
   };
-  let acc = ref(add_reused(root_id, rebased(entry), incr));
+  let root = rebased(entry);
+  let acc = ref(add_reused(root_id, root, incr));
   /* A module item can start a cached suffix. */
   let copy = (continue, e: IdTagged.t(_)) => {
     let sub_id = IdTagged.rep_id(e);
@@ -272,7 +273,7 @@ let keep_entries =
   };
   let _ =
     TermBase.Exp.map_term(~f_exp=copy, ~f_mod=copy, entry.prev_program_term);
-  acc^;
+  (root, acc^);
 };
 
 /* An entry covers the program below it, including expressions without an
