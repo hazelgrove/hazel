@@ -4103,6 +4103,26 @@ let dependent_results =
           );
         },
       ),
+      Alcotest.test_case(
+        "joining a parameterless branch before parameterized ones",
+        `Quick,
+        () => {
+          let mk = (b1, b2, b3) =>
+            decl_a0
+            ++ fmt("module B : %s = %s in ", sig0, mod0)
+            ++ fmt(
+                 "let f = case 1 | 1 => (%s) | 2 => (%s) | _ => (%s) end in let (_, m) = f(B) in B.read(m.x)",
+                 b1,
+                 b2,
+                 b3,
+               );
+          let hole_branch = fmt("fun (p:%s) -> (A, ?)", sig0);
+          let q_branch = fmt("fun (q:%s) -> (A, q)", sig0);
+          let r_branch = fmt("fun (r:%s) -> (A, r)", sig0);
+          ignore(Laws.clean(mk(hole_branch, q_branch, r_branch)));
+          ignore(Laws.clean(mk(q_branch, r_branch, hole_branch)));
+        },
+      ),
     ],
     results(
       "a call has the type of its body at any equal path",

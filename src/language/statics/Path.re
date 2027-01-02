@@ -821,18 +821,39 @@ let rec join =
     Option.all(List.map(ks, ~f=(k: Known.t) => k.at))
     |> Option.bind(~f=joined(ctx));
   let each = part => List.map(ks, ~f=part);
-  /* By the first that knows of its parts. What another does not know, or knows of a
-     thing of another form, is nothing. */
-  let made: Known.t =
-    switch (
+  /* By the first that knows of its parts, preferring a parameterized
+     result over an unparameterized one so later branches still rename
+     their parameter into scope. What another does not know, or knows of
+     a thing of another form, is nothing. */
+  let first_parts =
+    List.find_map(ks, ~f=(k: Known.t) =>
+      switch (k.parts) {
+      | Nothing => None
+      | (Entries(_) | Members(_) | Result(_) | Elements(_)) as parts =>
+        Some(parts)
+      }
+    );
+  let parts =
+    switch (first_parts) {
+    | Some(Result(None, _)) =>
       List.find_map(ks, ~f=(k: Known.t) =>
         switch (k.parts) {
+        | Result(Some(_), _) as parts => Some(parts)
+        | Result(None, _)
+        | Entries(_)
+        | Members(_)
+        | Elements(_)
         | Nothing => None
-        | (Entries(_) | Members(_) | Result(_) | Elements(_)) as parts =>
-          Some(parts)
         }
       )
-    ) {
+      |> Option.first_some(_, first_parts)
+    | Some(
+        Result(Some(_), _) | Entries(_) | Members(_) | Elements(_) | Nothing,
+      )
+    | None => first_parts
+    };
+  let made: Known.t =
+    switch (parts) {
     | Some((Entries(_) | Result(_) | Elements(_)) as parts) =>
       own_parts(ctx, typ, parts, ~f=(ctx, ty, part) =>
         join(~joining, ~branching?, ctx, ty, each(part))
