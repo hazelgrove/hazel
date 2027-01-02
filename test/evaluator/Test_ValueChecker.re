@@ -39,12 +39,7 @@ let has_closure =
   );
 
 let probe_all = exp => {
-  let probes: probes = {
-    all: true,
-    own: [],
-  };
-  let (info, elab) = statics_with_probes(~check_entries=false, probes, exp);
-  let eval_info = eval_info_with_probes(probes, exp, info);
+  let (eval_info, elab) = prepare_with_all_probes(exp);
   Evaluator.evaluate_and_limit(
     ~step_limit=2000,
     ~eval_info,

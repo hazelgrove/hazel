@@ -696,7 +696,8 @@ module Transition = (EV: EV_MODE) => {
             FixF(dp, d1, Some(env)) |> rewrap,
             Some(env),
           )
-        | (Some(_), _)
+        | (Some(_), `Environment)
+        | (Some(_), `Substitution)
         | (None, `Substitution) => (d, fix_env)
         };
       /* `fix (p : T) -> d1` is of type T, so its names are what a `let` of p
@@ -827,11 +828,14 @@ module Transition = (EV: EV_MODE) => {
           | Constructor(name, _) =>
             let own = DHExp.constructor_type(generated(TypAp(ctor, tau)));
             generated(Constructor(name, Some(own))) |> specialize(ctor);
+          /* cast_constructor found a polymorphic constructor type.
+             Only a bare Constructor has a name to specialize here.
+             For any indirect form, TypAp carries the specialization
+             that DHExp.constructor_type reads. */
           | _ => generated(TypAp(ctor, tau))
           };
         let cast = ((tp, body), value) => {
-          let (binders, args) = DHExp.type_args(tp, tau);
-          let ty = Typ.subst_many(args, binders, body);
+          let ty = DHExp.instantiate_type(tp, tau, body);
           Ascriptions.transition_multiple(generated(Asc(value, ty)));
         };
         Step({
@@ -848,12 +852,11 @@ module Transition = (EV: EV_MODE) => {
            enclosing `TypAp`'s id (`rewrap`, not `fresh`) so probes on
            constructors (both implicit `None` and explicit `None@<Int>`)
            preserve their identity through specialization. */
-        let (binders, args) = DHExp.type_args(tpat, tau);
         Step({
           expr:
             Constructor(
               name,
-              Some(Some(Typ.subst_many(args, binders, body))),
+              Some(Some(DHExp.instantiate_type(tpat, tau, body))),
             )
             |> rewrap
             |> specialize(d'),
@@ -861,7 +864,7 @@ module Transition = (EV: EV_MODE) => {
           kind: typ_fun_ap(tpat),
           is_value: true,
           at: None,
-        });
+        })
       /* Only a polymorphic constructor is specialized in place; anything else
          must be a type function, which the unboxing below checks. */
       | (None, _) =>
@@ -1062,7 +1065,11 @@ module Transition = (EV: EV_MODE) => {
           | None => (Indet, arg, false)
           | Some(arg) => (apply(arg), arg, true)
           }
-        | rule => (rule, arg, false)
+        | (Step(_) | ModuleStep(_) | Constructor | Value) as rule => (
+            rule,
+            arg,
+            false,
+          )
         };
       switch (applied) {
       | Step(step) when !List.is_empty(results) =>
@@ -1084,7 +1091,9 @@ module Transition = (EV: EV_MODE) => {
           expr:
             List.fold(
               results,
-              ~init=rewrap(Ap(dir, fn, arg)),
+              /* A result cast can bury this call inside data that runs
+                 again. Only the source call owns its probe. */
+              ~init=generated(Ap(dir, fn, arg)),
               ~f=Ascriptions.cast,
             ),
           side_effects: [],

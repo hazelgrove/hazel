@@ -244,7 +244,10 @@ let rec cast_constructor = d =>
     let* (ctor, tp, inner) =
       switch (DHExp.constructor_type(d)) {
       | Some({ term: Poly(tp, _), _ }) => Some((d, tp, []))
-      | _ =>
+      /* Only Poly supplies binders. A term with its own constructor
+         type cannot be an intervening cast. */
+      | Some(_) => None
+      | None =>
         let+ (ctor, tp, body, rest) = cast_constructor(d);
         (ctor, tp, [(tp, body), ...rest]);
       };

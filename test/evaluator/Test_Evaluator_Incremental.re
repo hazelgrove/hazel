@@ -3181,6 +3181,8 @@ let test_edited_outer_cast = () =>
           true,
           directly_reused(Exp.rep_id(inner), cache),
         )
+      /* Only this fixture shape identifies the operand whose reuse
+         we must check. Any other parse invalidates the test. */
       | _ => fail("expected an ascribed second component")
       };
     },

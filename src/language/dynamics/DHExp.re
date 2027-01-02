@@ -262,6 +262,11 @@ let type_args = (tpat: TPat.t, tau: Typ.t): (list(TPat.t), list(Typ.t)) => {
   );
 };
 
+let instantiate_type = (tpat, tau, body) => {
+  let (binders, args) = type_args(tpat, tau);
+  Typ.subst_many(args, binders, body);
+};
+
 /* The type that a constructor has by itself, at type arguments or not; None for
    any other term. */
 let rec constructor_type = (d: t): option(Typ.t) =>
@@ -270,8 +275,7 @@ let rec constructor_type = (d: t): option(Typ.t) =>
   | TypAp(d, tau) =>
     switch (constructor_type(d)) {
     | Some({ term: Poly(tpat, body), _ }) =>
-      let (binders, args) = type_args(tpat, tau);
-      Some(Typ.subst_many(args, binders, body));
+      Some(instantiate_type(tpat, tau, body))
     /* It takes no type. */
     | Some(_)
     | None => None

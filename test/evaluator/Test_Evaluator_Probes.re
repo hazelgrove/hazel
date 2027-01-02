@@ -823,10 +823,8 @@ in ^^probe(t)|},
     {|^^probe(1; 2) : Int|},
     [(0, ["2"])],
   ),
-  /* Ascription distribution through typed function must preserve probe
-   * Projector ID. Without fast_copy, the Projector case in
-   * Ascriptions.transition gives the probe wrapper a fresh ID,
-   * losing the probe target and producing zero samples. */
+  /* A probe inside a typed function observes the body before the
+     function's result cast applies. */
   probe_line_test(
     "Probe on let in typed function body",
     {|let f: ? -> Bool = fun _ -> ^^probe(let _ = 1 in true)
@@ -839,9 +837,6 @@ in f(4)|},
 in f(4)|},
     [(0, ["2"])],
   ),
-  /* Ascription distribution through ConstructorAp must preserve probe ID.
-   * Without fast_copy, the ConstructorAp case in Ascriptions.transition
-   * creates a fresh Ap ID, losing the probe target. */
   probe_line_test(
     "Probe on constructor Ap in typed function body",
     {|type R = Ok(Int) + Err(String) in
@@ -856,19 +851,14 @@ let f: Int -> R = fun _ -> ^^probe(Err("bad"))
 in f(0)|},
     [(1, ["Err(\"bad\")"])],
   ),
-  /* ListConcat ascription distribution must preserve probe ID.
-   * Without fast_copy, the ListConcat case creates a fresh ID. */
   probe_line_test(
     "Probe on list concat in typed function body",
     {|let f: [Int] -> [Int] = fun xs -> ^^probe(xs @ [0])
 in f([1, 2])|},
     [(0, ["[1, 2, 0]"])],
   ),
-  /* A chain of ascriptions collapses pairwise, by meet, before its operand
-   * evaluates, and each collapsed node keeps the inner ascription's ID so that
-   * every level still has a span opened for it. Every level ascribes the same
-   * value, so every probe reads it, however deep the chain. The probes share
-   * the innermost term's extremes, hence one line and one value per level. */
+  /* Each ascription observes its finished operand. These probes share
+     the innermost term's extremes, hence one line and one value per level. */
   probe_line_test(
     "Probes on every level of a deep unknown ascription chain",
     {|^^probe(^^probe(^^probe(^^probe(^^probe((3 * 7) : ?) : ?) : ?) : ?) : ?)|},
@@ -906,6 +896,21 @@ in f([1, 2])|},
  *    compound elements at a deeper call_stack */
 let duplicate_prevention_tests = [
   probe_line_test(
+    "A partial application consumes a stuck cast call once",
+    {|let h : Int -> Int = ? in
+let take = fun (x : Int, y : Int) -> y in
+let g : Int -> Int = take(0, _) in
+g(^^probe(h(1)))|},
+    [(3, ["?(1)"])],
+  ),
+  probe_line_test(
+    "A tuple builtin consumes a stuck cast call once",
+    {|let h : Int -> Int = ? in
+let fields = fun r -> to_lvs(r) in
+fields((a = ^^probe(h(1)), b = 2))|},
+    [(2, ["?(1)"])],
+  ),
+  probe_line_test(
     "A partial application consumes its argument once",
     {|let take = fun (x : Int, y : Int) -> y in
 let g : Int -> Int = take(0, _) in
@@ -927,9 +932,7 @@ fields((a = ^^probe(1), b = 2))|},
 b = ^^probe(2)) in x.a|},
     [(0, ["1"]), (1, ["2"])],
   ),
-  /* Typed identity function with labeled tuple.
-   * Without Asc distribution dedup, each field gets a duplicate sample
-   * at the function's call_stack when the ascription distributes. */
+  /* Casting the tuple in a typed identity must not visit its fields again. */
   probe_line_test(
     "Probed labeled tuple through typed identity",
     {|let x = (a = ^^probe(1),
@@ -961,7 +964,7 @@ f((a = ?, b = ^^probe(1)))|},
 f([?, ^^probe(1)])|},
     [(1, ["1"])],
   ),
-  /* Chained typed functions: value passes through two Asc distributions */
+  /* Both typed functions consume the same tuple. */
   probe_line_test(
     "Probed tuple through two chained typed functions",
     {|let x = (^^probe(1),
