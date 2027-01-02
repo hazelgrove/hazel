@@ -84,7 +84,7 @@ module Update = {
         historic: false,
         jump: false,
         is_edit: moved.is_edit || page.is_edit,
-        scroll: Always,
+        scroll: Jump,
         model: {
           ...model,
           current: moved.model,
