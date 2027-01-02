@@ -1022,11 +1022,7 @@ let read_finished =
   let index = ref(-1);
   let after = (place: Form.Expansion.place, t: Tile.t) => {
     ...place,
-    /* A complete non-derivation form (e.g. `{...}`) inside a derivation
-       returns to the enclosing derivation sort, matching Segment.remold_template. */
-    local:
-      Sort.is_drv(place.parent) && !Sort.is_drv(t.sort)
-        ? place.parent : Segment.next_sort(place.local, t),
+    local: Segment.next_sort(place.local, t),
   };
   /* How often each delimiter is in `waiting`, which can be as long as the text */
   let awaited = Hashtbl.create((module String));

@@ -2910,16 +2910,41 @@ let settle_reading =
       settle_from(~keep, ~keep_forms, ~in_case, [p, ...pre], before, tl, s);
     | ([_, ..._], _) =>
       let level = lazy(List.rev_append(pre, seg));
-      let inside = (p: Piece.t) =>
+      let inside = (~before_remold: Piece.t, p: Piece.t) =>
         switch (p) {
         | Tile({ children: [_, ..._], _ } as t) =>
           let known = Lazy.force(known);
+          let old_sorts =
+            switch (before_remold) {
+            | Tile(t0)
+                when List.length(t0.children) == List.length(t.children) =>
+              Some(List.map(children(t0), ~f=((_, (_, s0))) => s0))
+            | Tile(_)
+            | Projector(_)
+            | Grout(_)
+            | Secondary(_) => None
+            };
           Piece.Tile({
             ...t,
             children:
-              List.map(
+              List.mapi(
                 children(t),
-                ~f=((key, (child, s))) => {
+                ~f=(i, (key, (child, s))) => {
+                  let child =
+                    switch (old_sorts) {
+                    | Some(ss) =>
+                      recut_operators(
+                        !keep
+                        && !
+                             Bool.equal(
+                               Sort.is_drv(List.nth_exn(ss, i)),
+                               Sort.is_drv(s),
+                             ),
+                        child,
+                        s,
+                      )
+                    | None => child
+                    };
                   let child =
                     go(
                       ~was=Hashtbl.find(known, key),
@@ -2946,19 +2971,21 @@ let settle_reading =
       /* An enclosing delimiter can change what its children open.
          Settle the children at the sort of the remolded parent, so
          that a temporary sort cannot take their delimiters first. */
-      let prefix = label @ changed;
+      let prefix_before = label @ changed;
       let (prefix, tail) =
         List.split_n(
-          remold_after(pre, prefix @ same, s),
-          List.length(prefix),
+          remold_after(pre, prefix_before @ same, s),
+          List.length(prefix_before),
         );
       let seg =
-        List.map(prefix, ~f=inside)
+        List.map2_exn(prefix_before, prefix, ~f=(p, q) =>
+          inside(~before_remold=p, q)
+        )
         @ List.map2_exn(same, tail, ~f=(p, q) =>
             switch (p, q) {
             | (Tile(t), Tile(u))
                 when Poly.equal(t.form, u.form) && Sort.equal(t.sort, u.sort) => q
-            | _ => inside(q)
+            | _ => inside(~before_remold=p, q)
             }
           );
       /* Completion can move signature items into a module body. A
