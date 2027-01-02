@@ -560,6 +560,7 @@ let tests = (
         let valid_seg = Zipper.unselect_and_zip(valid_z);
         let (_, kept_seg, kept_changed) =
           ProjectorPerform.revalidate_projectors_in_segment(
+            ~elaborated=CachedStatics.empty.elaborated,
             valid_z,
             valid_seg,
           );
@@ -594,6 +595,7 @@ let tests = (
         let z0 = ZipperBase.add_manual(bad_child.id, Probe, parse("1"));
         let (z1, cleaned, changed) =
           ProjectorPerform.revalidate_projectors_in_segment(
+            ~elaborated=CachedStatics.empty.elaborated,
             z0,
             [Projector(outer)],
           );

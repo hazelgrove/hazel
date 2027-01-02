@@ -72,5 +72,5 @@ let try_remove_syntax_projector:
 let can_show:
   (ProjectorCore.Kind.t, Base.segment, ~elaborated: Language.Exp.t) => bool;
 let revalidate_projectors_in_segment:
-  (~elaborated: Language.Exp.t=?, Zipper.t, Base.segment) =>
+  (~elaborated: Language.Exp.t, Zipper.t, Base.segment) =>
   (Zipper.t, Base.segment, bool);

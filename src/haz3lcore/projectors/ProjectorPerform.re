@@ -311,11 +311,7 @@ let migrate_to_operand = (z, id, inner) =>
 /* Check children first. Keep the model and id of a surviving projector
    even when a child had to come off. */
 let revalidate_projectors_in_segment =
-    (
-      ~elaborated=CachedStatics.empty.elaborated,
-      z: Zipper.t,
-      seg: Base.segment,
-    ) => {
+    (~elaborated: Language.Exp.t, z: Zipper.t, seg: Base.segment) => {
   let current = ref(z);
   let rec clean = (seg: Base.segment) => {
     let result = List.concat_map(seg, ~f=clean_piece);
