@@ -49,6 +49,8 @@ type problem_context = {
 /* `id`, or its nearest ancestor present in `measured`. */
 let nearest_measured_id = ErrorSites.located;
 
+let line_index = PhysMemo.create();
+
 let make_problem_context =
     (
       ~display_warnings: bool,
@@ -59,7 +61,11 @@ let make_problem_context =
   let measured = syntax.measured;
   /* Build row→display-line mapping: skip empty rows added by projectors */
   let row_to_line = {
-    let mapping = Array.of_list(Measured.line_numbers(measured));
+    let numbers = Measured.line_numbers(measured);
+    let mapping =
+      PhysMemo.find_or_add(line_index, numbers, ~compute=() =>
+        Array.of_list(numbers)
+      );
     let num_rows = Array.length(mapping);
     row => row >= 0 && row < num_rows ? mapping[row] : None;
   };

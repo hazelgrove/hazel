@@ -79,7 +79,15 @@ module Shards = {
    same bytes and avoids a hash callback on each position. */
 module Places = Stdlib.Hashtbl;
 
+/* Projector continuations are the only rows with no number. Record them
+   when appending the rows, in the same reverse order as piece_rows. */
+type numbering = {
+  count: int,
+  skipped: list(int),
+};
+
 type local = {
+  numbering,
   tiles: Places.t(Id.t, Shards.t),
   grout: Places.t(Id.t, measurement),
   secondary: Places.t(Id.t, measurement),
@@ -89,6 +97,10 @@ type local = {
 };
 
 let empty_local = () => {
+  numbering: {
+    count: 0,
+    skipped: [],
+  },
   tiles: Places.create(1),
   grout: Places.create(1),
   secondary: Places.create(1),
@@ -137,18 +149,21 @@ let rec add_n_rows =
     |> add_row(origin.row + n - 1, shape)
   };
 
-let add_piece_row = (_row: int, seg: list(Piece.t), map) => {
-  ...map,
-  piece_rows: [seg, ...map.piece_rows],
-};
-
-let add_empty_piece_rows = map => {
-  ...map,
-  piece_rows: [[], ...map.piece_rows],
+let add_piece_row = (seg: list(Piece.t), map) => {
+  let { count, skipped } = map.numbering;
+  let skipped = List.is_empty(seg) ? [count, ...skipped] : skipped;
+  {
+    ...map,
+    numbering: {
+      count: count + 1,
+      skipped,
+    },
+    piece_rows: [seg, ...map.piece_rows],
+  };
 };
 
 let rec add_n_empty_piece_rows = (n: int, map) =>
-  n <= 0 ? map : add_n_empty_piece_rows(n - 1, add_empty_piece_rows(map));
+  n <= 0 ? map : add_n_empty_piece_rows(n - 1, add_piece_row([], map));
 
 /* Keep a whole measurement for the ordinary pass. In a program a run
    between two line breaks can instead own its own local measurements.
@@ -156,7 +171,6 @@ let rec add_n_empty_piece_rows = (n: int, map) =>
 type line = {
   pieces: Segment.t,
   local,
-  height: int,
 };
 
 type index = {
@@ -247,14 +261,20 @@ let position = (id, t, select) => {
 let secondary = (id, map) => position(id, map, m => m.secondary);
 let projector = (id, map) => position(id, map, m => m.projectors);
 
-let total_rows = (map: t): int => List.length(map.piece_rows);
+let numbering = (map: t) => map.index.outside.numbering;
+let total_rows = (map: t): int => numbering(map).count;
 
+/* The gutter and problem list share one numbering. No pieces are kept
+   by the result, even if all their spellings change on the next edit. */
+let numbers = PhysMemo.create();
 let line_numbers = (map: t): list(option(int)) =>
-  List.folding_map(List.rev(map.piece_rows), ~init=1, ~f=(line, pieces) =>
-    switch (pieces) {
-    | [] => (line, None)
-    | [_, ..._] => (line + 1, Some(line))
-    }
+  PhysMemo.find_or_add(numbers, numbering(map), ~compute=() =>
+    List.folding_map(List.rev(map.piece_rows), ~init=1, ~f=(line, pieces) =>
+      switch (pieces) {
+      | [] => (line, None)
+      | [_, ..._] => (line + 1, Some(line))
+      }
+    )
   );
 
 let find_shards = (~msg="", t: Tile.t, map) =>
@@ -486,7 +506,7 @@ let of_segment_inner =
           let map =
             acc.map
             |> add_n_rows(pos, shape, num_rows)
-            |> add_piece_row(pos.row, seg)
+            |> add_piece_row(seg)
             |> add_n_empty_piece_rows(num_rows - 1);
           add_lines(
             {
@@ -551,8 +571,7 @@ let of_segment_inner =
       let row_shape = shape_of_row_content_(acc.row_content, acc.pos.col);
       let (measure, map) =
         calc_with_shape(row_shape, acc.pos, acc.map, size);
-      let map =
-        add_piece_row(acc.pos.row, [Piece.Projector(pr), ...acc.seg], map);
+      let map = add_piece_row([Piece.Projector(pr), ...acc.seg], map);
       let map = add_n_empty_piece_rows(size.row - 1, map);
       {
         seg: [],
@@ -573,7 +592,6 @@ let of_segment_inner =
         calc_with_shape(row_shape, acc.pos, acc.map, size);
       let map =
         add_piece_row(
-          acc.pos.row,
           acc.seg @ [Piece.Secondary(Secondary.mk_newline(Id.mk()))],
           map,
         ); /* NOTE: These linebreaks don't actually occur in the surface syntax */
@@ -612,7 +630,6 @@ let of_segment_inner =
           let row_shape = shape_of_row_content_(acc.row_content, acc.pos.col);
           add_n_rows(acc.pos, row_shape, g, acc.map)
           |> add_piece_row(
-               acc.pos.row,
                acc.seg @ [Piece.Secondary(Secondary.mk_newline(Id.mk()))], /* NOTE: These linebreaks don't actually occur in the surface syntax */
                _,
              )
@@ -650,12 +667,18 @@ let of_segment_inner =
             line.local.rows,
             acc.map.rows,
           ),
+        numbering: {
+          count: acc.map.numbering.count + line.local.numbering.count,
+          skipped:
+            List.map(line.local.numbering.skipped, ~f=r => start + r)
+            @ acc.map.numbering.skipped,
+        },
         piece_rows: line.local.piece_rows @ acc.map.piece_rows,
       };
       let acc = {
         ...acc,
         map,
-        pos: Point.mk(~row=start + line.height, ~col=0),
+        pos: Point.mk(~row=start + line.local.numbering.count, ~col=0),
       };
       after_break(~top_level, acc, rest, take);
     }
@@ -733,7 +756,7 @@ let line_at = (seg, { index, _ }) =>
     )
   };
 let pieces = line => line.pieces;
-let line_height = line => line.height;
+let line_height = line => line.local.numbering.count;
 
 /* A read-only view can pass different shapes from the editor. */
 let for_display = ({ index, _ }, shapes, drawers) =>
@@ -857,7 +880,6 @@ let program = (~previous, seg, shapes, drawers) => {
           let line = {
             pieces,
             local,
-            height: List.length(local.piece_rows),
           };
           added := [(key, line), ...added^];
           (line, rest);
@@ -882,6 +904,13 @@ let program = (~previous, seg, shapes, drawers) => {
     };
   try({
     let outside = of_segment_inner(~take, seg, shapes, drawers);
+    let outside =
+      Poly.equal(outside.numbering, old.outside.numbering)
+        ? {
+          ...outside,
+          numbering: old.outside.numbering,
+        }
+        : outside;
     let owners = index_lines(old, places, retained^, added^);
     /* A few saved lines in a nested definition can leave most ids
        outside. In a chain of definitions the opposite is true. In

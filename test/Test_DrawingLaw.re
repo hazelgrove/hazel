@@ -10,7 +10,8 @@ let same_piece = (a, b) =>
 
 /* Every row has the same width, contents, position and line number. */
 let same_rows = (m: Measured.t, whole: Measured.t) =>
-  Measured.Rows.equal(Poly.equal, m.rows, whole.rows)
+  Int.equal(Measured.total_rows(m), List.length(whole.piece_rows))
+  && Measured.Rows.equal(Poly.equal, m.rows, whole.rows)
   && List.equal(List.equal(same_piece), m.piece_rows, whole.piece_rows)
   && Poly.equal(Measured.line_numbers(m), Measured.line_numbers(whole));
 
@@ -479,6 +480,45 @@ let pictures = (what, s: CachedSyntax.t, states, draw) => {
     Some(actual);
   };
   ignore(List.fold(states, ~init=None, ~f=step));
+};
+
+/* A change of spelling at the same caret row leaves all numbers alone. */
+let same_gutter = () => {
+  let model =
+    DrawingWork.model(
+      AtOnce.zipper("let a = 1 in\nlet b = 2 in\na + b"),
+      "2",
+    );
+  let before = Web.Page.Update.get_editor(model.current);
+  let changed = Test_Undo.apply(model, Edit.edit(Insert("3")));
+  let after = Web.Page.Update.get_editor(changed.current);
+  let z = after.editor.state.zipper;
+  let syntax =
+    CachedSyntax.calculate(
+      ~show_implicit_quantifiers=false,
+      z,
+      Id.Map.empty,
+      Id.Map.empty,
+      CachedSyntax.mark_old(before.editor.syntax),
+    );
+  let after = {
+    ...after,
+    editor: {
+      ...after.editor,
+      syntax,
+    },
+  };
+  require(
+    "edited the middle line",
+    String.is_substring(Test_Undo.text_of(changed), ~substring="23"),
+  );
+  let gutter = model =>
+    Web.LineNumbers.View.view(model, false, true) |> List.hd_exn;
+  let initial = gutter(before);
+  require(
+    "same numbering gives the same gutter",
+    phys_equal(initial, gutter(after)),
+  );
 };
 
 let recolour = () => {
@@ -1202,6 +1242,7 @@ let tests = (
     Alcotest.test_case("one mark with its ends reversed", `Quick, reversed),
     Alcotest.test_case("two ids exchange lines", `Quick, exchange),
     Alcotest.test_case("a mark belongs to this frame", `Quick, marks),
+    Alcotest.test_case("same numbering after a key", `Quick, same_gutter),
     Alcotest.test_case("the same line can change colour", `Quick, recolour),
     Alcotest.test_case("a nested separator changes sort", `Quick, separator),
     Alcotest.test_case(

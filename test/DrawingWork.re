@@ -106,6 +106,13 @@ let probes = (~globals: Globals.t, model: CodeEditable.Model.t, run) => {
 
 let count = (~prior=?, shape, n, label, m: History.Model.t, action) => {
   let globals = m.current.globals;
+  let globals = {
+    ...globals,
+    settings: {
+      ...globals.settings,
+      line_numbers: true,
+    },
+  };
   let draw = view(~globals);
   let initial = Page.Update.get_editor(m.current);
   let statics = Option.value(prior, ~default=initial.statics);
