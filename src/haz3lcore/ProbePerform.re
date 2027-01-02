@@ -811,7 +811,9 @@ let remove_probe =
           }
         );
       if (is_single_user_multi) {
-        rm_multi(~drill=false, ~syntax, ~info_map, id, z);
+        let z = rm_multi(~drill=false, ~syntax, ~info_map, id, z);
+        Id.Map.is_empty(z.refractors.multis.ids)
+          ? z : add_suppression([id], z);
       } else {
         z
         |> add_suppression([id])
