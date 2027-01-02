@@ -394,6 +394,40 @@ let test_truth_i_correct = () =>
     [],
   );
 
+/* The student sees which rule made the demand and what to check. */
+let mismatch_feedback = (rule, concl, prems, required, advice) => {
+  let failure = verify_rule(rule, concl, prems) |> List.hd_exn;
+  let globals = Web.Globals.Model.init(~settings=Web.Settings.Model.init, ());
+  let view =
+    Web.ExplainThis.view(
+      ~globals,
+      ~inject=_ => Ui_effect.Ignore,
+      ~explainThisModel=Web.ExplainThisModel.init,
+      {
+        cursor: None,
+        indicated: None,
+        deduction:
+          Some({
+            rule:
+              Some({
+                rule,
+                spec: RuleSpec.of_spec(rule),
+              }),
+            res: Incorrect(failure),
+          }),
+      },
+    );
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let node = H.unsafe_convert_exn(view);
+  let heading = H.select(node, ~selector=".section-title") |> List.hd_exn;
+  check(string, "plain heading", Rule.show(rule), H.inner_text(heading));
+  let shown = H.inner_text(node);
+  List.iter(
+    [Rule.show(rule) ++ " requires " ++ required, advice], ~f=substring =>
+    check(bool, shown, true, String.is_substring(shown, ~substring))
+  );
+};
+
 let test_truth_i_wrong_concl = () =>
   check_incorrect(
     ~msg="[] |- A cannot be derived by Truth_I",
@@ -1547,6 +1581,27 @@ let tests = (
       test_quoted_vars,
     ),
     /* rule verification */
+    test_case(
+      "a wrong conclusion or number of premises names the chosen rule",
+      `Quick,
+      () => {
+        let truth = d_entail(d_ctx([]), d_truth);
+        mismatch_feedback(
+          Truth_I,
+          d_entail(d_ctx([]), d_var("A")),
+          [],
+          "Truth here. You wrote A",
+          "Check the rule or the conclusion",
+        );
+        mismatch_feedback(
+          Truth_I,
+          truth,
+          [truth],
+          "0 premises",
+          "Check the rule or the premises",
+        );
+      },
+    ),
     test_case("Truth_I correct", `Quick, test_truth_i_correct),
     test_case("Truth_I wrong conclusion", `Quick, test_truth_i_wrong_concl),
     test_case("Truth_I extra premise", `Quick, test_truth_i_extra_premise),
