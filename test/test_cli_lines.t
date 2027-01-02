@@ -167,6 +167,10 @@ still occupies its exact columns in the file.
   [124]
   $ grep -E 'SLOW PARSE| --> ' errors
     --> -:1:23
+  $ printf '^^statics(^^probe()); ?a; x' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep -E 'SLOW PARSE| --> ' errors
+    --> -:1:27
 
 A pin discards an unused option. Its spelling still counts in the file,
 and must not undo the grouping correction on the earlier probe.

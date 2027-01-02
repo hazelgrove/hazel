@@ -1195,6 +1195,8 @@ let agree = [
       "let ^^probe(^^statics((a, b))) = x in a + b",
       "^^statics(^^probe()); x",
       "^^statics(^^probe( )); x",
+      "^^statics(^^probe()); ?a; x",
+      "^^probe(); ?a",
       "^^probe(); x",
       "^^probe( ); x",
     ],

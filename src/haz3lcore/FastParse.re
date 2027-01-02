@@ -108,13 +108,31 @@ let with_hole_tokens = (toks, term) => {
     if (!List.exists(toks, ~f=t => Token.is_llm_hole(t.text))) {
       Some(term);
     } else {
-      let holes =
-        List.filter_map(toks, ~f=t =>
-          Token.is_llm_hole(t.text)
-          || Token.is_explicit_hole(t.text)
-          || Token.is_implicit_hole_marker(t.text)
-            ? Some(t.text) : None
-        );
+      let rec collect_holes = (acc, toks: list(tok)) =>
+        switch (toks) {
+        | [] => List.rev(acc)
+        | [t, paren, ...rest]
+            when
+              Option.is_some(Token.of_projector_invoke(t.text))
+              && String.equal(paren.gap, "")
+              && String.equal(paren.text, "()") =>
+          collect_holes(["?", ...acc], rest)
+        | [t, open_p, close_p, ...rest]
+            when
+              Option.is_some(Token.of_projector_invoke(t.text))
+              && String.equal(open_p.gap, "")
+              && String.equal(open_p.text, "(")
+              && String.equal(close_p.text, ")") =>
+          collect_holes(["?", ...acc], rest)
+        | [t, ...rest]
+            when
+              Token.is_llm_hole(t.text)
+              || Token.is_explicit_hole(t.text)
+              || Token.is_implicit_hole_marker(t.text) =>
+          collect_holes([t.text, ...acc], rest)
+        | [_, ...rest] => collect_holes(acc, rest)
+        };
+      let holes = collect_holes([], toks);
       let rec ids = (seg: Segment.t, rest) =>
         List.fold_right(Segment.tiles(seg), ~init=rest, ~f=(t, rest) =>
           Tile.is_explicit_hole(t)
