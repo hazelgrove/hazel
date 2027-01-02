@@ -22,6 +22,7 @@ module Model: {
     pending_eval_ids: Language.EvalWorklist.t,
     asked: option(int),
     display,
+    expanded: bool,
     theorems: Theorems.Model.t,
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -55,6 +56,7 @@ module Model: {
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
+    | ToggleExpanded
     | ToggleStepper
     | StepperAction(StepperView.Update.t)
     | EvalEditorAction(CodeSelectable.Update.t)
@@ -104,6 +106,7 @@ module View: {
       ~inject: Update.t => Ui_effect.t(unit),
       ~selected: bool,
       ~locked: bool,
+      ~expanded: bool,
       Language.ProgramResult.t(Language.ProgramResult.inner),
       option(('a, CodeSelectable.Model.t))
     ) =>

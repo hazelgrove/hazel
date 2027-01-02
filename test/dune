@@ -235,6 +235,14 @@
   (alias test-support-quick)
   (alias ../scripts/test_gen_bisect_exclude)))
 
+; The test program links the same exercise registry as the web application.
+; Check the emitted bytes here too, without building a second JS bundle.
+
+(rule
+ (alias test-support-quick)
+ (action
+  (run bash %{dep:check_exercise_bundle.sh} %{dep:haz3ltest.bc.js})))
+
 ; run_node.sh and merge_junit.js, on a stand-in for haz3ltest.bc.js.
 
 (rule
