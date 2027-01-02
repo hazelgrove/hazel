@@ -82,6 +82,8 @@ let check_probe_targets = (seen, r: Refractors.t) => {
   Util.Id.Map.iter_keys(r.multis.ephemerals, ~f=id => live("ephemeral", id));
   Util.Id.Map.iter_keys(r.multis.suppressed, ~f=id => live("suppressed", id));
   List.iter(r.autoprobe_target, ~f=id => live("autoprobe", id));
+  Option.iter(r.tail_target, ~f=id => live("tail", id));
+  Option.iter(r.stepping, ~f=s => live("stepping", s.probe_id));
   Option.iter(
     r.pending_probe_cursor,
     ~f=List.iter(~f=id => live("pending", id)),
@@ -280,7 +282,17 @@ let check_result = (m: History.Model.t) =>
 /* These one-paste examples can run synchronously. Enable the actual
    final probe here. The random player limits steps with dynamics off. */
 let evaluate_drawer = m => {
-  let editor = Test_ResultLine.run(Option.value_exn(scratch_cell(m)));
+  let editor =
+    CellEditor.Update.calculate(
+      ~settings=Language.CoreSettings.on,
+      ~drawers=true,
+      ~tail_probe=true,
+      ~is_edited=true,
+      ~statics_mode=Force,
+      ~queue_worker=None,
+      ~stitch=Fn.id,
+      Option.value_exn(scratch_cell(m)),
+    );
   let pad = ScratchMode.Scratchpad.mk_code(~name="result", ~editor, ());
   Test_Undo.mk_model(
     ~scratch={

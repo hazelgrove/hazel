@@ -193,8 +193,9 @@ module Update = {
              | Unselect
              | Structural(_)
              | Probe(
-                 ToggleManual | ToggleAuto | ToggleStatics | Pin(_) |
-                 RemoveAll | ShowSteps(_) | HideSteps,
+                 ToggleManual | ToggleAuto | ToggleStatics | Pin(_) | RemoveAll |
+                 ShowSteps(_) |
+                 HideSteps,
                ) =>
                Never
              };
