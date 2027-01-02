@@ -2249,6 +2249,97 @@ let definition_openers = {
         },
       ),
       test_case(
+        "partial boundary cut classifies surviving remainder text",
+        `Quick,
+        () => {
+          let cut_prefix = (src, n_chars) =>
+            Test_Editing.perform(
+              Zipper.init(),
+              [Action.Paste(src), Move(Start)]
+              @ List.init(n_chars, ~f=_ =>
+                  Action.Select(Resize(Local(Right, ByChar)))
+                )
+              @ [Destruct(Local(Left, ByChar))],
+            );
+          /* Cutting a hole token (?a) down to an identifier (a) recovers the
+             definition opener, including when ?a carried a manual probe. */
+          check(
+            list(string),
+            "let ?a = in deleting 'let ?' offers let",
+            ["let"],
+            insertion_texts(complete_zipper(cut_prefix("let ?a = in", 5))),
+          );
+          check(
+            list(string),
+            "let = ?a in deleting 'let = ?' offers let and =",
+            ["let+="],
+            insertion_texts(complete_zipper(cut_prefix("let = ?a in", 8))),
+          );
+          let del_probed_hole =
+            Test_Editing.perform(
+              Zipper.init(),
+              [
+                Action.Paste("let ?a = in"),
+                Move(Start),
+                Move(Local(Right, ByToken)),
+                Move(Local(Right, ByToken)),
+                Probe(ToggleManual),
+                Move(Start),
+              ]
+              @ List.init(5, ~f=_ =>
+                  Action.Select(Resize(Local(Right, ByChar)))
+                )
+              @ [Destruct(Local(Left, ByChar))],
+            );
+          check(
+            list(string),
+            "probed let ?a = in deleting 'let ?' offers let",
+            ["let"],
+            insertion_texts(complete_zipper(del_probed_hole)),
+          );
+          check(
+            bool,
+            "probed ?a remainder a does not inherit the manual probe",
+            false,
+            List.exists(
+              Segment.ids(Zipper.unselect_and_zip(del_probed_hole)),
+              ~f=Zipper.has_manual(del_probed_hole),
+            ),
+          );
+          /* Cutting a non-empty token down to an ignored token ('in', '=',
+             '??', '?') releases the empty definition to match fresh input. */
+          List.iter(
+            [
+              ("let xin = in", 5, "in = in"),
+              ("let = xin in", 8, "in in"),
+              ("let = == in", 9, "= in"),
+              ("let = != in", 9, "= in"),
+              ("let = <= in", 9, "= in"),
+              ("let = >= in", 9, "= in"),
+              ("let = ??? in", 8, "?? in"),
+              ("let = ??? in", 9, "? in"),
+            ],
+            ~f=((src, n_chars, fresh_src)) => {
+              let deleted = complete_zipper(cut_prefix(src, n_chars));
+              let fresh =
+                complete_acts(Test_Editing.string_to_ltr_actions(fresh_src));
+              check(
+                list(string),
+                src ++ " -> same insertions as fresh " ++ fresh_src,
+                insertion_texts(fresh),
+                insertion_texts(deleted),
+              );
+              check(
+                string_testable,
+                src ++ " -> same sorts outside folds as fresh " ++ fresh_src,
+                sorts_outside_folds(fresh.completed_seg),
+                sorts_outside_folds(deleted.completed_seg),
+              );
+            },
+          );
+        },
+      ),
+      test_case(
         "select and delete opener together with sole binder matches fresh",
         `Quick,
         () => {

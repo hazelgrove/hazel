@@ -2790,9 +2790,20 @@ let ends_definition_body = (p: Piece.t): bool =>
 
 /* Whether [orig] (with its trailing siblings [after] from before the edit)
    keeps any user content besides holes, blanks, comments, empty nested
-   definitions, and orphaned `=` / `in` shards. */
+   definitions, and orphaned `=` / `in` shards. Partially cut boundary
+   tokens are classified by their surviving text in [partial]. */
 let definition_has_content =
-    (~surviving: Id.Set.t, orig: Tile.t, after: t): bool => {
+    (
+      ~surviving: Id.Set.t,
+      ~partial: list((Id.t, Token.t)),
+      orig: Tile.t,
+      after: t,
+    )
+    : bool => {
+  let is_ignored_token = (word: Token.t): bool =>
+    Token.is_hole(word)
+    || String.equal(word, "in")
+    || String.equal(word, "=");
   let rec has_seg = (~check_kept, seg: t): bool =>
     List.exists(seg, ~f=has_piece(~check_kept))
   and has_piece = (~check_kept, p: Piece.t): bool => {
@@ -2802,13 +2813,21 @@ let definition_has_content =
     | Secondary(_) => false
     | Projector({ id, syntax, _ }) =>
       kept(id) && has_seg(~check_kept=false, Piece.unparenthesize(syntax))
-    | Tile(t) when Tile.has_label_of(t, TupleLabeled) => false
-    | Tile({ form: Tok(word), _ })
-        when Token.is_hole(word) || String.equal(word, "in") =>
-      false
-    | Tile(t) when Tile.is_definition_form(t) =>
-      List.exists(t.children, ~f=has_seg(~check_kept))
-    | Tile(t) => kept(t.id)
+    | Tile(t) =>
+      if (check_kept
+          && List.exists(partial, ~f=((id, word)) =>
+               Id.equal(id, t.id) && !is_ignored_token(word)
+             )) {
+        true;
+      } else if (Tile.is_definition_form(t)) {
+        List.exists(t.children, ~f=has_seg(~check_kept));
+      } else {
+        switch (Tile.single_token(t)) {
+        | Some(word) when is_ignored_token(word) => false
+        | Some(_)
+        | None => kept(t.id)
+        };
+      }
     };
   };
   let rec has_body =
@@ -2859,6 +2878,7 @@ let set_free =
     (
       ~was: t,
       ~surviving: Lazy.t(Id.Set.t),
+      ~partial: list((Id.t, Token.t)),
       ~opened: list(Id.t),
       seg: t,
       sort: Sort.t,
@@ -2880,6 +2900,7 @@ let set_free =
           !
             definition_has_content(
               ~surviving=Lazy.force(surviving),
+              ~partial,
               orig,
               List.drop(enclosing', idx + 1),
             )

@@ -19,7 +19,7 @@ let settle:
   (
     ~grout_id: Util.Id.t=?,
     ~was: Segment.t,
-    ~kept_ids: list(Util.Id.t)=?,
+    ~partial: list((Util.Id.t, Token.t))=?,
     ~settled: Segment.t=?,
     ~root: Sort.t,
     ~d: Util.Direction.t,
@@ -36,7 +36,7 @@ let place: (t, ~root: Sort.t) => Form.Expansion.place;
 let typed_piece: (~id: Util.Id.t, Token.t, t, ~root: Sort.t) => Piece.t;
 let split_char_selection:
   (t, ~root: Sort.t) => option((Segment.t, Segment.t, Segment.t));
-let partial_selection_ids: t => list(Util.Id.t);
+let partial_selection_remainders: t => list((Util.Id.t, Token.t));
 let normalize_char_selection: (t, ~root: Sort.t) => t;
 let normalize_and_destroy_selection:
   (t, ~replacement: string, ~root: Sort.t) => (t, option((string, string)));

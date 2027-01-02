@@ -111,6 +111,7 @@ let set_free:
   (
     ~was: t,
     ~surviving: Lazy.t(Util.Id.Set.t),
+    ~partial: list((Util.Id.t, Token.t)),
     ~opened: list(Util.Id.t),
     t,
     Sort.t

@@ -155,7 +155,7 @@ let settle =
     (
       ~grout_id=?,
       ~was,
-      ~kept_ids=[],
+      ~partial=[],
       ~settled=[],
       ~root,
       ~d: Direction.t,
@@ -165,7 +165,7 @@ let settle =
   let relatives = Relatives.settle(~was, ~settled, ~root, z.relatives);
   /* What can stand where the delimiter is, the molds say. */
   let relatives =
-    switch (Relatives.set_free(~was, ~kept_ids, ~root, relatives)) {
+    switch (Relatives.set_free(~was, ~partial, ~root, relatives)) {
     | None => relatives
     | Some(freed) =>
       Relatives.settle(~was=Relatives.zip(relatives), ~root, freed)
@@ -644,25 +644,29 @@ let selection_remainders =
   (content, left_remainder, right_remainder);
 };
 
-/* Ids of boundary pieces in a char-level selection that retain unselected
-   text after the selection is normalized. Releasing an empty definition
-   uses these so surviving partial operands still count even when a cut
-   across pieces gives the remainder a fresh id. */
-let partial_selection_ids = (z: t): list(Id.t) =>
+/* Boundary pieces in a char-level selection together with the unselected
+   token text they retain after normalization. Releasing an empty
+   definition uses these so surviving partial operands are classified by
+   the text that remains rather than the pre-edit token. */
+let partial_selection_remainders = (z: t): list((Id.t, Token.t)) =>
   if (!has_char_selection(z)) {
     [];
   } else {
     let (content, left_remainder, right_remainder) = selection_remainders(z);
-    let kept = (edge, rem) =>
-      switch (edge, rem) {
-      | (Some(p), Some(_)) => Some(Piece.id(p))
-      | (None, _)
-      | (Some(_), None) => None
-      };
-    List.filter_opt([
-      kept(List.hd(content), left_remainder),
-      kept(List.last(content), right_remainder),
-    ]);
+    switch (content) {
+    | [] => []
+    | [p] =>
+      let combined =
+        Option.value(left_remainder, ~default="")
+        ++ Option.value(right_remainder, ~default="");
+      String.is_empty(combined) ? [] : [(Piece.id(p), combined)];
+    | [first, ...rest] =>
+      let (_, last) = ListUtil.split_last(rest);
+      List.filter_opt([
+        Option.map(left_remainder, ~f=tok => (Piece.id(first), tok)),
+        Option.map(right_remainder, ~f=tok => (Piece.id(last), tok)),
+      ]);
+    };
   };
 
 /* Normalize a char-level selection before destruction.

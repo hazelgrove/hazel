@@ -140,15 +140,16 @@ let regrout = (~grout_id=?, d: Direction.t, { siblings, ancestors }: t): t => {
 let set_free =
     (
       ~was: Segment.t,
-      ~kept_ids: list(Id.t),
+      ~partial: list((Id.t, Token.t)),
       ~root: Sort.t,
       { siblings, ancestors } as rs: t,
     )
     : option(t) => {
   let freed = ref(false);
-  let surviving = lazy(kept_ids @ Segment.ids(zip(rs)) |> Id.Set.of_list);
+  let surviving = lazy(Segment.ids(zip(rs)) |> Id.Set.of_list);
   let set_free = (~opened, seg, sort) => {
-    let seg' = Segment.set_free(~was, ~surviving, ~opened, seg, sort);
+    let seg' =
+      Segment.set_free(~was, ~surviving, ~partial, ~opened, seg, sort);
     if (!phys_equal(seg, seg')) {
       freed := true;
     };
