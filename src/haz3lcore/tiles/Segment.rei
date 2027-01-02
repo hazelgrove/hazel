@@ -83,10 +83,40 @@ let settle:
     Sort.t
   ) =>
   t;
+/* Touching runs examined, for the editing budgets. */
+let runs_cut: ref(int);
+type run_place = {
+  index: int,
+  into: int,
+};
+type joined_runs = {
+  tokens: t,
+  caret: run_place,
+  is_changed: bool,
+};
+let own_id: Tile.t => Util.Id.t;
+let place_in: (int, int, list(Token.t)) => run_place;
+let run_text: Piece.t => option(string);
+let byte_length: Piece.t => int;
+let original_at: (t, int) => option(Tile.t);
+let recut_caret:
+  (run_place, int, int, list(Piece.t), list(Token.t)) => run_place;
+let has_unclosed_drv: t => bool;
+let cut_runs:
+  (
+    ~sort: Sort.t=?,
+    ~track_sort: bool=?,
+    ~operators_only: bool=?,
+    ~is_probed: Util.Id.t => bool,
+    ~caret: run_place,
+    t
+  ) =>
+  joined_runs;
 /* Also whether tokens open other forms than before, so that the pieces inside of
    some form are others. */
 let settle_reading:
   (
+    ~is_probed: Util.Id.t => bool=?,
     ~was: t,
     ~settled: t=?,
     ~keep_tokens: t => bool=?,

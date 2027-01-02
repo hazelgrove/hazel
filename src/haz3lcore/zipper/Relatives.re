@@ -72,18 +72,6 @@ let sort =
     List.rev(pre),
   );
 
-let has_unclosed_drv = (seg: Segment.t): bool =>
-  List.exists(seg, ~f=p =>
-    switch (p) {
-    | Piece.Tile(t) when !Tile.has_end(Right, t) =>
-      Sort.is_drv(snd(Tile.nibs(t)).sort)
-    | Piece.Tile(_)
-    | Grout(_)
-    | Secondary(_)
-    | Projector(_) => false
-    }
-  );
-
 /* Sort governing token boundaries: inside a derivation, a stray expression
  * operator like `/` does not leave the derivation's token rules (as in
  * `Segment.remold_template`). When `text` contains no derivation-only
@@ -100,7 +88,7 @@ let token_sort = (~root, ~text=?, r: t): Sort.t =>
       let s = sort(~root, r);
       if (Sort.is_drv(s)) {
         s;
-      } else if (has_unclosed_drv(fst(r.siblings))) {
+      } else if (Segment.has_unclosed_drv(fst(r.siblings))) {
         Sort.Drv(Exp);
       } else {
         s;
@@ -339,9 +327,16 @@ let tokens_before = ({ siblings: (pre, _), ancestors }: t): int =>
 /* The molds of all of the program, which was `was` before the edit and had them
  * (Segment.settle). */
 let settle =
-    (~was: Segment.t, ~settled: Segment.t=[], ~root: Sort.t, rs: t): t => {
+    (
+      ~is_probed: Id.t => bool=_ => false,
+      ~was: Segment.t,
+      ~settled: Segment.t=[],
+      ~root: Sort.t,
+      rs: t,
+    )
+    : t => {
   let (settled, read_again) =
-    Segment.settle_reading(~was, ~settled, zip(rs), root);
+    Segment.settle_reading(~is_probed, ~was, ~settled, zip(rs), root);
   if (read_again) {
     /* Forms around the caret can be others. */
     let siblings = Segment.split_tokens(tokens_before(rs), settled);
@@ -350,13 +345,27 @@ let settle =
       ancestors: [],
     });
   } else {
+    let split_at_ancestor = (pre_len: int, id: Id.t, seg: Segment.t) =>
+      switch (ListUtil.split_n(pre_len, seg)) {
+      | (pre, [Piece.Tile(t), ...suf]) when Id.equal(t.id, id) => (
+          pre,
+          t,
+          suf,
+        )
+      | _ =>
+        switch (List.split_while(seg, ~f=p => !Id.equal(Piece.id(p), id))) {
+        | (pre, [Piece.Tile(t), ...suf]) => (pre, t, suf)
+        | (_, [] | [Grout(_) | Secondary(_) | Projector(_), ..._]) =>
+          failwith("Relatives.settle: settling keeps every piece")
+        }
+      };
     let (inside, ancestors) =
       List.fold_right(
         rs.ancestors,
         ~init=(settled, []),
-        ~f=((a: Ancestor.t, (pre, _)), (seg, outer)) =>
-        switch (ListUtil.split_n(List.length(pre), seg)) {
-        | (pre, [Piece.Tile({ form, sort, children, _ }), ...suf]) =>
+        ~f=((a: Ancestor.t, (pre, _)), (seg, outer)) => {
+          let (pre, { form, sort, children, _ }: Tile.t, suf) =
+            split_at_ancestor(List.length(pre), a.id, seg);
           let (kids_l, kids) =
             ListUtil.split_n(List.length(fst(a.children)), children);
           let (inside, kids_r) = ListUtil.split_first(kids);
@@ -367,12 +376,38 @@ let settle =
             children: (kids_l, kids_r),
           };
           (inside, [(a, (pre, suf)), ...outer]);
-        | (_, [] | [Grout(_) | Secondary(_) | Projector(_), ..._]) =>
-          failwith("Relatives.settle: settling keeps every piece")
-        }
+        },
       );
+    let siblings = {
+      let (l, r) = rs.siblings;
+      if (List.length(inside) == List.length(l) + List.length(r)) {
+        ListUtil.split_n(List.length(l), inside);
+      } else {
+        let rec split = (acc, l, seg) =>
+          switch (l, seg) {
+          | ([], _) => (List.rev(acc), seg)
+          | ([p, ...l'], [q, ...seg'])
+              when
+                Id.equal(Piece.id(p), Piece.id(q))
+                && Segment.byte_length(p) == Segment.byte_length(q) =>
+            split([q, ...acc], l', seg')
+          | ([p, ...l'], seg) =>
+            let rec drain = (need, acc, l, seg) =>
+              switch (l, seg) {
+              | (_, _) when need == 0 => split(acc, l, seg)
+              | (_, [q, ...seg']) when need > 0 =>
+                drain(need - Segment.byte_length(q), [q, ...acc], l, seg')
+              | ([p, ...l'], seg) when need < 0 =>
+                drain(need + Segment.byte_length(p), acc, l', seg)
+              | _ => (List.rev(acc), seg)
+              };
+            drain(Segment.byte_length(p), acc, l', seg);
+          };
+        split([], l, inside);
+      };
+    };
     {
-      siblings: ListUtil.split_n(List.length(fst(rs.siblings)), inside),
+      siblings,
       ancestors,
     };
   };

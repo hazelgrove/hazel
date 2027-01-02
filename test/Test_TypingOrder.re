@@ -199,6 +199,7 @@ let forms = {
               "+ A(%t) + B",
             ]
           | M => ["%e"]
+          | DE => ["(%d|-%d)", "(|-%d)"]
           | _ => []
           };
         let spaced = List.concat_map(rows, ~f=template) @ more;
@@ -420,8 +421,8 @@ let pieces = ({ tree, cuts, ranks, _ }: case): list((int, string)) => {
   |> List.zip_exn(List.take(ranks, List.length(stops)));
 };
 
-/* The text that was entered, and what is there. */
-let entered = (case: case): (string, Zipper.t) => {
+/* The text and zipper after each piece is entered in rank order. */
+let entered_steps = (case: case): list((string, Zipper.t)) => {
   let pieces = pieces(case);
   /* The pieces that are there, by rank, as they were entered */
   let there = (ranks, done_) =>
@@ -429,21 +430,22 @@ let entered = (case: case): (string, Zipper.t) => {
       List.Assoc.find(done_, rank, ~equal=Int.equal)
     )
     |> String.concat;
-  let (z, done_) =
-    List.sort(pieces, ~compare=((r, _), (r', _)) => Int.compare(r, r'))
-    |> List.fold(
-         ~init=(Zipper.init(), []),
-         ~f=((z, done_), (rank, piece)) => {
-           let left = List.take_while(pieces, ~f=((r, _)) => r != rank);
-           let at = String.length(there(left, done_));
-           (
-             enter(case.entry, move_to(at, z), piece),
-             [(rank, piece), ...done_],
-           );
-         },
-       );
-  (there(pieces, done_), z);
+  List.sort(pieces, ~compare=((r, _), (r', _)) => Int.compare(r, r'))
+  |> List.folding_map(
+       ~init=(Zipper.init(), []),
+       ~f=((z, done_), (rank, piece)) => {
+         let left = List.take_while(pieces, ~f=((r, _)) => r != rank);
+         let at = String.length(there(left, done_));
+         let z = enter(case.entry, move_to(at, z), piece);
+         let done_ = [(rank, piece), ...done_];
+         ((z, done_), (there(pieces, done_), z));
+       },
+     );
 };
+
+/* The text that was entered, and what is there. */
+let entered = (case: case): (string, Zipper.t) =>
+  List.last_exn(entered_steps(case));
 
 let key_name = (side: Util.Direction.t) =>
   switch (side) {
@@ -635,6 +637,14 @@ let first_disagreement = (case: case): option(string) => {
 let is_word = c => Char.is_alphanum(c) || Char.equal(c, '_');
 let is_symbol = c => String.mem("+-*:=<>|@", c);
 
+/* The text's words, spaces and symbols. */
+let tokens_of = (text): list(string) =>
+  String.to_list(text)
+  |> List.group(~break=(a, b) =>
+       !(is_word(a) && is_word(b) || is_symbol(a) && is_symbol(b))
+     )
+  |> List.map(~f=String.of_char_list);
+
 let leaf = (kind, text) => Node(kind, [Text(text)]);
 
 let example =
@@ -669,12 +679,34 @@ let gen_case = (~size): QCheck.Gen.t(case) => {
   let mostly = (often, seldom) =>
     oneof_weighted([(9, often), (1, seldom)]);
   let* n = mostly(int_range(Int.min(2, size), size), return(0));
-  let* tree = gen_tree(E, n);
+  let gen_drv = {
+    let* opener =
+      oneof_list(["of_jdmt ", "of_alfa_exp ", "of_prop ", "of_ctx "]);
+    let+ body = gen_tree(DE, Int.max(1, n - 1));
+    Node(E, [Text(opener), Sub(body), Text(" end")]);
+  };
+  let* tree = oneof_weighted([(7, gen_tree(E, n)), (1, gen_drv)]);
   let* two = bool;
-  let length = String.length(text_of(tree));
-  let+ cuts =
-    shuffle_list(List.range(1, Int.max(2, length)))
-    >|= List.take(_, two ? 2 : 1)
+  let text = text_of(tree);
+  let length = String.length(text);
+  let* by_char = bool;
+  let places =
+    if (by_char) {
+      List.range(1, Int.max(2, length));
+    } else {
+      let stops =
+        tokens_of(text)
+        |> List.folding_map(
+             ~init=0,
+             ~f=(start, t) => {
+               let stop = start + String.length(t);
+               (stop, stop);
+             },
+           )
+        |> List.filter(~f=i => i > 0 && i < length);
+      List.is_empty(stops) ? List.range(1, Int.max(2, length)) : stops;
+    };
+  let+ cuts = shuffle_list(places) >|= List.take(_, two ? 2 : 1)
   and+ ranks =
     two
       ? mostly(
@@ -1315,11 +1347,12 @@ let out_of_order =
     "of more than three tokens and not from left to right",
   );
 
-/* However its pieces arrived, the program reads whole, and does so after a
-   character of it is retyped. */
+/* However its pieces arrived, each intermediate state and the finished
+   program read whole, and so does the program after a character is retyped. */
 let typed_in_any_order = (~tally, case) => {
   let property = "typed_in_any_order";
-  let (text, z) = entered(case);
+  let steps = entered_steps(case);
+  let (text, z) = List.last_exn(steps);
   let ranks =
     List.filter_map(pieces(case), ~f=((rank, piece)) =>
       String.is_empty(piece) ? None : Some(rank)
@@ -1328,7 +1361,9 @@ let typed_in_any_order = (~tally, case) => {
       && List.length(tokens_in(Zipper.unselect_and_zip(z))) > 3) {
     QuickAndSlow.reach(out_of_order);
   };
-  obeys_its_text(~tally, ~property, text, z)
+  List.for_all(steps, ~f=((step_text, step_z)) =>
+    obeys_its_text(~tally, ~property, step_text, step_z)
+  )
   && obeys_its_text(
        ~tally,
        ~property=property ++ ", retyped",
@@ -1707,14 +1742,6 @@ let show_edit = ((text, edit)): string =>
     Printf.sprintf("\"%s\", at %d accept the suggested \"%s\"", text, i, s)
   };
 
-/* The text's words, spaces and symbols. */
-let tokens_of = (text): list(string) =>
-  String.to_list(text)
-  |> List.group(~break=(a, b) =>
-       !(is_word(a) && is_word(b) || is_symbol(a) && is_symbol(b))
-     )
-  |> List.map(~f=String.of_char_list);
-
 /* A program with, more often than not, two of its delimiters swapped or one of
    them missing; then a form opened in it, or a part of it, whole tokens or not,
    wrapped, deleted, typed or pasted over, copied, or folded, with something done
@@ -1778,6 +1805,8 @@ let gen_local_edit = (~size): QCheck.Gen.t((string, edit)) => {
     "(",
     "[",
     "{",
+    "of_jdmt ",
+    "of_prop ",
     "of_alfa_exp ",
     "of_alfa_typ ",
     "of_alfa_pat ",
@@ -6486,6 +6515,67 @@ let tests = [
       keyword_deleted,
       subtracts_in_a_derivation("of_alfa_exp 1 : Int - 2 end"),
       subtracts_in_a_derivation("of_alfa_exp 1 : a - 2 end"),
+      Alcotest.test_case(
+        "inserting a derivation opener recuts nested operators without end",
+        `Quick,
+        () => {
+          let check = (~entry, prefix, body) => {
+            let full = prefix ++ body;
+            let z =
+              enter(Typed, Zipper.init(), body)
+              |> move_to(0)
+              |> enter(entry, _, prefix);
+            Alcotest.(check(option(string)))(
+              Printf.sprintf("%S before %S", prefix, body),
+              None,
+              difference(full, read_whole(full), z),
+            );
+          };
+          List.iter(
+            [Typed, Pasted],
+            ~f=entry => {
+              check(~entry, "of_jdmt ", "(G|-1)");
+              check(~entry, "of_jdmt ", "((G|-1))");
+              check(~entry, "of_jdmt ", "[G|-1]");
+              check(~entry, "of_jdmt ", "f(G|-1)");
+              check(~entry, "of_jdmt ", "(G|-1) end");
+              check(~entry, "of_jdmt (", "G|-1)");
+              check(~entry, "of_prop ", "a < (true|-1)");
+            },
+          );
+          /* Removing the derivation opener splits nested `|-` even when an
+             enclosing form leaves the program unfinished. */
+          let removed =
+            enter(Typed, Zipper.init(), "(of_jdmt (G|-1)")
+            |> move_to(8)
+            |> perform(_, Destruct(Local(Left, ByChar)));
+          let after = "(of_jdm (G|-1)";
+          Alcotest.(check(option(string)))(
+            "shortening of_jdmt splits nested |-",
+            None,
+            difference(after, read_whole(after), removed),
+          );
+          /* A manually probed `|` inside parentheses is not merged with `-`
+             when `of_jdmt ` is inserted before the parentheses. */
+          let base = enter(Typed, Zipper.init(), "(G|-1)");
+          let bar_id =
+            List.find_map_exn(reading(Zipper.zip(base)).tokens, ~f=tok =>
+              String.equal(tok.word, "|") ? Some(tok.tile) : None
+            );
+          let probed =
+            Zipper.add_manual(bar_id, Probe, base)
+            |> move_to(0)
+            |> enter(Typed, _, "of_jdmt ");
+          Alcotest.(check(bool))(
+            "probed | survives inserting of_jdmt before (G|-1)",
+            true,
+            Zipper.has_manual(probed, bar_id)
+            && List.exists(reading(Zipper.zip(probed)).tokens, ~f=tok =>
+                 Id.equal(tok.tile, bar_id) && String.equal(tok.word, "|")
+               ),
+          );
+        },
+      ),
     ]
     @ [projected]
     @ owed_spaces

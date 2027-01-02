@@ -756,86 +756,26 @@ let taken_apart = (seg: Segment.t): Segment.t => {
   List.rev(go([], seg));
 };
 
-/* The id of a token that gets a form of its own: that of the form whose first it
-   was, so that a form that is read again is the same. */
-let own_id = (t: Tile.t): Id.t => Tile.has_end(Left, t) ? t.id : Id.mk();
-
-/* A place among tokens and gaps: before the `index`-th, or so many characters into
-   it. */
-type place = {
-  index: int,
-  into: int,
-};
-
-/* What cut_runs makes */
-type joined = {
-  tokens: Segment.t,
-  caret: place,
-  is_changed: bool,
-};
-
-/* The place `into` characters into these tokens, of which the first is the
-   `index`-th */
-let rec place_in = (index, into, words) =>
-  switch (words) {
-  | [word, ...words] when into >= Token.length(word) =>
-    place_in(index + 1, into - Token.length(word), words)
-  | [_, ..._]
-  | [] => {
-      index,
-      into,
-    }
+/* Reuse Segment's token-run cutting helpers so Reassociate and Segment
+   follow one operator-cutting rule. */
+type place =
+  Segment.run_place = {
+    index: int,
+    into: int,
   };
-
-/* A run is bounded by whitespace, a quoted token, a projector or a probe.
-   In a whole reading the forms have been taken apart. In unfinished code
-   a form still together is also a boundary. */
-let runs_cut = ref(0);
-let cut = {
-  let outside = Hashtbl.create((module String));
-  let inside = Hashtbl.create((module String));
-  (~sort=Sort.Exp, text) => {
-    incr(runs_cut);
-    let known = Sort.is_drv(sort) ? inside : outside;
-    switch (Hashtbl.find(known, text)) {
-    | Some(words) => words
-    | None => Form.remember(known, text, Form.tokens_of_run(~sort, text))
-    };
+type joined =
+  Segment.joined_runs = {
+    tokens: Segment.t,
+    caret: place,
+    is_changed: bool,
   };
-};
-
-/* A hole contributes just the spaces it stands for. A projector has
-   no text that can join the surrounding tokens. */
-let run_text = (p: Piece.t) =>
-  switch (p) {
-  | Grout(g) => Some(String.make(g.spaces, ' '))
-  | Tile(_)
-  | Secondary(_)
-  | Projector(_) => Piece.token_of(p)
-  };
-
-/* A waiting delimiter can cut a word again: in `=>|` the bar must
-   recover its id even though it was briefly part of the arrow.
-   Count the same text on both sides of the cut. Spaces exposed by
-   splitting a quote were part of a tile and are now secondary pieces.
-   Skipping them would lend an earlier tile's id to a later one. */
-let byte_length = p =>
-  Option.value_map(run_text(p), ~default=0, ~f=String.length);
-let original_at = (source: Segment.t) => {
-  let rec skip = ((n, pieces)) =>
-    switch (pieces) {
-    | [Piece.Tile(t), ..._] when n == 0 => (Some(t), n, pieces)
-    | [p, ...tl] when n >= 0 => skip((n - byte_length(p), tl))
-    | [_, ..._]
-    | [] => (None, n, pieces)
-    };
-  let cursor = ref((0, source));
-  length => {
-    let (tile, n, pieces) = skip(cursor^);
-    cursor := (n + length, pieces);
-    tile;
-  };
-};
+let own_id = Segment.own_id;
+let place_in = Segment.place_in;
+let run_text = Segment.run_text;
+let byte_length = Segment.byte_length;
+let original_at = Segment.original_at;
+let recut_caret = Segment.recut_caret;
+let cut_runs = Segment.cut_runs;
 
 /* The opener owns the ID of its form. Where it is missing, the
    first remaining shard does, even a lone ')' before which '()' is
@@ -973,148 +913,6 @@ let preserve_ids = (~was: t, edit, z: t): t => {
       |> rename_new_manuals(~was, rename);
     };
   };
-};
-
-let recut = (sort, run, words) => {
-  let original = original_at(run);
-  List.map(words, ~f=s =>
-    switch (original(String.length(s))) {
-    | Some(t) when String.equal(Tile.token(t, Tile.l_shard(t)), s) =>
-      Piece.Tile(t)
-    | old =>
-      let id =
-        Option.value_or_thunk(Option.map(old, ~f=own_id), ~default=Id.mk);
-      /* Splitting a quoted token can expose whitespace or a comment.
-         Give it the same representation as typing it outside the quotes. */
-      if (Token.is_secondary(s)) {
-        Piece.mk_secondary(id, s);
-      } else {
-        let (form, sort) = Form.classify_label(sort, [s]);
-        Piece.Tile({
-          id,
-          form,
-          sort,
-          shards: [0],
-          children: [],
-        });
-      };
-    }
-  );
-};
-
-/* Keep the caret on the same character when a run changes its cut. */
-let recut_caret = (caret: place, start, stop, run, news) =>
-  if (caret.index < start) {
-    caret;
-  } else if (caret.index >= stop) {
-    {
-      ...caret,
-      index: caret.index - (stop - start) + List.length(news),
-    };
-  } else {
-    let width = p =>
-      Option.value_map(run_text(p), ~default=0, ~f=Token.length);
-    let left = List.take(run, caret.index - start);
-    place_in(
-      start,
-      List.sum((module Int), left, ~f=width) + caret.into,
-      news,
-    );
-  };
-
-let cut_runs =
-    (
-      ~sort=Sort.Exp,
-      ~track_sort=false,
-      ~is_probed,
-      ~caret: place,
-      tokens: Segment.t,
-    )
-    : joined => {
-  let free =
-    fun
-    | Piece.Tile({ shards: [i], _ } as t) =>
-      !Token.is_string_or_comment(Tile.token(t, i))
-      && !(Tile.has_end(Left, t) && is_probed(t.id))
-    | Grout(g) => g.spaces == 0 && !is_probed(g.id)
-    | Tile(_)
-    | Secondary(_)
-    | Projector(_) => false;
-  let word = t => Tile.token(t, Tile.l_shard(t));
-  let next_sort_piece = (sort, p) =>
-    Sort.is_drv(sort)
-      ? sort
-      : (
-        switch (p) {
-        | Piece.Tile(t) => Segment.next_sort(sort, t)
-        | Grout(_)
-        | Secondary(_)
-        | Projector(_) => sort
-        }
-      );
-  let next_sort = (sort, seg) =>
-    track_sort && !Sort.is_drv(sort)
-      ? List.fold(seg, ~init=sort, ~f=next_sort_piece) : sort;
-  let rec go = (sort, start, before, caret: place, changed, rest: Segment.t) =>
-    switch (rest) {
-    | [] => {
-        tokens: changed ? List.rev(before) : tokens,
-        caret,
-        is_changed: changed,
-      }
-    | [Tile({ shards: [i], _ } as t) as p, ...tl]
-        when
-          switch (tl) {
-          | [q, ..._] when free(q) => free(p)
-          | []
-          | [_, ..._] =>
-            !Sort.is_drv(sort)
-            && (
-              switch (t.form) {
-              | Form.Tok(tok)
-              | Form.TokInfix(tok) => Form.is_drv_only_operator(tok)
-              | Form.Compound(_) =>
-                Form.is_drv_only_operator(Tile.token(t, i))
-              }
-            )
-            && free(p)
-          } =>
-      let (run, rest) = List.split_while(rest, ~f=free);
-      let tiles = Segment.tiles(run);
-      let olds = List.map(tiles, ~f=word);
-      let news = cut(~sort, String.concat(olds));
-      let stop = start + List.length(run);
-      if (List.equal(String.equal, olds, news)) {
-        go(
-          next_sort(sort, run),
-          stop,
-          List.rev_append(run, before),
-          caret,
-          changed,
-          rest,
-        );
-      } else {
-        let pieces = recut(t.sort, run, news);
-        go(
-          next_sort(sort, pieces),
-          start + List.length(news),
-          List.rev_append(pieces, before),
-          recut_caret(caret, start, stop, run, news),
-          true,
-          rest,
-        );
-      };
-    | [p, ...rest] =>
-      go(
-        track_sort ? next_sort_piece(sort, p) : sort,
-        start + 1,
-        [p, ...before],
-        caret,
-        changed,
-        rest,
-      )
-    };
-  go(sort, 0, [], caret, false, tokens);
 };
 
 /* Join the loose tokens in a segment away from the caret. */

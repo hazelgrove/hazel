@@ -1,5 +1,3 @@
-/* Touching runs examined, for the editing budgets. */
-let runs_cut: ref(int);
 type t = ZipperBase.t;
 
 let taken_apart: Segment.t => Segment.t;

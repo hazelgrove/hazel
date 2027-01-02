@@ -2381,6 +2381,255 @@ let split_unchanged_suffix = (~before, seg) => {
   List.split_n(seg, List.length(seg) - n_same);
 };
 
+/* The id of a token that gets a form of its own: that of the form whose first
+   it was, so that a form that is read again is the same. */
+let own_id = (t: Tile.t): Id.t => Tile.has_end(Left, t) ? t.id : Id.mk();
+
+/* A place among tokens and gaps: before the `index`-th, or so many characters
+   into it. */
+type run_place = {
+  index: int,
+  into: int,
+};
+
+/* What cut_runs makes */
+type joined_runs = {
+  tokens: t,
+  caret: run_place,
+  is_changed: bool,
+};
+
+/* The place `into` characters into these tokens, of which the first is the
+   `index`-th */
+let rec place_in = (index, into, words) =>
+  switch (words) {
+  | [word, ...words] when into >= Token.length(word) =>
+    place_in(index + 1, into - Token.length(word), words)
+  | [_, ..._]
+  | [] => {
+      index,
+      into,
+    }
+  };
+
+/* A run is bounded by whitespace, a quoted token, a projector or a probe.
+   In a whole reading the forms have been taken apart. In unfinished code
+   a form still together is also a boundary. */
+let runs_cut = ref(0);
+let cut_run = {
+  let outside = Hashtbl.create((module String));
+  let inside = Hashtbl.create((module String));
+  (~sort=Sort.Exp, text) => {
+    incr(runs_cut);
+    let known = Sort.is_drv(sort) ? inside : outside;
+    switch (Hashtbl.find(known, text)) {
+    | Some(words) => words
+    | None => Form.remember(known, text, Form.tokens_of_run(~sort, text))
+    };
+  };
+};
+
+/* A hole contributes just the spaces it stands for. A projector has
+   no text that can join the surrounding tokens. */
+let run_text = (p: Piece.t) =>
+  switch (p) {
+  | Grout(g) => Some(String.make(g.spaces, ' '))
+  | Tile(_)
+  | Secondary(_)
+  | Projector(_) => Piece.token_of(p)
+  };
+
+/* A waiting delimiter can cut a word again: in `=>|` the bar must
+   recover its id even though it was briefly part of the arrow.
+   Count the same text on both sides of the cut. Spaces exposed by
+   splitting a quote were part of a tile and are now secondary pieces.
+   Skipping them would lend an earlier tile's id to a later one. */
+let byte_length = p =>
+  Option.value_map(run_text(p), ~default=0, ~f=String.length);
+
+let original_at = (source: t) => {
+  let rec skip = ((n, pieces)) =>
+    switch (pieces) {
+    | [Piece.Tile(t), ..._] when n == 0 => (Some(t), n, pieces)
+    | [p, ...tl] when n >= 0 => skip((n - byte_length(p), tl))
+    | [_, ..._]
+    | [] => (None, n, pieces)
+    };
+  let cursor = ref((0, source));
+  length => {
+    let (tile, n, pieces) = skip(cursor^);
+    cursor := (n + length, pieces);
+    tile;
+  };
+};
+
+let recut_run = (sort, run, words) => {
+  let original = original_at(run);
+  List.map(words, ~f=s =>
+    switch (original(String.length(s))) {
+    | Some(t) when String.equal(Tile.token(t, Tile.l_shard(t)), s) =>
+      Piece.Tile(t)
+    | old =>
+      let id =
+        Option.value_or_thunk(Option.map(old, ~f=own_id), ~default=Id.mk);
+      /* Splitting a quoted token can expose whitespace or a comment.
+         Give it the same representation as typing it outside the quotes. */
+      if (Token.is_secondary(s)) {
+        Piece.mk_secondary(id, s);
+      } else {
+        let (form, sort) = Form.classify_label(sort, [s]);
+        Piece.Tile({
+          id,
+          form,
+          sort,
+          shards: [0],
+          children: [],
+        });
+      };
+    }
+  );
+};
+
+/* Keep the caret on the same character when a run changes its cut. */
+let recut_caret = (caret: run_place, start, stop, run, news) =>
+  if (caret.index < start) {
+    caret;
+  } else if (caret.index >= stop) {
+    {
+      ...caret,
+      index: caret.index - (stop - start) + List.length(news),
+    };
+  } else {
+    let width = p =>
+      Option.value_map(run_text(p), ~default=0, ~f=Token.length);
+    let left = List.take(run, caret.index - start);
+    place_in(
+      start,
+      List.sum((module Int), left, ~f=width) + caret.into,
+      news,
+    );
+  };
+
+let is_drv_only_piece = (p: Piece.t): bool =>
+  switch (p) {
+  | Piece.Tile({ shards: [i], _ } as t) =>
+    switch (t.form) {
+    | Form.Tok(tok)
+    | Form.TokInfix(tok) => Form.is_drv_only_operator(tok)
+    | Form.Compound(_) => Form.is_drv_only_operator(Tile.token(t, i))
+    }
+  | Piece.Tile(_)
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => false
+  };
+
+let has_unclosed_drv = (seg: t): bool =>
+  List.exists(
+    seg,
+    ~f=
+      fun
+      | Piece.Tile(t) when !Tile.has_end(Right, t) =>
+        Sort.is_drv(snd(Tile.nibs(t)).sort)
+      | Piece.Tile(_)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => false,
+  );
+
+let cut_runs =
+    (
+      ~sort=Sort.Exp,
+      ~track_sort=false,
+      ~operators_only=false,
+      ~is_probed,
+      ~caret: run_place,
+      tokens: t,
+    )
+    : joined_runs => {
+  let free =
+    fun
+    | Piece.Tile({ shards: [i], _ } as t) => {
+        let tok = Tile.token(t, i);
+        (
+          operators_only
+            ? Token.is_potential_operator(tok)
+            : !Token.is_string_or_comment(tok)
+        )
+        && !(Tile.has_end(Left, t) && is_probed(t.id));
+      }
+    | Grout(g) => g.spaces == 0 && !is_probed(g.id)
+    | Tile(_)
+    | Secondary(_)
+    | Projector(_) => false;
+  let word = t => Tile.token(t, Tile.l_shard(t));
+  let next_sort_piece = (sort, p) =>
+    Sort.is_drv(sort)
+      ? sort
+      : (
+        switch (p) {
+        | Piece.Tile(t) => next_sort(sort, t)
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => sort
+        }
+      );
+  let next_sort = (sort, seg) =>
+    track_sort && !Sort.is_drv(sort)
+      ? List.fold(seg, ~init=sort, ~f=next_sort_piece) : sort;
+  let rec go = (sort, start, before, caret: run_place, changed, rest: t) =>
+    switch (rest) {
+    | [] => {
+        tokens: changed ? List.rev(before) : tokens,
+        caret,
+        is_changed: changed,
+      }
+    | [Tile({ shards: [_], _ } as t) as p, ...tl]
+        when
+          switch (tl) {
+          | [q, ..._] when free(q) => free(p)
+          | []
+          | [_, ..._] =>
+            !Sort.is_drv(sort) && is_drv_only_piece(p) && free(p)
+          } =>
+      let (run, rest) = List.split_while(rest, ~f=free);
+      let tiles = tiles(run);
+      let olds = List.map(tiles, ~f=word);
+      let news = cut_run(~sort, String.concat(olds));
+      let stop = start + List.length(run);
+      if (List.equal(String.equal, olds, news)) {
+        go(
+          next_sort(sort, run),
+          stop,
+          List.rev_append(run, before),
+          caret,
+          changed,
+          rest,
+        );
+      } else {
+        let pieces = recut_run(t.sort, run, news);
+        go(
+          next_sort(sort, pieces),
+          start + List.length(news),
+          List.rev_append(pieces, before),
+          recut_caret(caret, start, stop, run, news),
+          true,
+          rest,
+        );
+      };
+    | [p, ...rest] =>
+      go(
+        track_sort ? next_sort_piece(sort, p) : sort,
+        start + 1,
+        [p, ...before],
+        caret,
+        changed,
+        rest,
+      )
+    };
+  go(sort, 0, [], caret, false, tokens);
+};
+
 /* `seg` with the molds of its place, where `was` is the code before it was
    edited, which had them. Tiles are molded from left to right, each by the form
    and sort of those before it. So at each level the first that is not as it was
@@ -2394,6 +2643,7 @@ let split_unchanged_suffix = (~before, seg) => {
    change. A new child or one whose sort changes is asked anew. */
 let settle_reading =
     (
+      ~is_probed: Id.t => bool=_ => false,
       ~was: t,
       ~settled: t=[],
       ~keep_tokens: t => bool=_ => false,
@@ -2530,6 +2780,24 @@ let settle_reading =
       List.is_empty(receiver) ? None : Some((pre, receiver));
     | _ => split_label(pre)
     };
+  let recut_operators = (should_cut, seg, s) =>
+    if (!should_cut) {
+      seg;
+    } else {
+      let res =
+        cut_runs(
+          ~sort=s,
+          ~track_sort=true,
+          ~operators_only=true,
+          ~is_probed,
+          ~caret={
+            index: 0,
+            into: 0,
+          },
+          seg,
+        );
+      res.is_changed ? res.tokens : seg;
+    };
   let rec go =
           (
             ~was: option((t, Sort.t)),
@@ -2553,12 +2821,21 @@ let settle_reading =
         s,
       )
     /* A change of sort, as from module to signature, changes what
-       the same words open. A new parent can be temporary: pasting
-       `rec a->` before `rec->->` first puts the old rec in the new
-       one's binder. Keep its partners until the whole edit is read. */
-    | Some(_) =>
+       the same words open; crossing into or out of a derivation also
+       changes how adjacent operator tokens cut (`|` `-` <-> `|-`).
+       A new parent can be temporary: pasting `rec a->` before `rec->->`
+       first puts the old rec in the new one's binder. Keep its partners
+       until the whole edit is read. */
+    | Some((_, sort)) =>
+      let keep = keep && keep_tokens(seg);
+      let seg =
+        recut_operators(
+          !keep && !Bool.equal(Sort.is_drv(sort), Sort.is_drv(s)),
+          seg,
+          s,
+        );
       settle_from(
-        ~keep=keep && keep_tokens(seg),
+        ~keep,
         /* Completion reads no half of an edit: a finished form that opens
            nothing here is one all the same, as the `rec` of
            `1 : (a > (rec u -> a)`. */
@@ -2568,23 +2845,34 @@ let settle_reading =
         [],
         seg,
         s,
-      )
+      );
     | None =>
       /* An implied opener can enclose complete forms: the missing
          parenthesis in `{let=1)` must not turn the item into a let-in.
          An unfinished opener, as in `module:a{let=`, can give the
          following words a new sort. */
+      let keep =
+        keep && (List.for_all(seg, ~f=Piece.is_complete) || keep_tokens(seg));
+      let seg =
+        recut_operators(
+          !keep
+          && (
+            Sort.is_drv(s)
+            || List.exists(seg, ~f=is_drv_only_piece)
+            || has_unclosed_drv(seg)
+          ),
+          seg,
+          s,
+        );
       settle_from(
-        ~keep=
-          keep
-          && (List.for_all(seg, ~f=Piece.is_complete) || keep_tokens(seg)),
+        ~keep,
         ~keep_forms=Tile.is_complete,
         ~in_case,
         [],
         [],
         seg,
         s,
-      )
+      );
     }
   /* `pre` is what stands before, reversed, molded as it was. What a token opens
      depends on the sort where it stands, so on what is around it and on what is

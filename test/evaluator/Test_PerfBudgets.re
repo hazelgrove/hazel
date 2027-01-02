@@ -1042,7 +1042,7 @@ let middle_key_test = () => {
     ~what=Runs,
     ~budget=2970,
     counted_in(
-      Haz3lcore.Reassociate.runs_cut,
+      Haz3lcore.Segment.runs_cut,
       perform(beside(Right, "8", finished), delete),
       typed(")"),
     ),

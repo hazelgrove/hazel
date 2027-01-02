@@ -13,7 +13,15 @@ let sort: (~root: Sort.t, ~skip_labels: bool=?, t) => Sort.t;
 let token_sort: (~root: Sort.t, ~text: string=?, t) => Sort.t;
 let remold: (t, Sort.t) => t;
 let regrout: (~grout_id: Util.Id.t=?, Util.Direction.t, t) => t;
-let settle: (~was: Segment.t, ~settled: Segment.t=?, ~root: Sort.t, t) => t;
+let settle:
+  (
+    ~is_probed: Util.Id.t => bool=?,
+    ~was: Segment.t,
+    ~settled: Segment.t=?,
+    ~root: Sort.t,
+    t
+  ) =>
+  t;
 let set_free: (~root: Sort.t, t) => option(t);
 let absorb: (Ancestor.t, Siblings.t) => option((Ancestor.t, Siblings.t));
 let reassemble: t => t;
