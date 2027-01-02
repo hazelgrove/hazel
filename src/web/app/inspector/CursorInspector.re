@@ -639,7 +639,19 @@ let typ_ok_view = (~globals, info: Info.typ, ok: Message.ok_typ) => {
   let view_type = view_type(~globals, ~ctx);
   switch (ok) {
   | Default => []
-  | Type(_) when cls == Typ(EmptyHole) => [text("Fillable by any type")]
+  | Type(_) when cls == Typ(EmptyHole) => [
+      text(
+        switch (info.expects) {
+        | TypeExpected
+        | AnyKindExpected => "Fillable by any type"
+        | ConstructorExpected(_)
+        | VariantExpected(_) => "Fillable by a constructor"
+        | ProductExpected => "Fillable by a tuple type"
+        | ProjectionExpected => "Fillable by a module"
+        | EntryExpected => "Fillable by a signature or tuple type"
+        },
+      ),
+    ]
   | Type(ty) =>
     [view_type(ty)]
     @ (
