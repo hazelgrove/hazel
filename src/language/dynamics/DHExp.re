@@ -282,7 +282,7 @@ let rec constructor_type = (d: t): option(Typ.t) =>
   | _ => None
   };
 
-/* A literal ascribed its own type already has its final value. */
+/* Only an Atom and its Atom type prove a literal cast redundant here. */
 let literal_has_type = (d: t, ty: Typ.t): bool =>
   switch (term_of(d), Typ.term_of(ty)) {
   | (Atom(value), Atom(cls)) => Atom.equal_cls(Atom.cls_of_t(value), cls)
