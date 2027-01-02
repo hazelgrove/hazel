@@ -69,6 +69,13 @@ let syntactic_with_annotations: equality;
    only once, also as parts of others. Make one for each batch of overlapping
    comparisons, as it holds on to its answers. */
 let syntactic_with_annotations_remembering: unit => equality;
+/* Also distinguish sites recorded in the result. Use the same comparison
+   when deciding to run a cell and when reusing parts of its evaluation.
+   Set [remember] only for the lifetime of one evaluation. Pass its
+   [targets] when comparing subtrees. The page already compares the
+   full target maps when deciding whether to run the cell. */
+let for_evaluation:
+  (~remember: bool, ~targets: Util.Id.Map.t('a)=?, unit) => equality;
 let semantic_with_annotations: equality;
 /* Whether the type is a sum written with a plus before its first entry. */
 let has_leading_plus: Typ.t => bool;

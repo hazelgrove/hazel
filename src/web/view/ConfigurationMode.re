@@ -346,27 +346,6 @@ let apply_color_theme = (model: Model.t, value: Language.Exp.t): unit => {
   applied_theme := Some(value);
 };
 
-let perform_side_effect =
-    (
-      ~schedule_global: Globals.Update.t => unit,
-      model: Model.t,
-      config_type: Model.config_type,
-      value: Language.Exp.t,
-    )
-    : unit => {
-  switch (config_type) {
-  | ColorScheme => apply_color_theme(model, value)
-  | Shortcuts =>
-    schedule_global(
-      Set(
-        SetShortcutOverrides(
-          ShortcutConfiguration.overrides_of_value(value),
-        ),
-      ),
-    )
-  };
-};
-
 module Update = {
   open Updated;
 
@@ -380,7 +359,7 @@ module Update = {
   let update =
       (
         ~schedule_action as _,
-        ~schedule_global: Globals.Update.t => unit,
+        ~apply_settings: Settings.Update.t => unit,
         ~settings: Settings.t,
         action: t,
         model: Model.t,
@@ -388,33 +367,44 @@ module Update = {
       : Updated.t(Model.t) => {
     switch (action) {
     | CellAction(a) =>
+      let (config_type, ed) = Model.get_current_config(model);
+      let* new_ed = CellEditor.Update.update(~settings, a, ed);
+      /* Only an accepted final answer changes the configuration. */
       switch (a) {
-      | CellEditor.Update.ResultAction(
-          UpdateResult(ResultOk({ result, _ })),
-        ) =>
-        let (config_type, _) = Model.get_current_config(model);
-        perform_side_effect(~schedule_global, model, config_type, result);
-      // Continue with normal cell update
+      | ResultAction(
+          Answer(request_id, UpdateResult(ResultOk({ result, _ }))),
+        )
+          when EvalResult.Model.takes_answer(request_id, ed.result) =>
+        switch (config_type) {
+        | ColorScheme => apply_color_theme(model, result)
+        | Shortcuts =>
+          apply_settings(
+            SetShortcutOverrides(
+              ShortcutConfiguration.overrides_of_value(result),
+            ),
+          )
+        }
       | _ => ()
       };
-
-      let (_, ed) = Model.get_current_config(model);
-      let* new_ed = CellEditor.Update.update(~settings, a, ed);
       {
         ...model,
         configs:
           ListUtil.put_nth(
             model.current,
-            (Model.get_current_config_type(model), new_ed),
+            (config_type, new_ed),
             model.configs,
           ),
       };
     | SwitchConfig(i) =>
+      if (i != model.current) {
+        WorkerClient.cancel();
+      };
       Updated.return({
         ...model,
         current: i,
-      })
+      });
     | ResetCurrent =>
+      WorkerClient.cancel();
       let (config_type, _) = Model.get_current_config(model);
       let source = Model.default_source(config_type);
       Updated.return({
@@ -466,13 +456,7 @@ module Update = {
         schedule_action(RefreshStatics)
       );
     let (config_type, ed) = List.nth_exn(model.configs, model.current);
-    let worker_request = ref([]);
-    let queue_worker =
-      Some(
-        (req_value: WorkerServer.Request.value) => {
-          worker_request := worker_request^ @ [("", req_value)]
-        },
-      );
+    let requests = EvalRequest.mk();
     let new_ed =
       CellEditor.Update.calculate(
         ~settings,
@@ -481,20 +465,17 @@ module Update = {
         ~statics_mode,
         /* the Shortcuts slide is checked against the known action set */
         ~ana=?Model.expected_type(config_type),
-        ~queue_worker,
+        ~queue_worker=Some(EvalRequest.queue(requests, "")),
         ~stitch=Fn.id,
         ed,
       );
     let dispatch = (_key, action) =>
       schedule_action(CellAction(ResultAction(action)));
-    EvalRequest.request(
-      worker_request^,
+    EvalRequest.send(
+      requests,
       ~pos_of_key=Fn.id,
+      ~asked=_ => new_ed.result.asked,
       ~dispatch,
-      ~on_timeout=
-        List.iter(~f=((key, _)) =>
-          dispatch(key, UpdateResult(ResultFail(Timeout)))
-        ),
     );
     let model = {
       ...model,

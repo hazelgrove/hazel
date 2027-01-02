@@ -53,7 +53,7 @@ module Update: {
     (
       ~globals: Globals.t,
       ~schedule_action: t => unit,
-      ~schedule_global: Globals.Update.t => unit,
+      ~apply_settings: Settings.Update.t => unit,
       t,
       Model.t
     ) =>

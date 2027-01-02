@@ -246,6 +246,51 @@ module Update = {
       };
   };
 
+  let update_settings = (action, model: Model.t) => {
+    let tutorial_reference_available =
+      Option.is_some(Model.tutorial_reference_of(model.editors));
+    let* settings =
+      Settings.Update.update(
+        ~mode=Editors.Model.mode_of(model.editors),
+        ~tutorial_reference_available,
+        ~action,
+        ~settings=model.globals.settings,
+      );
+    {
+      ...model,
+      globals: {
+        ...model.globals,
+        settings,
+      },
+    };
+  };
+
+  /* A Shortcuts answer and its bindings belong to one history state.
+     Queuing a settings action would let undo run in between. Preserve
+     autosave without making the answer a separate undo step. */
+  let update_editors = (~globals, ~schedule_action, action, model: Model.t) => {
+    let page = ref(return_quiet(model));
+    let apply_settings = action =>
+      page := update_settings(action, page^.model);
+    let updated =
+      Editors.Update.update(
+        ~globals,
+        ~schedule_action=schedule_editor(schedule_action),
+        ~apply_settings,
+        action,
+        model.editors,
+      );
+    {
+      ...updated,
+      is_edit: updated.is_edit || page^.is_edit,
+      recalculate: updated.recalculate || page^.recalculate,
+      model: {
+        ...page^.model,
+        editors: updated.model,
+      },
+    };
+  };
+
   let update_global =
       (
         ~import_log,
@@ -264,14 +309,8 @@ module Update = {
       switch (jump) {
       | None => model |> Updated.raise_invalid_action
       | Some((action, selection)) =>
-        let* editors =
-          Editors.Update.update(
-            ~globals,
-            ~schedule_action=schedule_editor(schedule_action),
-            ~schedule_global=a => schedule_action(Globals(a)),
-            action,
-            model.editors,
-          );
+        let* model =
+          update_editors(~globals, ~schedule_action, action, model);
         /* The jump moves the model selection to the target cell but not DOM
            focus (which stays on the clicked sidebar row). Schedule a focus
            of the now-active cell after render so the editor receives
@@ -279,7 +318,6 @@ module Update = {
         Haz3lcore.FocusEffect.schedule_cell();
         {
           ...model,
-          editors,
           selection,
         };
       };
@@ -301,23 +339,7 @@ module Update = {
            font_metrics: fm,
          })
       |> Updated.return_quiet(~scroll=IfCaretVisible);
-    | Set(action) =>
-      let tutorial_reference_available =
-        Option.is_some(Model.tutorial_reference_of(model.editors));
-      let* settings =
-        Settings.Update.update(
-          ~mode=Editors.Model.mode_of(model.editors),
-          ~tutorial_reference_available,
-          ~action,
-          ~settings=model.globals.settings,
-        );
-      {
-        ...model,
-        globals: {
-          ...model.globals,
-          settings,
-        },
-      };
+    | Set(action) => update_settings(action, model)
     | SetAgentGlobals(agent_globals_action) =>
       let agent_globals =
         AgentGlobals.Update.update(
@@ -356,20 +378,11 @@ module Update = {
       switch (move) {
       | None => jump_to_tile(id)
       | Some(action) =>
-        let* editors =
-          Editors.Update.update(
-            ~globals,
-            ~schedule_action=schedule_editor(schedule_action),
-            ~schedule_global=a => schedule_action(Globals(a)),
-            action,
-            model.editors,
-          );
+        let* model =
+          update_editors(~globals, ~schedule_action, action, model);
         /* DOM focus stays on the clicked link; return it to the editor */
         Haz3lcore.FocusEffect.schedule_editor();
-        {
-          ...model,
-          editors,
-        };
+        model;
       };
     | InitImportAll(file) =>
       Store.phase := Reading;
@@ -497,18 +510,12 @@ module Update = {
       switch (cursor_info.editor_action(action)) {
       | None => model |> return_quiet
       | Some(action) =>
-        let* editors =
-          Editors.Update.update(
-            ~globals=model.globals,
-            ~schedule_action=schedule_editor(schedule_action),
-            ~schedule_global=a => schedule_action(Globals(a)),
-            action,
-            model.editors,
-          );
-        {
-          ...model,
-          editors,
-        };
+        update_editors(
+          ~globals=model.globals,
+          ~schedule_action,
+          action,
+          model,
+        )
       };
     | Log(_)
     | Undo
@@ -538,33 +545,21 @@ module Update = {
     | Globals(action) =>
       update_global(~globals, ~import_log, ~schedule_action, action, model)
     | Editors(action) =>
-      let* editors =
-        Editors.Update.update(
-          ~globals,
-          ~schedule_action=schedule_editor(schedule_action),
-          ~schedule_global=a => schedule_action(Globals(a)),
-          action,
-          model.editors,
-        );
+      let* updated =
+        update_editors(~globals, ~schedule_action, action, model);
       /* A different editor (mode/slide/exercise switch) invalidates the
        * culling range: stale bounds would hide its projectors until the next
        * scroll. View.follow_rows measures anew where they are tracked. */
-      let globals =
-        Editors.Model.editor_key(editors)
-        != Editors.Model.editor_key(model.editors)
-          ? {
-            ...model.globals,
-            live: {
-              ...model.globals.live,
+      Editors.Model.editor_key(updated.editors)
+      != Editors.Model.editor_key(model.editors)
+        ? Model.with_live(
+            {
+              ...updated.globals.live,
               visible_rows: None,
             },
-          }
-          : model.globals;
-      {
-        ...model,
-        editors,
-        globals,
-      };
+            updated,
+          )
+        : updated;
     | ExplainThis(action) =>
       let* explain_this =
         ExplainThisUpdate.set_update(model.explain_this, action);
@@ -594,7 +589,10 @@ module Update = {
         ConfigurationMode.apply_theme_at_startup();
         /* The new program may be shorter. Measure its visible rows anew.
            The file already supplied the log. */
-        Store.load()
+        let imported = Store.load();
+        /* Only a successful import replaces the page. */
+        WorkerClient.cancel();
+        imported
         |> Model.keep_environment(~live_rows=false, ~from=model)
         |> return(~logged=false);
       } else {
