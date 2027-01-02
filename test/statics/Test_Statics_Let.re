@@ -350,6 +350,9 @@ let gen_labeled = (size: int): QCheck.Gen.t(string) => {
           sp("(%s : %s)", x, t),
           sp("(%s : %s, %s : %s)", x, t, y, u),
           sp("(%s : %s, %s)", x, t, y),
+          sp("(0, %s)", y),
+          sp("(Some(%s), %s)", x, y),
+          sp("((b=%s, _), %s)", x, y),
           sp("(a=%s : %s, b=%s : %s)", x, t, y, u),
           sp("(%s, %s) : (%s, %s)", x, y, t, u),
           sp("[%s : %s]", x, t),
@@ -447,15 +450,15 @@ let gen_labeled = (size: int): QCheck.Gen.t(string) => {
   go(size) >|= sp("type T = (a=?) in %s");
 };
 
-/* The quick tests take more programs that are small: what the pass must not leave
-   out shows in those, and half of the time goes into the few large ones. */
+/* Each subexpression is checked on its own in both passes. Keep the
+   larger programs for the full run. */
 let type_only_law =
   QuickAndSlow.law(
-    ~quick=25,
+    ~quick=3,
     ~count=100,
     "a pass for the type alone gives the full pass's type",
     {
-      let largest = QuickAndSlow.is_quick_run ? 3 : 5;
+      let largest = QuickAndSlow.is_quick_run ? 2 : 5;
       QCheck.make(
         ~print=Fn.id,
         QCheck.Gen.(int_range(1, largest) >>= gen_labeled),
@@ -1045,10 +1048,139 @@ let sibling_law =
     sibling_keeps_type,
   );
 
+/* A positional tuple pattern in a let misses exactly when a value escapes
+   it. Omitted labels do not give the definition a type error. */
+let let_takes_labels = ((src, misses)) => {
+  let marks = errors(statics(parse_exp(src))) |> List.concat_map(~f=snd);
+  switch (marks) {
+  | [] => !misses
+  | [InexhaustiveMatch([], Pat(_))] => misses
+  | _ => QCheck.Test.fail_report(show_issue(Marks(marks)))
+  };
+};
+
+let labeled_lets = {
+  open Test_CoverageLaws;
+  let draw = rs => {
+    let inner = Tuple([(Named("a"), Int), (Named("b"), Bool)]);
+    let outer =
+      Tuple([(Named("a"), pair_type(Int, Bool)), (Named("b"), Int)]);
+    let ty =
+      QCheck.Gen.oneof_list(
+        [inner, pair_type(inner, Bool), List(inner), outer],
+        rs,
+      );
+    let pat = gen_own_pat(~clean=true, ty, rs);
+    let (plain, _) = render(~note=ignore, ~wrap=(_, t) => t, rs, true, ty);
+    let src =
+      Printf.sprintf(
+        "fun x : (%s) -> let %s = x in 0",
+        K.Print.typ(plain),
+        source(pat),
+      );
+    let misses =
+      List.exists(values(ty), ~f=v => !matches(~holes=false, pat, v));
+    (src, misses);
+  };
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=100,
+    "A let takes missing labels from the value it matches",
+    QCheck.make(~print=fst, draw),
+    let_takes_labels,
+  );
+};
+
+/* A positional tuple pattern takes omitted labels from a labeled tuple
+   literal definition and evaluates without a label cast failure (#3929). */
+let deferred_labeled_let = (~inexhaustive, what, src, expected) =>
+  Alcotest.test_case(
+    what,
+    `Quick,
+    () => {
+      let exp = parse_exp(src);
+      let (map, elab) =
+        Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+      let marks = errors(map) |> List.concat_map(~f=snd);
+      switch (marks) {
+      | [] when !inexhaustive => ()
+      | [InexhaustiveMatch([], Pat(_))] when inexhaustive => ()
+      | _ =>
+        Alcotest.failf(
+          "Unexpected marks in %s: [%s]",
+          src,
+          String.concat(~sep=", ", messages(map)),
+        )
+      };
+      Test_Evaluator_Prelude.evaluation_test(
+        what,
+        parse_exp(expected),
+        elab,
+      );
+    },
+  );
+
+/* A field constrained by the pattern still rejects a labeled definition. */
+let constrained_field = (what, src) =>
+  Alcotest.test_case(
+    what,
+    `Quick,
+    () => {
+      let map = statics(parse_exp(src));
+      switch (marked(map)) {
+      | [
+          InfoExp({
+            user_term: { term: Var("x"), _ },
+            marks: [ExpectationMismatch(_)],
+            _,
+          }),
+        ] =>
+        ()
+      | _ =>
+        Alcotest.failf(
+          "Expected one type mismatch on x in %s, got [%s]",
+          src,
+          String.concat(~sep=", ", messages(map)),
+        )
+      };
+    },
+  );
+
 let tests = (
   "Statics.Let",
-  sibling_law
+  labeled_lets
+  @ sibling_law
   @ [
+    deferred_labeled_let(
+      ~inexhaustive=true,
+      "A literal tuple pattern takes labels from a labeled literal (#3929)",
+      "let (0, x) = (a=0, b=1) in x",
+      "1",
+    ),
+    deferred_labeled_let(
+      ~inexhaustive=true,
+      "Nested literal tuple patterns take labels from nested labeled literals",
+      "let (0, (1, x)) = (a=0, b=(c=1, d=2)) in x",
+      "2",
+    ),
+    deferred_labeled_let(
+      ~inexhaustive=false,
+      "A nested positional tuple pattern takes labels from a labeled literal",
+      "let ((a, b), x) = (p=(c=1, d=2), q=3) in a",
+      "1",
+    ),
+    constrained_field(
+      "A written field type constrains the definition",
+      "fun x : (a=Int, Int) -> let (y : Int, _) = x in y",
+    ),
+    constrained_field(
+      "A constructor constrains the definition",
+      "type T = + C in fun x : (a=T, Int) -> let (C, _) = x in 0",
+    ),
+    constrained_field(
+      "A nested label constrains the definition",
+      "fun x : (a=(b=Int, Int), Int) -> let ((b=y, _), _) = x in y",
+    ),
     Alcotest.test_case(
       "a written poly with an open tuple entry keeps its body",
       `Quick,

@@ -1022,17 +1022,29 @@ let rec binder_typ = (ctx: Ctx.t, m: Map.t, ty: Typ.t, p: Pat.t): Typ.t =>
     ) => ty
   };
 
-/* Whether a type is written anywhere in `p`. */
-let has_written_type = (p: Pat.t): bool => {
+/* Whether a type is written anywhere in `p`. In a tuple entry,
+   labels and constructors can also fix a type. In particular a
+   constructor can already name a type in the surrounding scope. */
+let has_written_type = (~including_names=false, p: Pat.t): bool => {
   let found = ref(false);
   let _ =
     Pat.map_term(
-      ~f_pat=
-        (continue, p) => {
-          if (Pat.equal_cls(Pat.cls_of_term(p.term), Asc)) {
+      ~f_label=
+        (continue, l) => {
+          if (including_names) {
             found := true;
           };
-          continue(p);
+          continue(l);
+        },
+      ~f_pat=
+        (continue, p) => {
+          let cls = Pat.cls_of_term(p.term);
+          if (Pat.equal_cls(cls, Asc)
+              || including_names
+              && Pat.equal_cls(cls, Constructor)) {
+            found := true;
+          };
+          found^ ? p : continue(p);
         },
       p,
     );

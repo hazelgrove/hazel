@@ -1427,7 +1427,9 @@ let raw_binding: Gen.t(string) = {
   let* p1 = pattern;
   let* p2 = pattern;
   let ty2 = String.substr_replace_all(ty2, ~pattern="?=", ~with_="");
-  let* p1 = weighted([(3, p1), (1, p1 ++ " : " ++ ty2)]);
+  /* A nested pattern can also ask an unknown field to be a tuple. */
+  let* p1 =
+    weighted([(6, p1), (2, p1 ++ " : " ++ ty2), (1, "((p0, p1), q0)")]);
   let* outer = weighted([(3, x => x), (1, x => "(" ++ x ++ ", q)")]);
   let in_outer = outer(p1);
   let is_nested = !String.equal(in_outer, p1);
@@ -4551,6 +4553,9 @@ let tests = (
     ),
     holds("Its size is shown", () =>
       soundness("let t : ? = 1 in let (p : Int, q) = t in p")
+    ),
+    holds("A nested tuple shows the size it asks of an unknown field", () =>
+      soundness("let t : ? = (1, 2) in let ((a, b), q) = t in a")
     ),
     /* 2782/F131: the first gave 7, and the others stopped without a word or
        gave the labeled tuple */

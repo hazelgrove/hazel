@@ -331,9 +331,10 @@ let fn_ana = (~deferred, ctx: Ctx.t, ana: Typ.t, fn: Exp.t) => {
   };
 };
 
-/* Does the pattern name a field the type leaves open, including inside
-   nested tuples? A written label hole (?=1, b=2) must stay on the value. */
-let rec names_open_field = (ctx, p: Pat.t, ty: Typ.t): bool => {
+/* Does the pattern require a tuple size or a field name that the
+   type leaves open? A written label hole (?=1, b=2) must stay on
+   the value. */
+let rec needs_tuple_cast = (~in_field=false, ctx, p: Pat.t, ty: Typ.t): bool => {
   let named = entry => Option.is_some(TupleEntry.known_label_name(entry));
   let bare = Pat.unannotated(p);
   let source =
@@ -344,40 +345,65 @@ let rec names_open_field = (ctx, p: Pat.t, ty: Typ.t): bool => {
     };
   switch (bare.term) {
   | Tuple(ps) =>
-    let has_labeled =
-      Option.is_some(LabeledTupleStaticsHelpers.labeled_pattern(bare));
     switch (Typ.tuple_type(MatchedTyp.head(ctx, source))) {
     | Entries(ts) when List.length(ts) == List.length(ps) =>
       List.exists2_exn(ps, ts, ~f=(p_entry, t_entry) =>
-        has_labeled
-        && Poly.equal(Typ.label_claim(t_entry), Open)
+        Poly.equal(Typ.label_claim(t_entry), Open)
         && named(p_entry)
-        || names_open_field(
+        || needs_tuple_cast(
+             ~in_field=true,
              ctx,
              TupleEntry.value(p_entry),
              TupleEntry.value(t_entry),
            )
       )
+    /* Only a nested tuple field can have lost its closed type in the
+       preliminary pass when we left its label open. Flat unannotated
+       tuples are not cast here so a bare hole stays bare and a flat
+       tuple's signature casts stay on its binders. */
     | MayBeTuple =>
-      has_labeled
-      && List.exists(ps, ~f=named)
-      || List.exists(ps, ~f=p_entry =>
-           names_open_field(ctx, TupleEntry.value(p_entry), source)
+      in_field
+      || List.exists(ps, ~f=entry =>
+           named(entry)
+           || needs_tuple_cast(
+                ~in_field=true,
+                ctx,
+                TupleEntry.value(entry),
+                source,
+              )
          )
     | Entries(_)
     | NoTuple => false
-    };
-  /* Only tuple patterns carry field labels. */
-  | _ => false
+    }
+  /* Only tuple patterns carry field labels or a nested tuple size that
+     the definition's cast can check; wrappers are stripped by
+     Pat.unannotated, list patterns are refutable, and constructor
+     payloads are fixed by their sum type. */
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | Var(_)
+  | Atom(_)
+  | LabelLit(_)
+  | Qualified(_)
+  | Constructor(_)
+  | TypeParams(_)
+  | ListLit(_)
+  | Cons(_)
+  | Ap(_)
+  | Parens(_)
+  | Projector(_)
+  | Asc(_) => false
   };
 };
 
-/* Check a label demand at the boundary where the definition meets the
+/* Check a tuple demand at the boundary where the definition meets the
    pattern. In (a=x,y):? the tuple under the ? supplies the labels. In
    (p:T):? it is T that comes next. Using p's labels instead could reorder
    the value before T has seen it. */
-let cast_for_let_labels = (ctx, p, pat_ty, d, def_ty, m) =>
-  if (names_open_field(ctx, p, def_ty)) {
+let cast_for_let_tuple = (ctx, p, pat_ty, d, def_ty, m) =>
+  if (needs_tuple_cast(ctx, p, def_ty)) {
     let p = Pat.strip_wrappers(p);
     let (inner, source) =
       switch (p.term) {
@@ -2160,7 +2186,7 @@ and uexp_to_info_map_core =
         (fixf, whole, m);
       };
     let (def_elab, m) =
-      cast_for_let_labels(ctx, p_elab, p_ana.ty, value, value_ty, m);
+      cast_for_let_tuple(ctx, p_elab, p_ana.ty, value, value_ty, m);
     let (targets, m) =
       FunctionSugar.add_binder_infos(
         ~probe_ids,
@@ -7215,6 +7241,18 @@ and upat_to_info_map =
               | Some(l) => (
                   Labeled(IdTagged.IdTag.temp(), l, info.ty),
                   Labeled(IdTagged.IdTag.temp(), l, info.syn_ty),
+                )
+              /* A type inferred from the pattern alone would require
+                 a field with no label. Leave that field open until we
+                 check the pattern against the definition, unless the
+                 pattern gives a type, label or constructor of its own. */
+              | None
+                  when
+                    is_synswitch
+                    && TupleEntry.type_is_closed(Unlabeled(info.ty))
+                    && !has_written_type(~including_names=true, value) => (
+                  Unlabeled(syn),
+                  Unlabeled(syn),
                 )
               | None => (Unlabeled(info.ty), Unlabeled(info.syn_ty))
               };
