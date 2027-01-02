@@ -4188,6 +4188,36 @@ let forgotten_tests = {
 let normalize_tests = (
   "Typ.normalize",
   IdTagged.FreshGrammar.Typ.[
+    test_case(
+      "Abstract names retain their use sites",
+      `Quick,
+      () => {
+        let ctx =
+          Typ.bind_binders(
+            Ctx.empty,
+            [IdTagged.FreshGrammar.TPat.var("a")],
+          );
+        let use = () => Typ.resolve_vars(ctx, var("a"));
+        let first = use();
+        let second = use();
+        check(
+          Alcotest.bool,
+          "distinct uses",
+          false,
+          Id.equal(Typ.rep_id(first), Typ.rep_id(second)),
+        );
+        ignore(Typ.normalize(ctx, first));
+        check(
+          Alcotest.bool,
+          "second use",
+          true,
+          Id.equal(
+            Typ.rep_id(second),
+            Typ.rep_id(Typ.normalize(ctx, second)),
+          ),
+        );
+      },
+    ),
     /* Reducing two identity applications must keep the source site
        of each argument, even when both arguments are Int. */
     test_case(
@@ -4217,6 +4247,28 @@ let normalize_tests = (
             Id.equal(site(y), site(b)),
           );
         | _ => fail("expected an arrow")
+        };
+        let outer =
+          typ_abs(
+            TPat.temp(Var(TyVar.of_written("x"))),
+            list(typ_param_ap(identity, var("x"))),
+          );
+        let pair = arrow(typ_param_ap(outer, a), typ_param_ap(outer, b));
+        switch (Typ.normalize(Ctx.empty, pair).term) {
+        | Arrow({ term: List(x), _ }, { term: List(y), _ }) =>
+          check(
+            Alcotest.bool,
+            "first inner argument",
+            true,
+            Id.equal(site(x), site(a)),
+          );
+          check(
+            Alcotest.bool,
+            "second inner argument",
+            true,
+            Id.equal(site(y), site(b)),
+          );
+        | _ => fail("expected an arrow between lists")
         };
       },
     ),

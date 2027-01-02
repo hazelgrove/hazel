@@ -526,10 +526,11 @@ let hidden = {
 
 /* A missing edit site can still exercise probes. Check that case too,
    but count only traces where undo changes the program. */
-let edit_law = (~count, ~parts, name, traces) => {
+let edit_law = (~quick=0, ~count, ~parts, name, traces) => {
   let changed =
     QuickAndSlow.aim(~minimum=count / 5, "traces with a changed program");
   QuickAndSlow.law(
+    ~quick,
     ~count,
     ~parts,
     ~aims=[changed],
@@ -554,20 +555,68 @@ let clients =
     edited(hidden),
   );
 
+let traces = gen =>
+  QCheck.make(
+    ~print=
+      QCheck.Print.triple(
+        Programs.show,
+        QCheck.Print.list(ProgramEdits.show),
+        ProgramEdits.show_probing,
+      ),
+    gen,
+  );
+
+/* Use one application alone or both together, then remove that use.
+   The other use must give the same answer in either order. */
+let alias_edits = st => {
+  let depth = QCheck.Gen.int_range(0, 3, st);
+  let chain =
+    Test_TypWalk.chain(depth, (i, prev) =>
+      Printf.sprintf("type P%d(a) = P%d(a)", i, prev)
+    );
+  let arg = Programs.pick(["x", "[x]", "(x, x)"], st);
+  let ty = Printf.sprintf("P%d(%s) -> Int", depth, arg);
+  let (ty, body) =
+    QCheck.Gen.bool(st)
+      ? ("{let h : " ++ ty ++ "}", "{let h = fun x -> 1}")
+      : (ty, "fun x -> 1");
+  let pair = QCheck.Gen.bool(st) ? "(f, g)" : "(g, f)";
+  let single = Programs.pick(["f", "g"], st);
+  let (first, last) =
+    QCheck.Gen.bool(st) ? (pair, single) : (single, pair);
+  let text =
+    "type P0(a) = a in "
+    ++ chain
+    ++ Printf.sprintf(
+         "type Apply(x) = %s in let f : Apply(Int) = %s in let g : Apply(Int) = %s in let first = [%s] in [%s]",
+         ty,
+         body,
+         body,
+         first,
+         last,
+       );
+  (
+    Programs.parse(text),
+    [ProgramEdits.Delete(depth + 4)],
+    ProgramEdits.gen_probing(st),
+  );
+};
+
+let aliases =
+  edit_law(
+    ~quick=1,
+    ~count=12,
+    ~parts=2,
+    "All sites agree after editing repeated type applications",
+    traces(alias_edits),
+  );
+
 let signatures =
   edit_law(
     ~count=12,
     ~parts=1,
     "All sites agree after editing a member type",
-    QCheck.make(
-      ~print=
-        QCheck.Print.triple(
-          Programs.show,
-          QCheck.Print.list(ProgramEdits.show),
-          ProgramEdits.show_probing,
-        ),
-      member_type,
-    ),
+    traces(member_type),
   );
 
 let boundaries =
@@ -1988,8 +2037,7 @@ let applications = {
 
 let tests = (
   "Types by definition",
-  applications
-  @ literal_edits
+  literal_edits
   @ cmd_d_tests
   @ [boundaries]
   @ completed
@@ -1999,6 +2047,8 @@ let tests = (
   @ edited_programs
   @ clients
   @ signatures
+  @ applications
+  @ aliases
   @ [
     test_case("4000 lets", `Slow, () => long(false)),
     test_case("4000 members", `Slow, () => long(true)),
