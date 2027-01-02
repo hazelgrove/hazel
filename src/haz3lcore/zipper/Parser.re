@@ -120,10 +120,12 @@ let next_keys = (z: Zipper.t, cs: list(string)) => {
          another word. */
       switch (Zipper.neighbor_token(Left, z)) {
       | Some(left)
-          when String.contains(left, '.') && Token.is_potential_operand(left) => (
+          when
+            String.contains(left, '.')
+            && (Token.is_potential_operand(left) || Token.is_fraction(left)) => (
           c =>
             Token.is_potential_operand(c)
-            && Token.is_potential_operand(Token.append(left, c))
+            && Form.extends_token(left, Token.append(left, c))
         )
       | Some(_)
       | None => Token.is_potential_operand

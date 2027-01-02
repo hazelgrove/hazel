@@ -5637,6 +5637,32 @@ let tests = [
             true,
             same_neighbor(neighbor1, merged_probed),
           );
+          let z2 = Option.value_exn(Parser.to_zipper(~root=Exp, "x!=1.2+3"));
+          let check_paste_before_op = (pasted, expected_words) => {
+            let base = Test_Editing.perform(cut(z2), Test_Editing.mv_r(2));
+            let pasted_z =
+              Test_Editing.perform(base, [Action.Paste(pasted)]);
+            let typed_z =
+              Test_Editing.perform(
+                base,
+                Token.to_list(pasted) |> List.map(~f=c => Action.Insert(c)),
+              );
+            let words_of = z =>
+              reading(Zipper.zip(z)).tokens
+              |> List.map(~f=(t: Reading.token) => t.word);
+            Alcotest.(check(list(string)))(
+              "pasting before an operator extends the fraction as typing does",
+              expected_words,
+              words_of(pasted_z),
+            );
+            Alcotest.(check(list(string)))(
+              "pasting matches typing before an operator",
+              words_of(typed_z),
+              words_of(pasted_z),
+            );
+          };
+          check_paste_before_op("4x", ["x", "!=", ".24", "x", "+", "3"]);
+          check_paste_before_op("4^x", ["x", "!=", ".24", "^x", "+", "3"]);
         },
       ),
     ]
