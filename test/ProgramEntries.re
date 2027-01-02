@@ -100,7 +100,7 @@ let differences =
         |> List.filter(~f=x =>
              !List.mem(["$e", "$v"], x, ~equal=String.equal)
            )
-        |> List.filter(~f=x => !VarMap.contains(co_ctx, x))
+        |> List.filter(~f=x => !CoCtx.contains(co_ctx, x))
         |> List.dedup_and_sort(~compare=String.compare);
       if (!List.is_empty(missing)) {
         differs(

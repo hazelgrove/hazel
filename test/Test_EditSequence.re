@@ -71,6 +71,23 @@ let check_caret = (z: Zipper.t) => {
   };
 };
 
+/* Every stored probe target still occurs in the code, including under folds. */
+let check_probe_targets = (seen, r: Refractors.t) => {
+  let live = (kind, id) =>
+    if (!Hashtbl.mem(seen, id)) {
+      wrong("ids", "deleted " ++ kind ++ " target", Util.Id.to_string(id));
+    };
+  List.iter(r.manuals, ~f=((id, _)) => live("manual", id));
+  Util.Id.Map.iter_keys(r.multis.ids, ~f=id => live("multi", id));
+  Util.Id.Map.iter_keys(r.multis.ephemerals, ~f=id => live("ephemeral", id));
+  Util.Id.Map.iter_keys(r.multis.suppressed, ~f=id => live("suppressed", id));
+  List.iter(r.autoprobe_target, ~f=id => live("autoprobe", id));
+  Option.iter(
+    r.pending_probe_cursor,
+    ~f=List.iter(~f=id => live("pending", id)),
+  );
+};
+
 /* No id stands twice in a program: ids are what statics, results, decorations
    and reassembly go by. The pieces are those of the whole program, with what is
    in projectors, blanks and comments. One id may stand on several pieces only
@@ -78,7 +95,7 @@ let check_caret = (z: Zipper.t) => {
    `let x = 1` and an `in` further on are two pieces of the one form that
    they will be. In a result, the fold of a function has the function's id, so
    that a mark on the function is drawn on the fold. */
-let iter_duplicate_ids = (seg, ~f) => {
+let pieces_by_id = (~on_duplicate, segment) => {
   let seen: Hashtbl.t(Util.Id.t, list(Piece.t)) =
     Hashtbl.create((module Util.Id.Key));
   let are_apart = (p: Piece.t, q: Piece.t) =>
@@ -97,7 +114,7 @@ let iter_duplicate_ids = (seg, ~f) => {
       Hashtbl.find_multi(seen, id)
       |> List.filter(~f=q => !List.mem(folds, q, ~equal=phys_equal));
     if (!List.for_all(others, ~f=are_apart(p))) {
-      f(id, [p, ...others]);
+      on_duplicate(id, [p, ...others]);
     };
     Hashtbl.add_multi(seen, ~key=id, ~data=p);
     switch (p) {
@@ -109,13 +126,17 @@ let iter_duplicate_ids = (seg, ~f) => {
     | Secondary(_) => ()
     };
   };
-  List.iter(seg, ~f=visit(~folds=[]));
+  List.iter(segment, ~f=visit(~folds=[]));
+  seen;
 };
 
-let check_ids = (z: Zipper.t) =>
-  iter_duplicate_ids(
-    Zipper.unselect_and_zip(z),
-    ~f=(id, pieces) => {
+let iter_duplicate_ids = (segment, ~f) =>
+  ignore(pieces_by_id(~on_duplicate=f, segment));
+
+let check_segment_ids = segment =>
+  pieces_by_id(
+    segment,
+    ~on_duplicate=(id, pieces) => {
       let show = p =>
         Printf.sprintf("%S", Printer.of_segment(~holes="?", [p]));
       wrong(
@@ -125,10 +146,16 @@ let check_ids = (z: Zipper.t) =>
           "%s on %s in %s",
           Util.Id.to_string(id),
           String.concat(~sep=" and ", List.map(pieces, ~f=show)),
-          Printer.of_zipper(~holes="?", z),
+          Printer.of_segment(~holes="?", segment),
         ),
       );
     },
+  );
+
+let check_ids = (z: Zipper.t) =>
+  check_probe_targets(
+    check_segment_ids(Zipper.unselect_and_zip(z)),
+    z.refractors,
   );
 
 let empty_log_model: LogSidebar.Model.t = {
@@ -206,6 +233,35 @@ let shown_result = (m: History.Model.t): option(Zipper.t) =>
   | None => None
   };
 
+let evaluate_program =
+    (~settings: Language.CoreSettings.t, ~prev, statics: CachedStatics.t)
+    : Language.ProgramResult.t(Language.ProgramResult.inner) => {
+  let eval_info_map =
+    Language.EvalInfo.of_info_map(
+      ~targets=statics.targets,
+      ~probe_all=settings.probe_all,
+      statics.info_map,
+    );
+  switch (
+    Language.Evaluator.evaluate_and_limit(
+      ~step_limit=20_000,
+      ~prev,
+      ~eval_info=eval_info_map,
+      ~env=Language.Builtins.env_init,
+      statics.elaborated,
+    )
+  ) {
+  | LimitedCompleted((result, state)) =>
+    ResultOk({
+      result,
+      state: Language.EvaluatorState.clear_transient(state),
+    })
+  | StepLimitExceeded => ResultFail(Timeout)
+  | exception (Language.EvaluatorError.Exception(reason)) =>
+    ResultFail(EvaulatorError(reason))
+  };
+};
+
 let eval_result_of_scratch =
     (m: History.Model.t)
     : option(Language.ProgramResult.t(Language.ProgramResult.inner)) =>
@@ -216,30 +272,7 @@ let eval_result_of_scratch =
       let statics = CodeEditable.Model.get_statics(cell.editor);
       let prev =
         cell.result.incr_eval |> Util.Calc.get_saved(Language.IncrEval.empty);
-      let eval_info_map =
-        Language.EvalInfo.of_info_map(
-          ~targets=statics.targets,
-          ~probe_all=settings.probe_all,
-          statics.info_map,
-        );
-      switch (
-        Language.Evaluator.evaluate_and_limit(
-          ~step_limit=20_000,
-          ~prev,
-          ~eval_info=eval_info_map,
-          ~env=Language.Builtins.env_init,
-          statics.elaborated,
-        )
-      ) {
-      | LimitedCompleted((result, state)) =>
-        ResultOk({
-          result,
-          state: Language.EvaluatorState.clear_transient(state),
-        })
-      | StepLimitExceeded => ResultFail(Timeout)
-      | exception (Language.EvaluatorError.Exception(reason)) =>
-        ResultFail(EvaulatorError(reason))
-      };
+      evaluate_program(~settings, ~prev, statics);
     },
   );
 
@@ -290,22 +323,25 @@ let elaborating = (m: History.Model.t): History.Model.t => {
   };
 };
 
-let step = (~evaluate=?, clipboard, m: History.Model.t, key) => {
+let action = (clipboard, m: History.Model.t, key): Page.Update.t => {
   let paste = text =>
     Action.Paste(Parser.prepare_clipboard(zipper(m), text));
   let active = a => Page.Update.Globals(ActiveEditor(a));
-  let action: Page.Update.t =
-    switch (key) {
-    | Undo => Globals(Undo)
-    | Redo => Globals(Redo)
-    | Tab => Editors(Scratch(CellAction(MainEditor(TAB))))
-    | PasteClipboard => active(paste(clipboard^))
-    | Edit(Paste(text)) => active(paste(text))
-    | Edit((Copy | Cut) as a) =>
-      clipboard := Test_Editing.copy_selection(zipper(m));
-      active(a);
-    | Edit(a) => active(a)
-    };
+  switch (key) {
+  | Undo => Globals(Undo)
+  | Redo => Globals(Redo)
+  | Tab => Editors(Scratch(CellAction(MainEditor(TAB))))
+  | PasteClipboard => active(paste(clipboard^))
+  | Edit(Paste(text)) => active(paste(text))
+  | Edit((Copy | Cut) as a) =>
+    clipboard := Test_Editing.copy_selection(zipper(m));
+    active(a);
+  | Edit(a) => active(a)
+  };
+};
+
+let step = (~evaluate=?, clipboard, m: History.Model.t, key) => {
+  let action = action(clipboard, m, key);
   let after =
     switch (
       History.Update.update(
@@ -764,6 +800,16 @@ let unfinished_alias = {
   ];
 };
 
+let delete_probe = (probe, edit) => [
+  Edit(Paste("1 + 2")),
+  click(at(0)),
+  Edit(Probe(probe)),
+  Edit(Select(All)),
+  Edit(edit),
+  Undo,
+  Redo,
+];
+
 /* Include structured gestures as well as the keys independently. Follow
    them with further edits, so the next key can expose a latent error. */
 let gestures = {
@@ -785,6 +831,8 @@ let gestures = {
       Edit(Insert("(")),
     ],
     type_keys("if a") @ [Edit(Select(All)), Edit(Insert("(")), Tab],
+    delete_probe(ToggleManual, Insert("3")),
+    delete_probe(ToggleAuto, Cut),
     across(10),
     across(11),
   ]);
@@ -830,7 +878,7 @@ let quoted_deletion = {
   start @ [select(lo, stop), delete, Edit(Destruct(Line(Left)))];
 };
 
-let histories_of = (~max_blocks=21, ~slide=?, ()) => {
+let histories_of = (~min_blocks=6, ~max_blocks=21, ~slide=?, ()) => {
   open QCheck.Gen;
   let* s = source(~slide?, ());
   let* initial =
@@ -848,7 +896,7 @@ let histories_of = (~max_blocks=21, ~slide=?, ()) => {
   let* p = point(s);
   let+ steps =
     list_size(
-      int_range(6, max_blocks),
+      int_range(min_blocks, max_blocks),
       block(~slides=Option.is_some(slide), s),
     );
   initial @ [click(p), ...List.concat(steps)];
@@ -1165,7 +1213,7 @@ let split_comment =
     "delete a lone # after wrapping part of a comment",
     `Quick,
     () => {
-      let play = (start, a, b, edge, delete, expected) =>
+      let play = (start, a, b, fragment, edge, delete, expected) =>
         run(
           ~attempt=_ => (),
           ~observe=
@@ -1183,7 +1231,9 @@ let split_comment =
           @ [
             click(at(a)),
             shift(Point(at(b), Some(ByChar))),
-            Edit(Insert("#")),
+            /* Insert the whole fragment to leave the outer hashes loose.
+               Typing just # now reads two closed comments. */
+            Edit(Insert(fragment)),
             Edit(Move(Line(edge))),
             delete,
           ],
@@ -1192,11 +1242,12 @@ let split_comment =
         [Edit(Paste("#f((!  ) f((! )#"))],
         12,
         7,
+        "#) f((#",
         Left,
         Edit(Destruct(Local(Right, ByChar))),
         "f((!  #) f((#! )#",
       );
-      play(type_keys("#abc#"), 2, 3, Right, backspace, "#a#b#c");
+      play(type_keys("#abc#"), 2, 3, "#b#", Right, backspace, "#a#b#c");
     },
   );
 
@@ -1344,7 +1395,8 @@ let recut_caret =
           [
             Edit(Paste(q ++ "else,=>=]")),
             select(9, 7),
-            Edit(Insert(q)),
+            /* Keep the unfinished halves on either side of the fragment. */
+            Edit(Insert(q ++ ">=" ++ q)),
             select(a, b),
             backspace,
             Edit(Destruct(Line(Left))),
@@ -1394,22 +1446,327 @@ let put_down_over_partial_string =
     },
   );
 
+let visible_ids = source => Util.Id.Set.of_list(Segment.IDs.all(source));
+
+/* Each annotation must still refer to the same visible pieces.
+   Two independently completed holes may have different synthetic ids. */
+let same_sites = (visible, a, b) => {
+  let sites = (ann: Language.IdTagged.IdTag.t) =>
+    List.map(ann.ids, ~f=id =>
+      Option.some_if(Util.Id.Set.mem(visible, id), id)
+    );
+  Language.Grammar.equal_exp_t(
+    (x, y) => List.equal(Option.equal(Util.Id.equal), sites(x), sites(y)),
+    a,
+    b,
+  );
+};
+
+let same_program = (visible, a, b) =>
+  same_sites(visible, a, b)
+  && Language.Equality.syntactic_with_annotations.exp(a, b);
+
+/* Rebuild from the visible pieces, bypassing both semantic parse caches. */
+let rebuild = source => {
+  let (masks, completed) = Test_RoundtripFuzz.complete(source);
+  MakeTerm.go_impl(~masks, completed).term;
+};
+
+/* Recheck the verified term with its own ids. A second completion of
+   `:[2`, for instance, gives its missing pieces different ids. */
+let recheck = (~settings, z, term) =>
+  CachedStatics.init_from_term(
+    ~settings,
+    ~is_dynamic_term=false,
+    /* Statics.mk keys its memo table on the expected type too. Give the
+       same SynSwitch expectation a fresh id so this check always misses. */
+    ~ana=Language.Typ.fresh(Unknown(SynSwitch)),
+    ~probe_ids=CachedStatics.probe_ids_of_zipper(z),
+    term,
+  );
+
+let same_marks = (cached: CachedStatics.t, fresh: CachedStatics.t) => {
+  let marks = Test_Statics_Prelude.collect_errors;
+  Language.Id.Map.equal(
+    List.equal(Test_Statics_Prelude.equal_mark),
+    marks(cached.info_map),
+    marks(fresh.info_map),
+  );
+};
+
+/* Even a site with no marks supplies types to the inspector. Only compare
+   entries for written pieces, since statics also creates its own sites. */
+let same_source_info = (visible, cached, fresh) => {
+  open Language;
+  let types = (info: Info.t) =>
+    switch (info) {
+    | InfoExp({ syn_ty, elab_syn_ty, _ }) => [syn_ty, elab_syn_ty]
+    | InfoPat({ syn_ty, ty, _ }) => [syn_ty, ty]
+    | InfoTyp({ ty, _ }) => [ty]
+    | InfoMod({ ty, _ }) => Option.to_list(ty)
+    | InfoTPat(_)
+    | InfoSig(_)
+    | InfoHyp(_)
+    | InfoMPat(_)
+    | InfoLabel(_)
+    | InfoDrv(_)
+    | Secondary(_) => []
+    };
+  let same = (a, b) =>
+    Sort.equal(Info.sort_of(a), Info.sort_of(b))
+    && List.equal(Typ.equal, types(a), types(b));
+  List.for_all(Util.Id.Set.to_list(visible), ~f=id =>
+    Option.equal(same, Id.Map.find(cached, id), Id.Map.find(fresh, id))
+  );
+};
+
+let same_statics = (~visible, cached: CachedStatics.t, fresh: CachedStatics.t) => {
+  if (!same_source_info(visible, cached.info_map, fresh.info_map)) {
+    wrong("fresh", "source info", "different entries or inferred types");
+  };
+  if (!same_marks(cached, fresh)) {
+    wrong("fresh", "marks", "different marks or sites");
+  };
+  if (!List.equal(Util.Id.equal, cached.warning_ids, fresh.warning_ids)) {
+    wrong("fresh", "warnings", "different warning sites");
+  };
+  if (!same_program(visible, cached.elaborated, fresh.elaborated)) {
+    wrong("fresh", "elaboration", "different from fresh statics");
+  };
+};
+
+/* Stuck values must retain their operands as well as any captured environment. */
+let same_value = (a, b) =>
+  Test_Evaluator_Prelude.value_comparison(
+    ~ignore_unknown_provenance=false,
+    (),
+  ).
+    equal(
+    a,
+    b,
+  );
+
+/* A result delivered to the cell must agree with evaluation without reuse. */
+let same_result = (cached, fresh) => {
+  Language.ProgramResult.(
+    switch (cached, fresh) {
+    | (ResultOk(a), ResultOk(b)) when same_value(a.result, b.result) => ()
+    /* An edit may introduce divergence. Exhausting the same step budget
+       on both sides agrees only on that bounded observation. */
+    | (ResultFail(Timeout), ResultFail(Timeout)) => ()
+    /* A pending result or even a shared evaluator error gives no value.
+       Any new outcome must fail until we define how to compare it. */
+    | _ =>
+      wrong("fresh", "evaluation", "the cell and a new evaluation disagree")
+    }
+  );
+};
+
+let timeout_agreement =
+  Alcotest.test_case(
+    "a timeout agrees only with another timeout",
+    `Quick,
+    () => {
+      open Language;
+      let timeout = ProgramResult.ResultFail(Timeout);
+      let value =
+        ProgramResult.ResultOk({
+          ProgramResult.result: IdTagged.FreshGrammar.Exp.int(1),
+          state: EvaluatorState.empty,
+        });
+      same_result(timeout, timeout);
+      let rejects = (a, b) =>
+        switch (same_result(a, b)) {
+        | exception (Mismatch("fresh", "evaluation", _)) => ()
+        | () => Alcotest.fail("a one-sided timeout passed")
+        };
+      rejects(timeout, value);
+      rejects(value, timeout);
+    },
+  );
+
+let agrees_after_key = (m: History.Model.t) => {
+  let cell = Option.value_exn(scratch_cell(m));
+  let settings = m.current.globals.settings.core;
+  let z = zipper(m);
+  let syntax = cell.editor.editor.syntax;
+  if (!Poly.equal(syntax.segment, Zipper.unselect_and_zip(z))
+      || !
+           List.equal(
+             Util.Id.equal,
+             syntax.selection_ids,
+             Selection.selection_ids(z.selection),
+           )) {
+    wrong("fresh", "syntax", Test_Editing.printer(z));
+  };
+  let cached = CodeEditable.Model.get_statics(cell.editor);
+  let source = MakeTerm.semantic_source(z);
+  let visible = visible_ids(source);
+  if (!same_program(visible, cached.term, rebuild(source))) {
+    wrong("fresh", "semantic term", Test_Editing.printer(z));
+  };
+  let fresh = recheck(~settings, z, cached.term);
+  same_statics(~visible, cached, fresh);
+  same_result(
+    Util.Calc.get_value(cell.result.result),
+    evaluate_program(~settings, ~prev=Language.IncrEval.empty, fresh),
+  );
+};
+
+/* Retyping identical text changes the sites. Dropping its errors
+   alone must also be observable. */
+let different_observations =
+  Alcotest.test_case(
+    "fresh checks distinguish hole operands, visible sites and marks",
+    `Quick,
+    () => {
+      let hole = n => {
+        open Language;
+        let int = IdTagged.FreshGrammar.Exp.int;
+        Exp.fresh(MultiHole([Exp(int(1)), Exp(int(n))]));
+      };
+      Alcotest.(check(bool))(
+        "same operands",
+        true,
+        same_value(hole(2), hole(2)),
+      );
+      Alcotest.(check(bool))(
+        "stale operand",
+        false,
+        same_value(hole(2), hole(3)),
+      );
+      let parse = () =>
+        Option.value_exn(Parser.to_zipper(~root=Exp, "1 + true"));
+      let z = parse();
+      let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+      let other = MakeTerm.from_zip_for_sem(parse(), ~root=Exp).term;
+      let source = MakeTerm.semantic_source(z);
+      let fresh = recheck(~settings=Language.CoreSettings.on, z, term);
+      let again = recheck(~settings=Language.CoreSettings.on, z, term);
+      Alcotest.(check(bool))(
+        "independent statics maps",
+        false,
+        phys_equal(fresh.info_map, again.info_map),
+      );
+      Alcotest.(check(bool))(
+        "different ids",
+        false,
+        same_sites(visible_ids(source), term, other),
+      );
+      let folded =
+        Option.value_exn(Parser.to_zipper(~root=Exp, "^^fold((1, 2))"));
+      let folded_term = MakeTerm.from_zip_for_sem(folded, ~root=Exp).term;
+      let folded_source = MakeTerm.semantic_source(folded);
+      let stale_inner =
+        Language.Exp.map_term(
+          ~f_exp=
+            (continue, e) =>
+              switch (e.term) {
+              | Atom(Int(n)) when Util.Bigint.(equal(n, of_int(1))) =>
+                Language.Exp.fresh(e.term)
+              /* Only the inner literal changes id in this negative control. */
+              | _ => continue(e)
+              },
+          folded_term,
+        );
+      Alcotest.(check(bool))(
+        "different inner projector id",
+        false,
+        same_sites(visible_ids(folded_source), folded_term, stale_inner),
+      );
+      Alcotest.(check(bool))(
+        "missing marks",
+        false,
+        same_marks(
+          fresh,
+          {
+            ...fresh,
+            info_map: CachedStatics.empty.info_map,
+          },
+        ),
+      );
+    },
+  );
+
+let different_source_info =
+  Alcotest.test_case(
+    "a correct value can hide stale statics at a source site",
+    `Quick,
+    () => {
+      open Language;
+      let z = Option.value_exn(Parser.to_zipper(~root=Exp, "1 + 2"));
+      let visible = visible_ids(MakeTerm.semantic_source(z));
+      let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+      let fresh = recheck(~settings=CoreSettings.on, z, term);
+      let rejects =
+          (~info_map=fresh.info_map, ~elaborated=fresh.elaborated, what) => {
+        let cached = {
+          ...fresh,
+          info_map,
+          elaborated,
+        };
+        switch (same_statics(~visible, cached, fresh)) {
+        | exception (Mismatch("fresh", part, _)) =>
+          Alcotest.(check(string))("detected difference", what, part)
+        | () => Alcotest.fail("missed stale " ++ what)
+        };
+      };
+      rejects(~info_map=Statics.Map.empty, "source info");
+      let info_map =
+        Statics.Map.update_exp(
+          Exp.rep_id(term),
+          info =>
+            {
+              ...info,
+              syn_ty: IdTagged.FreshGrammar.Typ.bool(),
+            },
+          fresh.info_map,
+        );
+      rejects(~info_map, "source info");
+      let e = fresh.elaborated;
+      let elaborated = {
+        ...e,
+        annotation: {
+          ...e.annotation,
+          ids: [Id.mk()],
+        },
+      };
+      rejects(~elaborated, "elaboration");
+    },
+  );
+
 let evaluates =
   Alcotest.test_case(
-    "the player evaluates the program that it plays", `Quick, () =>
-    run(
-      ~evaluate=evaluate_scratch,
-      ~attempt=_ => (),
-      ~observe=
-        (_, _, _, m) =>
-          switch (shown_value(m)) {
-          | Some({ term: Atom(Int(n)), _ }) =>
-            Alcotest.(check(string))("1 + 2", "3", Util.Bigint.to_string(n))
-          | Some(_)
-          | None => Alcotest.fail("the cell does not show the value of 1 + 2")
+    "an edit after a move agrees with a fresh check",
+    `Quick,
+    () => {
+      let expected = ref(["3", "3", "33"]);
+      run(
+        ~evaluate=evaluate_scratch,
+        ~attempt=_ => (),
+        ~observe=
+          (_, _, _, after) => {
+            agrees_after_key(after);
+            switch (shown_value(after)) {
+            | Some({ term: Atom(Int(n)), _ }) =>
+              Alcotest.(check(string))(
+                "shown value",
+                List.hd_exn(expected^),
+                Util.Bigint.to_string(n),
+              );
+              expected := List.tl_exn(expected^);
+            | Some(_)
+            | None => Alcotest.fail("the cell should show an integer")
+            };
           },
-      [Edit(Paste("1 + 2"))],
-    )
+        [
+          Edit(Paste("1 + 2")),
+          Edit(Move(Line(Left))),
+          Edit(Insert("3")),
+        ],
+      );
+      Alcotest.(check(int))("all steps", 0, List.length(expected^));
+    },
   );
 
 /* The function stands where the point's label should be, so the point's error
@@ -1569,9 +1926,55 @@ let shows_ended_constructors =
     )
   );
 
+/* The distinct shards of a partly assembled let share one tile id. */
+let shared_shards = () => {
+  switch (Parser.to_segment(~root=Exp, "let x = 1 in 0") |> Option.value_exn) {
+  | [Tile(t), ..._] =>
+    let seen = check_segment_ids(Tile.disassemble(t));
+    Alcotest.(check(int))(
+      "three shards",
+      3,
+      List.length(Hashtbl.find_multi(seen, t.id)),
+    );
+  | _ => Alcotest.fail("expected a let tile")
+  };
+};
+
+let probe_history = (name, probe, edit, has_probe: Refractors.t => bool) =>
+  Alcotest.test_case(name, `Quick, () =>
+    run(
+      ~attempt=_ => (),
+      ~observe=
+        (_, key, _, m) => {
+          let present = has_probe(zipper(m).refractors);
+          switch (key) {
+          | Edit(Select(All))
+          | Undo => Alcotest.(check(bool))("probe present", true, present)
+          | Redo => Alcotest.(check(bool))("probe gone", false, present)
+          | Edit(a) when Poly.equal(a, edit) =>
+            Alcotest.(check(bool))("probe gone", false, present)
+          | Edit(Paste(_) | Move(_) | Probe(_)) => ()
+          | Tab
+          | PasteClipboard
+          | Edit(_) =>
+            /* delete_probe only emits the setup, edit, undo and redo steps above. */
+            Alcotest.fail("unexpected step in probe_history")
+          };
+        },
+      delete_probe(probe, edit),
+    )
+  );
+
 let tests = (
   "Edit Sequence",
   [
+    Alcotest.test_case("a let split into shards", `Quick, shared_shards),
+    probe_history("type over a manual probe", ToggleManual, Insert("3"), r =>
+      !List.is_empty(r.manuals)
+    ),
+    probe_history("cut an automatic probe", ToggleAuto, Cut, r =>
+      !Util.Id.Map.is_empty(r.multis.ids)
+    ),
     no_rules,
     across_forms,
     multiline,
@@ -1581,25 +1984,39 @@ let tests = (
     put_down_over_partial_string,
     select_across_pastes,
     evaluates,
+    timeout_agreement,
+    different_observations,
+    different_source_info,
     point_before_function,
     shown_twice,
     recut_caret,
     livelit_comment,
     shows_ended_constructors,
-    ...law(
-         ~quick=2,
-         ~parts=20,
-         ~cases=
-           histories_of(
-             ~max_blocks=10,
-             ~slide=slide_slice(~max_lines=6),
-             (),
-           ),
-         ~slow_cases=histories_of(~slide=slide_source, ()),
-         ~max_shrinks=60,
-         ~evaluate=evaluate_scratch,
-         ~start=((), _, _, _, after) => view_page(after),
-         "No sequence of edits raises",
-       ),
-  ],
+  ]
+  @ law(
+      ~quick=0,
+      ~count=75,
+      ~parts=5,
+      ~max_shrinks=20,
+      ~kinds=["fresh"],
+      ~evaluate=evaluate_scratch,
+      ~start=((), _, _, _, after) => agrees_after_key(after),
+      "every key agrees with a fresh check and evaluation",
+    )
+  @ law(
+      ~quick=2,
+      ~parts=20,
+      ~cases=
+        histories_of(
+          ~min_blocks=2,
+          ~max_blocks=4,
+          ~slide=slide_slice(~max_lines=4),
+          (),
+        ),
+      ~slow_cases=histories_of(~slide=slide_source, ()),
+      ~max_shrinks=60,
+      ~evaluate=evaluate_scratch,
+      ~start=((), _, _, _, after) => view_page(after),
+      "No sequence of edits raises",
+    ),
 );

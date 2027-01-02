@@ -290,9 +290,11 @@ For each program, `bench/scaling/scaling.re` counts parsing, making the term,
 statics with elaboration, syntax, cold evaluation, editing and re-evaluation.
 The edit types a digit in the middle of an open program through
 `Editor.Update` with the previous state. Re-evaluation uses the cache from
-the cold run. Families outside the fast parser can measure just statics
-(`statics_only`). Families that grow a value while keeping the text size
-fixed can measure just evaluation (`eval_only`).
+the cold run. Families can measure just statics
+(`statics_only`). In `poly placement`, doubling both binders and leaves
+exposes a walk of the expression per binder as quadratic growth. Keeping
+either fixed would hide that product. Families that grow a value while
+keeping the text size fixed can measure just evaluation (`eval_only`).
 
 The `spaces before an operator` family measures formatting alone, with one
 piece per space between `1` and `+2`. The three hole chains (expression,
@@ -306,7 +308,10 @@ exact omission marker.
 
 The runner uses the [same V8 counter](#what-each-line-measures) as the
 report. It runs each family in its own process after checking that the
-counter sees loops. It also guards a cache hit on a caret move. When the
+counter sees loops. The same startup check limits `FastParse.of_text` to
+380,000 V8 blocks on the graph module shared with Test_FastParse. Typing
+the text character by character can also reproduce it but exceeds the budget.
+It also guards a cache hit on a caret move. When the
 caret moves across `x` in `let x = […] in x`, making the term again must
 take at most twice as much work for a shared 500-item list as for 50 items.
 The same limit applies to saving and looking up the first occurrence of

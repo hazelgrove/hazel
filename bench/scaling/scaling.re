@@ -184,11 +184,13 @@ let known: list(exception_) = {
   ]);
 };
 
-/* Families of which only the statics is measured. The fast parser reads no
-   type hole with an expression in it, so each program is typed in a character at a time,
-   which takes far longer than what is measured; and it is statics alone that
-   goes into a type hole. And those that are one type, and a use of it. */
+/* Families of which only the statics is measured: poly placement; programs
+   whose type hole holds an expression (the fast parser reads no type hole with
+   an expression in it, so each program is typed in a character at a time, which
+   takes far longer than what is measured; and it is statics alone that goes
+   into a type hole); and those that are one type, and a use of it. */
 let statics_only = [
+  "poly placement",
   "nested type holes",
   "shared tuple argument",
   "doubled entries",
@@ -362,7 +364,7 @@ let measure_editor = (family: Families.t, n: int): list((stage, float)) => {
         : PersistentZipper.parse_text(~source="scaling", ~root=Exp, text)
     );
   let zipper = Option.get(zipper);
-  let (_, make_term) =
+  let (parsed, make_term) =
     count(() => MakeTerm.from_zip_for_sem(zipper, ~root=Exp));
   /* EditorWork.statics makes the term again, which the memo table answers. */
   let ((cached, info), statics) =
@@ -371,6 +373,9 @@ let measure_editor = (family: Families.t, n: int): list((stage, float)) => {
       (cached, eval_info(cached));
     });
   if (List.mem(family.name, statics_only)) {
+    if (family.name == "poly placement") {
+      EditorWork.check_poly_placement(~leaves=32 * n, n, parsed.term);
+    };
     [(Statics, statics)];
   } else {
     let (state, eval) = count(() => evaluate(info, cached));
@@ -739,17 +744,50 @@ let nested_members = n => {
   [nest(n, token(Exp, "1")), space(), token(Exp, "+"), space(), bracket];
 };
 
-let check_read = (name, make, sizes) => {
-  let read = exponent(List.map(n => read_work(make(n)), sizes));
-  if (Option.fold(~none=true, ~some=k => k > 1. +. tolerance, read)) {
-    Printf.eprintf(
-      "Reading %s: work grows like %s\n",
-      name,
-      show_exponent(read),
-    );
+/* Moving between a list and the next row must cost at most a linear
+   pass in either direction. Keep the semantic and drawing work outside. */
+let list_clicks = (~parse, ~sep, n) => {
+  let text = EditorWork.items(~sep, "let xs = [", "] in\n1", n);
+  let z = parse(text);
+  let measured =
+    Measured.of_segment(Zipper.zip(z), Id.Map.empty, Id.Map.empty);
+  let click = (z, goal) => {
+    skip_uncounted();
+    let (result, work) = count(() => Move.to_point(~measured, ~goal, z));
+    let z = Option.get(result);
+    if (!Util.Point.equals(Zipper.Caret.point(measured, z), goal)) {
+      failwith("List click missed its goal");
+    };
+    (z, work);
+  };
+  let outside = point_after(~sub="in\n1", text);
+  if (!Util.Point.equals(Zipper.Caret.point(measured, z), outside)) {
+    failwith("Expected the caret after the final 1");
+  };
+  let (inside, into) = click(z, point_after(~sub="[0", text));
+  let (_, out) = click(inside, outside);
+  (into, out);
+};
+
+let check_linear = (name, counts) => {
+  let growth = exponent(counts);
+  if (Option.fold(~none=true, ~some=k => k > 1. +. tolerance, growth)) {
+    Printf.eprintf("%s: work grows like %s\n", name, show_exponent(growth));
     exit(1);
   };
 };
+
+let check_clicks = (~parse=EditorWork.zipper_of, ~sep, name) => {
+  let clicks = List.map(list_clicks(~parse, ~sep), [32, 64, 128]);
+  check_linear("Click into " ++ name, List.map(fst, clicks));
+  check_linear("Click out of " ++ name, List.map(snd, clicks));
+};
+
+let check_read = (name, make, sizes) =>
+  check_linear(
+    "Reading " ++ name,
+    List.map(n => read_work(make(n)), sizes),
+  );
 
 /* Checks the check: if V8 stopped counting loops, say, every stage would
    look cheap and nothing would ever fail; and a stale entry would go unseen if
@@ -1131,7 +1169,32 @@ let () =
     print_string(program);
   | ["--list"] =>
     self_test();
+    /* The graph module must take the batch path. Typing its characters
+       one at a time can still reproduce the text verbatim (Test_FastParse). */
+    skip_uncounted();
+    let (segment, blocks) =
+      count(() => FastParse.of_text(~root=Exp, EditorWork.graph_module));
+    if (Option.is_none(segment)) {
+      failwith("FastParse rejected the graph module");
+    };
+    let budget = 380000.;
+    if (blocks > budget || blocks < 0.75 *. budget) {
+      Printf.eprintf(
+        "FastParse: graph module took %.0f blocks (budget %.0f). Check for a regression or lower a stale budget.\n",
+        blocks,
+        budget,
+      );
+      exit(1);
+    };
     check_constant("Caret move: MakeTerm", caret_work);
+    check_clicks(~sep=", ", "single-line list");
+    check_clicks(~sep=",\n", "list with one number per line");
+    /* The typing parser puts implicit holes between adjacent commas. */
+    check_clicks(
+      ~parse=text => Option.get(Parser.to_zipper(~root=Exp, text)),
+      ~sep=", , ",
+      "list with missing entries",
+    );
     /* For four times the input allow 4^1.5 for the set of exports.
        With a signature most work is linear, so even a quadratic scan
        of remaining labels can hide under that limit. */

@@ -58,10 +58,7 @@ module Map = {
   /* The ids of binding sites for for all references in term with `id` */
   let refs_in = (m: t, id: Id.t): Binding.s =>
     switch (lookup(id, m)) {
-    | Some(InfoExp({ co_ctx, ctx, _ })) =>
-      co_ctx
-      |> Util.VarMap.to_list
-      |> List.map(~f=((n, _)) => Ctx.binding_of(ctx, n))
+    | Some(InfoExp({ co_ctx, ctx, _ })) => CoCtx.bindings(ctx, co_ctx)
     | _ => []
     };
 
