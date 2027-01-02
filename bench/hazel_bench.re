@@ -37,7 +37,9 @@ type sample = {
    subsequent ids wrap at 256 and perturbs Id.Map tree shapes and hashes.
    Advance the counter to a fixed multiple before warm-up, before the counted
    run and before each counted stage so every revision starts on the same id
-   stream. */
+   stream. Decoded locally rather than in Util.Id so perf-compare.sh can still
+   build this harness against older merge bases; test/Test_Id.re (lo_of) pins
+   the byte layout of Id.minter. */
 let id_counter = (id: Id.t): int => {
   let s = Id.to_string(id);
   let byte = i => int_of_string("0x" ++ String.sub(s, i * 2, 2));
