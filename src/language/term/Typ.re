@@ -7692,9 +7692,9 @@ and together = (~visits, ~args, ctx: Ctx.t, a: t, b: t): t => {
         ...a,
         term: Sig(Closed(agree ? common : ordered_signature(common))),
       };
-    /* Pair parts by position only when the positions correspond. A sum
-       and an application that unfolds to it can agree, but the arguments
-       of the application say nothing about the names of the payloads. */
+    /* Pair only corresponding positions. An application's arguments need
+       not match the payloads of the sum it unfolds to. For any unpaired
+       forms, a is only a candidate, checked against the meet by is_met. */
     | (Sum(xs), Sum(ys))
         when !ConstructorMap.equal_ordered((_, _) => true, xs, ys) =>
       let payload = (x, y) => Some(together(~visits, ~args, ctx, x, y));
