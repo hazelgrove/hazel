@@ -216,18 +216,50 @@ let refusal = ((old, by): renaming, reason: string): string => {
    statics cannot link the two. Only the carrier matters: an unrelated
    tuple with a known type can use exactly the same label. */
 let uncertain_read = (m: Statics.Map.t, old, by) => {
+  let matches = x => String.equal(x, old) || String.equal(x, by);
   let unknown = e =>
     Statics.Map.lookup_exp(Exp.rep_id(e), m)
     |> Option.exists(~f=(i: Info.exp) =>
          Typ.is_unknown(Typ.weak_head_normalize(i.typ_ctx, i.syn_ty))
        );
+  let expects_member = (typ_ctx, ana) =>
+    switch (Typ.head_sig(typ_ctx, ana)) {
+    | Some(s) =>
+      List.exists(Sig.items(s), ~f=(item: Sig.t) =>
+        switch (item.term) {
+        | SigLet(p) => List.exists(Pat.bound_vars(p), ~f=matches)
+        | SigModule(mp) => Option.exists(MPat.name(mp), ~f=matches)
+        | SigType(_)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_) => false
+        }
+      )
+    | None =>
+      switch (Typ.weak_head_normalize(typ_ctx, ana).term) {
+      | Prod(entries) =>
+        List.exists(entries, ~f=entry =>
+          switch (entry) {
+          | Labeled(_, { term: Label(x), _ }, _) => matches(x)
+          | Labeled(
+              _,
+              {
+                term: Invalid(_) | EmptyHole | MultiHole(_) | ExplicitNonlabel,
+                _,
+              },
+              _,
+            )
+          | Unlabeled(_) => false
+          }
+        )
+      | _ => false
+      }
+    };
   let reads = info =>
     List.exists(Info.ancestors_of(info), ~f=id =>
       switch (Statics.Map.lookup(id, m)) {
       | Some(InfoExp({ user_term: { term: Dot(e, label), _ }, _ })) =>
         Id.equal(Info.id_of(info), Label.rep_id(label)) && unknown(e)
-      | Some(InfoExp({ user_term: { term: Asc(e, _), _ }, _ })) =>
-        unknown(e)
       | Some(InfoPat({ user_term: { term: Tuple(_), _ }, ana, ctx, _ })) =>
         Typ.is_unknown(Typ.weak_head_normalize(ctx, ana))
       | Some(
@@ -248,7 +280,6 @@ let uncertain_read = (m: Statics.Map.t, old, by) => {
       | _ => false
       }
     );
-  let matches = x => String.equal(x, old) || String.equal(x, by);
   Id.Map.existsi(m, ~f=(~key as _, ~data as info) =>
     switch (info) {
     | InfoLabel({ user_term: { term: Label(x), _ }, _ })
@@ -256,8 +287,9 @@ let uncertain_read = (m: Statics.Map.t, old, by) => {
       matches(x)
       && Option.is_none(Statics.Map.binding_site_of(m, info))
       && reads(info)
-    | InfoSig({ user_term: { term: SigLet(p), _ }, _ }) =>
-      List.exists(Pat.bound_vars(p), ~f=matches) && reads(info)
+    | InfoExp({ syn_ty, ana, typ_ctx, _ }) =>
+      Typ.is_unknown(Typ.weak_head_normalize(typ_ctx, syn_ty))
+      && expects_member(typ_ctx, ana)
     /* A tuple's or pattern's written label has its own InfoLabel. */
     | _ => false
     }

@@ -351,6 +351,32 @@ let tests = (
       "module M = { let ¦x = 1 } in let f = fun m -> m.x in f(M)",
       "z",
     ),
+    refuses(
+      ~name="unknown coerced by let signature",
+      "module M = { let ¦x = 1 } in let m : ? = M in let n : { let x : Int } = m in n.x",
+      "z",
+    ),
+    refuses(
+      ~name="unknown coerced by function signature parameter",
+      "module M = { let ¦x = 1 } in let f = fun (n : { let x : Int }) -> n.x in let m : ? = M in f(m)",
+      "z",
+    ),
+    refuses(
+      ~name="unknown coerced by signature alias",
+      "type S = { let x : Int } in module M = { let ¦x = 1 } in let m : ? = M in (m : S).x",
+      "z",
+    ),
+    refuses(
+      ~name="unknown coerced to signature with nested module",
+      "module M = { module ¦N = { let a = 1 } } in let m : ? = M in (m : { module N : { let a : Int } }).N.a",
+      "K",
+    ),
+    renames(
+      ~name="unrelated tuple inside ascribed unknown expression",
+      "module M = { let ¦x = 1 } in let m : ? = M in (let t = (x=1, y=2) in m) : Int",
+      "z",
+      "module M = { let ¦z = 1 } in let m : ? = M in (let t = (x=1, y=2) in m) : Int",
+    ),
     renames(
       ~name="a different projection outside the known read",
       "module M = { let ¦x = 1 } in let p = (x=1, y=2) in let q : ? = p in (let a = p.x in q).y",
