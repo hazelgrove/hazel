@@ -1672,6 +1672,50 @@ let definition_tests = {
     );
 };
 
+/* Drawing an unused binding again should take fewer than twice as
+   many calls when eight times as many lines share the editor. */
+let repeated_highlight = () => {
+  open Haz3lcore;
+  let calls = n => {
+    let (_, text) = EditorWork.drawing_program(~brackets=true, "chain", n);
+    let z = EditorWork.zipper_of(text);
+    let syntax = CachedSyntax.init(z);
+    let id =
+      Test_HighlightProjector.tile("x2", syntax.segment) |> Option.value_exn;
+    let z = Move.jump_to_tile(z, id) |> Option.value_exn;
+    let st = EditorWork.statics(~is_dynamic_term=false, z);
+    let info_map = st.info_map;
+    let ci = Indicated.ci_of(z, info_map) |> Option.value_exn;
+    check(
+      bool,
+      "at the binding",
+      true,
+      Id.equal(id, Language.Info.id_of(ci)),
+    );
+    let view = () =>
+      ignore(
+        Web.VarHighlight.view(
+          ~measured=syntax.measured,
+          ~font_metrics=Web.FontMetrics.init,
+          ~info_map,
+          z,
+        ),
+      );
+    view();
+    function_calls(view);
+  };
+  let small = calls(12);
+  let large = calls(96);
+  let counts =
+    Printf.sprintf(
+      "highlight calls at 12 and 96 lines: %d and %d",
+      small,
+      large,
+    );
+  Printf.printf("PERF %s\n", counts);
+  check(bool, counts, true, large < 2 * small);
+};
+
 let tests = (
   "PerfBudgets",
   /* Measure a cold parse before other tests fill MakeTerm's program
@@ -1679,6 +1723,7 @@ let tests = (
      large program can charge their comparison to this unrelated parse. */
   cold_editor_tests
   @ [
+    test_case("Repeated binding highlights", `Quick, repeated_highlight),
     test_case("Probe candidates stay small", `Quick, probe_test),
     test_case("Module cache size", `Quick, module_cache_test),
     test_case("Edit of a shadowed member", `Quick, shadowed_member_test),

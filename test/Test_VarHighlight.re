@@ -1367,9 +1367,59 @@ let recursive_label =
     },
   );
 
+let overlay_count = (~measured, info_map, z) => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  switch (
+    Web.VarHighlight.view(
+      ~measured,
+      ~font_metrics=Web.FontMetrics.init,
+      ~info_map,
+      z,
+    )
+    |> H.unsafe_convert_exn
+  ) {
+  | Element({ children, _ }) => List.length(children)
+  | Text(_)
+  | Widget => fail("expected var-highlights container div")
+  };
+};
+
+/* A different indicated name or a new map with the same binder
+   changes the overlays, even with the old measurements. */
+let changed_references = () => {
+  let z = AtOnce.zipper("let x = 1 in let y = x in x + y");
+  let measured = Haz3lcore.CachedSyntax.init(z).measured;
+  let m = statics(Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term);
+  let on = name =>
+    Haz3lcore.Move.jump_to_tile(
+      z,
+      fst(Option.value_exn(find_var_binding(m, name))),
+    )
+    |> Option.value_exn;
+  let x = on("x");
+  let y = on("y");
+  let (id, _) = first("x reference", find_var_refs(m, "x"));
+  let count = overlay_count(~measured);
+  check(int, "x has two uses", 2, count(m, x));
+  check(int, "x again", 2, count(m, x));
+  check(
+    int,
+    "same binder with one less use",
+    1,
+    count(Id.Map.remove(m, id), x),
+  );
+  check(int, "move to y", 1, count(m, y));
+  check(int, "back to x", 2, count(m, x));
+};
+
 let tests = (
   "VarHighlight",
   [
+    test_case(
+      "Moving the caret and changing a reference",
+      `Quick,
+      changed_references,
+    ),
     test_sig_module_highlight,
     test_value_member_highlight,
     test_let_ref_to_binding,
@@ -1412,7 +1462,6 @@ let tests = (
       "Projected type label at caret is excluded from var-highlight overlays",
       `Quick,
       () => {
-        module H = Virtual_dom_test_helpers.Node_helpers;
         let code = "module M = { type L(a) = (a, a) } in let x : M.L(Int) = (1, 2) in x";
         let z0 =
           Option.value_exn(Haz3lcore.Parser.to_zipper(~root=Exp, code));
@@ -1448,19 +1497,7 @@ let tests = (
         let z_on_l =
           Option.value_exn(Haz3lcore.Move.jump_to_tile(z0, l_use_id));
         let overlay_count =
-          switch (
-            Web.VarHighlight.view(
-              ~measured=syntax.measured,
-              ~font_metrics=Web.FontMetrics.init,
-              ~info_map,
-              z_on_l,
-            )
-            |> H.unsafe_convert_exn
-          ) {
-          | Element({ children, _ }) => List.length(children)
-          | Text(_)
-          | Widget => fail("expected var-highlights container div")
-          };
+          overlay_count(~measured=syntax.measured, info_map, z_on_l);
         /* Only the binding of L in module M should be highlighted, not L at the caret. */
         check(int, "highlight count at M.L", 1, overlay_count);
       },
