@@ -71,6 +71,23 @@ let check_caret = (z: Zipper.t) => {
   };
 };
 
+/* Every stored probe target still occurs in the code, including under folds. */
+let check_probe_targets = (seen, r: Refractors.t) => {
+  let live = (kind, id) =>
+    if (!Hashtbl.mem(seen, id)) {
+      wrong("ids", "deleted " ++ kind ++ " target", Util.Id.to_string(id));
+    };
+  List.iter(r.manuals, ~f=((id, _)) => live("manual", id));
+  Util.Id.Map.iter_keys(r.multis.ids, ~f=id => live("multi", id));
+  Util.Id.Map.iter_keys(r.multis.ephemerals, ~f=id => live("ephemeral", id));
+  Util.Id.Map.iter_keys(r.multis.suppressed, ~f=id => live("suppressed", id));
+  List.iter(r.autoprobe_target, ~f=id => live("autoprobe", id));
+  Option.iter(
+    r.pending_probe_cursor,
+    ~f=List.iter(~f=id => live("pending", id)),
+  );
+};
+
 /* No id stands twice in a program: ids are what statics, results, decorations
    and reassembly go by. The pieces are those of the whole program, with what is
    in projectors, blanks and comments. One id may stand on several pieces only
@@ -78,7 +95,7 @@ let check_caret = (z: Zipper.t) => {
    `let x = 1` and an `in` further on are two pieces of the one form that
    they will be. In a result, the fold of a function has the function's id, so
    that a mark on the function is drawn on the fold. */
-let iter_duplicate_ids = (seg, ~f) => {
+let pieces_by_id = (~on_duplicate, segment) => {
   let seen: Hashtbl.t(Util.Id.t, list(Piece.t)) =
     Hashtbl.create((module Util.Id.Key));
   let follows = (p: Piece.t, q: Piece.t) =>
@@ -101,7 +118,7 @@ let iter_duplicate_ids = (seg, ~f) => {
       | Secondary(_) => others
       };
     if (!List.for_all(others, ~f=follows(p))) {
-      f(id, [p, ...others]);
+      on_duplicate(id, [p, ...others]);
     };
     Hashtbl.add_multi(seen, ~key=id, ~data=p);
     switch (p) {
@@ -113,13 +130,17 @@ let iter_duplicate_ids = (seg, ~f) => {
     | Secondary(_) => ()
     };
   };
-  List.iter(seg, ~f=visit(~folds=[]));
+  List.iter(segment, ~f=visit(~folds=[]));
+  seen;
 };
 
-let check_ids = (z: Zipper.t) =>
-  iter_duplicate_ids(
-    Zipper.unselect_and_zip(z),
-    ~f=(id, pieces) => {
+let iter_duplicate_ids = (segment, ~f) =>
+  ignore(pieces_by_id(~on_duplicate=f, segment));
+
+let check_segment_ids = segment =>
+  pieces_by_id(
+    segment,
+    ~on_duplicate=(id, pieces) => {
       let show = p =>
         Printf.sprintf("%S", Printer.of_segment(~holes="?", [p]));
       wrong(
@@ -129,10 +150,16 @@ let check_ids = (z: Zipper.t) =>
           "%s on %s in %s",
           Util.Id.to_string(id),
           String.concat(~sep=" and ", List.map(pieces, ~f=show)),
-          Printer.of_zipper(~holes="?", z),
+          Printer.of_segment(~holes="?", segment),
         ),
       );
     },
+  );
+
+let check_ids = (z: Zipper.t) =>
+  check_probe_targets(
+    check_segment_ids(Zipper.unselect_and_zip(z)),
+    z.refractors,
   );
 
 let empty_log_model: LogSidebar.Model.t = {

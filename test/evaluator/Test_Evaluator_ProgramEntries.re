@@ -82,7 +82,7 @@ let stable_ids = exp => {
 let tight_co_ctx = exp => {
   open Language;
   let (map, _) = StandaloneProgram.statics_and_elab(exp);
-  /* $hole marks a hole. Source free_vars omits modules written as
+  /* Source free_vars omits modules written as
      constructors and reads in types, recorded at the type id. */
   let in_type = (use: CoCtx.entry) =>
     Option.is_some(Statics.Map.lookup_typ(use.id, map));
@@ -90,10 +90,9 @@ let tight_co_ctx = exp => {
     let read = Exp.free_vars(e);
     let names =
       Statics.Map.lookup_exp(Exp.rep_id(e), map)
-      |> Option.value_map(~default=[], ~f=Info.exp_co_ctx);
-    List.iter(names, ~f=((x, uses)) =>
-      if (!String.equal(x, "$hole")
-          && !Token.is_ctr(x)
+      |> Option.value_map(~default=CoCtx.empty, ~f=Info.exp_co_ctx);
+    List.iter(names.uses, ~f=((x, uses)) =>
+      if (!Token.is_ctr(x)
           && !List.mem(read, x, ~equal=String.equal)
           && (List.is_empty(uses) || !List.for_all(uses, ~f=in_type))) {
         QCheck.Test.fail_reportf(
