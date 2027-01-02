@@ -22,12 +22,6 @@ type action = a;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type value = collection;
 
-let model_of_sexp = (sexp: Sexplib.Sexp.t): model =>
-  switch (model_of_sexp(sexp)) {
-  | exception _ => { mode: Show }
-  | m => m
-  };
-
 let parse = (_sort: Sort.t, exp: Exp.t): option(value) =>
   switch (CardSyntax.any_to_state(Exp(exp))) {
   | Some((Exp, c)) => Some(c)
