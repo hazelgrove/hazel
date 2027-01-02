@@ -132,15 +132,19 @@ let compute_targets =
   );
 };
 
-/* Extract probe IDs directly from zipper's refractors (manuals + ephemerals).
- * Map values to unit since we only need the IDs as keys. */
-let probe_ids_of_zipper = (z: Zipper.t): Id.Map.t(unit) =>
-  Id.Map.merge_skewed(
-    Id.Map.map(Id.Map.of_list(z.refractors.manuals), ~f=_ => ()),
-    Id.Map.map(z.refractors.multis.ephemerals, ~f=_ => ()),
-    ~combine=(~key as _, _, _) =>
-    ()
-  );
+/* The same set must drive statics, capture and reuse. Stitched programs
+   can include probes from a preceding editor as well as this zipper. */
+let probe_ids_of_zipper =
+    (~extra_probes=Id.Map.empty, z: Zipper.t): Id.Map.t(unit) => {
+  let union = (a, b) =>
+    Id.Map.merge_skewed(a, b, ~combine=(~key as _, (), ()) => ());
+  let local =
+    union(
+      Id.Map.map(Id.Map.of_list(z.refractors.manuals), ~f=_ => ()),
+      Id.Map.map(z.refractors.multis.ephemerals, ~f=_ => ()),
+    );
+  Id.Map.is_empty(extra_probes) ? local : union(extra_probes, local);
+};
 
 /* Checking source against an expected type can supply labels, rearrange
    fields or insert a type abstraction. A value in the result has already
@@ -390,14 +394,9 @@ let init_from_term =
   };
 };
 
-/* Recompute only `targets` from the zipper's current refractors, reusing the
- * existing info_map. Used at the end of Editor.Update.calculate to pick up
- * refractor changes made by probe effects (collision cleanup, auto-probe
- * regen), without redoing statics. Most keys change neither the probes nor
- * probe_all, and keep the targets: under probe_all, computing them walks the
- * whole info_map. */
-let with_targets = (~settings: CoreSettings.t, z: Zipper.t, s: t): t => {
-  let probe_ids = probe_ids_of_zipper(z);
+/* Refresh capture settings using the same probe set as statics. Toggling
+   probe_all alone does not change the explicit probes or require statics. */
+let with_targets = (~settings: CoreSettings.t, ~probe_ids, s: t): t =>
   if (Bool.equal(settings.probe_all, s.probe_all)
       && Id.Map.equal(Unit.equal, probe_ids, s.probe_ids)) {
     s;
@@ -415,7 +414,6 @@ let with_targets = (~settings: CoreSettings.t, z: Zipper.t, s: t): t => {
       probe_all: settings.probe_all,
     };
   };
-};
 
 /* Small handoff cache for top-level agent edits. Compare the actual syntax,
    settings and probe IDs: IDs alone do not establish freshness. Full syntax
@@ -458,6 +456,7 @@ let for_zipper = (~settings, z: Zipper.t, st: t): option(t) =>
 let init =
     (
       ~settings: CoreSettings.t,
+      ~extra_probes=Id.Map.empty,
       ~is_dynamic_term,
       ~stitch,
       ~ctx=?,
@@ -469,7 +468,7 @@ let init =
   let (make_term_result, completion) =
     MakeTerm.from_zip_for_sem_with_completion(z, ~root);
   let term = make_term_result.term |> stitch;
-  let probe_ids = probe_ids_of_zipper(z);
+  let probe_ids = probe_ids_of_zipper(~extra_probes, z);
 
   let st = {
     ...
@@ -489,6 +488,7 @@ let init =
       && Sort.equal(root, Sort.Exp)
       && Option.is_none(ctx)
       && Option.is_none(ana)
+      && Id.Map.is_empty(extra_probes)
       && phys_equal(term, make_term_result.term)) {
     remember(entry(~settings, z, st));
   };
@@ -498,6 +498,7 @@ let init =
 let init =
     (
       ~settings: CoreSettings.t,
+      ~extra_probes=Id.Map.empty,
       ~is_dynamic_term,
       ~stitch,
       ~root,
@@ -506,5 +507,14 @@ let init =
       z: Zipper.t,
     ) =>
   settings.statics
-    ? init(~settings, ~stitch, ~ctx?, ~is_dynamic_term, ~root, ~ana?, z)
+    ? init(
+        ~settings,
+        ~extra_probes,
+        ~stitch,
+        ~ctx?,
+        ~is_dynamic_term,
+        ~root,
+        ~ana?,
+        z,
+      )
     : empty;

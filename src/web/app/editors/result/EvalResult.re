@@ -31,6 +31,7 @@ module Model = {
     /* The request still able to change this result, until its first final answer. */
     asked: option(int),
     display,
+    expanded: bool,
     theorems: Theorems.Model.t,
   };
 
@@ -52,6 +53,7 @@ module Model = {
     pending_eval_ids: Id.Map.empty,
     asked: None,
     display: Evaluation(Calc.Pending),
+    expanded: false,
     theorems: Theorems.Model.init,
   };
 
@@ -179,6 +181,7 @@ module Update = {
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
+    | ToggleExpanded
     | ToggleStepper
     | StepperAction(StepperView.Update.t)
     | EvalEditorAction(CodeSelectable.Update.t)
@@ -198,6 +201,7 @@ module Update = {
     | StartStreamingEval
     | MergeStreamingEval(_) => true
     | Answer(_, action) => applies_to_read_only(action)
+    | ToggleExpanded
     | ToggleStepper
     | StepperAction(_)
     | EvalEditorAction(_)
@@ -207,6 +211,11 @@ module Update = {
   // Update is meant to make minimal changes to the model, and calculate will do the rest.
   let rec update = (~settings, action, model: Model.t): Updated.t(Model.t) => {
     switch (action, model) {
+    | (ToggleExpanded, _) =>
+      Updated.return_quiet({
+        ...model,
+        expanded: !model.expanded,
+      })
     | (ToggleStepper, { display: Stepper(_), _ }) =>
       {
         ...model,
@@ -318,6 +327,7 @@ module Update = {
           pending_eval_ids,
           asked,
           display,
+          expanded,
           theorems,
         } as model: Model.t,
       ) => {
@@ -583,6 +593,7 @@ module Update = {
         pending_eval_ids,
         asked: asked^,
         display,
+        expanded,
         theorems,
       }: Model.t
     );
@@ -708,6 +719,7 @@ module View = {
         ~inject: Update.t => Ui_effect.t(unit),
         ~selected,
         ~locked,
+        ~expanded,
         result: ProgramResult.t(ProgramResult.inner),
         editor: option(('a, CodeSelectable.Model.t)),
       ) => {
@@ -735,14 +747,33 @@ module View = {
             ),
         editor,
       );
+    let expansion_label = expanded ? "Collapse result" : "Expand result";
     Node.(
       div(
-        ~attrs=[Attr.classes(["cell-item", "cell-result"])],
+        ~attrs=[
+          Attr.classes(
+            ["cell-item", "cell-result"]
+            @ (locked || expanded ? [] : ["compact-result"]),
+          ),
+        ],
         result_bar(~code_view, result)
         @ (
           locked
             ? []
             : [
+              Node.button(
+                ~attrs=[
+                  Attr.create("type", "button"),
+                  Attr.classes(
+                    ["toggle-switch"] @ (expanded ? ["active"] : []),
+                  ),
+                  Attr.title(expansion_label),
+                  Attr.create("aria-label", expansion_label),
+                  Attr.create("aria-expanded", string_of_bool(expanded)),
+                  Attr.on_click_js_of_ocaml(_ => inject(ToggleExpanded)),
+                ],
+                [WebUtil.span_c("toggle-knob", [text("↕")])],
+              ),
               Widgets.toggle(~tooltip="Show Stepper", "s", false, _ =>
                 inject(ToggleStepper)
               ),
@@ -777,6 +808,7 @@ module View = {
           ~inject,
           ~selected=selected == Some(Evaluation()),
           ~locked,
+          ~expanded=model.expanded,
           model.result |> Calc.get_value,
           editor |> Calc.get_saved_exc(~print="result editor missing"),
         ),

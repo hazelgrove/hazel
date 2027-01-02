@@ -102,21 +102,27 @@ module Update = {
         ~is_edited,
         ~statics_mode=StaticsMode.Normal,
         ~queue_worker,
+        ~extra_probes=Id.Map.empty,
+        ~probe_source=?,
         ~stitch,
         ~ana=?,
         { editor, result }: Model.t,
       )
       : Model.t => {
+    /* A different cell may exercise this editor's functions. */
+    let dynamics = result =>
+      EvalResult.Model.dynamics(Option.value(probe_source, ~default=result));
     /* First pass: calculate editor with current dynamics (may be stale) */
     let editor =
       CodeEditable.Update.calculate(
+        ~extra_probes,
         ~settings,
         ~autoprobe_mode,
         ~is_edited,
         ~statics_mode,
         ~stitch,
         ~ana?,
-        ~dynamics=EvalResult.Model.dynamics(result),
+        ~dynamics=dynamics(result),
         ~is_dynamic_term=false,
         editor,
       );
@@ -131,7 +137,7 @@ module Update = {
         },
         ~queue_worker,
         ~is_edited,
-        editor |> CodeEditable.Model.get_statics,
+        CodeEditable.Model.get_statics(editor),
         result,
       );
     let result = calculate_result(editor, result);
@@ -161,6 +167,7 @@ module Update = {
       if (needs_second_pass) {
         /* Pass autoprobe_mode to second pass to avoid clear_autoprobe removing the probe */
         CodeEditable.Update.calculate(
+          ~extra_probes,
           ~settings,
           ~autoprobe_mode,
           ~is_edited=false,
@@ -168,7 +175,7 @@ module Update = {
           ~statics_mode=statics_mode == StaticsMode.Defer ? Defer : Normal,
           ~stitch,
           ~ana?,
-          ~dynamics=EvalResult.Model.dynamics(result),
+          ~dynamics=dynamics(result),
           ~is_dynamic_term=false,
           editor,
         );
@@ -297,7 +304,7 @@ module View = {
         ~lines,
         ~gutter=true,
         ~cull,
-        ~dynamics=EvalResult.Model.dynamics(model.result),
+        ~dynamics=model.editor.dynamics,
         ~incr_eval=EvalResult.Model.latest_incr_eval(model.result),
         ~pending_eval_ids=EvalResult.Model.pending_eval_ids(model.result),
         ~show_active_eval=EvalResult.Model.eval_is_pending(model.result),
