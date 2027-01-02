@@ -56,7 +56,14 @@ let store_tests = [
                 (
                   l.id,
                   Haz3lcore.Id.equal(l.id, lesson.id)
-                    ? [(Tutorial.YourImpl, saved)] : [],
+                    ? [
+                      (Tutorial.YourImpl, saved),
+                      (
+                        Tutorial.HiddenTests,
+                        Haz3lcore.PersistentZipper.of_text("test 3 == 4 end"),
+                      ),
+                    ]
+                    : [],
                 )
               ),
           },
@@ -79,6 +86,34 @@ let store_tests = [
         "let saved_work = 1 in saved_work",
         Haz3lcore.MarkerParse.to_text(
           exercise.editors.your_impl.state.zipper,
+        ),
+      );
+      let (filename, source) = TutorialsMode.Model.export_lesson(model);
+      let (rel, _) = List.nth_exn(Tutorialslides.Slides.all, 1);
+      check(string, "original filename", Filename.basename(rel), filename);
+      let reloaded =
+        Lazy.force(TutorialText.lesson_of(1, (rel, source)).spec);
+      check(
+        string,
+        "exported current work",
+        "let saved_work = 1 in saved_work",
+        Haz3lcore.MarkerParse.to_text(reloaded.your_impl),
+      );
+      check(
+        string,
+        "edited hidden tests",
+        "test 3 == 4 end",
+        Haz3lcore.MarkerParse.to_text(reloaded.hidden_tests.tests),
+      );
+      check(
+        bool,
+        "export preserves the edited program's structure",
+        true,
+        EditingPrelude.equal_segment(
+          Haz3lcore.Zipper.unselect_and_zip(
+            exercise.editors.your_impl.state.zipper,
+          ),
+          Haz3lcore.Zipper.unselect_and_zip(reloaded.your_impl),
         ),
       );
       check(int, "one built", 1, built());
@@ -215,6 +250,7 @@ let solution_tests =
     ("a marker with a trailing space", "@code\n1\n@solution \n2\n", true),
     ("a marker on the first line", "@solution\n2\n", true),
     ("an empty section", "@solution\n\n@test\n", false),
+    ("an indented marker is content", "@code\n1\n @solution\n2\n", false),
     ("no marker", "@code\n1\n", false),
   ]
   |> List.map(~f=((name, source, expected)) =>
@@ -319,7 +355,182 @@ string_mean(["1", "2", "3"])|},
   ),
 ];
 
+/* Exercise the page action all the way to the file offered for download. */
+let page_download = () => {
+  open Js_of_ocaml;
+  let anchor =
+    Js.Unsafe.eval_string(
+      {|({
+    setAttribute(k, v) { this[k] = v; },
+    click() { this.offered = this.download; URL.revokeObjectURL(this.href); }
+  })|},
+    );
+  let create = _ => anchor;
+  let page = OneLessonPage.first();
+  FakePage.with_props(
+    FakePage.document(),
+    [("createElement", Js.Unsafe.inject(Js.wrap_callback(create)))],
+    () =>
+    ignore(
+      Page.Update.update_global(
+        ~import_log=ignore,
+        ~schedule_action=ignore,
+        ~globals=page.globals,
+        ExportForInit,
+        page,
+      ),
+    )
+  );
+  check(
+    string,
+    "lesson file",
+    Filename.basename(fst(List.hd_exn(Tutorialslides.Slides.all))),
+    Js.to_string(Js.Unsafe.get(anchor, "offered")),
+  );
+};
+
+let export_tests =
+  [
+    test_case("Export for Init offers the lesson", `Quick, page_download),
+    test_case(
+      "a marker inside an edited comment stays in the starter",
+      `Quick,
+      () => {
+        let spec = OneLessonPage.lesson("Basics / Holes");
+        let code = "# note\n  @solution\n#\n1";
+        let your_impl =
+          Haz3lcore.PersistentZipper.from_backup_text(code, ~root=Exp);
+        let source =
+          TutorialText.to_text({
+            ...spec,
+            your_impl,
+          });
+        let loaded =
+          Lazy.force(
+            TutorialText.lesson_of(0, ("01-holes.hzt", source)).spec,
+          );
+        let text = Haz3lcore.MarkerParse.to_text;
+        check(string, "starter", code, text(loaded.your_impl));
+        check(
+          string,
+          "solution",
+          text(Option.value_exn(spec.solution)),
+          text(Option.value_exn(loaded.solution)),
+        );
+      },
+    ),
+    test_case(
+      "a blank lesson test still passes",
+      `Quick,
+      () => {
+        let spec =
+          Lazy.force(
+            TutorialText.lesson_of(0, ("blank.hzt", "@code\n1\n@test\n")).
+              spec,
+          );
+        let results = Test_Tutorial.test_results_with(spec, spec.your_impl);
+        check(
+          pair(int, int),
+          "score",
+          (1, 1),
+          (results.passing, results.total),
+        );
+      },
+    ),
+    test_case(
+      "lesson export preserves literal markers and edge whitespace",
+      `Quick,
+      () => {
+        let read = source =>
+          Lazy.force(
+            TutorialText.lesson_of(0, ("sample.hzt", source)).spec,
+          );
+        let spec =
+          read(
+            "@prompt\n@@test\n@@@bug\n  @hint\n  @@hint\n\t@reference \n\n\n@code\n[1]\n@@ [2]\n\n\n@test\ntest true end\n",
+          );
+        let loaded = read(TutorialText.to_text(spec));
+        check(
+          string,
+          "prompt",
+          "@test\n@@bug\n  @hint\n  @@hint\n\t@reference \n",
+          loaded.prompt,
+        );
+        check(
+          string,
+          "code",
+          "[1]\n@ [2]\n",
+          Haz3lcore.MarkerParse.to_text(loaded.your_impl),
+        );
+      },
+    ),
+    test_case("the benchmark reads the program the editor loads", `Quick, () =>
+      List.iter(
+        [
+          ("@prompt\n  @solution\n12\n\n@code\n34\n", "34"),
+          ("@code\n[1]\n@@ [2]\n", "[1]\n@ [2]"),
+          ("@code\n1\n@solution\n2\n", "2"),
+          ("@code\n1\n@solution\n \n", "1"),
+        ],
+        ~f=((source, expected)) => {
+          let spec =
+            Lazy.force(
+              TutorialText.lesson_of(0, ("sample.hzt", source)).spec,
+            );
+          let loaded = Option.value(spec.solution, ~default=spec.your_impl);
+          check(
+            pair(string, string),
+            source,
+            (expected, expected),
+            (
+              Haz3lcore.MarkerParse.to_text(loaded),
+              TutorialSections.final_program(
+                ~rel="sample.hzt",
+                TutorialText.to_text(spec),
+              ),
+            ),
+          );
+        },
+      )
+    ),
+    test_case("ambiguous lessons identify the file and line", `Quick, () =>
+      List.iter(
+        [
+          "@code\n@code",
+          "@code\n@tes",
+          "@flags\nwrapper wrapper",
+          "@flags\nwrapper=true",
+          "@flags\nversion",
+          "@flags\nversion=abc",
+          "@flags\nversion=-1",
+          "@flags\nversion=0x10",
+          "@flags\nid=bad",
+        ],
+        ~f=body =>
+        switch (TutorialText.lesson_of(0, ("bad.hzt", body))) {
+        | exception (Failure(msg)) =>
+          check(bool, msg, true, String.is_prefix(msg, ~prefix="bad.hzt:2:"))
+        | _ => fail(body)
+        }
+      )
+    ),
+  ]
+  @ List.map2_exn(
+      TutorialText.lessons,
+      Tutorialslides.Slides.all,
+      ~f=(lesson: TutorialText.lesson, (rel, src)) =>
+      test_case(rel ++ " exports as authored", `Slow, () =>
+        check(
+          string,
+          rel,
+          src,
+          TutorialText.to_text(Lazy.force(lesson.spec)),
+        )
+      )
+    );
+
 let tests = [
+  ("TutorialText.export", export_tests),
   ("TutorialText.laziness", store_tests),
   (
     "TutorialMode.saved work",

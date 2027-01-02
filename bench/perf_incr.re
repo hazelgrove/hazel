@@ -5,8 +5,8 @@
    measures, and how the report compares and flags it: docs/performance.md.
 
    Each program is set up as the CLI and the other harnesses set it up
-   (StandaloneProgram.prepare), and parsed as perf_work.re parses it. A
-   tutorial lesson (.hzt) is its @solution, or its @code if it has none.
+   (StandaloneProgram.prepare), and parsed as perf_work.re parses it, except
+   for lessons (.hzt). The editor reads the @solution or, if absent, @code.
 
    Each repetition first evaluates the original program to seed the cache.
    Both timed evaluations use the worker's yielding evaluator and outbox.
@@ -79,55 +79,28 @@ let read_file = (path: string): string => {
   s;
 };
 
-/* A lesson's sections as Web.TutorialText reads them: a line that is only
-   a marker opens a section, text before any marker is @code. The solution
-   is the program the lesson ends on; the code, where there is none. */
-let lesson_program = (text: string): string => {
-  let markers = [
-    "@title",
-    "@prompt",
-    "@code",
-    "@test",
-    "@solution",
-    "@hint",
-    "@reference",
-    "@hints",
-    "@flags",
-  ];
-  let (lines, _) =
-    List.fold_left(
-      ((acc, cur), line) => {
-        let marker = String.trim(line);
-        List.mem(marker, markers)
-          ? (acc, marker) : ([(cur, line), ...acc], cur);
-      },
-      ([], "@code"),
-      String.split_on_char('\n', text),
-    );
-  let section = m =>
-    List.rev(lines)
-    |> List.filter_map(((m', line)) => m == m' ? Some(line) : None)
-    |> String.concat("\n");
-  let solution = section("@solution");
-  String.trim(solution) == "" ? section("@code") : solution;
+let program = z => {
+  let (parsed, snapshot) =
+    MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp);
+  (parsed, Segment.IDs.all(snapshot.source));
 };
 
-let parse_text = text => {
+let parse_text = text =>
   text
   |> Util.StringUtil.trim_leading
   |> PersistentZipper.parse_text(~source="perf_incr", ~root=Exp)
-  |> Option.map(z => {
-       let (parsed, snapshot) =
-         MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp);
-       (parsed, Segment.IDs.all(snapshot.source));
-     });
-};
+  |> Option.map(program);
 
 let parse = path => {
   let text = read_file(path);
-  parse_text(
-    Filename.check_suffix(path, ".hzt") ? lesson_program(text) : text,
-  );
+  if (Filename.check_suffix(path, ".hzt")) {
+    TutorialSections.final_program(~rel=path, text)
+    |> HztText.zipper_of(~source=path)
+    |> program
+    |> Option.some;
+  } else {
+    parse_text(text);
+  };
 };
 
 /* Change a dependency of the left branch while the right remains reusable. */
