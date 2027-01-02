@@ -2,6 +2,7 @@
 let runs_cut: ref(int);
 type t = ZipperBase.t;
 
+/* Tokens in the order Relatives.tokens_before counts them. */
 let taken_apart: Segment.t => Segment.t;
 
 /* Restore IDs on the unchanged sides of a paste, or throughout
@@ -24,6 +25,3 @@ let read: (~root: Sort.t, Segment.t) => option(Segment.t);
    text is finished, that is what typing the text makes. `join` is whether tokens
    that touch become one. */
 let go: (~was: Segment.t, ~join: bool, ~root: Sort.t, t) => t;
-
-/* Tokens in the order Relatives.tokens_before counts them. */
-let taken_apart: Segment.t => Segment.t;
