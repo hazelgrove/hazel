@@ -41,6 +41,22 @@ The specialized generators keep inputs or relationships that these laws need.
 - `Test_Statics_Binders` draws one binder with several types, and compares the
   plain `let`, the recursive one and the `fix` that it makes.
 
+## Inspector and ExplainThis
+
+At every caret after an edit, the bar and ExplainThis should answer about the
+indicated piece. [InspectorEdits](Test_InspectorEdits.re) renders both, including
+on a selection or unfinished syntax. It uses the read-only cursor. Quiver has
+its own [implied hole tests](Test_ImpliedHole.re).
+
+[ExplainThis](Test_ExplainThis.re) checks answers at every static map key,
+including the labels and values at equals signs, and clicks the numbered links
+of partial calls. [ContextInspector](Test_ContextInspector.re) follows every
+visible variable row to its binding and checks order and type. The random
+context law draws Int and Bool variables. Aliases have separate examples.
+[ProblemCollection](Test_ProblemCollection.re) checks row targets in both
+layouts and the error from a table after elaboration. These tests read the
+virtual DOM. They do not measure browser layout or scrolling.
+
 ## Progress and preservation
 
 Every step preserves the program's type. When evaluation stops, the result

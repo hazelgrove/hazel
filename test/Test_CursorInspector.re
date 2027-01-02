@@ -1185,6 +1185,18 @@ let an_error_hides_the_warning = () => {
 
 let warnings_switched_off = () => {
   let info = find(infos("let x = 1 in 2"), ~f=Info.is_warning);
+  let enabled = bar(~inject_global=_ => Ui_effect.Ignore, info);
+  check(
+    int,
+    "before switching warnings off, the header indicates a warning",
+    1,
+    List.length(
+      H.select(
+        enabled,
+        ~selector="#cursor-inspector.warning > .ci-header.warning",
+      ),
+    ),
+  );
   let shown =
     bar(~inject_global=_ => Ui_effect.Ignore, ~display_warnings=false, info);
   check(

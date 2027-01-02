@@ -67,3 +67,16 @@ let with_actions = (actions: list(ContextualAction.t), cursor) => {
 };
 
 let (let+) = (cursor, f) => map(f, cursor);
+
+/* An incomplete term can have a visible piece with no entry in statics. */
+let syntax_label = (piece: option(Piece.t)) =>
+  switch (piece) {
+  | None
+  | Some(Secondary(_)) => "Whitespace or Comment"
+  | Some(Grout({ shape: Convex, _ })) => "Empty hole"
+  | Some(Grout({ shape: Concave, _ })) => "Missing operator"
+  | Some(Projector(p)) =>
+    "Projector (" ++ ProjectorCore.Kind.name(p.kind) ++ ")"
+  | Some(Tile(t)) =>
+    "Syntax " ++ String.concat(~sep=" ", Tile.effective_label(t))
+  };
