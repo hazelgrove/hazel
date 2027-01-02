@@ -1548,18 +1548,6 @@ let without_modules = () => {
   go;
 };
 
-/* Type application can expose a module after elaboration. At an
-   unknown, use the same outer guard through every container. */
-let guarded_payload = (ctx, written, stored) => {
-  let guard = lazy(without_modules());
-  Typ.guarded_payload(
-    ~beside_a_hole=ty => Lazy.force(guard, ~argument=false, ~level=0, ty),
-    ctx,
-    written,
-    stored,
-  );
-};
-
 /* The types a value of type [ty] passes through on the way to [ana],
    in order. A module going through an unknown gets a guard at `{ ? }`.
    Protect modules inside it first, as that guard says nothing of them.
@@ -1743,6 +1731,31 @@ let guards_at_unknown = (ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t): list(Typ.t) => {
     |> List.filter_map(~f=level =>
          go(~visits=(TypWalk.visits(), TypWalk.visits()), ~level, ~ana, ty)
        );
+  };
+};
+
+/* Type application can expose a module after elaboration. Reuse the
+   elaborator's multi-level guards for every unknown boundary, then
+   restore [written] at any signature hole item. */
+let guarded_payloads = (~from, ctx, written, stored) => {
+  let from_guards =
+    !phys_equal(from, stored)
+    && Typ.has_unknown(from)
+    && module_depth(~argument=true, written) > 0
+      ? guards_at_unknown(ctx, ~ana=written, from) : [];
+  let stored_guards =
+    Typ.has_unknown(written) && Typ.knows_a_module(stored)
+      ? guards_at_unknown(ctx, ~ana=written, stored) : [];
+  let after_guards = Option.value(List.last(stored_guards), ~default=stored);
+  if (Typ.has_hole_item(written)) {
+    Option.map(Typ.guarded_payload(ctx, written, after_guards), ~f=final =>
+      (from_guards @ stored_guards, final)
+    );
+  } else {
+    switch (List.rev(stored_guards)) {
+    | [last, ...init] => Some((from_guards @ List.rev(init), last))
+    | [] => Some((from_guards, stored))
+    };
   };
 };
 

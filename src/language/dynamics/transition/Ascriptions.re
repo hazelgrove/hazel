@@ -957,14 +957,15 @@ let refined_type = (own, change) =>
 /* A signature hole or an unknown beside a module must guard the payload
    even when the stored type fills that hole. Check first so ordinary
    casts do not walk both types for type variables. */
-let payload_type = (written, stored) =>
-  Typ.needs_payload_guard(written, stored)
-    ? StaticsBase.guarded_payload(
-        with_variables([written, stored]),
+let payload_casts = (~from, written, stored) =>
+  Typ.needs_payload_guard(~from, written, stored)
+    ? StaticsBase.guarded_payloads(
+        ~from,
+        with_variables([from, written, stored]),
         written,
         stored,
       )
-    : Some(stored);
+    : Some(([], stored));
 
 let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool =>
   Option.is_some(refinement(ty_con, ty));
@@ -1439,8 +1440,11 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       /* A guard restricts projection from each value. Even an empty
          list needs the full refinement for later casts and equality. */
       let* stored = list_element_type(ds, from, ty);
-      let+ payload = payload_type(ty, stored);
-      let ds' = List.map(~f=cast_part(_, payload), ds);
+      let+ (guards, payload) = payload_casts(~from, ty, stored);
+      let ds' =
+        List.map(ds, ~f=d =>
+          cast_part(List.fold(guards, ~init=d, ~f=cast_part), payload)
+        );
       IdTagged.fast_copy(
         DHExp.rep_id(e),
         ListLit((ds', stored)) |> DHExp.fresh,
@@ -1524,11 +1528,11 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         let* m = Typ.get_sum_constructors(Ctx.empty, result);
         switch (ConstructorMap.get_entry(c, m)) {
         | Some(Some(t')) =>
-          let* ty_payload =
+          let* (guards, ty_payload) =
             switch (ConstructorMap.get_entry(c, ascribed)) {
-            | Some(Some(ty)) => payload_type(ty, t')
+            | Some(Some(ty)) => payload_casts(~from=input, ty, t')
             | Some(None)
-            | None => Some(t')
+            | None => Some(([], t'))
             };
           /* The result keeps all the evidence from the two sums.
              The input records the cast the stored argument actually
@@ -1544,7 +1548,11 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
               )
               |> rewrap;
             };
-          let payload' = cast_part(payload, ty_payload);
+          let payload' =
+            cast_part(
+              List.fold(guards, ~init=payload, ~f=cast_part),
+              ty_payload,
+            );
           phys_equal(payload', payload) && phys_equal(con', con)
             ? Some(e)
             : Some(

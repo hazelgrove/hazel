@@ -1387,7 +1387,55 @@ let test_nested_arguments = {
     test_case("Guard a module passed at " ++ wrap("T"), `Quick, () =>
       nested_argument(wrap)
     )
-  );
+  )
+  @ [
+    test_case(
+      "Guard modules nested inside modules, signature holes, sums, and parameters after type application",
+      `Quick,
+      () => {
+        keeps_its_guard(
+          ~x="1",
+          forget
+          ++ {|case forget@<{ module Inner : { let x : Int; ? } }>([{ module Inner = { let x = 1; ? } }]) | [m] => (m : { module Inner : { let x : Int } }).Inner.x | _ => 0 end|},
+        );
+        keeps_its_guard(
+          ~x="1",
+          forget
+          ++ {|case forget@<{ let inner : { let x : Int; ? } }>([{ let inner = { let x = 1; ? } }]) | [m] => (m : { let inner : { let x : Int } }).inner.x | _ => 0 end|},
+        );
+        keeps_its_guard(
+          ~x="1",
+          forget
+          ++ {|case forget@<{ let f : Int -> { let x : Int; ? } }>([{ let f = fun (_ : Int) -> { let x = 1; ? } }]) | [m] => (m : { let f : Int -> { let x : Int } }).f(0).x | _ => 0 end|},
+        );
+        keeps_its_guard(
+          ~x="2",
+          {|let mask = typfun a -> fun (xs : [{ let a : Int; module P : a }]) -> (xs : [{ let a : Int; ? }]) in case mask@<{ let x : Int; ? }>([{ let a = 1; module P = { let x = 2; ? } }]) | [m] => (m.P : { let x : Int }).x | _ => 0 end|},
+        );
+        keeps_its_guard(
+          ~x="1",
+          {|type S(a) = + C(a) in type T = + ? in let mask = typfun a -> fun (xs : [S(a)]) -> (xs : [T]) in case mask@<{ let x : Int; ? }>([C({ let x = 1; ? })]) | [C(m)] => (m : { let x : Int }).x | _ => 0 end|},
+        );
+        keeps_its_guard(
+          ~x="1",
+          {|type S(a) = + C(a) in type T = + C(?) in let mask = typfun a -> fun (x : S(a)) -> (x : T) in case mask@<{ module Inner : { let x : Int; ? } }>(C({ module Inner = { let x = 1; ? } })) | C(m) => (m : { module Inner : { let x : Int } }).Inner.x end|},
+        );
+        let contra = {|let recover = typfun a -> fun (xs : [?]) -> (xs : [a]) in case recover@<{ module Inner : { let x : Int; ? } } -> Int>(([fun (m : ?) -> (m : { module Inner : { let x : Int } }).Inner.x] : [?])) | [f] => f({ module Inner = { let x = 1; ? } }) | _ => 0 end|};
+        check_results(
+          ~expected="({ let x = 1; ? }:{ ? }:{ let x:Int }).x:Int",
+          contra,
+        );
+        check_results(
+          ~expected="2",
+          String.substr_replace_all(
+            contra,
+            ~pattern="let x = 1; ?",
+            ~with_="let x = 1; let x = 2",
+          ),
+        );
+      },
+    ),
+  ];
 };
 
 let test_nested_modules_through_unknown =

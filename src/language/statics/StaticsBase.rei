@@ -131,8 +131,10 @@ let cast_arguments:
   (list(Exp.t), Map.t);
 let ascribe_constructor: Exp.t => Exp.t;
 let ascribe_pat: (Ctx.t, Pat.t, Typ.t) => Pat.t;
-/* The cast for an element or constructor argument after type application. */
-let guarded_payload: (Ctx.t, Typ.t, Typ.t) => option(Typ.t);
+/* The guards and final cast for an element or constructor argument after
+   type application. */
+let guarded_payloads:
+  (~from: Typ.t, Ctx.t, Typ.t, Typ.t) => option((list(Typ.t), Typ.t));
 /* The guards of at_unknown, as applied by a pattern to the incoming value. */
 let guard_pattern: (Ctx.t, ~ana: Typ.t, Pat.t, Typ.t) => Pat.t;
 let cast_param: (Ctx.t, Pat.t, Typ.t) => Pat.t;
