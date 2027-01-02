@@ -313,7 +313,8 @@ let view_typ =
       let marked =
         switch (outline) {
         | Some(TypeOutlineView.Comparison(_, _, _, side, _)) => side.marks
-        | _ => Id.Set.empty
+        | None
+        | Some(Bar | Context(_) | Probe(_) | Panel(_)) => Id.Set.empty
         };
       let inline = (~ctx=ctx, ~activate=?, ~part, ~together, ~against, ty) =>
         view_typ_shown(
@@ -340,7 +341,10 @@ let view_typ =
           let activate =
             switch ((place: TypeOutlineView.place)) {
             | Bar => None
-            | _ => Some(activate)
+            | Context(_)
+            | Probe(_)
+            | Panel(_)
+            | Comparison(_) => Some(activate)
             };
           phys_equal(ty, body)
             ? inline(~activate?, ~part, ~against, ~together, plain_typ)

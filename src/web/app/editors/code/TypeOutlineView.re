@@ -88,12 +88,18 @@ let mk =
   let (compare, reveal, original) =
     switch (place) {
     | Comparison(_, _, _, side, root) => (true, side.reveal, root)
-    | _ => (false, Id.Set.empty, original)
+    | Bar
+    | Context(_)
+    | Probe(_)
+    | Panel(_) => (false, Id.Set.empty, original)
     };
   let redraw = () => {
     switch (place) {
     | Probe(_) => incr(ProbeProj.Settings.version)
-    | _ => ()
+    | Bar
+    | Context(_)
+    | Panel(_)
+    | Comparison(_) => ()
     };
     globals.inject_global(Redraw);
   };
@@ -143,8 +149,11 @@ let mk =
        bar. Its disclosure opens the extra rows in place. */
     let rows =
       switch (place) {
-      | Probe(_) when !ValueOutline.root_open(state.folds) => 1
-      | _ => rows
+      | Probe(_) => ValueOutline.root_open(state.folds) ? rows : 1
+      | Bar
+      | Context(_)
+      | Panel(_)
+      | Comparison(_) => rows
       };
     let layout =
       OutlineType.make(~compare, ~reveal, ~settings, ~ctx, ty)
