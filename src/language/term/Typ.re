@@ -5514,46 +5514,81 @@ and receiver_sig =
     /* Any non-literal signature type resolves through signature_head. */
     | _ => Option.map(signature_head(ctx, ty), ~f=snd)
     };
-  let rec return_sig = (ctx, ty) =>
+  let rec peel_poly = (ctx, ty) =>
     switch (term_of(unwrap(ty))) {
-    | Arrow(_, ret) => sig_of(ctx, ret)
     | Poly(tp, body) =>
       let (ctx, _, body) = under_binder(ctx, tp, body);
-      return_sig(ctx, body);
-    /* Any other syntactic type normalizes its head before checking return sig. */
+      peel_poly(ctx, body);
+    /* Any other syntactic type normalizes its head before peeling poly. */
     | _ =>
       switch (term_of(head(ctx, ty))) {
-      | Arrow(_, ret) => sig_of(ctx, ret)
       | Poly(tp, body) =>
         let (ctx, _, body) = under_binder(ctx, tp, body);
-        return_sig(ctx, body);
-      /* Only function and polymorphic types return a signature on application. */
+        peel_poly(ctx, body);
+      /* Non-polymorphic heads need no further type-binder peeling. */
+      | _ => (ctx, ty)
+      }
+    };
+  let rec return_ty = (ctx, ty) =>
+    switch (term_of(unwrap(ty))) {
+    | Arrow(_, ret) => Some((ctx, ret))
+    | Poly(tp, body) =>
+      let (ctx, _, body) = under_binder(ctx, tp, body);
+      return_ty(ctx, body);
+    /* Any other syntactic type normalizes its head before checking its arrow return. */
+    | _ =>
+      switch (term_of(head(ctx, ty))) {
+      | Arrow(_, ret) => Some((ctx, ret))
+      | Poly(tp, body) =>
+        let (ctx, _, body) = under_binder(ctx, tp, body);
+        return_ty(ctx, body);
+      /* Only function and polymorphic types return a value on application. */
       | _ => None
       }
     };
-  let rec expr_ty = (e: TermBase.Exp.t): option(t) =>
+  let lookup_module_var = (ctx, x) =>
+    switch (Ctx.lookup_value(ctx, x)) {
+    | Some(Variable(v)) => Some(v.typ)
+    /* A single import label can bind both a constructor and a submodule
+       with the same id; before a dot the submodule wins. */
+    | Some(Constructor(c)) when !Id.equal(c.id, Id.invalid) =>
+      switch (Ctx.lookup_var(ctx, x)) {
+      | Some(v) when Id.equal(v.id, c.id) => Some(v.typ)
+      | Some(_)
+      | None => None
+      }
+    | Some(Constructor(_))
+    | None => None
+    };
+  let rec expr_ty = (ctx, e: TermBase.Exp.t): option((Ctx.t, t)) =>
     switch (e.term) {
     | Parens(e)
-    | Projector(_, e) => expr_ty(e)
-    | Asc(_, ty) => Some(resolve_vars(ctx, ty))
+    | Projector(_, e) => expr_ty(ctx, e)
+    | Asc(_, ty) => Some((ctx, resolve_vars(ctx, ty)))
     | Var(x) =>
-      Option.map(Ctx.lookup_var(ctx, x), ~f=(v: Ctx.var_entry) => v.typ)
-    | Dot(e1, { term: Label(name), _ }) =>
-      Option.bind(receiver_sig(ctx, e1), ~f=s =>
-        Sig.find_value(Sig.members(Sig.items(s)), name)
+      Option.map(Ctx.lookup_var(ctx, x), ~f=(v: Ctx.var_entry) =>
+        (ctx, v.typ)
       )
-    | TypAp(fn, _) => expr_ty(fn)
-    /* Only variables, projections, type applications, ascriptions, and
-       transparent wrappers yield a path signature from ctx alone. */
+    | Constructor(x, None) =>
+      Option.map(lookup_module_var(ctx, x), ~f=ty => (ctx, ty))
+    | Dot(e1, { term: Label(name), _ }) =>
+      Option.bind(expr_ty(ctx, e1), ~f=((ctx, ty)) =>
+        Option.bind(sig_of(ctx, ty), ~f=s =>
+          Option.map(Sig.find_value(Sig.members(Sig.items(s)), name), ~f=t =>
+            (ctx, t)
+          )
+        )
+      )
+    | Ap(_, fn, _) =>
+      Option.bind(expr_ty(ctx, fn), ~f=((ctx, ty)) => return_ty(ctx, ty))
+    | TypAp(fn, _) =>
+      Option.map(expr_ty(ctx, fn), ~f=((ctx, ty)) => peel_poly(ctx, ty))
+    /* Only variables, capitalized module names, projections, applications,
+       type applications, ascriptions, and transparent wrappers yield a path
+       signature from ctx alone. */
     | _ => None
     };
-  switch (e.term) {
-  | Parens(e)
-  | Projector(_, e) => receiver_sig(ctx, e)
-  | Ap(_, fn, _) => Option.bind(expr_ty(fn), ~f=return_sig(ctx))
-  /* Any other receiver reads its signature directly from expr_ty. */
-  | _ => Option.bind(expr_ty(e), ~f=sig_of(ctx))
-  };
+  Option.bind(expr_ty(ctx, e), ~f=((ctx, ty)) => sig_of(ctx, ty));
 }
 and import_scope = (~f_binder, ctx: Ctx.t, source: TermBase.Exp.t): Ctx.t =>
   switch (source.term) {

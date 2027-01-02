@@ -1406,14 +1406,15 @@ let bind_tvar_tests = {
             names(hole(t1, t)),
             names(Typ.resolve_vars(in_scope([t1]), hole(t, t))),
           );
-          let import_source =
+          let import_source_of = receiver =>
             E.dot(
-              E.var("M"),
+              receiver,
               IdTagged.fresh(
                 Many([IdTagged.fresh(Label("T"): Label.term)]): Label.term,
               ),
             );
-          let import_hole = (x, inner) =>
+          let import_source = import_source_of(E.var("M"));
+          let import_hole_of = (source, x, inner) =>
             Typ.fresh(
               Unknown(
                 Hole(
@@ -1421,16 +1422,14 @@ let bind_tvar_tests = {
                     Exp(
                       E.tuple([
                         E.asc(E.int(1), var(x)),
-                        E.import(
-                          import_source,
-                          E.asc(E.string("s"), var(inner)),
-                        ),
+                        E.import(source, E.asc(E.string("s"), var(inner))),
                       ]),
                     ),
                   ]),
                 ),
               ),
             );
+          let import_hole = import_hole_of(import_source);
           let mod_import_hole = (x, inner) =>
             Typ.fresh(
               Unknown(
@@ -1514,6 +1513,14 @@ let bind_tvar_tests = {
             "value-only imported T still resolves outer type T",
             names(import_hole(t1, t1)),
             names(Typ.resolve_vars(ctx_with_val_m, import_hole(t, t))),
+          );
+          let capitalized_hole =
+            import_hole_of(import_source_of(E.constructor("M", None)));
+          check(
+            list(tyvar),
+            "value-only imported T from capitalized module resolves outer type T",
+            names(capitalized_hole(t1, t1)),
+            names(Typ.resolve_vars(ctx_with_val_m, capitalized_hole(t, t))),
           );
         },
       ),

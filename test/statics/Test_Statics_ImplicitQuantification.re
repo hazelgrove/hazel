@@ -2661,6 +2661,45 @@ let y : O.I.T = ? in y|},
             "module M = {type a = Int} in let f = import M.(a) in fun (x : a) -> x + 1 in f(1)",
           ),
         );
+        let eval_shown = src => {
+          let (_, elab) =
+            Statics.mk(
+              CoreSettings.on,
+              Builtins.ctx_init(Some(Int)),
+              parse_exp(src),
+            );
+          let (d, _) = Evaluator.evaluate(~env=Builtins.env_init, elab);
+          Haz3lcore.ExpToSegment.exp_to_segment(
+            ~settings=
+              Haz3lcore.ProjectorInfo.seg_settings(
+                ~inline=true,
+                ~show_implicit_quantifiers=true,
+              ),
+            ~ctx=Ctx.empty,
+            d,
+          )
+          |> Haz3lcore.Printer.of_segment(~holes="?");
+        };
+        check(
+          string,
+          "capitalized module type import does not force typfun outside if",
+          eval_shown(
+            "module m = {type a = Int} in let f : a -> a = if (import m.(a) in ((1 : a) == 1)) then fun x -> x else fun x -> x in f",
+          ),
+          eval_shown(
+            "module M = {type a = Int} in let f : a -> a = if (import M.(a) in ((1 : a) == 1)) then fun x -> x else fun x -> x in f",
+          ),
+        );
+        check(
+          string,
+          "curried functor type import does not force typfun outside if",
+          eval_shown(
+            "let f : a -> a = if (1 == 1) then fun x -> x else fun x -> x in f",
+          ),
+          eval_shown(
+            "let make = fun _ -> fun _ -> {type a = Int} in let f : a -> a = if (import make(1)(2).(a) in ((1 : a) == 1)) then fun x -> x else fun x -> x in f",
+          ),
+        );
       },
     ),
   ],
