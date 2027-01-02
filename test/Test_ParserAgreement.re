@@ -297,8 +297,8 @@ let rejoin_members = (grout, typed) =>
     typed,
   );
 
-/* The grammar drops projectors but retains ordinary parentheses in all
-   three sorts that can have projectors. */
+/* The grammar drops projectors and has no nullary-ap flag, but retains
+   ordinary parentheses in all three sorts that can have projectors. */
 let parser_form = {
   let rec f_pat = (continue, p: Pat.t): Pat.t =>
     switch (p.term) {
@@ -312,8 +312,41 @@ let parser_form = {
     /* Only projector wrappers disappear. */
     | _ => continue(t)
     };
-  Any.map_term(~f_exp=ReadBack.unfold_exp, ~f_pat, ~f_typ, _);
+  let strip_nullary_ap = (ann: IdTagged.IdTag.t) =>
+    Id.is_nullary_ap_flag(ann.ids)
+      ? {
+        ...ann,
+        ids: [],
+      }
+      : ann;
+  any =>
+    Any.map_term(~f_exp=ReadBack.unfold_exp, ~f_pat, ~f_typ, any)
+    |> Grammar.map_any_annotation(strip_nullary_ap);
 };
+
+/* A pattern ending in an unparenthesized ascription can absorb a following
+   `⧖` piece into its type. `::` binds tighter than `⧖`, so `a :: x : A ⧖ B`
+   wraps the ascription in Cons inside the multihole. */
+let rec pat_ends_with_asc = (p: Pat.t) =>
+  switch (p.term) {
+  | Asc(_) => true
+  | Cons(_, r) => pat_ends_with_asc(r)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | Atom(_)
+  | ListLit(_)
+  | Constructor(_, _)
+  | Qualified(_, _)
+  | Var(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Parens(_)
+  | Projector(_, _)
+  | Ap(_, _)
+  | TypeParams(_, _) => false
+  };
 
 /* A hole can also move across an ascription in a pattern. Compare
    every other member and the rest of the program structurally. */
@@ -339,7 +372,7 @@ let same_beside_hole = (seg, term, typed) => {
             Option.exists(List.drop_last(pieces), ~f=before =>
               List.exists(before, ~f=piece =>
                 switch (piece) {
-                | Pat({ term: Asc(_), _ }) => true
+                | Pat(p) => pat_ends_with_asc(p)
                 /* Only a pattern ascription can move this boundary. */
                 | _ => false
                 }
@@ -1421,6 +1454,8 @@ let beside_hole =
       List.iter(
         [
           "fun x : A ⧖ B -> (1)",
+          "fun x : A ⧖ B -> f()",
+          "fun a :: x : A ⧖ B -> 1",
           "fun `()` : A ⧖ B -> x.`a`",
           "fun x : A ⧖ B -> ^^fold(1)",
           "fun x : A ⧖ B -> fun ^^fold(y) -> y",
@@ -1429,6 +1464,17 @@ let beside_hole =
         ~f=text =>
         check_disagreement(~allowed=true, text, text)
       );
+      check_disagreement(
+        "fun a :: x : A ⧖ B -> 1",
+        "fun b :: x : A ⧖ B -> 1",
+      );
+      check_disagreement(
+        "fun a :: x : A ⧖ B -> 1",
+        "fun a :: x : A ⧖ B -> 2",
+      );
+      let nested_cons = "fun x : A ⧖ B -> fun a :: y ⧖ () -> 1";
+      check_disagreement(~allowed=true, nested_cons, nested_cons);
+      check_disagreement(nested_cons, "fun x : A ⧖ B -> fun a :: y ⧖ ? -> 1");
       let nested = "fun x : A ⧖ B -> fun y ⧖ () -> 1";
       check_disagreement(~allowed=true, nested, nested);
       check_disagreement(nested, "fun x : A ⧖ B -> fun y ⧖ ? -> 1");
@@ -1637,6 +1683,8 @@ let tests = (
         let split = "x : {let x : A ⧖ B; let y : ()}";
         check_disagreement(~allowed=true, split, split);
         check_disagreement(split, "x : {let x : A ⧖ B; let y : ?}");
+        let nullary = "(f(), x : {let x : A ⧖ B})";
+        check_disagreement(~allowed=true, nullary, nullary);
       },
     ),
     probe_text,
