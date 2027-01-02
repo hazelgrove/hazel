@@ -158,10 +158,12 @@ let chips_at_caret =
     /* A closer whose completed tile collapsed into an atomic empty pair
        (`()`, `[]`, `{}`) only lands in that same program when typed right
        against its opener: past written whitespace (`( |`), typing `)` keeps
-       the space and produces a hole `(?)` instead of `()`. */
+       the space and produces a hole `(?)` instead of `()`. Missing openers
+       (shard 0) use ApplyCompletion(One) and must not be filtered here. */
     let fits_empty_pair = (ins: CanonicalCompletion.insertion) =>
       switch (ins.delimiters) {
-      | [{ of_shard: Some((id, _)), text, typed_len: None, _ }, ..._] =>
+      | [{ of_shard: Some((id, shard)), text, typed_len: None, _ }, ..._]
+          when shard > 0 =>
         switch (Segment.find_ctx(result.completed_seg, id)) {
         | Some((_, _, Piece.Tile(t))) when Tile.is_empty_brackets(t) =>
           fuses_empty(l, text)
@@ -169,8 +171,7 @@ let chips_at_caret =
         | None => true
         }
       | []
-      | [{ of_shard: None, _ }, ..._]
-      | [{ typed_len: Some(_), _ }, ..._] => true
+      | [{ of_shard: None | Some((_, _)), _ }, ..._] => true
       };
     probe(List.rev(l), ~facing=Direction.Right, ~adjacent=true)
     @ probe(r, ~facing=Direction.Left, ~adjacent=false)

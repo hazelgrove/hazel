@@ -1979,6 +1979,25 @@ let empty_bracket_offers =
         false,
         Test_MenhirCorpus.equal_terms(running(f_open), running(f_spaced)),
       );
+      /* Missing openers before lone closers must still be offered and
+         accepted by Tab. */
+      List.iter(
+        [")", "]", "}"],
+        ~f=closer => {
+          let z =
+            Order.enter(Typed, Zipper.init(), closer) |> Order.move_to(0);
+          Alcotest.(check(bool))(
+            closer ++ ": missing opener chip is offered before closer",
+            true,
+            Option.is_some(CompletionQuery.chip_at_caret(z)),
+          );
+          switch (accepted_is_running(~accept=accept_by_tab, z)) {
+          | Same => ()
+          | Another(what) => Alcotest.fail(what)
+          | Not_finished => Alcotest.fail(closer ++ ": Tab should finish")
+          };
+        },
+      );
     },
   );
 
