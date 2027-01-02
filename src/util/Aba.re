@@ -102,6 +102,7 @@ let fold_left =
     : 'acc => {
   switch (as_, bs) {
   | ([a], []) => f_a(a)
+  /* Every other pair of lists, as fold2_exn says which do not fit */
   | _ =>
     let (a, as_) = ListUtil.split_first(as_);
     List.fold2_exn(~f=f_ba, ~init=f_a(a), bs, as_);
