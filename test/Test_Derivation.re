@@ -362,7 +362,7 @@ let test_quoted_vars = () => {
         list(string),
         code,
         sort(expected),
-        sort(List.map(Util.VarMap.to_list(info.co_ctx), ~f=fst)),
+        sort(List.map(Util.VarMap.to_list(info.co_ctx.uses), ~f=fst)),
       );
     },
   );
@@ -574,6 +574,21 @@ let test_falsity_e_correct = () =>
   );
 
 /* ----------------------- rule_set-level tests ----------------------- */
+
+/* A rule that no rule set has can never be chosen. */
+let test_rule_images_available = () =>
+  check(
+    list(string),
+    "rules in no rule set",
+    [],
+    RuleImage.all
+    |> List.filter(~f=image =>
+         List.for_all(RuleImage.all_of_rule_set, ~f=rule_set =>
+           Option.is_none(RuleImage.to_rule(rule_set, image))
+         )
+       )
+    |> List.map(~f=RuleImage.show),
+  );
 
 /* Rules from other rule sets (e.g. ALFA typing) should not be dispatchable
    against the PropositionalLogic rule_set. */
@@ -1490,6 +1505,11 @@ let tests = (
     ),
     test_case("S_LetPair_GT", `Quick, test_gradual_let_pair),
     /* syntax */
+    test_case(
+      "every rule is in a rule set",
+      `Quick,
+      test_rule_images_available,
+    ),
     test_case("parse Truth", `Quick, test_parse_truth),
     test_case("parse Falsity", `Quick, test_parse_falsity),
     test_case("parse Var (capitalized)", `Quick, test_parse_var),

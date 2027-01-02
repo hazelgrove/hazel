@@ -354,6 +354,7 @@ let rec to_rule: (rule_set, t) => option(Rule.t) =
       | T_Unroll => Some(T_Unroll)
       | E_Roll => Some(E_Roll)
       | E_Unroll => Some(E_Unroll)
+      | V_Roll => Some(V_Roll)
       | TV_Num => Some(TV_Num)
       | TV_Bool => Some(TV_Bool)
       | TV_Unit => Some(TV_Unit)

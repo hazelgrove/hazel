@@ -5,7 +5,7 @@
   conclusion/premises drawn from the user's derivation, [verify] returns a list
   of [failure]s describing why the step does not match, or the empty list if it
   checks. [go_spec] walks the spec and the syntax in lockstep, binding
-  spec-side variables to their actual matches in a [map]; [go_test] then runs
+  all occurrences of each spec-side variable; [go_test] then runs
   the rule's side-conditions (e.g. membership, equality) over those bindings.
  */
 open Util;
@@ -29,9 +29,8 @@ let show_linked = ((spec, syntax): specced): string =>
     syntax |> Drv.Any.rep_id |> Id.to_string,
   );
 
-/* A [map] binds spec-side variable names (e.g. "gamma", "a") to the
-   [specced] pair they were first matched against. Subsequent occurrences of
-   the same name must match equal syntax or verification fails. */
+/* Side conditions read the first complete match for each variable,
+   or an incomplete match if there is no complete one. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type map = [@opaque] String.Map.t(specced);
 
@@ -45,13 +44,265 @@ type failure =
 
 exception Unreachable;
 
+/* Whether each of [ps] can have one of [qs] for itself that it fits: a
+   matching in a bipartite graph, found by augmenting paths. */
+let each_has_own = (~fits, ps, qs): bool => {
+  let qs = Array.of_list(qs);
+  let owner = Array.create(~len=Array.length(qs), None);
+  /* Gives [p] a free one, or one whose owner can move to another. */
+  let rec place = (tried, p) =>
+    Array.existsi(qs, ~f=(i, q) =>
+      !tried[i]
+      && fits(p, q)
+      && {
+        tried[i] = true;
+        let is_free =
+          switch (owner[i]) {
+          | None => true
+          | Some(p') => place(tried, p')
+          };
+        if (is_free) {
+          owner[i] = Some(p);
+        };
+        is_free;
+      }
+    );
+  List.for_all(ps, ~f=p =>
+    place(Array.create(~len=Array.length(qs), false), p)
+  );
+};
+
+let is_complete = p => !DrvTerm.Any.contains_hole(Exp(p));
+let distinct = (ctx: list(Drv.Exp.t)) =>
+  List.fold(ctx, ~init=[], ~f=(ctx, p) =>
+    Drv.Exp.mem_ctx(p, ctx) ? ctx : [p, ...ctx]
+  );
+
+let shadowed = (~added, ~skip_hole, p) =>
+  List.exists(added, ~f=q => Drv.Exp.eq_key(~skip_hole, q, p));
+
+/* Whether filling the holes can make two contexts equal as sets. Any number
+   of hypotheses can be filled to be the same as one without holes in the
+   other context. Each of the rest needs a partner of its own there. (If each
+   side can be matched into the other, one matching does both.)
+
+   A yes is always right. A no is right unless both contexts have hypotheses
+   with holes; then two of one context might be filled to be the same as one
+   with a hole in the other, as in [?, ?] and [?], and this says no. */
+let fillable_ctx =
+    (~added, ctx1: list(Drv.Exp.t), ctx2: list(Drv.Exp.t)): bool => {
+  let fits = Drv.Exp.eq(~skip_hole=true);
+  let (ctx1, ctx2) = (distinct(ctx1), distinct(ctx2));
+  let fits_in = (ctx, ctx') => {
+    let complete = List.filter(ctx', ~f=is_complete);
+    ctx
+    |> List.filter(~f=p => !List.exists(complete, ~f=fits(p)))
+    |> each_has_own(~fits, _, ctx');
+  };
+  /* An outer assumption can disappear by taking a newly bound key.
+     It remains available for matching a different key in the body.
+     Only the new binding can supply a body entry at its own key. */
+  let shadowed = shadowed(~added);
+  let required =
+    List.filter(ctx2, ~f=p =>
+      is_complete(p)
+      || !shadowed(~skip_hole=true, p)
+      || shadowed(~skip_hole=false, p)
+    );
+  List.for_all(ctx1, ~f=p =>
+    !shadowed(~skip_hole=false, p) || List.exists(added, ~f=fits(p))
+  )
+  && fits_in(ctx1, ctx2)
+  && fits_in(required, ctx1);
+};
+
+/* A slot represents one hypothesis of the common set. Record which
+   contexts already supply it. A whole blank can supply any missing slot,
+   but a structured hypothesis must agree with every member of its slot. */
+let common_slots = (contexts, required) => {
+  let blank = p => DrvTerm.Any.is_hole(Exp(p));
+  let blanks = List.map(contexts, ~f=List.filter(~f=blank));
+  let slots =
+    List.map(
+      required,
+      ~f=p => {
+        let present =
+          List.filter_mapi(contexts, ~f=(i, ctx) =>
+            Drv.Exp.mem_ctx(p, ctx) ? Some(i) : None
+          );
+        ([p], present);
+      },
+    );
+  let partial =
+    List.concat_mapi(contexts, ~f=(i, ctx) =>
+      List.filter_map(ctx, ~f=p =>
+        is_complete(p) || blank(p) ? None : Some((i, p))
+      )
+    );
+  let fits = (members, p) =>
+    List.for_all(members, ~f=Drv.Exp.eq(~skip_hole=true, p));
+  /* A flexible entry might have taken the only slot another entry can
+     fill. Before continuing, match the missing slots of each context
+     to distinct remaining entries, including its whole blanks. */
+  let covered = (slots, remaining) =>
+    List.for_alli(
+      blanks,
+      ~f=(i, holes) => {
+        let missing =
+          List.filter_map(slots, ~f=((members, seen)) =>
+            List.mem(seen, i, ~equal=Int.equal) ? None : Some(members)
+          );
+        List.length(missing) <= List.length(holes)
+        || {
+          let available =
+            List.filter_map(remaining, ~f=((j, p)) =>
+              Int.equal(i, j) ? Some(p) : None
+            )
+            @ holes;
+          List.length(missing) <= List.length(available)
+          && each_has_own(~fits, missing, available);
+        };
+      },
+    );
+  let rec place = (slots, remaining) =>
+    switch (remaining) {
+    | [] => covered(slots, [])
+    | [(i, p), ...rest] =>
+      let rec choose = (before, after) =>
+        switch (after) {
+        | [] =>
+          List.for_all(contexts, ~f=ctx =>
+            List.length(slots) < List.length(ctx)
+          )
+          && place([([p], [i]), ...slots], rest)
+        | [(members, seen) as slot, ...others] =>
+          fits(members, p)
+          && place(
+               [
+                 ([p, ...members], [i, ...seen]),
+                 ...List.rev_append(before, others),
+               ],
+               rest,
+             )
+          || choose([slot, ...before], others)
+        };
+      covered(slots, remaining) && choose([], slots);
+    };
+  /* The matching precheck already covers every required hypothesis.
+     If the remaining entries can all duplicate one of them, no new
+     slot is needed and there is no reason to enumerate assignments. */
+  let (flexible, extra) =
+    List.partition_tf(partial, ~f=((_, p)) =>
+      List.exists(required, ~f=Drv.Exp.eq(~skip_hole=true, p))
+    );
+  /* Reserve space for entries that cannot fit any required hypothesis
+     before trying permutations of those that can. */
+  List.is_empty(extra) || place(slots, extra @ flexible);
+};
+
+let concrete_contexts = (group: list(specced)) =>
+  List.filter_map(
+    group,
+    ~f=
+      fun
+      | (_, Exp({ term: Ctx(ctx), _ })) as matched => Some((matched, ctx))
+      /* Only concrete context lists constrain the available slots. */
+      | _ => None,
+  );
+
+let cover_required = (contexts, required) =>
+  List.for_all(
+    contexts,
+    ~f=each_has_own(~fits=Drv.Exp.eq(~skip_hole=true), required),
+  );
+
+let fixed_hypotheses = contexts =>
+  List.concat_map(contexts, ~f=List.filter(~f=is_complete)) |> distinct;
+
+/* With three or more incomplete occurrences, different pairs can use
+   the same blank for different hypotheses. Check the whole group. */
+let conflicting_context = (group: list(specced)) => {
+  let contexts = concrete_contexts(group);
+  switch (contexts) {
+  | [(matched, _), _, _, ..._] =>
+    let contexts = List.map(contexts, ~f=snd);
+    let required = fixed_hypotheses(contexts);
+    cover_required(contexts, required) && common_slots(contexts, required)
+      ? None : Some(FailMatch(matched));
+  | []
+  | [_]
+  | [_, _] => None
+  };
+};
+
+/* A typing assumption absent from the body must have been shadowed.
+   A unique possible binder fixes its key, even when its type is blank. */
+let forced_key = (~added, inherited, p: Drv.Exp.t): Drv.Exp.t =>
+  switch (p.term) {
+  | HasType(_, t)
+      when !List.exists(inherited, ~f=Drv.Exp.eq(~skip_hole=true, p)) =>
+    switch (List.filter(added, ~f=Drv.Exp.eq_key(~skip_hole=true, p))) {
+    | [{ term: HasType(key, _), _ }] => {
+        ...p,
+        term: HasType(key, t),
+      }
+    /* Only a single typing binder determines the key. */
+    | _ => p
+    }
+  /* All other hypotheses retain their original constraints. */
+  | _ => p
+  };
+
+/* Inherited body entries and hidden outer entries need distinct places
+   in every occurrence of the outer context. */
+let shared_extension = (~added, contexts, body) => {
+  let inherited =
+    List.filter(body, ~f=p => !shadowed(~added, ~skip_hole=false, p));
+  let constrained =
+    List.map(contexts, ~f=List.map(~f=forced_key(~added, inherited)));
+  let required = fixed_hypotheses([inherited, ...constrained]);
+  /* Partial hypotheses can duplicate one another. Each that cannot
+     duplicate a fixed hypothesis needs room beside the fixed ones. */
+  let has_room = p =>
+    List.exists(required, ~f=Drv.Exp.eq(~skip_hole=true, p))
+    || cover_required(constrained, [p, ...required]);
+  cover_required(constrained, required)
+  && List.for_all(constrained, ~f=ctx =>
+       fillable_ctx(
+         ~added,
+         body,
+         List.fold(added, ~init=ctx, ~f=Drv.Exp.cons_ctx),
+       )
+       && List.for_all(ctx, ~f=has_room)
+     );
+};
+
+let agree_ctx = (~skip_hole, ~added, a, b) =>
+  skip_hole ? fillable_ctx(~added, a, b) : Drv.Exp.eq_ctx(a, b);
+
+/* Whether two occurrences of a spec-side variable matched the same thing. */
+let agree = (~skip_hole, syntax: Drv.Any.t, syntax': Drv.Any.t): bool =>
+  switch (syntax, syntax') {
+  | (Exp({ term: Ctx(ctx), _ }), Exp({ term: Ctx(ctx'), _ })) =>
+    agree_ctx(~skip_hole, ~added=[], ctx, ctx')
+  | (Exp(_) | Pat(_) | Typ(_) | TPat(_), _) =>
+    Drv.Any.eq(syntax, syntax', ~skip_hole)
+  };
+
+/* A blank can fit incompatible premises. Keep each incomplete match
+   until a complete occurrence fixes the variable for the whole step. */
+let incomplete = ((_, syntax)) => DrvTerm.Any.contains_hole(syntax);
+
+type matches = String.Map.t(list(specced));
+
 /* Walk a spec term and the concrete syntax in lockstep:
    - atomic specs (e.g. [Truth]) must match the syntax exactly;
-   - spec-side [Var(name)]s are looked up in [map] and either bound, or
-     required to match their previous binding (yielding [NotEqual] on a
+   - spec-side [Var(name)]s are looked up in [matches] and either bound, or
+     required to match their previous bindings (yielding [NotEqual] on a
      mismatch);
    - shape mismatches produce [FailMatch]. */
-let rec go_spec: ((map, list(failure)), specced) => (map, list(failure)) =
+let rec go_spec
+        : ((matches, list(failure)), specced) => (matches, list(failure)) =
         ((map, res) as info, (spec, syntax) as specced) => {
   let go_exp = (spec, syntax) =>
     go_spec(_, (Exp(spec), Exp(syntax)): specced);
@@ -63,14 +314,20 @@ let rec go_spec: ((map, list(failure)), specced) => (map, list(failure)) =
     go_spec(_, (TPat(spec), TPat(syntax)): specced);
   let failunbox = (map, [FailMatch(specced), ...res]);
   let register = s => {
-    switch (Map.find(map, s)) {
-    | Some((_, syntax') as specced') => (
-        map,
-        Drv.Any.eq(syntax, syntax', ~skip_hole=false)
-          ? res : [NotEqual(specced, specced'), ...res],
-      )
-    | None => (Map.set(map, ~key=s, ~data=specced), res)
-    };
+    let previous = Map.find_multi(map, s);
+    let res =
+      List.fold(previous, ~init=res, ~f=(res, (_, other) as prior) =>
+        agree(~skip_hole=false, syntax, other)
+          ? res : [NotEqual(specced, prior), ...res]
+      );
+    let map =
+      switch (previous) {
+      | [first, ..._] when !incomplete(first) => map
+      | _ when List.is_empty(previous) || incomplete(specced) =>
+        Map.add_multi(map, ~key=s, ~data=specced)
+      | _ => Map.set(map, ~key=s, ~data=[specced])
+      };
+    (map, res);
   };
   switch (spec, syntax) {
   | (Exp(spec), Exp(syntax)) =>
@@ -223,9 +480,45 @@ let rec go_spec: ((map, list(failure)), specced) => (map, list(failure)) =
   };
 };
 
+/* When checking an extension, a missing binder can shadow an existing
+   key, coincide with a sibling binder or be fresh. Names outside those
+   in the step and those already chosen are interchangeable. */
+let binder_choices = (~contexts, map: map, chosen) => {
+  let in_context = ctx =>
+    List.filter_map(ctx, ~f=(p: Drv.Exp.t) =>
+      switch (p.term) {
+      | HasType({ term: Var(x), _ }, _) => Some(x)
+      /* A binder only adds a variable typing assumption, so no other
+         key can coincide with it. */
+      | _ => None
+      }
+    );
+  let in_match: specced => list(string) =
+    fun
+    | (_, Pat(p)) => Set.to_list(Drv.Pat.bound_vars(p))
+    | (_, Exp({ term: Ctx(ctx), _ })) => in_context(ctx)
+    /* Only the patterns and contexts in the extension constrain its keys. */
+    | _ => [];
+  let names =
+    Map.data(chosen)
+    @ List.concat_map(contexts, ~f=in_context)
+    @ List.concat_map(Map.data(map), ~f=in_match)
+    |> List.dedup_and_sort(~compare=String.compare);
+  [Var.free_name("x", names), ...names];
+};
+
 /* Evaluate a side-condition [test] against a binding [map] produced by
    [go_spec]. Returns [None] if the test passes, [Some(failure)] otherwise. */
-let go_test = (map: map, test: test): option(failure) => {
+let rec check_test =
+        (
+          ~chosen=String.Map.empty,
+          ~contexts=[],
+          ~skip_hole,
+          map: map,
+          test: test,
+        )
+        : option(failure) => {
+  exception MissingBinder(string);
   exception Failure(failure);
   let lookup = s => Map.find(map, s) |> OptUtil.get_or_raise(Unreachable);
   let exp_of_specced: specced => Drv.Exp.t =
@@ -244,6 +537,28 @@ let go_test = (map: map, test: test): option(failure) => {
     fun
     | (_, TPat(syntax)) => syntax
     | _ => raise(Unreachable);
+  /* Evaluation erases annotations. Typing rules either match the
+     annotation explicitly or check it against the type of the binding. */
+  let binder = (s, ~init, ~annotation) => {
+    let (spec, _) as specced = lookup(s);
+    let rec name = (p, acc) =>
+      switch (Drv.Pat.term_of(p)) {
+      | Var(x) => (x, acc)
+      | Parens(p) => name(p, acc)
+      | Cast(p, t) => name(p, annotation(acc, spec, t))
+      | Hole(_) when skip_hole =>
+        switch (Map.find(chosen, s)) {
+        | Some(x) => (x, acc)
+        | None => raise(MissingBinder(s))
+        }
+      | Hole(_)
+      | Quote(_)
+      | InjL(_)
+      | InjR(_)
+      | Pair(_) => raise(Failure(FailUnbox((spec, Pat(p)), Pat(Var))))
+      };
+    name(pat_of_specced(specced), init);
+  };
   let rec go: type a. RuleFormula.t(a) => a = formula =>
     switch (formula.term) {
     | LookUpExp(s) => s |> lookup |> exp_of_specced
@@ -267,20 +582,57 @@ let go_test = (map: map, test: test): option(failure) => {
     | UnboxNumLit(_) => raise(Unreachable)
     | UnboxExpVar({ term: LookUpExp(s), _ }) =>
       let specced = lookup(s);
-      switch (Drv.Exp.term_of(exp_of_specced(specced))) {
-      | Var(s) => s
-      | _ => raise(Failure(FailUnbox(specced, Exp(Var))))
-      };
+      let rec f = e =>
+        switch (Drv.Exp.term_of(e)) {
+        | Var(s) => s
+        | Parens(e) => f(e)
+        | Hole(_)
+        | Quote(_)
+        | Tuple(_)
+        | Val(_)
+        | Eval(_)
+        | Entail(_)
+        | Consistent(_)
+        | MatchedArrow(_)
+        | MatchedProd(_)
+        | MatchedSum(_)
+        | Ctx(_)
+        | Cons(_)
+        | Concat(_)
+        | Type(_)
+        | HasType(_)
+        | Syn(_)
+        | Ana(_)
+        | And(_)
+        | Or(_)
+        | Impl(_)
+        | Truth
+        | Falsity
+        | NumLit(_)
+        | Neg(_)
+        | BinOp(_)
+        | True
+        | False
+        | If(_)
+        | Let(_)
+        | Fix(_)
+        | Fun(_)
+        | Ap(_)
+        | Pair(_)
+        | Triv
+        | PrjL(_)
+        | PrjR(_)
+        | InjL(_)
+        | InjR(_)
+        | Case(_)
+        | Roll(_)
+        | Unroll(_)
+        | ExpHole => raise(Failure(FailUnbox(specced, Exp(Var))))
+        };
+      f(exp_of_specced(specced));
     | UnboxExpVar(_) => raise(Unreachable)
     | UnboxPatVar({ term: LookUpPat(s), _ }) =>
-      let specced = lookup(s);
-      let rec f = p =>
-        switch (Drv.Pat.term_of(p)) {
-        | Var(s) => s
-        | Cast(p, _) => f(p)
-        | _ => raise(Failure(FailUnbox(specced, Pat(Var))))
-        };
-      f(pat_of_specced(specced));
+      fst(binder(s, ~init=(), ~annotation=(_, _, _) => ()))
     /* Listed because [Bigint.t] is abstract, so the compiler cannot tell
        that a number is never a pattern. */
     | UnboxPatVar({
@@ -303,15 +655,35 @@ let go_test = (map: map, test: test): option(failure) => {
       let specced = lookup(s);
       switch (Drv.TPat.term_of(tpat_of_specced(specced))) {
       | Var(s) => s
-      | _ => raise(Failure(FailUnbox(specced, TPat(Var))))
+      | Hole(_)
+      | Quote(_) => raise(Failure(FailUnbox(specced, TPat(Var))))
       };
     | ExpVar(s) => Var(go(s)) |> Drv.Exp.fresh
     | HasType(e, t) => HasType(go(e), go(t)) |> Drv.Exp.fresh
+    | Binds(mode, { term: LookUpPat(x), _ }, { term: LookUpTyp(t), _ }) =>
+      let expected = lookup(t);
+      let typ = typ_of_specced(expected);
+      let annotation = (typ, spec, ann) =>
+        switch (mode) {
+        | `Plain => raise(Failure(FailUnbox(lookup(x), Pat(Var))))
+        | `Check =>
+          if (!Drv.Typ.eq(ann, typ, ~skip_hole)) {
+            raise(Failure(NotEqual((spec, Typ(ann)), expected)));
+          };
+          /* The annotation and the premise constrain the same binding.
+             The body must agree with what is known in either one. */
+          skip_hole ? Drv.Typ.fill(typ, ann) : typ;
+        };
+      let (x, typ) = binder(x, ~init=typ, ~annotation);
+      HasType(Drv.Exp.fresh(Var(x)), typ) |> Drv.Exp.fresh;
+    | Binds(_) => raise(Unreachable)
     | Type(t) => Type(go(t)) |> Drv.Exp.fresh
     | Fix(p, e) => Fix(go(p), go(e)) |> Drv.Exp.fresh
     | Subst(e, p, e') => Drv.Exp.subst(go(e), go(p), go(e'))
+    | SubstPair((v1, v2), (x, y), e) =>
+      Drv.Exp.subst_pair((go(v1), go(v2)), (go(x), go(y)), go(e))
     | Ctx(e) => Ctx(go(e)) |> Drv.Exp.fresh
-    | Cons(e, ctx) => Drv.Exp.cons_ctx(go(ctx), go(e))
+    | Cons(_) => fst(extension(formula))
     | Neg(e) => Bigint.neg(go(e))
     | Plus(e1, e2) => Bigint.(go(e1) + go(e2))
     | Minus(e1, e2) => Bigint.(go(e1) - go(e2))
@@ -329,15 +701,67 @@ let go_test = (map: map, test: test): option(failure) => {
     | NotEq(a, b) => !Bigint.equal(go(a), go(b))
     | EqExp(a, b) => Drv.Exp.eq(go(a), go(b), ~skip_hole=false)
     | EqCtx(a, b) =>
-      List.equal(Drv.Exp.eq(~skip_hole=false), go(a), go(b))
+      let (ctx, added) = extension(b);
+      let body = go(a);
+      switch (contexts) {
+      | [] => agree_ctx(~skip_hole, ~added, body, ctx)
+      | [_, ..._] => shared_extension(~added, contexts, body)
+      };
     | EqTyp(a, b) => Drv.Typ.eq(go(a), go(b), ~skip_hole=false)
     | Mem(a, b) => Drv.Exp.mem_ctx(go(a), go(b))
     | Subset(a, b) => Drv.Exp.subset_ctx(go(a), go(b))
+    }
+  and extension
+      : RuleFormula.t(RuleFormula.ctx_t) =>
+        (RuleFormula.ctx_t, RuleFormula.ctx_t) =
+      formula =>
+    switch (formula.term) {
+    | Cons(e, rest) =>
+      let (ctx, added) = extension(rest);
+      let binding = go(e);
+      (Drv.Exp.cons_ctx(ctx, binding), Drv.Exp.cons_ctx(added, binding));
+    | UnboxCtx(_) => (go(formula), [])
+    | UnboxNumLit(_)
+    | Neg(_)
+    | Plus(_)
+    | Minus(_)
+    | Times(_) => raise(Unreachable)
     };
   try(go(test) ? None : Some(FailTest(map, test))) {
   | Failure(failure) => Some(failure)
+  | MissingBinder(s) =>
+    let possible = x =>
+      check_test(
+        ~chosen=Map.set(chosen, ~key=s, ~data=x),
+        ~contexts,
+        ~skip_hole,
+        map,
+        test,
+      )
+      |> Option.is_none;
+    List.exists(binder_choices(~contexts, map, chosen), ~f=possible)
+      ? None : Some(FailTest(map, test));
   };
 };
+
+/* A blank binder or annotation can interrupt EqCtx before it reaches
+   the body. Retry these failures with blanks allowed, keeping the original
+   location for the editor when the body agrees. */
+let go_test = (map, test: test) =>
+  switch (check_test(~skip_hole=false, map, test), test.term) {
+  | (Some(NotEqual(_, _)) as mismatch, EqCtx(_))
+  | (
+      Some(FailUnbox((_, Pat({ term: Hole(_), _ })), Pat(Var))) as mismatch,
+      EqCtx(_),
+    ) =>
+    switch (check_test(~skip_hole=true, map, test)) {
+    | None => mismatch
+    | Some(_) as failure => failure
+    }
+  /* No other result interrupted a context extension at a blank binder
+     or annotation, so preserve the original outcome. */
+  | (result, _) => result
+  };
 
 type res = list(failure);
 
@@ -350,10 +774,19 @@ let partial_correct_specced: failure => option(specced) =
   | FailUnbox((_, syntax) as specced, _) =>
     DrvTerm.Any.is_hole(syntax) ? Some(specced) : None
   | NotEqual((_, syntax1) as specced1, (_, syntax2) as specced2) =>
-    DrvTermBase.Any.eq(syntax1, syntax2, ~skip_hole=true)
+    agree(~skip_hole=true, syntax1, syntax2)
       ? DrvTerm.Any.contains_hole(syntax1)
           ? Some(specced1) : Some(specced2)
       : None
+  | FailTest(map, { term: EqCtx(_), _ } as test) =>
+    /* Keep the actual hole for the editor, even when it occurs in an
+       input to the computed context rather than in the body context. */
+    RuleFormula.get_symbols(test)
+    |> List.map(~f=Map.find_exn(map))
+    |> List.find(~f=incomplete)
+    |> Option.filter(~f=_ =>
+         Option.is_none(check_test(~skip_hole=true, map, test))
+       )
   | Mismatch(_, _)
   | FailTest(_, _) => None;
 
@@ -372,26 +805,101 @@ let verify: (t, (Drv.Exp.t, list(Drv.Exp.t))) => res =
       go_specs(xs, ys, go_spec(acc, (Exp(x), Exp(y))))
     | _ => acc
     };
-  let (map, res) =
+  let (matches, res) =
     go_specs(
       [concl, ...prems],
       [concl_syntax, ...prems_syntax],
       (String.Map.empty, []),
     );
+  let res =
+    switch (List.find_map(Map.data(matches), ~f=conflicting_context)) {
+    | Some(failure) => res @ [failure]
+    | None => res
+    };
   let (m, n) = (List.length(prems), List.length(prems_syntax));
-  /* If the premise count doesn't match, or we already found match errors,
-     skip the side-condition tests — they'd only produce noisy failures. */
-  let res = res @ (m != n ? [Mismatch(m, n)] : []);
-
-  let go_tests: (map, list(failure), list(test)) => list(failure) =
-      (map, init, tests) =>
-    List.fold_left(tests, ~init, ~f=(res, test) =>
-      switch (go_test(map, test)) {
-      | None => res
-      | Some(failure) => [failure, ...res]
-      }
-    );
-  List.is_empty(res) ? go_tests(map, res, tests) : res;
+  if (m != n) {
+    res @ [Mismatch(m, n)];
+  } else if (List.is_empty(tests)
+             || !List.is_empty(res)
+             && Option.is_none(all_partial_correct(res))) {
+    res;
+  } else {
+    /* In an annotated rule the annotation and the premise can supply
+       different parts of the binding type. They have already agreed
+       modulo blanks. Keep the source id for the editor. */
+    let representative = (group: list(specced)): specced => {
+      let first = List.hd_exn(group);
+      switch (first, List.tl_exn(group)) {
+      | ((spec, Typ(t)), [_, ..._] as rest) =>
+        let combined =
+          List.fold(rest, ~init=t, ~f=(t, (_, syntax)) =>
+            switch (syntax) {
+            | Typ(other) => Drv.Typ.fill(t, other)
+            | Exp(_)
+            | Pat(_)
+            | TPat(_) => raise(Unreachable)
+            }
+          );
+        (
+          spec,
+          Typ({
+            ...t,
+            term: combined.term,
+          }),
+        );
+      | ((_, Typ(_) | Exp(_) | Pat(_) | TPat(_)), _) => first
+      };
+    };
+    let map = Map.map(matches, ~f=representative);
+    /* A partial match need not block a side condition. Missing syntax can
+       leave symbols unbound, and only EqCtx can compare incomplete inputs. */
+    let ready = (test: test) =>
+      List.is_empty(res)
+      || List.for_all(RuleFormula.get_symbols(test), ~f=s =>
+           Option.exists(Map.find(map, s), ~f=matched =>
+             switch (test.term) {
+             | EqCtx(_) => true
+             | _ => !incomplete(matched)
+             }
+           )
+         );
+    /* Only an extension can hide assumptions from another occurrence
+       of the outer context. Check those together before using the
+       representative for the ordinary side condition and its location. */
+    let conflict = (test: test) =>
+      switch (test.term) {
+      | EqCtx(_, outer) =>
+        RuleFormula.get_symbols(outer)
+        |> List.find_map(~f=s =>
+             switch (concrete_contexts(Map.find_multi(matches, s))) {
+             | [(matched, _), _, ..._] as group =>
+               let contexts = List.map(group, ~f=snd);
+               switch (check_test(~contexts, ~skip_hole=true, map, test)) {
+               | Some(FailTest(_)) => Some(FailMatch(matched))
+               /* A missing or malformed input has its own location. */
+               | Some(_)
+               | None => None
+               };
+             | []
+             | [_] => None
+             }
+           )
+      /* Other side conditions require complete inputs. */
+      | _ => None
+      };
+    let failures =
+      List.filter_map(tests, ~f=test =>
+        !ready(test)
+          ? None
+          : (
+            switch (conflict(test)) {
+            | Some(_) as failure => failure
+            | None => go_test(map, test)
+            }
+          )
+      );
+    res @ List.rev(failures);
+  };
 };
 
 /* Debug helper: print every rule's spec (premises, conclusion, test count)

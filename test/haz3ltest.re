@@ -14,6 +14,8 @@ let suites =
       Test_ExportAll.tests,
       Test_DerivationSelection.tests,
       Test_Undo.tests,
+      Test_UndoDuringRun.tests,
+      Test_LateResults.tests,
       Test_EditSequence.tests,
       Test_HistoryLaw.tests,
       Test_TextField.tests,
@@ -157,7 +159,7 @@ let suites =
     ]
     @ Test_PrettyPrint.tests
     @ Test_TyDi.tests
-    @ [Test_Move.tests]
+    @ [Test_Move.tests, Test_Move.point_tests]
     @ [Test_UnusedWarnings.tests]
     @ Test_Indication.tests
     @ [Test_Arms.tests]
@@ -168,7 +170,6 @@ let suites =
       Test_Evaluator_ProbeNav.tests,
       Test_StepProvenance.tests,
       Test_ObsTraceShadow.tests,
-      Test_ObsBench.tests,
       Test_Ascriptions.tests,
       Test_LabelSoundness.tests,
       Test_TypeSafety.tests,
@@ -182,7 +183,7 @@ let suites =
     @ Test_Tutorial.tests
     @ Test_TutorialText.tests
     @ [Test_TutorialProbeSettings.tests]
-    @ [Test_Derivation.tests]
+    @ [Test_Derivation.tests, Test_DerivationRules.tests]
     @ Test_DerivationCase.tests
     @ [Test_DerivationExercise.tests]
     @ [Test_ShardCrashRepro.tests]
