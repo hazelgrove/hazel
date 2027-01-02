@@ -1140,6 +1140,21 @@ let stands_alone =
   } else {
     let in_case = Lazy.force(place.in_case);
     let in_module = place.parent == Sort.Mod || place.parent == Sort.Sig;
+    /* Typing a `case ... end` before a bare `|` promotes that `|` into a
+       1-shard Rule while the `case` is temporarily open, and Segment's
+       keep_forms keeps it a Rule after `end` closes the `case`. */
+    let right_has_bar =
+      lazy(
+        List.exists(
+          snd(Zipper.destroy_selection(z).relatives.siblings),
+          ~f=
+            fun
+            | Piece.Tile(t) => Tile.has_label(t, ["|"])
+            | Grout(_)
+            | Secondary(_)
+            | Projector(_) => false,
+        )
+      );
     /* A non-bracket delimiter that the parent form closes with (e.g. `in` of
        `let`, `end` of `case`) can be matched by a loose or incomplete tile in
        the pasted text. And a non-bracket multidelimiter flush at the caret's
@@ -1181,6 +1196,9 @@ let stands_alone =
          )
       || in_case
       && Tile.has_label(t, ["|"])
+      || !in_case
+      && Tile.is_case(t)
+      && Lazy.force(right_has_bar)
       || in_module
       && (
         Tile.has_label(t, [";"])
