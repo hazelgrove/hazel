@@ -1140,18 +1140,30 @@ module Law = {
     );
   };
 
-  let gen = (~sizes) =>
-    map3(
-      (tokens, changes, seeds) =>
-        {
-          tokens,
-          changes,
-          seeds,
-        },
-      oneof_list(sizes) >>= exp,
-      list_size(oneof_list([0, 1, 1, 2]), change),
-      pair(int_bound(1000), int_bound(1000)),
-    );
+  let gen = (~sizes) => {
+    /* Random edits rarely unwrap just a hole under a repeated label. */
+    let unwrap_hole = {
+      let* l = oneof_list(["a", "x"]);
+      let+ t = oneof_list(["?", "Int", "Bool"]);
+      (
+        ["1", ":", "(", l, "=", "(", "?", ")", ",", l, "=", t, ")"],
+        [Unwrap(0)],
+      );
+    };
+    let edited =
+      pair(
+        oneof_list(sizes) >>= exp,
+        list_size(oneof_list([0, 1, 1, 2]), change),
+      );
+    let* (tokens, changes) =
+      oneof_weighted([(9, edited), (1, unwrap_hole)]);
+    let+ seeds = pair(int_bound(1000), int_bound(1000));
+    {
+      tokens,
+      changes,
+      seeds,
+    };
+  };
 
   /* Reading a malformed program takes long, and the more so the longer it is,
      so the quick tests have few and short ones. */
@@ -2060,6 +2072,9 @@ let tests = (
         /* Only the bare one leaves the label of its values open. */
         printing_keeps("(?, Int) vs ((?), Int)", eq =>
           eq.exp(read("1 : (?, Int)"), read("1 : ((?), Int)"))
+        );
+        printing_keeps("(x=?, x=?) vs (x=(?), x=?)", eq =>
+          eq.exp(read("1 : (x=?, x=?)"), read("1 : (x=(?), x=?)"))
         );
         printing_loses("((?), Int) ≈ (((?)), Int)", eq =>
           eq.exp(read("1 : ((?), Int)"), read("1 : (((?)), Int)"))
