@@ -1408,6 +1408,85 @@ let tests = [
               A.S.string_of_binding(Bound([Meta2, Ctrl], "x")),
             )
           );
+          let keycaps = (binding: A.S.binding) => {
+            module H = Virtual_dom_test_helpers.Node_helpers;
+            module P = Haz3lcore.KeybindingProj.M;
+            let syntax_exp = A.S.exp_of_binding(binding);
+            let syntax =
+              Haz3lcore.Segment.parenthesize(
+                Haz3lcore.ProjectorInfo.utility_shown.exp_to_seg(
+                  ~inline=true,
+                  syntax_exp,
+                ),
+              );
+            let id = Haz3lcore.Id.mk();
+            let info =
+              Haz3lcore.ProjectorInfo.mk_info(
+                ~show_implicit_quantifiers=true,
+                Haz3lcore.ProjectorCore.mk(~id, Keybinding, syntax, ""),
+                ~sample_focus=Language.Sample.Focus.init,
+                ~statics=Language.Statics.Map.empty,
+                ~dynamics=Id.Map.empty,
+                ~elaborated=None,
+              );
+            let model = Option.value_exn(P.init(Exp(syntax_exp)));
+            let view =
+              P.view({
+                model,
+                info,
+                local: _ => Ui_effect.Ignore,
+                parent: _ => Ui_effect.Ignore,
+                view_seg:
+                  (
+                    ~background as _=?,
+                    ~classes as _=?,
+                    ~text_only as _=?,
+                    ~bare as _=?,
+                    _,
+                    _,
+                  ) => Virtual_dom.Vdom.Node.none,
+                view_typ: ProjectorStubs.view_typ,
+                status: {
+                  kind: Keybinding,
+                  sort: Exp,
+                  editor_active: true,
+                  indication: None,
+                  selected: false,
+                  error: false,
+                  warning: false,
+                },
+                core_settings: Language.CoreSettings.on,
+              });
+            view.inline
+            |> H.unsafe_convert_exn
+            |> H.select(~selector=".kbd")
+            |> List.map(~f=H.inner_text);
+          };
+          on(
+            PC,
+            () => {
+              check(
+                list(string),
+                "KeybindingProj orders Meta2+Ctrl as Ctrl, Alt on PC",
+                ["Ctrl", "Alt", "X"],
+                keycaps(Bound([Meta2, Ctrl], "x")),
+              );
+              check(
+                list(string),
+                "KeybindingProj deduplicates Meta+Ctrl on PC",
+                ["Ctrl", "X"],
+                keycaps(Bound([Meta, Ctrl], "x")),
+              );
+            },
+          );
+          on(Mac, () =>
+            check(
+              list(string),
+              "KeybindingProj deduplicates Meta2+Ctrl on Mac",
+              [{js|⌃|js}, "X"],
+              keycaps(Bound([Meta2, Ctrl], "x")),
+            )
+          );
         },
       ),
       test_case("clearing Pretty Print frees lowercase s", `Quick, () =>

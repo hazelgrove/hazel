@@ -686,7 +686,8 @@ module Shortcut = {
     | Unbound
     | Bound(list(key_mod), string);
 
-  /* Canonical order both in the recorder and in resolved chords. */
+  /* All key_mod constructors, in preference order when two resolve to the
+     same physical modifier (portable Meta/Meta2 win over literal Ctrl/Alt). */
   let all_key_mods = [Meta, Meta2, Ctrl, Alt, Shift];
 
   let name_of_key_mod = (m: key_mod): string =>
@@ -774,18 +775,24 @@ module Shortcut = {
     };
 
   /* Canonical physical modifier order: ownership checks, hotkey registration,
-     and display compare resolved chords directly. */
+     and keycap display agree on order and deduplicate overlapping modifiers.
+     Keeping the first matching key_mod per physical key preserves portable
+     tooltips (Meta/Meta2 before Ctrl/Alt). */
   let physical_mods = ["cmd", "ctrl", "alt", "shift"];
 
-  let string_of_chord = (mods: list(key_mod), key: string): string => {
-    let resolved = List.map(~f=string_of_key_mod, mods);
-    let ordered =
-      List.filter(
-        ~f=m => List.mem(resolved, m, ~equal=String.equal),
-        physical_mods,
-      );
-    String.concat(~sep="+", ordered @ [key]);
-  };
+  let canonical_mods = (mods: list(key_mod)): list(key_mod) =>
+    List.filter_map(physical_mods, ~f=phys =>
+      List.find(all_key_mods, ~f=m =>
+        String.equal(string_of_key_mod(m), phys)
+        && List.mem(mods, m, ~equal=equal_key_mod)
+      )
+    );
+
+  let string_of_chord = (mods: list(key_mod), key: string): string =>
+    String.concat(
+      ~sep="+",
+      List.map(~f=string_of_key_mod, canonical_mods(mods)) @ [key],
+    );
 
   let string_of_binding = (b: binding): option(string) =>
     switch (b) {

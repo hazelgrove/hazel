@@ -87,7 +87,7 @@ module Shortcut: {
   type binding =
     | Unbound
     | Bound(list(key_mod), string);
-  let all_key_mods: list(key_mod);
+  let canonical_mods: list(key_mod) => list(key_mod);
   let name_of_key_mod: key_mod => string;
   let ctr: string => Exp.t;
   let exp_of_key_mod: key_mod => Exp.t;
