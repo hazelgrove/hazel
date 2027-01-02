@@ -2151,43 +2151,21 @@ let observe = (~root, before: Zipper.t, a: Action.t, z: Zipper.t) => {
 /* A later edit elsewhere (or formatting, editing the operator, splitting
    or shortening the kept fraction) still prints `.2`. Supply a leading
    zero for the comparison only when a fraction tile from before survives
-   as a fraction, or a space deletion merged it with the digits right after
-   it. Add a space after the synthetic `0.` only when the next token joins
-   `0.2` where it did not join `.2` (such as `x` in `a!=.2⧖x`). The rest
-   must still read as printed. */
-let spell_kept_fractions = (~root, ~action, before: Zipper.t, code) => {
+   as a fraction, or an edit merged it with digits after it. Add a space
+   after the synthetic `0.` only when the next token joins `0.2` where it
+   did not join `.2` (such as `x` in `a!=.2⧖x`). The rest must still read
+   as printed. */
+let spell_kept_fractions = (~root, before: Zipper.t, code) => {
   let before_tokens =
     lazy(reading(~root, Zipper.unselect_and_zip(before)).tokens);
-  let before_ids =
+  let before_fractions =
     lazy(
       Lazy.force(before_tokens)
-      |> List.filter_map(~f=(t: Reading.token) =>
-           Token.is_fraction(t.word) ? Some(t.tile) : None
-         )
+      |> List.filter(~f=(t: Reading.token) => Token.is_fraction(t.word))
     );
-  let merged =
+  let before_ids =
     lazy(
-      switch (action) {
-      | Action.Destruct(Local(side, ByChar))
-          when Selection.is_empty(before.selection) =>
-        let at = offset(before);
-        let i = Util.Direction.equal(side, Left) ? at - 1 : at;
-        let tokens = Lazy.force(before_tokens);
-        let left =
-          List.find(tokens, ~f=(t: Reading.token) =>
-            Reading.stop(t) == i && Token.is_fraction(t.word)
-          );
-        let right = List.find(tokens, ~f=(t: Reading.token) => t.at == i + 1);
-        switch (left, right) {
-        | (Some(l), Some(r)) when Token.is_fraction(l.word ++ r.word) => [
-            (r.tile, l.word ++ r.word),
-          ]
-        | (Some(_) | None, Some(_) | None) => []
-        };
-      /* Only deleting a single space between two tokens can merge a kept
-         fraction with the digits after it. */
-      | _ => []
-      }
+      List.map(Lazy.force(before_fractions), ~f=(t: Reading.token) => t.tile)
     );
   let char_cut_float =
     lazy(
@@ -2203,16 +2181,29 @@ let spell_kept_fractions = (~root, ~action, before: Zipper.t, code) => {
       List.map(Lazy.force(before_tokens), ~f=(t: Reading.token) => t.tile)
     );
   let after_tokens = reading(~root, Zipper.unselect_and_zip(code)).tokens;
+  let merged_fraction = (t: Reading.token) =>
+    List.exists(Lazy.force(before_fractions), ~f=(l: Reading.token) =>
+      !
+        List.exists(after_tokens, ~f=(a: Reading.token) =>
+          Id.equal(a.tile, l.tile)
+        )
+      && (
+        List.exists(Lazy.force(before_tokens), ~f=(r: Reading.token) =>
+          l.at < r.at
+          && Id.equal(r.tile, t.tile)
+          && String.equal(t.word, l.word ++ r.word)
+        )
+        || Zipper.has_char_selection(before)
+        && !List.mem(Lazy.force(before_all_ids), t.tile, ~equal=Id.equal)
+        && String.is_prefix(t.word, ~prefix=l.word)
+      )
+    );
   let kept =
     List.filter_map(after_tokens, ~f=(t: Reading.token) =>
       Token.is_fraction(t.word)
       && (
         List.mem(Lazy.force(before_ids), t.tile, ~equal=Id.equal)
-        || List.mem(
-             Lazy.force(merged),
-             (t.tile, t.word),
-             ~equal=Poly.equal,
-           )
+        || merged_fraction(t)
         || Lazy.force(char_cut_float)
         && !List.mem(Lazy.force(before_all_ids), t.tile, ~equal=Id.equal)
       )
@@ -2310,7 +2301,7 @@ let action_sequence = ((root, text, actions)) => {
         | Otherwise(what) =>
           let preserved =
             switch (a) {
-            | Action.Destruct(Local(side, ByChar))
+            | Action.Destruct(Local(side, ByChar | BySmart))
                 when Selection.is_empty(before_code.selection) =>
               only_digit_changed(
                 ~root,
@@ -2338,8 +2329,7 @@ let action_sequence = ((root, text, actions)) => {
             | _ => false
             };
           if (!preserved) {
-            let spelled =
-              spell_kept_fractions(~root, ~action=a, before_code, marked);
+            let spelled = spell_kept_fractions(~root, before_code, marked);
             if (phys_equal(spelled, marked)) {
               fail(what);
             };
@@ -5779,6 +5769,39 @@ let tests = [
             4,
             [right, right, Destruct(Local(Right, ByChar))],
           );
+          check_from(
+            "a!=1.2 1",
+            4,
+            [right, right, Destruct(Local(Right, BySmart))],
+          );
+          check_from(
+            "a!=1.2 1",
+            4,
+            [right, right, right, Destruct(Local(Left, ByToken))],
+          );
+          check_from(
+            "a!=1.2 1",
+            4,
+            [right, right, Select(Resize(Local(Right, ByChar))), back],
+          );
+          check_from(
+            "a!=1.2 1",
+            4,
+            [right, right, Select(Resize(Local(Right, ByChar))), Cut],
+          );
+          check_from(
+            "a!=1.2 12",
+            4,
+            [
+              right,
+              right,
+              Select(Resize(Local(Right, ByChar))),
+              Select(Resize(Local(Right, ByChar))),
+              back,
+            ],
+          );
+          check([Insert("2"), Destruct(Local(Left, BySmart))]);
+          check([right, right, Destruct(Local(Left, BySmart))]);
           check([right, right, Insert("x")]);
           check([right, Insert("1"), Insert("x")]);
           check([right, Insert("1"), Insert("=")]);
