@@ -1225,7 +1225,7 @@ let insertion_tests = [
 
 /* Removing a whole operand leaves its ID on a hole at exactly that
    position, with the caret on the same side as the deletion key. */
-let replacement_in_place = ((before, operand, after, offset)) => {
+let replacement_in_place = ((before, operand, after)) => {
   let check_key = (operand, d, chunk, pos) => {
     let (l, r) = Token.split_nth(operand, pos);
     let start = before ++ l ++ caret_char ++ r ++ after;
@@ -1241,8 +1241,11 @@ let replacement_in_place = ((before, operand, after, offset)) => {
       List.equal(Id.equal, ids(z), ids(result)),
     );
   };
-  check_key(operand, Right, ByToken, offset);
-  check_key(operand, Left, ByToken, offset);
+  check_key(operand, Right, ByToken, 0);
+  check_key(operand, Left, ByToken, String.length(operand));
+  check_key("1.23", Left, ByToken, 1);
+  check_key("()", Right, ByToken, 1);
+  check_key("()", Left, ByToken, 1);
   check_key("1", Right, ByChar, 0);
   check_key("1", Left, ByChar, 1);
   true;
@@ -1268,14 +1271,14 @@ let replacement_law = {
     let name =
       oneof_list(["total", "v" ++ Int.to_string(int_bound(9999, rs))], rs);
     let suffix = String.equal(r, ")") && bool(rs) ? r : gap() ++ r;
-    (l ++ gap(), name, suffix, int_range(1, String.length(name) - 1, rs));
+    (l ++ gap(), name, suffix);
   };
   QuickAndSlow.law(
     ~quick=3,
     ~count=200,
     "A replacement hole occupies the deleted operand's place and inherits its ID",
     QCheck.make(
-      ~print=((l, x, r, i)) => Printf.sprintf("%S %s %S at %d", l, x, r, i),
+      ~print=((l, x, r)) => Printf.sprintf("%S %s %S", l, x, r),
       draws,
     ),
     replacement_in_place,

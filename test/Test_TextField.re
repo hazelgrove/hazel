@@ -136,18 +136,12 @@ module Field = {
           | Local(d, ByChar | BySmart) => to_(chars(s, d, i))
           | Line(d) => to_(edge(s, d, i))
           | Local(d, ByToken) =>
-            let l = scan(s, Left, i, Char.is_alphanum);
-            let r = scan(s, Right, i, Char.is_alphanum);
-            /* Today word deletion inside a token takes the whole token,
-               and backward deletion consumes spaces and at most one newline. */
-            if (l < i && i < r) {
-              range(s, l, r);
-            } else {
-              let spaces = j => scan(s, Left, j, c => c == ' ');
-              let j = spaces(i);
-              let k = j > 0 && s.[j - 1] == '\n' ? spaces(j - 1) : j;
-              to_(d == Left && k < i ? k : word(s, d, i));
-            };
+            /* Backward word deletion consumes spaces and at most one newline;
+               otherwise word deletion stops at the current word's edge. */
+            let spaces = j => scan(s, Left, j, c => c == ' ');
+            let j = spaces(i);
+            let k = j > 0 && s.[j - 1] == '\n' ? spaces(j - 1) : j;
+            to_(d == Left && k < i ? k : word(s, d, i));
           }
         );
     /* On a continuation line, delete the row prefix except for the
