@@ -11,7 +11,8 @@
    function that use its variables too, functions that are defined together and
    name each other, a second name for a function that is a `poly` already, and
    modules whose signature's lines quantify, given through an alias or not, with
-   functions in their items that give a value of a type that has no name there. Types
+   functions in their items that give a value of a type that has no name there.
+   A parameter's signature can be the first place a variable is named. Types
    name aliases of a module (`lib.T`), some with parameters that they drop or
    reorder, and a module may have such aliases of its own, which its items' types
    are shown without outside of it.
@@ -61,6 +62,7 @@ type typ =
   | Var(string)
   | List(typ)
   | Option(typ)
+  | Signature(typ)
   | Pair(typ, typ)
   | Arrow(typ, typ)
   /* An alias by its name, applied to these if it has parameters, and what that
@@ -77,6 +79,7 @@ let rec print = (t: typ): string =>
   | Var(a) => name_of(a)
   | List(t) => "[" ++ print(t) ++ "]"
   | Option(t) => "Option(" ++ print(t) ++ ")"
+  | Signature(t) => "{ let item : " ++ print(t) ++ " }"
   | Pair(t1, t2) => "(" ++ print(t1) ++ ", " ++ print(t2) ++ ")"
   | Arrow(t1, t2) => "(" ++ print(t1) ++ " -> " ++ print(t2) ++ ")"
   | Alias(name, [], _) => name
@@ -96,6 +99,7 @@ let rec vars = (t: typ): list(string) =>
   | Bool => []
   | Var(a) => [a]
   | List(t)
+  | Signature(t)
   | Option(t) => vars(t)
   | Pair(t1, t2)
   | Arrow(t1, t2) => dedup(vars(t1) @ vars(t2))
@@ -110,6 +114,7 @@ let rec expand = (t: typ): typ =>
   | Var(_) => t
   | List(t) => List(expand(t))
   | Option(t) => Option(expand(t))
+  | Signature(t) => Signature(expand(t))
   | Pair(t1, t2) => Pair(expand(t1), expand(t2))
   | Arrow(t1, t2) => Arrow(expand(t1), expand(t2))
   | Alias(_, _, t) => expand(t)
@@ -125,6 +130,7 @@ let rec instantiate = (args: list((string, typ)), t: typ): typ => {
     |> Option.value(~default=Var(a))
   | List(t) => List(go(t))
   | Option(t) => Option(go(t))
+  | Signature(t) => Signature(go(t))
   | Pair(t1, t2) => Pair(go(t1), go(t2))
   | Arrow(t1, t2) => Arrow(go(t1), go(t2))
   | Alias(name, args, t) => Alias(name, List.map(args, ~f=go), go(t))
@@ -281,6 +287,16 @@ let gen_signature = (~aliases, names, outer, fuel, rs): (list(typ), typ) => {
       @ List.map(dropped, ~f=a => const(aliases, Int, Var(a))),
       rs,
     );
+  /* Repeat a later variable in a signature before the first parameter.
+     A name used only in that signature would belong to its line. */
+  let params =
+    switch (dedup(List.concat_map(params, ~f=vars))) {
+    | [_, ...[_, ..._] as later] when Gen.bool(rs) => [
+        Signature(Var(Gen.oneof_list(later, rs))),
+        ...params,
+      ]
+    | _ => params
+    };
   (params, gen_typ(~aliases, ~first_order=true, names @ outer, fuel, rs));
 };
 
@@ -321,6 +337,7 @@ let rec gen_exp = (~ill, counter, env, fuel, t: typ, rs): src => {
       /* a type variable is used only where a value of it is in scope */
       | None => failf("no value of type %s", a)
       }
+    | Signature(t) => cat([same("{ let item = "), gen(t, rs), same(" }")])
     | List(t) =>
       switch (fuel <= 1 ? 0 : Gen.int_bound(2, rs)) {
       | 0 => same("[]")
@@ -1469,11 +1486,11 @@ let shown_types = (map: Statics.Map.t): list((Ctx.t, Typ.t)) => {
   of_terms @ List.concat_map(ctxs, ~f=of_variables);
 };
 
-/* Those of [shown_types] that an implicit `poly` is left out of, each with its
+/* Those of [shown_types] with an outer implicit `poly`, each with its
    body. What a type reads as depends on the types in scope alone, and most are
    shown again at each term and in the scope of each value: each is taken once
    for the types in scope. */
-let shown_without_poly = (e: Exp.t): list((Ctx.t, Typ.t, Typ.t)) => {
+let with_implicit_poly = (e: Exp.t): list((Ctx.t, Typ.t, Typ.t)) => {
   let seen = Hash_set.Poly.create();
   let is_new = (ctx: Ctx.t, ty) => {
     let types =
@@ -1661,17 +1678,12 @@ let types_written = (e: Exp.t): list(Typ.t) => {
    the binder, with the name. For the binder of an inserted `typfun`, which is
    found without what it carries, that is where the `poly` that it is for has the
    name, and if that is inserted too, or there is none, the first use in what is
-   quantified: the annotation, or the function, whose parameters come first. */
+   quantified: the annotation, or the function, whose parameters come first.
+   Inside a signature the annotation's own `poly` is in scope. */
 let places =
     (e: Exp.t, order: Id.Map.t(int), map: Statics.Map.t)
     : Id.Map.t((Id.t, string)) => {
-  let of_inserted = (ctx, ana, tp, body) => {
-    let quantified =
-      switch (MatchedTyp.head(ctx, ana).term) {
-      | Poly(tp, ty) => List.map(TPat.binders_of(tp), ~f=b => (b, ty))
-      /* Any other type has no variable for the `typfun`. */
-      | _ => []
-      };
+  let of_inserted = (~quantified=[], tp, types) => {
     List.mapi(
       TPat.binders_of(tp),
       ~f=(i, b) => {
@@ -1692,7 +1704,7 @@ let places =
               ? first_use(order, x, [ty])
               : Some(TPat.rep_id(TPat.unwrap_parens(b')))
           | Some(_)
-          | None => first_use(order, x, types_written(body))
+          | None => first_use(order, x, Lazy.force(types))
           };
         Option.map(place, ~f=place => (TPat.rep_id(b), (place, x)));
       },
@@ -1709,8 +1721,17 @@ let places =
            _,
          })
            when ImplicitQuantification.is_implicit_tpat(tp) =>
-         of_inserted(ctx, ana, tp, body)
-       /* Nothing else is an inserted `typfun`. */
+         let quantified =
+           switch (MatchedTyp.head(ctx, ana).term) {
+           | Poly(tp, ty) => List.map(TPat.binders_of(tp), ~f=b => (b, ty))
+           /* Any other type has no variable for the `typfun`. */
+           | _ => []
+           };
+         of_inserted(~quantified, tp, lazy(types_written(body)));
+       | InfoTyp({ user_term: { term: Poly(tp, ty), _ }, _ })
+           when ImplicitQuantification.is_implicit_tpat(tp) =>
+         of_inserted(tp, lazy([ty]))
+       /* Nothing else is an inserted binder. */
        | _ => []
        }
      )
@@ -1895,34 +1916,97 @@ let is_unbound = (ctx: Ctx.t, x: TyVar.t): bool =>
     );
 
 /* What the reader takes the rest of a type for whose `poly` is left out: with the
-   names that nothing binds quantified in the order in which the text has them.
-   No variable of the program in it has a tag, so each is read by its name. */
+   names that nothing binds quantified in the order in which the text has them,
+   and any remaining unbound name inside a signature's `let` line quantified on
+   that line. No variable of the program in it has a tag, so each is read by its
+   name. */
 let read_as = (ctx: Ctx.t, ~left_out: list(TyVar.t), body: Typ.t): Typ.t => {
+  let poly_of = (vars: list(TyVar.t), ty: Typ.t): Typ.t =>
+    switch (List.map(vars, ~f=x => TPat.temp(Var(x)))) {
+    | [] => ty
+    | [tp] => Poly(tp, ty) |> Typ.temp
+    | [_, _, ..._] as tps => Poly(Tuple(tps) |> TPat.temp, ty) |> Typ.temp
+    };
+  let rec quantify_sigs = (bound: list(TyVar.t), ty: Typ.t): Typ.t => {
+    let map_item = (item: Sig.t): Sig.t =>
+      switch (item.term) {
+      | SigLet(_) =>
+        Sig.map_typ(
+          item_ty => {
+            let line_vars =
+              List.filter(Typ.free_vars(~types_only=true, item_ty), ~f=x =>
+                !List.mem(bound, x, ~equal=TyVar.equal) && is_unbound(ctx, x)
+              );
+            poly_of(line_vars, quantify_sigs(line_vars @ bound, item_ty));
+          },
+          item,
+        )
+      | SigType(_)
+      | SigModule(_)
+      | SigHole(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_) => Sig.map_typ(quantify_sigs(bound), item)
+      };
+    switch (ty.term) {
+    | Poly(tp, _)
+    | Rec(tp, _)
+    | TypAbs(tp, _) =>
+      TypWalk.map_parts(quantify_sigs(TPat.tyvars_of(tp) @ bound), ty)
+    | Sig(Closed(items)) => {
+        ...ty,
+        term: Sig(Closed(ClosedSig.map(map_item, items))),
+      }
+    | Sig(Open(items)) => {
+        ...ty,
+        term: Sig(Open(List.map(items, ~f=map_item))),
+      }
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Label(_)
+    | Deferral
+    | TypeMember(_)
+    | Var(_)
+    | Parens(_)
+    | Projector(_)
+    | List(_)
+    | ProdProjection(_)
+    | Path(_)
+    | TypParamAp(_)
+    | ProdExtension(_)
+    | Arrow(_)
+    | TypTuple(_)
+    | Prod(_)
+    | Sum(_) => TypWalk.map_parts(quantify_sigs(bound), ty)
+    };
+  };
   let found =
     List.filter(Typ.free_vars(~types_only=true, body), ~f=x =>
       List.mem(left_out, x, ~equal=TyVar.equal) || is_unbound(ctx, x)
     );
-  switch (List.map(found, ~f=x => TPat.temp(Var(x)))) {
-  | [] => body
-  | [tp] => Poly(tp, body) |> Typ.temp
-  | [_, _, ..._] as tps => Poly(Tuple(tps) |> TPat.temp, body) |> Typ.temp
-  };
+  /* Only variables not meant to be bound by the omitted outer `poly` can be
+     quantified on an inner signature line; leaving [left_out] in [bound]
+     ensures the law still catches an omitted outer binder whose only use is
+     inside a signature. */
+  poly_of(found, quantify_sigs(found @ left_out, body));
 };
 
 /* A type as a message has it (as does the inspector, by the same two functions),
-   what is left of it without its `poly`, and what the text is read as there:
-   the type itself, but that the `poly` that is left out binds the variables in
+   what is shown of it, and what the text is read as there: the type
+   itself, but that a `poly` that is left out binds the variables in
    the order in which the text has them, and only those, with any other variable
    whose name nothing binds there. An alias that is out of
    scope can drop or reorder them: `M.f` of type `Const(Int, a) -> Int` is
    `Int -> Int` outside of M. None if a variable of the program has a tag, which
    is not in the text that is read. */
 let in_message = (ctx: Ctx.t, ty: Typ.t): option((string, Typ.t, Typ.t)) => {
+  let named = Naming.called_applied(ctx, ty);
   let (left_out, body) =
-    ImplicitQuantification.leave_out_poly(ctx, ty)
-    |> Option.value_exn(~message="an implicit poly is not left out");
+    ImplicitQuantification.leave_out_poly(ctx, named)
+    |> Option.value(~default=([], named));
   let is_left_out = List.mem(left_out, ~equal=TyVar.equal);
-  let (_, shown) = Typ.show_vars_in(~ctx, [ty], body);
+  let (_, shown) = Typ.show_vars_in(~ctx, [named], body);
   Id.Map.for_all(shown, ~f=({ var, tag, _ }: Typ.shown_var) =>
     Option.is_none(tag) || is_left_out(var)
   )
@@ -2048,6 +2132,46 @@ let module_function_like_let = ((ordinary, modular, ill)) => {
   && shows_its_variables(modular);
 };
 
+/* Writing the quantifiers in order of first use preserves types and results. */
+let writing_quantifiers_preserves_meaning = p => {
+  let (left_out, e) = checked(p.implicit);
+  let (written, e') = checked(p.explicit);
+  let errors = marks(written);
+  same_lines(marks(left_out), errors)
+  && List.is_empty(errors)
+  && same_lines(types_of_names(left_out), types_of_names(written))
+  && same_result(result(e), result(e'));
+};
+
+/* A message gives the expected type when read again, including when an
+   alias names the whole quantified type. */
+let message_reads_back = p =>
+  List.for_all(
+    with_implicit_poly(AtOnce.exp(p.implicit)), ~f=((ctx, ty, _)) =>
+    switch (in_message(ctx, ty)) {
+    | None => true
+    | Some((text, body, expected)) =>
+      if (String.mem(text, '\'')) {
+        QuickAndSlow.reach(with_primes);
+      };
+      if (has_nameless(ctx, ty, body)) {
+        QuickAndSlow.reach(beside_nameless);
+      };
+      let read = read_back(ctx, text);
+      Typ.fast_equal(Typ.normalize(ctx, expected), Typ.normalize(ctx, read))
+      && Bool.equal(
+           String.is_prefix(text, ~prefix="poly "),
+           String.is_prefix(Typ.pretty_print(body), ~prefix="poly "),
+         )
+      || QCheck.Test.fail_reportf(
+           "%s\nis shown as:\n%s\nwhich reads as:\n%s",
+           Typ.pretty_print(ty),
+           text,
+           Typ.pretty_print(read),
+         );
+    }
+  );
+
 let quantify = p => fst(ImplicitQuantification.quantify_pat(~ctx, p));
 
 let wrap = (~scope, ~ana, e: Exp.t): option(Exp.t) =>
@@ -2069,16 +2193,9 @@ let tests = (
     ),
     law(
       ~quick=2,
-      "a program means what it does with its quantifiers written out",
+      "writing quantifiers in order of first use preserves types and results",
       ~ill=false,
-      p => {
-        let (left_out, e) = checked(p.implicit);
-        let (written, e') = checked(p.explicit);
-        List.is_empty(marks(left_out))
-        && List.is_empty(marks(written))
-        && same_lines(types_of_names(left_out), types_of_names(written))
-        && same_result(result(e), result(e'));
-      },
+      writing_quantifiers_preserves_meaning,
     ),
     law(
       ~quick=4,
@@ -2105,7 +2222,7 @@ let tests = (
       ~ill=false,
       p =>
       List.for_all(
-        shown_without_poly(AtOnce.exp(p.implicit)),
+        with_implicit_poly(AtOnce.exp(p.implicit)),
         ~f=((ctx, ty, body)) => {
           let shown = (~show_implicit_quantifiers) =>
             text_of(~show_implicit_quantifiers, ctx, ty);
@@ -2124,38 +2241,9 @@ let tests = (
     law(
       ~quick=2,
       ~aims=[with_primes, beside_nameless],
-      "a type in the inspector or a message reads back as itself, without its poly",
+      "a type in the inspector or a message reads back with its variables in scope",
       ~ill=false,
-      p =>
-      List.for_all(
-        shown_without_poly(AtOnce.exp(p.implicit)), ~f=((ctx, ty, _)) =>
-        switch (in_message(ctx, ty)) {
-        | None => true
-        | Some((text, body, expected)) =>
-          if (String.mem(text, '\'')) {
-            QuickAndSlow.reach(with_primes);
-          };
-          if (has_nameless(ctx, ty, body)) {
-            QuickAndSlow.reach(beside_nameless);
-          };
-          let read = read_back(ctx, text);
-          Typ.fast_equal(
-            Typ.normalize(ctx, expected),
-            Typ.normalize(ctx, read),
-          )
-          /* Nor does the text have a `poly` that nobody wrote. */
-          && Bool.equal(
-               String.is_prefix(text, ~prefix="poly "),
-               String.is_prefix(Typ.pretty_print(body), ~prefix="poly "),
-             )
-          || QCheck.Test.fail_reportf(
-               "%s\nis shown as:\n%s\nwhich reads as:\n%s",
-               Typ.pretty_print(ty),
-               text,
-               Typ.pretty_print(read),
-             );
-        }
-      )
+      message_reads_back,
     ),
     law(
       ~quick=1,
@@ -2198,6 +2286,7 @@ let tests = (
             "type P = poly a -> a -> Int in let f : P = fun x -> let g : P = fun y -> type a = Bool in let z = (x, y) in 1 in 1 in f",
             /* One that the type binds itself, and that has a place. */
             "let x : rec t -> [t] = ? in x",
+            "let f : { let x : a } -> b -> a = fun m -> fun y -> m.x in f",
           ],
           ~f=text =>
           check(bool, text, true, shows_its_variables(text))
@@ -2230,7 +2319,7 @@ let tests = (
                   ImplicitQuantification.(
                     enter(annotate(ctx, written_type(quantified), def), def)
                   ),
-                ~ana,
+                ~ana=expected_typ(ana),
                 def,
               )
             ) {
@@ -2277,7 +2366,7 @@ let tests = (
               ++ arg
               ++ ") -> 1 else fun x -> 1 in g";
             let shown =
-              shown_without_poly(AtOnce.exp(code))
+              with_implicit_poly(AtOnce.exp(code))
               |> List.filter_map(~f=((ctx, ty, _)) =>
                    switch (in_message(ctx, ty)) {
                    | None => None

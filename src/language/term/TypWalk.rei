@@ -144,8 +144,14 @@ let mentioned_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
    says without a walk whether there is something in them for one that is for some
    names. */
 let mentioned_vars_in_parts: Known.parts => list(TyVar.t);
-/* Those of [free_vars], [types_only], each with its first use. */
-let first_uses: t => list((TyVar.t, t));
+/* Those of [free_vars], [types_only], across all annotations of one
+   binder. A name must occur outside signatures to be quantified here.
+   Its first use, which determines its place, can be inside one. */
+let first_uses: list(t) => list((TyVar.t, t));
+
+/* Free variables in type positions, including those that occur only inside
+   signatures. */
+let free_type_vars: t => list(TyVar.t);
 
 /* What was found of each object, on one way through a type. Nothing is kept
    for the first few, as most types are small.

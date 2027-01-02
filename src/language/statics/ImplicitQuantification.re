@@ -156,13 +156,12 @@ let is_free = (ctx: Ctx.t, name: string): bool =>
    in one of its `type` members is an error there. */
 let free_tvars =
     (~ctx: Ctx.t, tys: list(Typ.t)): list((string, option(Id.t))) =>
-  List.concat_map(tys, ~f=TypWalk.first_uses)
+  TypWalk.first_uses(tys)
   |> List.filter_map(~f=((x, use)) =>
        TyVar.as_written(x)
        |> Option.filter(~f=is_free(ctx))
        |> Option.map(~f=name => (name, IdTagged.place(use)))
-     )
-  |> ListUtil.dedup_f(((x, _), (y, _)) => String.equal(x, y));
+     );
 
 type variable = (TyVar.t, option(Id.t));
 
@@ -1243,11 +1242,24 @@ let leave_out_poly =
     /* All others have only an inserted one to leave out. */
     | _ => split_implicit_poly(ty)
     };
-  Option.map(
+  Option.bind(
     split,
     ~f=((tp, body)) => {
       let (_, tp, body) = Typ.under_binder(ctx, tp, body);
-      (TPat.tyvars_of(tp), body);
+      let names = TPat.tyvars_of(tp);
+      /* An alias can drop the last occurrence outside a signature.
+         Hiding the binder then gives its variable to the signature line. */
+      let changes_scope =
+        Typ.knows_a_module(body)
+        && {
+          let used = TypWalk.free_type_vars(body);
+          let inferred = Typ.free_vars(~types_only=true, body);
+          List.exists(names, ~f=x =>
+            List.mem(used, x, ~equal=TyVar.equal)
+            && !List.mem(inferred, x, ~equal=TyVar.equal)
+          );
+        };
+      Option.some_if(!changes_scope, (names, body));
     },
   );
 };
@@ -1257,7 +1269,8 @@ let shown_type = (~of_constructor=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
   |> Option.value_map(~default=ty, ~f=snd);
 
 /* Of an implicit `poly` with the binders [tp]. */
-let reads_the_same_without_poly = (ctx: Ctx.t, tp: TPat.t, body: Typ.t): bool =>
+let reads_the_same_without_poly = (ctx: Ctx.t, tp: TPat.t, body: Typ.t): bool => {
+  let names = TPat.tyvars_of(tp);
   !ConstructorStaticsHelpers.is_poly(Typ.strip_wrappers(body))
   /* Read without the `poly`, the names that nothing binds are quantified. */
   && List.equal(
@@ -1265,8 +1278,19 @@ let reads_the_same_without_poly = (ctx: Ctx.t, tp: TPat.t, body: Typ.t): bool =>
        List.filter(Typ.free_vars(~types_only=true, body), ~f=x =>
          is_free(ctx, TyVar.written(x))
        ),
-       TPat.tyvars_of(tp),
-     );
+       names,
+     )
+  /* A variable of an implicit `typfun` inside a signature also has no name in
+     [ctx] and would be quantified by its line when read back. */
+  && (
+    !Typ.knows_a_module(body)
+    || !
+         List.exists(TypWalk.free_type_vars(body), ~f=x =>
+           is_free(ctx, TyVar.written(x))
+           && !List.mem(names, x, ~equal=TyVar.equal)
+         )
+  );
+};
 
 let to_read_back = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
   /* What a type is displayed as decides what is outermost in it. */

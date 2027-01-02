@@ -66,7 +66,11 @@ module Print = {
   let typ_with =
       (~shown_type: Typ.t => Typ.t, ctx: Ctx.t, together: list(Typ.t))
       : (Typ.t => string) => {
-    let show = Naming.show(~ctx, List.map(together, ~f=shown_type));
+    /* Choose names before hiding an implicit `poly`, as the inspector does, so
+       `leave_out_poly` inspects the displayed type (with in-scope aliases
+       recovered rather than their expanded signatures). */
+    let shown_type = ty => shown_type(Naming.called_applied(ctx, ty));
+    let show = Typ.show_vars_in(~ctx, List.map(together, ~f=shown_type));
     ty => {
       let (segment, shown) =
         TypToSegment.typ_to_segment_shown(
