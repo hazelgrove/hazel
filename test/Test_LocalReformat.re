@@ -239,7 +239,7 @@ let fill_hole_law =
       let name = String.make(extra + 1, 'x');
       let prefix = "let " ++ name ++ " = ";
       let comment = n =>
-        "# foo\n" ++ String.make(n + offset, ' ') ++ "bar # 1 in " ++ name;
+        "#( foo\n" ++ String.make(n + offset, ' ') ++ "bar )# 1 in " ++ name;
       let start = Action.Paste(prefix);
       let finish = Action.Paste(comment(0));
       let expected = prefix ++ comment(Token.columns(prefix));
@@ -266,7 +266,7 @@ let paste_tests = [
         ~finally=() => Parser.segment_cache := cache,
         ~f=
           () => {
-            let z = Test_Editing.parse_text("(1+) # foo\n      bar #");
+            let z = Test_Editing.parse_text("(1+) #( foo\n      bar )#");
             let selected =
               Test_Editing.perform(~settings, z, [Select(All)]);
             let Printer.{ segment, text, is_whole } =
@@ -371,8 +371,8 @@ let paste_tests = [
     check(
       string,
       "both rows at column three",
-      "let x = \"a\nb\" # foo\n   bar # in x",
-      run([Paste("let x = \"a\nb\" "), Paste("# foo\nbar # in x")]),
+      "let x = \"a\nb\" #( foo\n   bar )# in x",
+      run([Paste("let x = \"a\nb\" "), Paste("#( foo\nbar )# in x")]),
     )
   ),
   test_case(
@@ -380,8 +380,8 @@ let paste_tests = [
     `Quick,
     () => {
       let start = Action.Paste("let x = ");
-      let finish = Action.Paste("# foo\nbar # 1 in x");
-      let expected = "let x = # foo\n        bar # 1 in x";
+      let finish = Action.Paste("#( foo\nbar )# 1 in x");
+      let expected = "let x = #( foo\n        bar )# 1 in x";
       check(string, "before the hole", expected, run([start, finish]));
       check(
         string,
@@ -397,8 +397,8 @@ let paste_tests = [
     () => {
       let text =
         run([
-          Paste("let x = # first\n        bar # "),
-          Paste("# foo\nbar # in x"),
+          Paste("let x = #( first\n        bar )# "),
+          Paste("#( foo\nbar )# in x"),
         ]);
       check(
         bool,
@@ -406,7 +406,7 @@ let paste_tests = [
         true,
         String.is_suffix(
           text,
-          ~suffix="        bar # # foo\n              bar # in x",
+          ~suffix="        bar )# #( foo\n               bar )# in x",
         ),
       );
     },
@@ -415,8 +415,8 @@ let paste_tests = [
     check(
       string,
       "both rows at column twelve",
-      "let x = (1) # foo\n            bar # in x",
-      run([Paste("let x = (1"), Paste(") # foo\n  bar # in x")]),
+      "let x = (1) #( foo\n            bar )# in x",
+      run([Paste("let x = (1"), Paste(") #( foo\n  bar )# in x")]),
     )
   ),
   test_case(
@@ -424,13 +424,13 @@ let paste_tests = [
     `Quick,
     () => {
       let start = "let x = ((\"界\"";
-      let finish = ")) # foo\n   bar # in x";
+      let finish = ")) #( foo\n   bar )# in x";
       let prefix = start ++ ")) ";
       let expected =
         prefix
-        ++ "# foo\n"
+        ++ "#( foo\n"
         ++ String.make(Token.columns(prefix), ' ')
-        ++ "bar # in x";
+        ++ "bar )# in x";
       check(
         string,
         "two shards after wide text, reindent off",
@@ -444,7 +444,7 @@ let paste_tests = [
     "a paste restores each comment's own margin when its line moves back",
     `Quick,
     () => {
-      let clipboard = "\n  # first\nb #\n  # second\n c #";
+      let clipboard = "\n  #( first\nb )#\n  #( second\n c )#";
       let pasted =
         Test_Editing.perform(
           ~settings,
@@ -454,7 +454,7 @@ let paste_tests = [
       check(
         string,
         "both clamped",
-        "1\n# first\nb #\n# second\nc #",
+        "1\n#( first\nb )#\n#( second\nc )#",
         text_of(pasted),
       );
       let before_seg = Zipper.unselect_and_zip(pasted);

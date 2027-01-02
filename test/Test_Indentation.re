@@ -1386,9 +1386,9 @@ let pending_delimiter_tests = [
   ),
   typed(
     ~name="An opener after a multiline comment uses its last row",
-    ~init="  # hi\n      # (\n        1\n        ¦",
+    ~init="  #( hi\n      )# (\n        1\n        ¦",
     ~typed=")",
-    ~expected="  # hi\n      # (\n        1\n      )¦",
+    ~expected="  #( hi\n      )# (\n        1\n      )¦",
   ),
   test_case(
     "The caret line can start inside an earlier child",
@@ -1429,18 +1429,18 @@ let pending_delimiter_tests = [
     "A pasted keyword becoming a name restores clamped comment rows",
     `Quick,
     () => {
-      let z = parse_with_caret("let x =\n  1¦ # a\nb\n c\n    d #");
+      let z = parse_with_caret("let x =\n  1¦ #( a\nb\n c\n    d )#");
       let pasted = perform(~settings=reindent_on, z, [Paste("\n  in")]);
       check(
         string,
         "the keyword moves left with its comment",
-        "let x =\n  1\nin¦? # a\nb\nc\n  d #",
+        "let x =\n  1\nin¦? #( a\nb\nc\n  d )#",
         printer(pasted),
       );
       check(
         string,
         "each row returns to its original column",
-        "let x =\n  1\n  ~inp¦ # a\nb\n c\n    d #",
+        "let x =\n  1\n  ~inp¦ #( a\nb\n c\n    d )#",
         perform(~settings=reindent_on, pasted, [Insert("p")]) |> printer,
       );
     },
@@ -1485,7 +1485,7 @@ let pending_delimiter_tests = [
     `Quick,
     () => {
       let z =
-        perform(parse_with_caret("let x =\n  i¦ #a\nb#"), [Insert("n")]);
+        perform(parse_with_caret("let x =\n  i¦ #(a\nb)#"), [Insert("n")]);
       check(int, "clamped", 1, List.length(z.clamped_comments));
       let empty = perform(z, [Select(All), bsp]);
       check(int, "discarded", 0, List.length(empty.clamped_comments));
@@ -2063,63 +2063,63 @@ let pending_delimiter_tests = [
   typed_with(
     ~settings=reindent_on,
     ~name="multiline comment follows a distant closer moved by rule 2",
-    ~init="¦\n  1\n  ) # a\n    b #",
+    ~init="¦\n  1\n  ) #( a\n    b )#",
     ~typed="(",
-    ~expected="(¦\n  1\n) # a\n  b #",
+    ~expected="(¦\n  1\n) #( a\n  b )#",
   ),
   typed_with(
     ~settings=reindent_on,
     ~name="multiline comment follows a typed rule moved by rule 2",
-    ~init="case x\n| A =>\n  1\n  | B =¦ # a\n         b #",
+    ~init="case x\n| A =>\n  1\n  | B =¦ #( a\n         b )#",
     ~typed=">",
-    ~expected="case x\n| A =>\n  1\n| B =>¦ # a\n       b #?",
+    ~expected="case x\n| A =>\n  1\n| B =>¦ #( a\n       b )#?",
   ),
   typed(
     ~name="multiline comment follows a typed `in` moved by rule 2",
-    ~init="let x =\n  1\n  i¦ # a\n     b #",
+    ~init="let x =\n  1\n  i¦ #( a\n     b )#",
     ~typed="n",
-    ~expected="let x =\n  1\nin¦ # a\n   b #?",
+    ~expected="let x =\n  1\nin¦ #( a\n   b )#?",
   ),
   typed(
     ~name="multiline comment follows a lost delimiter moved back by rule 2",
-    ~init="let x =\n  1\nin¦ # a\n    b #",
+    ~init="let x =\n  1\nin¦ #( a\n    b )#",
     ~typed="p",
-    ~expected="let x =\n  1\n  ~inp¦ # a\n      b #",
+    ~expected="let x =\n  1\n  ~inp¦ #( a\n      b )#",
   ),
   typed(
     ~name="temporary keyword preserves a comment at the left margin",
-    ~init="let x =\n  1\n  i¦ # a\nb #",
+    ~init="let x =\n  1\n  i¦ #( a\nb )#",
     ~typed="np",
-    ~expected="let x =\n  1\n  ~inp¦ # a\nb #",
+    ~expected="let x =\n  1\n  ~inp¦ #( a\nb )#",
   ),
   typed_with(
     ~settings=reindent_on,
     ~name="temporary keyword preserves each comment row's indentation",
-    ~init="let x =\n  1\n  i¦ # a\n b\n  c\n    d #",
+    ~init="let x =\n  1\n  i¦ #( a\n b\n  c\n    d )#",
     ~typed="np",
-    ~expected="let x =\n  1\n  ~inp¦ # a\n b\n  c\n    d #",
+    ~expected="let x =\n  1\n  ~inp¦ #( a\n b\n  c\n    d )#",
   ),
   typed_with(
     ~settings=reindent_on,
     ~name=
       "multiline comment is not double-shifted when LocalReformat and rule 2 both run",
-    ~init="let x =\n1\n  i¦ # a\n     b #",
+    ~init="let x =\n1\n  i¦ #( a\n     b )#",
     ~typed="n",
-    ~expected="let x =\n  1\nin¦ # a\n   b #?",
+    ~expected="let x =\n  1\nin¦ #( a\n   b )#?",
   ),
   test_case(
     "F15: clamped comment survives an unrelated delimiter edit elsewhere",
     `Quick,
     () => {
       let z0 =
-        parse_with_caret("let x =\n  1\n  i¦ # a\nb #\nlet y =\n  2\n  i");
+        parse_with_caret("let x =\n  1\n  i¦ #( a\nb )#\nlet y =\n  2\n  i");
       let z1 = perform(z0, [Insert("n")]);
       let z2 = perform(z1, [move_point(~row=6, ~col=3, ()), Insert("n")]);
       let z3 = perform(z2, [move_point(~row=2, ~col=2, ()), Insert("p")]);
       check(
         string,
         "comment stays at left margin",
-        "let x =\n  1\n  ~inp¦~ # a\nb #\nlet y =\n  2\nin?",
+        "let x =\n  1\n  ~inp¦~ #( a\nb )#\nlet y =\n  2\nin?",
         printer(z3),
       );
     },
@@ -2128,7 +2128,7 @@ let pending_delimiter_tests = [
     "clamped comment edited before moving back shifts normally",
     `Quick,
     () => {
-      let z0 = parse_with_caret("let x =\n  1\n  i¦ # a\nb #");
+      let z0 = parse_with_caret("let x =\n  1\n  i¦ #( a\nb )#");
       let z1 = perform(z0, [Insert("n")]);
       /* edit the clamped comment so the saved original no longer matches */
       let z2 = perform(z1, [move_point(~row=3, ~col=1, ()), Insert("z")]);
@@ -2136,7 +2136,7 @@ let pending_delimiter_tests = [
       check(
         string,
         "edited comment shifts right with its line",
-        "let x =\n  1\n  ~inp¦ # a\n  bz #",
+        "let x =\n  1\n  ~inp¦ #( a\n  bz )#",
         printer(z3),
       );
     },
@@ -2158,12 +2158,12 @@ let pending_delimiter_tests = [
     "uncommenting a closer triggers LocalReformat.go and follows comments",
     `Quick,
     () => {
-      let z0 = parse_with_caret("(\n1\n    + 2 # a\n        b #\n#)#¦");
+      let z0 = parse_with_caret("(\n1\n    + 2 #( a\n        b )#\n#)¦");
       let z1 = perform(~settings=reindent_on, z0, [ToggleLineComment]);
       check(
         string,
         "contents re-indented and multiline comment shifted with its row",
-        "(\n  1\n  + 2 # a\n      b #\n)¦",
+        "(\n  1\n  + 2 #( a\n      b )#\n§)¦",
         printer(z1),
       );
     },
@@ -2172,14 +2172,14 @@ let pending_delimiter_tests = [
     "F17: clamped comment survives materialization and caret_to_start",
     `Quick,
     () => {
-      let z0 = parse_with_caret("let x =\n  1\n  i¦ # a\nb #");
+      let z0 = parse_with_caret("let x =\n  1\n  i¦ #( a\nb )#");
       let z1 = perform(z0, [Insert("n")]);
       let z2 = perform(z1, [ApplyCompletion(All)]);
       let z3 = perform(z2, [Insert("p")]);
       check(
         string,
         "comment stays at left margin after ApplyCompletion(All)",
-        "let x =\n  1\n  ~inp¦ # a\nb #",
+        "let x =\n  1\n  ~inp¦ #( a\nb )#",
         printer(z3),
       );
       let z4 = Zipper.caret_to_start(z1);
@@ -2187,7 +2187,7 @@ let pending_delimiter_tests = [
       check(
         string,
         "comment stays at left margin after caret_to_start",
-        "let x =\n  1\n  ~inp¦ # a\nb #",
+        "let x =\n  1\n  ~inp¦ #( a\nb )#",
         printer(z5),
       );
     },

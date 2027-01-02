@@ -481,7 +481,10 @@ let starts = [
   "let (a, b) = (3, 4) in a",
   "([1], [2])",
   "{a = 1, b = 2}",
-  "1 #note# + 2",
+  "1 #(note)# + 2",
+  "let y = 1 in # a #3 b #\ny",
+  "#\nx",
+  "# a\nb# + # c",
   "\"hello world\"",
   "fun x ->\n  (x, x)",
   "",
@@ -542,9 +545,21 @@ let source = (~slide=?, ()) => {
     list_size(int_range(1, 10), oneof_list(fragments))
     >|= String.concat(~sep="");
   switch (slide) {
-  | None => oneof_weighted([(5, intact), (3, damaged), (2, pieces)])
+  | None =>
+    oneof_weighted([
+      (5, intact),
+      (3, damaged),
+      (2, pieces),
+      (2, CommentExamples.fragments),
+    ])
   | Some(slide) =>
-    oneof_weighted([(4, intact), (3, slide), (2, damaged), (2, pieces)])
+    oneof_weighted([
+      (4, intact),
+      (3, slide),
+      (2, damaged),
+      (2, pieces),
+      (2, CommentExamples.fragments),
+    ])
   };
 };
 
@@ -583,7 +598,7 @@ let same_forms = [
   ["poly a -> (a, a)", "typfun a -> fun (x : a, y : a) -> x"],
   ["let (a, b) : (Int, Int) = (1, 2) in ", "let [a, b] : [Int] = [1] in "],
   ["1 2 3", "1 2 3 4"],
-  ["f(1, 2)\n  # note #\n", "\"a\\nb\" ++ `c d`"],
+  ["f(1, 2)\n  #( note )#\n", "\"a\\nb\" ++ `c d`"],
 ];
 
 /* Copying and cutting go with the segment that the page keeps, too, which it

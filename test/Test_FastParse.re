@@ -234,7 +234,7 @@ let wrapped_tests = (~gap, wrapper) => {
   open QCheck.Gen;
   let gen = {
     let* depth = int_range(1, 3);
-    let* prefix = oneof_list(["", "#日本#"]);
+    let* prefix = oneof_list(["", "#(日本)#"]);
     let* choices = array_size(pure(2 * depth + 2), int_bound(5));
     let+ suffix =
       String.equal(wrapper, "^^probe")
@@ -484,7 +484,12 @@ let tuple_probe_boundary =
 let trivia = {
   open QCheck.Gen;
   let atom =
-    oneof_list([(" ", " "), ("\t", " "), ("\n", "\n"), ("#c#", "#c#")]);
+    oneof_list([
+      (" ", " "),
+      ("\t", " "),
+      ("\n", "\n"),
+      ("#(c)#", "#(c)#"),
+    ]);
   let+ parts = list_size(int_range(0, 3), atom);
   (
     String.concat(List.map(parts, ~f=fst)),
@@ -587,10 +592,10 @@ let tests = (
           ("^^probe(1, 2)", "^^probe(1, 2)"),
           ("^^probe(1,2) ", "^^probe(1,2) "),
           ("^^probe(1,2)\t", "^^probe(1,2) "),
-          ("^^probe(1,2)\t#c#", "^^probe(1,2) #c#"),
-          (" #c# ^^probe(1,2)", " #c# ^^probe(1,2)"),
-          ("^^probe(1,2)#c#", "^^probe(1,2)#c#"),
-          ("^^probe(1,2)#c#+3", "^^probe((1,2))#c#+3"),
+          ("^^probe(1,2)\t#(c)#", "^^probe(1,2) #(c)#"),
+          (" #(c)# ^^probe(1,2)", " #(c)# ^^probe(1,2)"),
+          ("^^probe(1,2)#(c)#", "^^probe(1,2)#(c)#"),
+          ("^^probe(1,2)#(c)#+3", "^^probe((1,2))#(c)#+3"),
           ("[^^probe(1, 2), (3, 4)]", "[^^probe((1, 2)), (3, 4)]"),
           ("(^^probe(a = 1, b = 2), 3)", "(^^probe((a = 1, b = 2)), 3)"),
           (
@@ -632,7 +637,7 @@ let tests = (
     verbatim("simple binding", "let x = 1 in x + 1"),
     verbatim(
       "multiline with comment",
-      "let x = 1 in # a comment #\nlet y = 2 in\n\nx + y",
+      "let x = 1 in # a comment \nlet y = 2 in\n\nx + y",
     ),
     verbatim(
       "module with members",

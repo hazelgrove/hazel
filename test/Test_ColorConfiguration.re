@@ -145,18 +145,10 @@ let every_value_is_css = () => {
    per color — the previous shape tested `dark_mode` at all 50-odd places a
    color differed. Comments are stripped first, since the header prose names
    the flags. */
-let strip_comments = (text: string) => {
-  let buf = Buffer.create(String.length(text));
-  let inside = ref(false);
-  String.iter(text, ~f=c =>
-    if (Char.equal(c, '#')) {
-      inside := ! inside^;
-    } else if (! inside^) {
-      Buffer.add_char(buf, c);
-    }
-  );
-  Buffer.contents(buf);
-};
+let strip_comments = text =>
+  Language.QuotedText.split(text)
+  |> List.filter(~f=s => !Haz3lcore.Token.is_comment(s))
+  |> String.concat(~sep=" ");
 
 /* Identifier tokens, split on anything that cannot appear in a name. The
    flags are read inside a tuple scrutinee — `case (dark_mode, ...` — so

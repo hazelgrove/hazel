@@ -1565,7 +1565,7 @@ let edit_among_others_test = () => {
   open Haz3lcore;
   let parse = z => {
     ignore(MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp));
-    ignore(MakeTerm.go(Zipper.unselect_and_zip(z)));
+    ignore(MakeTerm.for_syntax(Zipper.unselect_and_zip(z)));
   };
   let versions = edit_versions("", 100);
   let round = (i: int): list(int) => {
@@ -1762,7 +1762,7 @@ let module_cache_test = () => {
   within_budget(
     "Cache for 64 module members",
     ~what=Bytes,
-    ~budget=25400,
+    ~budget=19064,
     String.length(Stdlib.Marshal.to_string(cache, [])),
   );
 };

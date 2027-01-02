@@ -83,7 +83,7 @@ let member_cases = (~deleting) => {
     ]);
   let* semi = bool;
   let* trail = bool;
-  let+ white = oneof_list(["\n", "\n  ", " #c#\n", "\n#c# ", "\n\n"]);
+  let+ white = oneof_list(["\n", "\n  ", " #(c)#\n", "\n#(c)# ", "\n\n"]);
   let last =
     !trail ? "" : String.is_empty(prefix) ? ";\nlet z=3" : ";\nlet z:Int";
   let wrap = left => prefix ++ "{" ++ left ++ white ++ next ++ last ++ "}";
@@ -146,7 +146,7 @@ let deleted = (source, written) =>
 let erased_members = [
   deleted("1:{let a:§x;§\nlet b:B}", "1:{let a:?;\nlet b:B}"),
   deleted("{let a=§x;§\nlet b=2}", "{let a=?;\nlet b=2}"),
-  deleted("{let a=1+§x;§ #c#\nmodule N={}}", "{let a=1+?;\nmodule N={}}"),
+  deleted("{let a=1+§x;§ #(c)#\nmodule N={}}", "{let a=1+?;\nmodule N={}}"),
   deleted("1:{type T=§A;§\ntype B=B}", "1:{type T=?;\ntype B=B}"),
 ];
 
@@ -166,7 +166,7 @@ let damaged = size => {
       ]);
     let* keep = int_bound(2);
     let* semicolon = oneof_list([";", ";", "§;§"]);
-    let+ gap = oneof_list(["", "", "\n", " #c#"]);
+    let+ gap = oneof_list(["", "", "\n", " #(c)#"]);
     (rhs, keep, semicolon, gap);
   };
   let* rows = list_size(int_range(2, size), line);
@@ -789,7 +789,7 @@ let tests = (
         QCheck.Gen.(
           triple(
             oneof_list(inner_definitions),
-            oneof_list(["\n", "\n  ", "\n#c# ", "\n\n"]),
+            oneof_list(["\n", "\n  ", "\n#(c)# ", "\n\n"]),
             definition,
           )
         ),

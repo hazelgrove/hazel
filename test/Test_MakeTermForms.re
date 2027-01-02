@@ -519,11 +519,12 @@ let sum_entries = e =>
 let folded_ctor_tests = [
   test_case(
     "comments before a constructor payload survive folding", `Quick, () =>
-    List.iter(["^^fold(A #note# (Int))", "^^fold(A) #note# (Int)"], ~f=entry =>
+    List.iter(
+      ["^^fold(A #(note)# (Int))", "^^fold(A) #(note)# (Int)"], ~f=entry =>
       check(
         string,
         entry,
-        "type T = A #note# (Int) + B in ?",
+        "type T = A #(note)# (Int) + B in ?",
         reprint("type T = " ++ entry ++ " + B in ?"),
       )
     )
@@ -681,13 +682,17 @@ let drv_ap_empty_tests = [
         );
       };
       List.iter(["L", "R", "roll", "unroll", "f"], ~f=name =>
-        List.iter(["()", "(1)", "( #in# 1 #end# )"], ~f=arg =>
-          keeps(name, " #note# " ++ arg ++ " #after# end")
+        List.iter(["()", "(1)", "( #(in)# 1 #(end)# )"], ~f=arg =>
+          keeps(name, " #(note)# " ++ arg ++ " #(after)# end")
         )
       );
       List.iter(["fst", "snd"], ~f=name =>
-        reprint("of_jdmt x. #note# " ++ name ++ " #after# end")
-        |> check(string, name, "of_jdmt x. #note# " ++ name ++ " #after# end")
+        reprint("of_jdmt x. #(note)# " ++ name ++ " #(after)# end")
+        |> check(
+             string,
+             name,
+             "of_jdmt x. #(note)# " ++ name ++ " #(after)# end",
+           )
       );
     },
   ),
@@ -697,10 +702,14 @@ let drv_ap_empty_tests = [
     () =>
     List.iter(["L", "R"], ~f=name =>
       List.iter(
-        ["(x)", "( #in# x #end# )"],
+        ["(x)", "( #(in)# x #(end)# )"],
         ~f=arg => {
           let pattern = head =>
-            "of_jdmt fun " ++ head ++ " #note# " ++ arg ++ " #after# -> x end";
+            "of_jdmt fun "
+            ++ head
+            ++ " #(note)# "
+            ++ arg
+            ++ " #(after)# -> x end";
           let source = pattern(name);
           check(string, source, source, reprint(source));
           check(

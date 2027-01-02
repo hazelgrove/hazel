@@ -58,7 +58,7 @@ let touches_delimiter = (z: Zipper.t) => {
     | Secondary({ content: Whitespace(_), _ })
     | Grout(_) => false
     | Tile(_)
-    | Secondary({ content: Comment(_), _ })
+    | Secondary({ content: Comment(_) | UnclosedComment(_), _ })
     | Projector(_) => true
     };
   let candidate = (p: option(Piece.t)) =>

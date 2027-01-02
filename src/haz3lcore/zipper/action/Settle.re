@@ -233,10 +233,9 @@ let merging =
     : Zipper.t => {
   let seam = deleted ? without_gap(~was, z) : z;
   (
-    switch (Insert.will_merge(seam)) {
-    | Some(_) =>
-      seam
-      |> Insert.merge_or_noop(~root)
+    switch (Insert.merge(seam, ~root)) {
+    | Some(merged) =>
+      merged
       |> Insert.read_on(~root)
       |> around_caret(~deleted, ~was, ~settled, ~d=Left, ~root)
     | None =>
@@ -308,6 +307,7 @@ let around_selection =
 let settle =
     (
       ~is_step: bool,
+      ~writes_hash=false,
       ~was: Zipper.t,
       ~settled: Segment.t=[],
       ~d: Direction.t=Right,
@@ -343,7 +343,9 @@ let settle =
     let deleted = deleted || !List.is_empty(selected_code(was));
     let was = program(was);
     let reassociate = z =>
-      is_step ? z : Reassociate.go(~was, ~join=merge_tokens, ~root, z);
+      is_step
+        ? z
+        : Reassociate.go(~was, ~join=merge_tokens, ~writes_hash, ~root, ~d, z);
     switch (selected_code(z)) {
     | [_, ..._] => around_selection(~was, z, ~reassociate, ~root)
     | [] =>
@@ -427,6 +429,21 @@ let type_text =
       | None => None
       | Some(next) =>
         let next = step(~was=z, next, ~root);
+        let next =
+          switch (Token.comment(c)) {
+          | Some(UnclosedComment(_) | Comment(_))
+              when
+                Option.is_some(Zipper.in_comment(next))
+                && !loading
+                && (
+                  !List.is_empty(snd(next.relatives.siblings))
+                  || Token.is_comment_delim(c)
+                ) =>
+            Reassociate.comments(~root, next)
+          | Some(Comment(_) | UnclosedComment(_) | Whitespace(_))
+          | None => next
+          };
+
         let next =
           defer_triggers
             ? next : trigger(~file_end, ~on_projector?, ~loading, next, ~root);

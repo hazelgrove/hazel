@@ -250,7 +250,7 @@ let edited_slides = ((_, slides): CM.Model.persistent): list(string) =>
 let edited_config = (): CM.Model.persistent => {
   /* A short program of the slide's kind of text: the whole built-in slide
      takes seconds to parse, and what is exported is the stored text. */
-  let edited = "# my shortcuts #\nlet my_shortcuts =\n  ^^probe(1)\nin my_shortcuts";
+  let edited = "# my shortcuts \nlet my_shortcuts =\n  ^^probe(1)\nin my_shortcuts";
   let stored = (
     1,
     [

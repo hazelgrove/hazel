@@ -118,8 +118,6 @@ let settle_reading:
   ) =>
   (t, bool);
 
-/* Every token as its own piece: undoes reassemble, at every depth */
-let disassemble: t => t;
 let presplit_orphans: t => t;
 let ends_a_type: (~in_exp: bool, Tile.t) => bool;
 let in_item: Sort.t => Sort.t;
@@ -133,8 +131,9 @@ let is_cut_at: (~following: t=?, Form.Expansion.place, Tile.t) => bool;
 /* The pieces following a token that opens a different form. */
 let release_children: (Sort.t, Tile.t) => t;
 let sort_after: (~skip_labels: bool, Sort.t, t) => Sort.t;
-/* Returns its input unchanged (physically) if no shard changed. */
-let rescan: t => t;
+/* Returns its input unchanged (physically) if no shard changed.
+   [fresh] means every token is new and none already share a tile. */
+let rescan: (~fresh: bool=?, t) => t;
 let set_free: (~opened: list(Util.Id.t), t, Sort.t) => t;
 let take_back: t => t;
 let trim_secondary: (Util.Direction.t, t) => t;
@@ -157,6 +156,9 @@ let split_space_run: t => (list(Piece.t), t);
 let find_ctx: (t, Util.Id.t) => option((t, int, Piece.t));
 let map_deep: (t => t, Piece.segment) => t;
 let exists_deep: (~f: Piece.t => bool, t) => bool;
+let holes_before_comments: t => t;
+let closing_padding: t => t;
+let before_close: t => t;
 let without_owed_spaces_here: t => t;
 let without_owed_spaces: t => t;
 let map_indents: (~f: (Secondary.t, t) => t, t) => t;
@@ -212,6 +214,7 @@ module SecondaryCollection: {
   /* By the id of a segment's first piece. */
   type levels = Stdlib.Hashtbl.t(Util.Id.t, level);
   /* Collect just this level, leaving the children to their reader. */
+  let read: (~previous: levels=?, levels, t) => level;
   let one_level:
     (~previous: levels, ~levels: levels, t, secondary_map) => level;
   /* Adds every segment it reads to [levels]. */

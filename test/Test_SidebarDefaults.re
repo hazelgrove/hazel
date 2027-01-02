@@ -1297,7 +1297,7 @@ let whitespace_at_caret = () => {
   let cell =
     CellEditor.Model.from_persistent_zipper(
       ~root=Exp,
-      Haz3lcore.PersistentZipper.of_slide_text("# comment #  1"),
+      Haz3lcore.PersistentZipper.of_slide_text("#( comment )#  1"),
     )
     |> CellEditor.Model.unpersist;
   let settings =

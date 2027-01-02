@@ -39,7 +39,7 @@ grove_name("/night-garden/herbs/rosemary") should be "night-garden"
 grove_name("/") should be ""
 
 @code
-# Extracts the first section from a garden path. #
+# Extracts the first section from a garden path. 
 let grove_name(path: String): String =
   ¿
 
@@ -62,7 +62,7 @@ test
 end
 
 @solution
-# Extracts the first section from a garden path. #
+# Extracts the first section from a garden path. 
 let grove_name(path: String): String =
   nth(string_split("/", path), 1)
 

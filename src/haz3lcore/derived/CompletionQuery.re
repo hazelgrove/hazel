@@ -42,8 +42,12 @@ let available = (~seg=?, z: Zipper.t) =>
 
 /* The chip is at the focus of the selection. Keep the text on its own
    side of that point when finding, displaying and accepting the offer. */
-let insertion_caret = z =>
-  z |> Zipper.clear_unparsed_buffer |> Move.unselect_at_focus;
+let insertion_caret = z => {
+  let z = z |> Zipper.clear_unparsed_buffer |> Move.unselect_at_focus;
+  /* An empty hole after an unfinished comment has no width. As for
+     typing, its close still belongs here, before any code delimiter. */
+  Option.value(Zipper.in_comment(z), ~default=z);
+};
 
 /* A closing shard can take away the gap on its right. Keep an
    operand hole if the delimiter needs one. When writing a definition's
@@ -132,6 +136,10 @@ let at_caret =
     let rec probe = (ps: list(Piece.t), ~facing: Direction.t, ~adjacent) =>
       switch (ps) {
       | [] => []
+      | [p, ..._] when Piece.is_unclosed_comment(p) =>
+        /* Its close belongs immediately after the text. No chip for
+           surrounding code can be typed inside an open comment. */
+        adjacent ? matching(~adjacent, Piece.id(p), [facing]) : []
       | [p, ...rest] =>
         Piece.is_content(p)
           ? matching(~adjacent, Piece.id(p), [facing])
@@ -469,6 +477,7 @@ let padding =
   let beside = dir => Relatives.neighbor(~skip_gaps=!word, dir, relatives);
   let before =
     switch (beside(Left)) {
+    | Some(p) when Piece.ends_line(p) && !Token.is_comment_close(d.text) => "\n"
     | Some(Piece.Secondary(_))
     | None => ""
     | Some(p) =>
@@ -541,6 +550,7 @@ let next_input = z => {
   let input =
     switch (d.typed_len) {
     | Some(n) => `Plain(String.drop_prefix(d.text, n))
+    | None when Token.is_comment_close(d.text) => `Plain(d.text)
     | None =>
       let (before, after) = padding(z, d);
       let text = before ++ d.text;

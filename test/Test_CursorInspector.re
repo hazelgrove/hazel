@@ -1406,7 +1406,7 @@ let selection_inspects_the_root = code => {
 };
 
 let selected_programs = {
-  let edge = QCheck.Gen.oneof_list([" ", "\n", "#outer# ", " #end#\n"]);
+  let edge = QCheck.Gen.oneof_list([" ", "\n", "#(outer)# ", " #(end)#\n"]);
   QCheck.make(
     ~print=Fn.id,
     QCheck.Gen.map3(
@@ -1461,7 +1461,7 @@ let tests = (
     ),
     test_case(
       "select all presents wrapped terms and ignores outer trivia", `Quick, () =>
-      List.iter(["1 + 2 ", "1 + 2\n", "#first# (1, 2) #last#"], ~f=src =>
+      List.iter(["1 + 2 ", "1 + 2\n", "#(first)# (1, 2) #(last)#"], ~f=src =>
         check(bool, src, true, selection_inspects_the_root(src))
       )
     ),
@@ -2347,7 +2347,7 @@ let tests = (
               Test_TabDispatch.padding_zipper(code),
               [Select(All)],
             ),
-        {|¦#first# ^^fold((1 + "s", 2 + "t")) #last#|},
+        {|¦#(first)# ^^fold((1 + "s", 2 + "t")) #(last)#|},
         ["2 hidden errors"],
       )
     ),

@@ -16,7 +16,7 @@ let gradebook : [GradebookEntry] = (
   ]
 ) in
 
-# (benchmark) tsort #
+# (benchmark) tsort 
 let requires = [
   (enforced=("no"), "c is in header(t1)"),
   (enforced=("no"), "schema(t1)[c] is Number")
@@ -25,8 +25,8 @@ let ensures = [
   (enforced=("no"), "nrows(t2) is equal to nrows(t1)"),
   (enforced=("static"), "schema(t2) is equal to schema(t1)")
 ] in
-# Idiomatically I think we would do this with a implicit comparator on tuples and then project them #
-# This could be done in a typesafe way if a function was passed to do the projection #
+# Idiomatically I think we would do this with a implicit comparator on tuples and then project them 
+# This could be done in a typesafe way if a function was passed to do the projection 
 let get_value =
   fun (r, c : String) ->
     (to_lvs(r) |> find(_, fun (label=l, value=v) -> l == c)).value in

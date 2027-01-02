@@ -79,7 +79,7 @@ still takes the fast path. A hole can be absent or written as a marker.
   >   for (const gap of ["", "   ", "\n  "])
   >     console.log(prefix + gap + "missing" + n++ + ";");
   > console.log("^^fold(1 + ; missing" + n++ + ");");
-  > console.log("type T = in missing" + n++ + "; #unfinished");' >program
+  > console.log("type T = in missing" + n++ + "; #(unfinished");' >program
   $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - <program 2>errors
   [1]
   $ node check.js
@@ -102,14 +102,14 @@ The missing operator has a position before the second operand.
 
 An unfinished comment after a probe cannot move a missing operator inside it.
 
-  $ printf '^^probe(\n1 2)#' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  $ printf '^^probe(\n1 2)#(' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
   [1]
   $ grep -E ' --> |^2 \||\^$' errors
     --> -:2:3
-  2 | 1 2)#
+  2 | 1 2)#(
     |   ^
     --> -:2:5
-  2 | 1 2)#
+  2 | 1 2)#(
     |     ^
 
 A missing last operand must not hide an earlier probe or shift the text

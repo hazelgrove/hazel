@@ -16,7 +16,7 @@ let gradebook : [GradebookEntry] = (
   ]
 ) in
 
-# (benchmark) This version takes a string column name and can't guarantee the column is a number #
+# (benchmark) This version takes a string column name and can't guarantee the column is a number 
 let requires = [
   (enforced=("no"), "c is in header(t1)"),
   (enforced=("no"), "schema(t1)[c] is Number")
@@ -78,7 +78,7 @@ test
   ]
   : [(group= String, count= Int)] end;
 
-# (idiomatic) This version takes an explicit projection to gurantee the requires constraints #
+# (idiomatic) This version takes an explicit projection to gurantee the requires constraints 
 let requires = [
   (enforced=("static"), "c is in header(t1)"),
   (enforced=("static"), "schema(t1)[c] is Number")

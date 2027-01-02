@@ -4,7 +4,7 @@ open Haz3lcore;
    back as the same program, on one line and on several. */
 
 let read = (text: string): Language.Exp.t =>
-  Option.value_exn(Parser.to_term(text, ~root=Exp));
+  AtOnce.written(Option.value_exn(Parser.to_segment(text, ~root=Exp)));
 
 let pieces = (text: string): Segment.t =>
   Option.value_exn(Parser.to_segment(text, ~root=Exp));
@@ -28,7 +28,7 @@ let text = (~hole: string, printed: Segment.t): string =>
 let read_pieces = (printed: Segment.t): Language.Exp.t => {
   let concave = Nib.Shape.concave();
   let pieces = Segment.regrout((concave, concave), printed);
-  MakeTerm.from_zip_for_sem(Zipper.unzip(pieces), ~root=Exp).term;
+  AtOnce.written(pieces);
 };
 
 /* Without space and parentheses. */

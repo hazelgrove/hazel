@@ -1410,6 +1410,7 @@ type reading('a) = {
     | `Other
   ],
   sort: Sort.t,
+  keep_secondary: bool,
   secondary: IdTagged.IdTag.secondary_runs,
   masks: IdTagged.IdTag.incomplete_tiles,
   value: 'a,
@@ -1420,6 +1421,9 @@ let operands: PhysMemo.t(Tile.t, ref(option(reading(Any.t)))) =
 let child_reads: PhysMemo.t(Tile.t, ref(option(reading(list(Any.t))))) =
   PhysMemo.create();
 let reusing = ref(false);
+/* A tile with no outer whitespace can have comments inside it. Never
+   replay its saved children across the two kinds of read. */
+let keeping_secondary = ref(true);
 
 /* Walking the caret through a row can take it apart and put it back
    together without changing the source. On a new object consult the
@@ -1479,7 +1483,8 @@ let cached = (~inside, memo, sort, t: Tile.t, read) => {
   switch (slot^) {
   | Some(old)
       when
-        inside == old.inside
+        keeping_secondary^ == old.keep_secondary
+        && inside == old.inside
         && Sort.equal(sort, old.sort)
         && IdTagged.IdTag.equal_secondary_runs(secondary, old.secondary)
         && IdTagged.IdTag.equal_incomplete_tiles(masks, old.masks) =>
@@ -1491,6 +1496,7 @@ let cached = (~inside, memo, sort, t: Tile.t, read) => {
       Some({
         sort,
         inside,
+        keep_secondary: keeping_secondary^,
         secondary,
         masks,
         value,
@@ -1504,12 +1510,20 @@ let cached = (~inside, memo, sort, t: Tile.t, read) => {
    a level only on entering it, once per segment, even on a cold read. */
 let enter = seg =>
   if (reusing^) {
-    Segment.SecondaryCollection.one_level(
-      ~previous=snd(previous^),
-      ~levels=levels^,
-      seg,
-      secondary_map^,
-    );
+    if (! keeping_secondary^) {
+      Segment.SecondaryCollection.read(
+        ~previous=snd(previous^),
+        levels^,
+        seg,
+      );
+    } else {
+      Segment.SecondaryCollection.one_level(
+        ~previous=snd(previous^),
+        ~levels=levels^,
+        seg,
+        secondary_map^,
+      );
+    };
   } else {
     level_of(seg);
   };
@@ -3483,16 +3497,18 @@ let rec last_expression = e =>
 let with_segment =
     (
       ~reuse,
+      ~keep_secondary=true,
       ~masks: Id.Map.t(IdTagged.IdTag.incomplete_mask)=Id.Map.empty,
       seg,
       parse_level,
     ) => {
   reset(~batch=reuse, ~masks, ());
   reusing := reuse;
+  keeping_secondary := keep_secondary;
   Fun.protect(
     ~finally=() => reset(),
     () => {
-      if (!reuse) {
+      if (!reuse && keep_secondary) {
         secondary_map :=
           Segment.SecondaryCollection.collect(~levels=levels^, seg);
       };
@@ -3514,9 +3530,10 @@ let parse_at = (sort: Sort.t, seg: Segment.t): (Language.Any.t, TermMap.t) =>
     },
   );
 
-let parse = (~reuse, ~masks=?, seg) =>
+let parse = (~reuse, ~keep_secondary, ~masks=?, seg) =>
   with_segment(
     ~reuse,
+    ~keep_secondary,
     ~masks?,
     seg,
     level => {
@@ -3544,14 +3561,17 @@ let parse = (~reuse, ~masks=?, seg) =>
 /* The reference pass collects every level up front and never
    consults or updates the saved operands. */
 [@for_tests]
-let go_impl = (~masks=?, seg) => parse(~reuse=false, ~masks?, seg);
-let read = (~masks=?, seg) => parse(~reuse=true, ~masks?, seg);
-
-let go =
+let go_impl = (~keep_secondary=true, ~masks=?, seg) =>
+  parse(~reuse=false, ~keep_secondary, ~masks?, seg);
+/* Exact printing needs layout. Syntax and statics share a read that
+   keeps the original pieces in term_data and sends no layout to evaluation. */
+let unmasked =
   memo_by_size(
-    ~is_large=(seg, _) => is_large_seg(seg),
-    read(~masks=Id.Map.empty),
+    ~is_large=((_, seg), _) => is_large_seg(seg),
+    ((keep_secondary, seg)) => parse(~reuse=true, ~keep_secondary, seg),
   );
+let go = seg => unmasked((true, seg));
+let for_syntax = seg => unmasked((false, seg));
 
 let after = (index, seg) => {
   if (!phys_equal(index, fst(previous^)) && !Id.Map.is_empty(index)) {
@@ -3561,7 +3581,7 @@ let after = (index, seg) => {
       );
     previous := (index, saved);
   };
-  go(seg);
+  for_syntax(seg);
 };
 
 let for_projection =
@@ -3678,10 +3698,12 @@ let of_semantic_source =
         && Id.Map.is_empty(masks)
         && Poly.equal(result.completed_seg, seg)
           ? seg : result.completed_seg;
-      /* When completion found no missing shards, reuse go's parse rather than
+      /* When completion found no missing shards, reuse the syntax parse rather than
          building and retaining a second copy of the same whole-program parse. */
       let parsed =
-        Id.Map.is_empty(masks) ? go(completed) : read(~masks, completed);
+        Id.Map.is_empty(masks)
+          ? for_syntax(completed)
+          : parse(~reuse=true, ~keep_secondary=false, ~masks, completed);
       (
         is_large_seg(seg),
         (

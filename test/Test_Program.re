@@ -485,7 +485,7 @@ let comment = () => {
     );
   Alcotest.(check(string))(
     "inside the comment",
-    "a + b;#l¦#?",
+    "a + b;#l¦?",
     Test_Editing.printer(P.join(p)),
   );
 };

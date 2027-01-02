@@ -4,12 +4,28 @@ include (module type of {
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type caret = CaretBase.t;
 module Refractor = Refractors;
+/* A single inverse belongs to the editor that made the change. The page
+   undo stack owns earlier versions. Persistence saves only accepted code. */
+type reversal('a) =
+  option(
+    (
+      [
+        | `Toggle
+        | `Paren
+        | `Hash
+        | `Close
+        | `Half
+      ],
+      'a,
+    ),
+  );
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = {
   selection: Selection.t,
   relatives: Relatives.t,
   caret,
   refractors: Refractor.t,
+  reversal: reversal(t),
   [@sexp.default []] [@sexp_drop_if _ => true] [@yojson.default []] [@yojson_drop_if
                                                                     _ => true
                                                                     ] [@equal

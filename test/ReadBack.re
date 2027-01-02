@@ -20,7 +20,8 @@ let defensive_print = (exp: Exp.t): string =>
 
 /* Type the text through the editor, one character at a time. */
 let defensive_reprint = (text: string): option(string) =>
-  Parser.to_term(text, ~root=Exp) |> Option.map(~f=defensive_print);
+  Parser.to_segment(text, ~root=Exp)
+  |> Option.map(~f=seg => defensive_print(AtOnce.written(seg)));
 
 /* Defensive printing reaches a fixpoint: reparsing what it prints gives a
    term that prints the same, so the parens it adds don't pile up. */
@@ -46,7 +47,9 @@ module Typed = {
        );
 
   let read = text =>
-    Option.map(parse(text), ~f=((parsed, _)) => parsed.term);
+    Option.map(parse(text), ~f=((_, snapshot)) =>
+      AtOnce.written(snapshot.source)
+    );
 };
 
 let some_annotation = (~f: IdTagged.IdTag.t => bool, e: Exp.t): bool => {

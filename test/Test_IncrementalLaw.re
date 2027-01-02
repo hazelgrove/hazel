@@ -74,9 +74,14 @@ let definition = () => {
 /* Extending the function name keeps the spaces around a deferred argument. */
 let deferred = text => {
   let z = loaded(~root=Exp, text);
+  let written = z => MakeTerm.go(MakeTerm.semantic_source(z));
   ignore(checked(z));
+  ignore(written(z));
   let at = perform(~root=Exp, z, Move(Point(before_token(z, "f"), None)));
-  let after = checked(perform(~root=Exp, at, Insert("g")));
+  let edited = perform(~root=Exp, at, Insert("g"));
+  /* Exercise layout reuse before the semantic read, which omits it. */
+  let after = written(edited);
+  ignore(checked(edited));
   let printed =
     Test_ExpToSegment.exp_to_segment_roundtrip(after.term) |> Order.print;
   Alcotest.(check(string))("argument spacing", "g" ++ text, printed);

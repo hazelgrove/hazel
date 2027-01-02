@@ -450,9 +450,7 @@ let is_potential_token = (t: Token.t): bool =>
     || Token.is_implicit_hole_marker(t)
     || Token.is_concave_hole_marker(t)
     || Token.is_potential_operand(t)
-    || Token.is_string(t)
-    || Token.is_comment(t)
-    || Token.is_quoted_label(t);
+    || Token.is_string_or_comment(t);
   };
 
 /* Wait for the whole word after the minus. In 1e-5a the 5 belongs
@@ -497,6 +495,14 @@ let tokens_of_run = (run: string): list(Token.t) =>
        }
      )
   |> join_exponents;
+
+/* Text exposed by cutting a comment can contain any number of tokens.
+   Keep the same quoted texts whole as the file reader does. */
+let exposed_tokens = parts =>
+  List.concat_map(parts, ~f=part =>
+    Token.is_string_or_comment(part)
+      ? [part] : tokens_of_run(Token.in_code(part))
+  );
 
 /* These are tokens that have proven annoying as TyDi suggestions.
  * This category is doubly nominative in that it has proven hard

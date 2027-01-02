@@ -199,7 +199,7 @@ let leading_plus = {
       let source = prefix => "type t = " ++ prefix ++ entries ++ " in 1";
       sum_reads_back(~extra=0, source("+ "))
       && sum_reads_back(~extra=1, source("+ + "))
-      && sum_reads_back(~extra=2, source("+ #c# + + "));
+      && sum_reads_back(~extra=2, source("+ #(c)# + + "));
     },
   );
 };
@@ -454,7 +454,7 @@ let typed_regressions = (
     typed_case("adjacent op run stars", "1 ***** 2"),
     typed_case("two leading pluses in an unfinished sum", ":(+ +"),
     typed_case("a sum with a leading plus as a bad entry", ":(+ +A+B)"),
-    typed_case("comments between leading pluses", ":(+ #c# + +A)"),
+    typed_case("comments between leading pluses", ":(+ #(c)# + +A)"),
     typed_case("stranded prefix minus on typ side", ": -"),
     typed_case("keyword prefix in op position", "?]l"),
     typed_case("singleton labeled list element", "=]"),
@@ -684,7 +684,7 @@ let replay_regressions = (
     ),
     beside_implied_hole("space before an orphan closer", " )"),
     beside_implied_hole("line before an orphan closer", "\n]"),
-    beside_implied_hole("comment before an orphan closer", "# c #\n)"),
+    beside_implied_hole("comment before an orphan closer", "# c \n)"),
     actions_case(
       "prefix witness right after an orphan closer",
       [
@@ -1284,8 +1284,7 @@ let typed = (text: string): Segment.t =>
 
 /* The program that some pieces are, with what is unfinished in them completed
    as in the editor. */
-let program_of = (seg: Segment.t): Language.Exp.t =>
-  MakeTerm.from_zip_for_sem(Zipper.unzip(seg), ~root=Exp).term;
+let program_of = (seg: Segment.t): Language.Exp.t => AtOnce.written(seg);
 
 /* What a print promises, one definition for each property. `printed` is what the
    printer makes for editing of the program `e`, which is written `seg`. */
@@ -2355,7 +2354,7 @@ let proof_programs = {
       "  module N = {\n    let x = 1;\n    let y = 2\n  };\n  3",
       "M.N.x",
     ),
-    outer("  let a = 1;\n\n  #a\nb#\n  let b = 2;", "M.a"),
+    outer("  let a = 1;\n\n  #(a\nb)#\n  let b = 2;", "M.a"),
     "case x\n| 1 => 2\n| y => ",
     "module M = {\n  let x = 1;\n  let y = (2",
   |];

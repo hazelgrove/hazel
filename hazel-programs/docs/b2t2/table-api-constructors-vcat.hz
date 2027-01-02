@@ -11,7 +11,7 @@ let students : [Student] = (
   ]
 ) in
 
-# (benchmark) vcat #
+# (benchmark) vcat 
 let requires = [
   (enforced=("static"), "schema(t1) is equal to schema(t2)")
 ] in
@@ -19,7 +19,7 @@ let ensures = [
   (enforced=("static"), "schema(t3) is equal to schema(t1)"),
   (enforced=("no"), "nrows(t3) is equal to nrows(t1) + nrows(t2)")
 ] in
-#Hazel tables are lists; so vcat is just list concatenation. This is also the same as add_rows#
+#Hazel tables are lists; so vcat is just list concatenation. This is also the same as add_rows
 let vcat =
   typfun r -> fun (t1 : [r], t2 : [r]) -> t1 @ t2 in
 

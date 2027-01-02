@@ -893,6 +893,8 @@ let all = (z: t): t =>
       ...Zipper.unzip([]),
       selection: Selection.mk(~focus=Right, Segment.reassemble(content)),
       refractors: z.refractors,
+      /* As in a walk by token. Perform expires the inverse on dispatch. */
+      reversal: z.reversal,
     }
   };
 

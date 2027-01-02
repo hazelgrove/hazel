@@ -18,8 +18,10 @@ let typed_zipper = (~loading=false, ~was=?, ~zipper_init=?, text, ~root) =>
      up to its limit.
 
    The judge is [typed_zipper], which types key by key and settles the whole
-   program after each one. It shares Settle and Segment.rescan with the reader,
-   so a mistake there is for Test_TypingOrder to find. */
+   program after each one. It shares lexical keys, Settle and Segment.rescan
+   with the reader. A whole comment is one key. Pasting its opener separately
+   could first absorb the code at the right, including its probes and holes,
+   so that is a different edit. Test_TypingOrder checks character entry. */
 
 /* Compare the entire saved zipper, including the side of the caret, spaces
    owed by holes, and sharing between shards and refractors. Number the fresh
@@ -450,8 +452,8 @@ let arb_tokens_with = (~often) => {
     "`l",
     "`l`",
     "#",
-    "#c#",
-    "#c##d#",
+    "#(c)#",
+    "#(c)##(d)#",
     "^^probe(",
     "^^probe()x",
     "^^probe()^^probe()",
@@ -1101,7 +1103,7 @@ let by_probe = {
   let* op = oneof_list(["+", "-", "*", "/"]);
   let* right = oneof_list(["b", "x", "1", ""]);
   let+ body = oneof_list(["", "c", " 123", "memo "]);
-  (Int.to_string(n) ++ "." ++ gap, left, op, right, "#" ++ body ++ "#");
+  (Int.to_string(n) ++ "." ++ gap, left, op, right, "#(" ++ body ++ ")#");
 };
 
 let probed_sum = ((prefix, left, op, right, _), l, r) =>
@@ -1149,7 +1151,7 @@ let probe_boundaries = example => {
   && check(
        "uncomment",
        Test_Editing.perform(
-         PersistentZipper.from_backup_text("#" ++ source ++ "#\n", ~root=Exp),
+         PersistentZipper.from_backup_text("# " ++ source ++ "\n", ~root=Exp),
          [ToggleLineComment],
        ),
      );
@@ -1183,7 +1185,7 @@ let tests = (
     same(
       "a pasted comment before and after a probed operand",
       ~min_segment_size=1,
-      "#c#1.^^probe(a#d#+b)#e# ^^fold(2)",
+      "#(c)#1.^^probe(a#(d)#+b)#(e)# ^^fold(2)",
     ),
     Alcotest.test_case(
       "a later key keeps the boundary of a probed operand",
@@ -1202,7 +1204,7 @@ let tests = (
       List.iter(
         ["b", ""],
         ~f=right => {
-          let example = ("1.", "a", "+", right, "#c#");
+          let example = ("1.", "a", "+", right, "#(c)#");
           let source = probed_sum(example, "", "");
           let z = Test_RoundtripFuzz.type_string("probe", source);
           Alcotest.(check(bool))(
@@ -1224,10 +1226,10 @@ let tests = (
           true,
           keeps_boundary(source, z),
         );
-        let after = Test_Editing.perform(z, [Move(Start), Paste("#c#")]);
+        let after = Test_Editing.perform(z, [Move(Start), Paste("#(c)#")]);
         Alcotest.(check(string))(
           "after a comment",
-          "#c#" ++ source,
+          "#(c)#" ++ source,
           Printer.of_zipper(~holes="", ~concave_holes="", after),
         );
       },
@@ -1240,7 +1242,7 @@ let tests = (
         let z =
           Test_Editing.perform(
             PersistentZipper.from_backup_text(
-              "#" ++ source ++ "#\n",
+              "# " ++ source ++ "\n",
               ~root=Exp,
             ),
             [ToggleLineComment],
@@ -1260,6 +1262,31 @@ let tests = (
         [(1, Deferral, IntType), (0, Var("x"), IntType)],
         false,
       )),
+    ),
+    Alcotest.test_case(
+      "a pasted comment before a hole, as on the keyboard",
+      `Quick,
+      () => {
+        let was = with_caret("a 1", 1);
+        let text = "#(c)# ";
+        let typed = Test_TypingOrder.enter(Typed, was, text);
+        let pasted = Test_TypingOrder.enter(Pasted, was, text);
+        Alcotest.(check(string))(
+          "text",
+          Test_Editing.printer(typed),
+          Test_Editing.printer(pasted),
+        );
+        Alcotest.(check(bool))(
+          "same hole and caret",
+          true,
+          same_state(Some(typed), Some(pasted)),
+        );
+        Alcotest.(check(bool))(
+          "same in pieces",
+          true,
+          reads_as_typed(~was, ~zipper_init=was, text, ~root=Exp),
+        );
+      },
     ),
     /* The `;` ends no item of the module, as the type arguments are open. */
     same(
@@ -1347,7 +1374,10 @@ let tests = (
       ~root=Mod,
       "\"" ++ long('a') ++ "\n ; let y = 2",
     ),
-    same("two comments side by side", "a + # " ++ long('c') ++ " ## d # b"),
+    same(
+      "two comments side by side",
+      "a + #( " ++ long('c') ++ " )##( d )# b",
+    ),
     same(
       "a probe on an unfinished operand",
       "^^probe(" ++ long('a') ++ " +) ; 2",
@@ -1744,5 +1774,32 @@ let tests = (
       arb_exp_text(~fuel=2, ()),
       x =>
       lengthen(exp_text(x))
+    )
+  @ [
+    Alcotest.test_case(
+      "an unfinished comment cannot rejoin words across a cut",
+      `Quick,
+      () => {
+        List.iter([Sort.Exp, Drv(Exp), Mod], ~f=root =>
+          Alcotest.(check(bool))(
+            "same words",
+            true,
+            reads_as_whole(~min_segment_size=1, "let x rec; #", ~root),
+          )
+        );
+        let was = with_caret("a", 1);
+        Alcotest.(check(bool))(
+          "a paste after a word",
+          true,
+          reads_as_typed(
+            ~loading=true,
+            ~was,
+            ~zipper_init=was,
+            "^^probe(a + b) ; #",
+            ~root=Exp,
+          ),
+        );
+      },
     ),
+  ],
 );

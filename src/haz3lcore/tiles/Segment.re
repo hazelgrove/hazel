@@ -1788,16 +1788,6 @@ let next_sort = (sort, t) =>
   | None => is_unmolded(t) ? in_item(sort) : sort
   };
 
-let rec disassemble = (seg: t): t =>
-  List.concat_map(
-    seg,
-    ~f=
-      fun
-      | Tile({ shards: [_], _ }) as p => [p]
-      | Tile(t) => disassemble(Tile.disassemble(t))
-      | (Grout(_) | Secondary(_) | Projector(_)) as p => [p],
-  );
-
 /* Label-based rescan: walk a segment left-to-right, and for each
  * standalone monotile whose token matches a missing shard of an
  * earlier incomplete tile, convert it into a committed shard of
@@ -1945,7 +1935,7 @@ let take_in_before = (~has_first, before: t): option((Tile.t, t)) => {
 
 let take_in = take_in_before(~has_first=_ => true);
 
-let rescan_recording = (~joined, seg: t): t => {
+let rescan_recording = (~fresh=false, ~joined, seg: t): t => {
   let has_incomplete =
     List.exists(
       ~f=
@@ -1961,7 +1951,8 @@ let rescan_recording = (~joined, seg: t): t => {
   } else {
     /* Walk left to right with the forms that wait for a delimiter after them,
      * the innermost first: each as the last tile passed of it, with the shards
-     * that it is still missing. A token can only be one of the first form's.
+     * that it is still missing. For existing pieces only the first form
+     * can take the token. Fresh pieces follow the rule for typing.
      *
      * The shards of a form stay in label order: it waits only for those after
      * the last one passed, and none is taken before those of its own still to
@@ -2010,13 +2001,25 @@ let rescan_recording = (~joined, seg: t): t => {
      * `fun`. */
     let match_ = (waiting, t: Tile.t, i, tl): option(Tile.t) =>
       switch (waiting, t.shards) {
-      | ([(_, missing), ..._], [_]) =>
-        List.find(missing, ~f=shard =>
-          Poly.equal(Tile.effective_label(shard), Tile.effective_label(t))
-        )
-        |> Option.filter(~f=(shard: Tile.t) =>
-             Id.equal(shard.id, t.id) || precedes_own(shard, i, tl)
-           )
+      | ([(_, missing), ..._], [index]) =>
+        let matches = shard =>
+          Poly.equal(Tile.effective_label(shard), Tile.effective_label(t));
+        /* New text has no existing partners to preserve. As in
+           find_missing_shard, a closer can reach past an unfinished
+           inner form, e.g. the ] in [let x]. */
+        if (fresh
+            && Form.Expansion.is_taken(~is_next=false, Tile.token(t, index))) {
+          List.find_map(waiting, ~f=((_, shards)) =>
+            List.find(shards, ~f=matches)
+          );
+        } else {
+          List.find(missing, ~f=matches)
+          |> Option.filter(~f=(shard: Tile.t) =>
+               fresh
+               || Id.equal(shard.id, t.id)
+               || precedes_own(shard, i, tl)
+             );
+        };
       | ([], _)
       | (_, [] | [_, _, ..._]) => None
       };
@@ -2083,7 +2086,8 @@ let rescan_recording = (~joined, seg: t): t => {
   };
 };
 
-let rescan = (seg: t) => rescan_recording(~joined=(_, _) => (), seg);
+let rescan = (~fresh=false, seg: t) =>
+  rescan_recording(~fresh, ~joined=(_, _) => (), seg);
 
 /* Where the code after the delimiter `i` of `t` is typed. `in_case` is whether
    `t` itself stands in a `case`. */
@@ -3198,6 +3202,22 @@ let rec map_deep = (f: t => t, seg: t): t => {
   ptr_eq(out, seg) ? seg : out;
 };
 
+/* A hole anywhere in the same gap between code tokens has the same
+   meaning. In the text, what stands for it, or ends an invocation after it,
+   must precede an unfinished comment in the gap, or it would become part of
+   the comment. */
+let holes_before_comments = (seg: t): t => {
+  let rec move = (acc: t, seg: t) =>
+    switch (seg) {
+    | [] => List.rev(acc)
+    | [comment, Grout(_) as hole, ...rest] when Piece.ends_line(comment) =>
+      move([comment, hole, ...acc], rest)
+    | [p, ...rest] => move([p, ...acc], rest)
+    };
+  List.exists(seg, ~f=Piece.ends_line) ? move([], seg) : seg;
+};
+
+/* The segment, its holes owing no spaces (see Grout.t) */
 /* A preview can forget the spaces at one level after it has dealt with
    the children. A committed edit can still redeem them. */
 let rec without_owed_spaces_here = (seg: t): t =>
@@ -3319,6 +3339,22 @@ let prev_content =
 
 let take_while_secondary = (seg: t): (t, t) =>
   List.split_while(seg, ~f=skip_secondary);
+
+/* A line note at the end of the argument must not absorb the
+   closing delimiter when we print or share it. */
+let closing_padding = (seg: t): t =>
+  switch (List.find(List.rev(seg), ~f=p => !Piece.is_gap(p))) {
+  | Some(p) =>
+    Piece.ends_line(p)
+      ? [Piece.secondary(Secondary.mk_newline(Id.mk()))] : []
+  | None => []
+  };
+
+let before_close = (seg: t) =>
+  switch (closing_padding(seg)) {
+  | [] => seg
+  | padding => seg @ padding
+  };
 
 let padding_of = (seg: t): (t, t) => {
   let (left, rest) = take_while_secondary(seg);

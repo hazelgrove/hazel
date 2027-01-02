@@ -127,8 +127,17 @@ let text_reproducer_cases = [
    * trailing whitespace, etc. Add new shapes here as we find them. */
   text_fixed_point_case(~name="empty input", ""),
   text_fixed_point_case(~name="only whitespace", "  \n  "),
-  text_fixed_point_case(~name="only comment", "# hello #"),
-  text_fixed_point_case(~name="comment then hole", "# leading comment #\n¿"),
+  text_fixed_point_case(~name="only comment", "# hello "),
+  text_fixed_point_case(~name="an empty line note", "#"),
+  text_fixed_point_case(
+    ~name="a missing operand before a line comment",
+    "1 + # note",
+  ),
+  text_fixed_point_case(
+    ~name="a line comment inside a tuple",
+    "(1, # note\n)",
+  ),
+  text_fixed_point_case(~name="comment then hole", "# leading comment \n¿"),
   text_fixed_point_case(~name="hole in pattern position", "let ¿ = 1 in 2"),
   text_fixed_point_case(~name="hole in type position", "let x : ¿ = 1 in x"),
   text_fixed_point_case(~name="multiple adjacent holes", "let x = ¿ in ¿"),
@@ -214,24 +223,23 @@ let quote_cases = [
   ),
   quote_case("unclosed label", "`abc\n1", "`abc`\n⧖1"),
   quote_case(
-    "unclosed comment leaves the next binding outside",
+    "line comment leaves the next binding outside",
     "let x = 1 in # todo\nlet y = 2 in\nx + y",
-    "let x = 1 in # todo#\nlet y = 2 in\nx + y",
+    "let x = 1 in # todo\nlet y = 2 in\nx + y",
   ),
-  quote_case("multiline comment", "#a\nb# 1", "#a\nb# 1"),
+  quote_case("multiline comment", "#(a\nb)# 1", "#(a\nb)# 1"),
 ];
 
 /* An unmatched quote ends on its opening line, before the following code. */
 let restores_line_end_quote = (quote, body, rest) => {
-  let prefix = Token.is_comment_delim(quote) ? "let s = 1 " : "let s = ";
+  let prefix = "let s = ";
   let start = prefix ++ quote ++ body;
   String.equal(loaded(start ++ rest), start ++ quote ++ rest);
 };
 
 /* A real closing quote on a later line takes precedence over recovery. */
 let preserves_multiline_quote = (quote, body, rest) => {
-  let prefix = Token.is_comment_delim(quote) ? "1 " : "";
-  let text = prefix ++ quote ++ body ++ rest ++ quote;
+  let text = quote ++ body ++ rest ++ quote;
   String.equal(loaded(text), text);
 };
 
@@ -243,7 +251,7 @@ let quoted_lines =
       (
         let+ (quote, body, rest) =
           triple(
-            oneof_list(["\"", Token.label_delim, "#"]),
+            oneof_list(["\"", Token.label_delim]),
             oneof([
               MenhirParser.AST.gen_string_literal,
               oneof_list(["", "abc", "é👍", "¿", "⧖", "á"]),
@@ -902,10 +910,36 @@ let slow_parse_note_cases = [
   ),
 ];
 
+/* Source, sharing and the backup all preserve the complete written text. */
+let roundtrips_comments = ((text, _)) => {
+  let z = parse_or_fail(text);
+  let loaded = PersistentZipper.from_backup_text(text ++ "\n", ~root=Exp);
+  let saved = PersistentZipper.persist(loaded);
+  String.equal(text, MarkerParse.to_text(z))
+  && String.equal(text, roundtripped_text(z))
+  && String.equal(saved.backup_text, text ++ "\n")
+  || QCheck.Test.fail_reportf(
+       "printed %S, then %S and saved %S",
+       MarkerParse.to_text(z),
+       roundtripped_text(z),
+       saved.backup_text,
+     );
+};
+
 let tests = [
   ("TextRoundtrip.Quotes", quote_cases @ quote_law),
   ("TextRoundtrip.SlowParseNote", slow_parse_note_cases),
   ("TextRoundtrip.TextReproducers", text_reproducer_cases),
+  (
+    "TextRoundtrip.Comments",
+    QuickAndSlow.law(
+      ~quick=12,
+      ~count=100,
+      "Read, print and read with exactly the hashes in the source",
+      CommentExamples.arb,
+      roundtrips_comments,
+    ),
+  ),
   ("TextRoundtrip.SoleHoles", sole_hole_cases),
   ("TextRoundtrip.FoldedHoles", folded_holes @ folded_roundtrip),
   ("TextRoundtrip.ConcaveMarker", concave_marker_cases),

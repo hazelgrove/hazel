@@ -325,7 +325,7 @@ let at_columns = {
     oneof([
       Test_MemberCompletion.definition,
       oneof_list([
-        "let a = 1 #c#",
+        "let a = 1 #(c)#",
         "let f = fun x ->\nx",
         "let g = case 1\n| 1 => 2\n| _ =>\n3\nend",
         "let h = if true then\n1\nelse\n(2 +\n3)",

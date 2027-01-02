@@ -51,7 +51,7 @@ let corpus = [
   ("regional indicator flag", "\xf0\x9f\x87\xba\xf0\x9f\x87\xb8"), /* 🇺🇸 */
   ("hangul syllable", "\xed\x95\x9c\xea\xb5\xad"), /* 한국 */
   ("hangul jamo", "\xe1\x84\x92\xe1\x85\xa1\xe1\x86\xab"), /* ᄒ + ᅡ + ᆫ */
-  ("mixed", "x = \"\xf0\x9f\x98\x80\xe6\x97\xa5\" # \xc3\xa9 #"),
+  ("mixed", "x = \"\xf0\x9f\x98\x80\xe6\x97\xa5\" # \xc3\xa9 "),
 ];
 
 /* Columns computed the slow way: segment with the reference, then add up the
@@ -526,7 +526,7 @@ let operator_tests = [
       potential(Token.implicit_hole_marker);
       /* non-ASCII inside quoted forms */
       potential("\"caf\xc3\xa9\"");
-      potential("#\xf0\x9f\x98\x80#");
+      potential("#\xf0\x9f\x98\x80");
       potential("`\xe6\x97\xa5\xe6\x9c\xac`");
     },
   ),

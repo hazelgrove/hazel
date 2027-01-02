@@ -48,11 +48,13 @@ let pat_term: unsorted => (Language.Pat.term, list(Language.Id.t));
 let unsorted: (Language.Sort.t, Skel.t, Segment.t) => unsorted;
 let go_impl:
   (
+    ~keep_secondary: bool=?,
     ~masks: Language.Id.Map.t(Language.IdTagged.IdTag.incomplete_mask)=?,
     Segment.t
   ) =>
   t;
 let go: Core.Memo.fn(Segment.t, t);
+let for_syntax: Core.Memo.fn(Segment.t, t);
 /* The previous display supplies candidates. Only the segment determines the answer. */
 let after: (TermData.t, Segment.t) => t;
 let for_projection:

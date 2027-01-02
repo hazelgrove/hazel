@@ -1,0 +1,63 @@
+/* #3861's grammar positions with a gap which must leave both sides live. */
+let sites =
+  QCheck.Gen.oneof_list([
+    ("", "1"),
+    ("1 + ", "2"),
+    ("? + ", "?"),
+    ("\"#\" ++ ", "\"x\""),
+    ("(`#` = ", "1, x = 2)"),
+    ("let y = 1 in ", "y"),
+    ("fun ", "x -> x"),
+    ("type ", "T = Int in 1"),
+    ("module ", "M = {} in 1"),
+    ("(x = 1, ", "y = 2)"),
+    ("case x ", "| A => 0 end"),
+    ("(1 : ", "Int)"),
+    ("{ let x = ", "1 }"),
+    ("case x | A => ", "0 end"),
+  ]);
+let programs = {
+  open QCheck.Gen;
+  let* (left, right) = sites;
+  let* body = oneof_list(["", " work ", " 123", " λ ", " (\"?", "   "]);
+  let* depth = int_range(1, 6);
+  let nest = (n, pair) => String.concat(List.init(n, ~f=_ => pair));
+  let+ gap =
+    oneof_list([
+      "#",
+      "#" ++ body ++ " #3710 #(",
+      "#(" ++ body,
+      "#(" ++ body ++ ")#",
+      "#( first\n" ++ body ++ ")#",
+      nest(depth, "#(") ++ body ++ nest(depth, ")#"),
+      "#( a #( b )#",
+      "#( \"#(\" )#",
+      "#( # note )##(x)#",
+    ]);
+  (left ++ gap ++ "\n" ++ right, left ++ right);
+};
+let arb = QCheck.make(~print=QCheck.Print.(pair(string, string)), programs);
+
+/* Arbitrary text as well, including an odd number of hashes in a line
+   or whole program and more than one pair to their right. */
+let fragments_with = layout => {
+  open QCheck.Gen;
+  let+ parts =
+    list_size(
+      int_range(1, 6),
+      oneof_list([
+        "#",
+        "#(",
+        ")#",
+        "##",
+        "a",
+        "3",
+        "#(x)#",
+        "#123",
+        ...layout,
+      ]),
+    );
+  "#" ++ String.concat(parts);
+};
+
+let fragments = fragments_with([" ", "\n"]);

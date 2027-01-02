@@ -385,7 +385,7 @@ let comment = () =>
     check(
       string,
       "the result is still code",
-      "#let x = 1 in# 0",
+      "# let x = 1 in\n 0",
       U.text_of(commented),
     );
     let unwrapped = step(commented, Globals(Undo));
@@ -1304,6 +1304,26 @@ module Mixed = {
         };
       let z =
         changed_z |> border |> Program.place(p) |> Option.value_exn |> restore;
+      /* An isolated edit cannot see the suffix outside the pane.
+         A line comment followed by code requires a physical line break. */
+      let z =
+        switch (
+          a,
+          List.find(List.rev(z.selection.content), ~f=p => !Piece.is_gap(p)),
+          Relatives.neighbor(~skip_gaps=true, Right, z.relatives),
+        ) {
+        | (ToggleLineComment, Some(last), Some(next))
+            when Piece.ends_line(last) && !Piece.is_linebreak(next) => {
+            ...z,
+            relatives:
+              Relatives.push(
+                Right,
+                Piece.secondary(Secondary.mk_newline(Id.mk())),
+                z.relatives,
+              ),
+          }
+        | _ => z
+        };
       let z =
         /* A fresh buffer can end in a hole supplied by the next
            member. Settle that boundary once the pieces are back. */
@@ -1900,7 +1920,7 @@ module Neighbours = {
         width: String.length(first),
         newline,
         ending,
-        commented: header ++ "#" ++ first ++ "#" ++ rest,
+        commented: header ++ "# " ++ first ++ (newline ? "" : "\n") ++ rest,
       },
       both,
     );

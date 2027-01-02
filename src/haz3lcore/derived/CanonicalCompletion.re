@@ -146,9 +146,9 @@ type delimiter_info = {
      delimiter the user already typed (viz bolds the typed prefix and
      fades the completed remainder) */
   typed_len: option(int),
-  /* (tile id, shard index) — lets the driver verify trailing_hole
-     against the MATERIALIZED completion instead of trusting the
-     nib-shape prediction */
+  /* (piece id, delimiter index). For a tile this locates the shard
+     whose trailing hole the driver verifies. A comment owns its own
+     second delimiter and has no hole. */
   of_shard: option((Id.t, int)),
 };
 
@@ -3536,6 +3536,22 @@ let complete_segment_deep =
   );
 };
 
+/* Comments do not affect a term. Keep their original spelling for
+   printing and saving. Supply missing delimiters on completion or
+   when committing a structural edit. */
+let close_comments = (~only=?, seg) =>
+  Segment.map_deep(
+    List.map(~f=(p: Piece.t) =>
+      switch (p) {
+      | Secondary({ content: UnclosedComment(text), id })
+          when Option.for_all(only, ~f=Id.equal(id)) =>
+        Piece.mk_secondary(id, text ++ Token.comment_close(text))
+      | p => p /* Code, whitespace and all untargeted comments stay as written. */
+      }
+    ),
+    seg,
+  );
+
 /* Materialization: the virtual reading, committed. ALL = the joint
    result verbatim; ONE = a single pass pinned to the given tile.
    None when the obligation could not be discharged. */
@@ -3545,7 +3561,12 @@ let materialize_one =
     Segment.incomplete_tiles_deep(seg)
     |> List.exists(~f=(t: Tile.t) => Id.equal(t.id, id));
   if (!is_obligation) {
-    None; /* not an incomplete tile here — nothing to discharge */
+    switch (Segment.find_ctx(seg, id)) {
+    | Some((_, _, p)) when Piece.is_unclosed_comment(p) =>
+      Some(close_comments(~only=id, seg))
+    | Some(_)
+    | None => None /* No obligation at this id. */
+    };
   } else {
     let result = complete_segment_deep(~sort, ~only_tile=Some(id), seg);
     Segment.incomplete_tiles_deep(result.completed_seg)
@@ -3627,6 +3648,11 @@ let derive_insertions =
                 @ weave(rest, chrest);
               };
             weave(t.shards, t.children);
+          /* The written part anchors the synthesized closing delimiter. */
+          | Secondary(_) as p when Piece.is_unclosed_comment(p) => [
+              (LPiece(p), true),
+              (LPiece(p), false),
+            ]
           | (Grout(_) | Secondary(_) | Projector(_)) as p => [
               (LPiece(p), Hashtbl.mem(orig_ids, Piece.id(p))),
             ]
@@ -3637,6 +3663,8 @@ let derive_insertions =
   /* a leaf that can carry an anchor from the given side */
   let anchor_of = (~right: bool, (l, orig): (leaf, bool)): option(Id.t) =>
     switch (l) {
+    | LPiece(p) when orig && right && Piece.is_unclosed_comment(p) =>
+      Some(Piece.id(p))
     | LPiece(Secondary(_))
     | LPiece(Grout(_)) => None
     | LPiece((Tile(_) | Projector(_)) as p) =>
@@ -3772,6 +3800,14 @@ let derive_insertions =
                      for Tab to complete. Insert it at its anchor. */
                   of_shard: Tile.arity(t) == 1 ? None : Some((t.id, i)),
                 });
+              | LPiece(Secondary({ content: UnclosedComment(text), id })) =>
+                Some({
+                  text: Token.comment_close(text),
+                  leading_hole: false,
+                  trailing_hole: None,
+                  typed_len: None,
+                  of_shard: Some((id, 1)),
+                })
               | LPiece(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) =>
                 None
               }
@@ -4028,10 +4064,27 @@ let preview = seg => {
   let result = visible(seg, landed);
   let editor =
     lazy(
-      phys_equal(result.completed_seg, seg)
-      && List.is_empty(result.shard_records)
-        ? result
-        : {
+      if (Segment.exists_deep(
+            result.completed_seg,
+            ~f=Piece.is_unclosed_comment,
+          )) {
+        /* A comment may need closing even in an unchanged child. */
+        let insertions =
+          derive_insertions(
+            ~original=seg,
+            ~records=result.shard_records,
+            result.completed_seg,
+          );
+        {
+          ...result,
+          insertions,
+          completed_seg: close_comments(result.completed_seg),
+        };
+      } else if (phys_equal(result.completed_seg, seg)
+                 && List.is_empty(result.shard_records)) {
+        result;
+      } else {
+        {
           ...result,
           insertions:
             project(
@@ -4039,7 +4092,8 @@ let preview = seg => {
               ~records=result.shard_records,
               result.completed_seg,
             ),
-        }
+        };
+      }
     );
   (seg, landed, result, editor);
 };
@@ -4087,7 +4141,7 @@ let for_query = seg => {
 let materialize_all = (~sort, seg) =>
   if (Sort.equal(sort, Exp)) {
     let (source, landed, _, _) = of_source(seg);
-    current(source, seg, landed).completed_seg;
+    close_comments(current(source, seg, landed).completed_seg);
   } else {
-    complete_segment_deep(~sort, seg).completed_seg;
+    close_comments(complete_segment_deep(~sort, seg).completed_seg);
   };

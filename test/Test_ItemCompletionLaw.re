@@ -115,7 +115,7 @@ let completed_read = (~braces=Id.mk(), ~root, z) => {
         }),
       ]
       : r.completed_seg;
-  MakeTerm.go_impl(~masks, seg);
+  MakeTerm.go_impl(~keep_secondary=false, ~masks, seg);
 };
 let completed_term = (~root, z) => completed_read(~root, z).term;
 
@@ -161,7 +161,10 @@ let check_records = (check, kept: MakeTerm.t, fresh: MakeTerm.t) => {
   );
 };
 let check_display = (~check, s: CachedSyntax.t, segment) => {
-  let fresh = TypingWork.from_scratch(() => MakeTerm.go_impl(segment));
+  let fresh =
+    TypingWork.from_scratch(() =>
+      MakeTerm.go_impl(~keep_secondary=false, segment)
+    );
   check_indexes(
     ~check,
     ~terms=s.terms,
@@ -181,7 +184,7 @@ let same_parse = (~root, z) => {
   let masks = masks_of_records(result.shard_records);
   let fresh =
     TypingWork.from_scratch(() =>
-      MakeTerm.go_impl(~masks, snapshot.completed)
+      MakeTerm.go_impl(~keep_secondary=false, ~masks, snapshot.completed)
     );
   let check = (field, same) =>
     if (!same) {
