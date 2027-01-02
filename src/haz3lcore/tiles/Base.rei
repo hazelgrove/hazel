@@ -28,6 +28,10 @@ let map_piece: (~f_piece: (piece => piece, piece) => piece, piece) => piece;
    the Parens family counts, not Ap, which shares the ["(", ")"] label. */
 let unparenthesize: piece => segment;
 
+/* The text a grout prints as for these hole markers. */
+let grout_to_string:
+  (~holes: string, ~concave_holes: string, Grout.t) => string;
+
 let segment_to_string:
   (
     ~holes: string=?,
