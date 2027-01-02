@@ -2196,11 +2196,7 @@ let written_apart_tests = {
           let keep = (~exposed as _, _) => kept := true;
           let written = ty =>
             ignore(
-              WrittenNames.apart(
-                ~functions=_ => None,
-                ~keep,
-                Typ(in_a_long_type(ty)),
-              ): Any.t,
+              WrittenNames.apart(~keep, Typ(in_a_long_type(ty))): Any.t,
             );
           written(arrow(one, one));
           check(bool, "nothing has its name", false, kept^);

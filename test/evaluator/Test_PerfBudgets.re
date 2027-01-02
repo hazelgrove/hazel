@@ -1547,6 +1547,51 @@ let module_cache_test = () => {
   );
 };
 
+/* Doubling mixed let depth must not double the passes at every level. */
+let nested_tuple_checks = () => {
+  let calls = depth => {
+    let src =
+      List.fold(List.init(depth, ~f=Fn.id), ~init="0", ~f=(e, i) =>
+        Printf.sprintf("let (f%d,x%d) = (fun _ -> 1,(%s)) in x%d", i, i, e, i)
+      );
+    let exp = parse_exp(src);
+    function_calls(() => ignore(StandaloneProgram.statics_and_elab(exp)));
+  };
+  let small = calls(3);
+  let large = calls(6);
+  check(
+    bool,
+    Printf.sprintf("nested tuple checks: %d to %d calls", small, large),
+    true,
+    large < 5 * small,
+  );
+};
+
+/* The extra work to compute a sibling is independent of recursion depth. */
+let sibling_work = () => {
+  let steps = (depth, sibling) => {
+    let code =
+      Printf.sprintf(
+        {|let slow = fun n -> if n < 1 then 0 else 1 + slow(n - 1) in
+          let (f, x) = (fun n -> if n < 1 then 0 else f(n - 1), %s) in f(%d) + x|},
+        sibling,
+        depth,
+      );
+    let (result, _, count) = work(parse_exp(code));
+    check(dhexp_typ, code, parse_exp("4"), result);
+    count;
+  };
+  let extra = depth => steps(depth, "slow(4)") - steps(depth, "4");
+  let first = extra(0);
+  check(bool, "the sibling does work", true, first > 0);
+  check(
+    int,
+    Printf.sprintf("extra steps at depth 0 and depth 4 (%d)", first),
+    first,
+    extra(4),
+  );
+};
+
 let tests = (
   "PerfBudgets",
   /* Measure a cold parse before other tests fill MakeTerm's program
@@ -1554,6 +1599,12 @@ let tests = (
      large program can charge their comparison to this unrelated parse. */
   cold_editor_tests
   @ [
+    test_case("Nested tuple checks", `Slow, nested_tuple_checks),
+    test_case(
+      "A recursive tuple computes its sibling once",
+      `Quick,
+      sibling_work,
+    ),
     test_case("Probe candidates stay small", `Quick, probe_test),
     test_case("Module cache size", `Quick, module_cache_test),
     test_case("Edit of a shadowed member", `Quick, shadowed_member_test),

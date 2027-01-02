@@ -26,6 +26,9 @@ type case = {
   /* the names stand in it, where evaluation does not look at them */
   idle: string,
   calls: string,
+  /* Each function's call both on its own and in the group. */
+  functions: list((string, string, string)),
+  plain: option(int),
 };
 
 let let_ = (binder, def, body) =>
@@ -71,11 +74,13 @@ let unused_fix_is_its_body = (see, { binder, unused, calls, _ }: case): bool => 
 
 /* What a function, or each of a tuple of them, gives, taken by position and by
    label */
-let looks_at = (labels: list(string), value: string): list(string) =>
+let looks_at = (plain, labels: list(string), value: string): list(string) =>
   switch (labels) {
   | []
   | [_] => [value ++ "(1)"]
   | _ =>
+    let call = (i, name) =>
+      Poly.equal(plain, Some(i)) ? name : name ++ "(1)";
     let names = List.mapi(labels, ~f=(i, _) => Printf.sprintf("p%d", i));
     let tuple = parts => "(" ++ String.concat(~sep=", ", parts) ++ ")";
     [
@@ -83,10 +88,12 @@ let looks_at = (labels: list(string), value: string): list(string) =>
         "case %s | %s => %s end",
         value,
         tuple(names),
-        tuple(List.map(names, ~f=name => name ++ "(1)")),
+        tuple(List.mapi(names, ~f=call)),
       ),
-      ...List.filter(labels, ~f=label => !String.is_empty(label))
-         |> List.map(~f=label => value ++ "." ++ label ++ "(1)"),
+      ...List.filter_mapi(labels, ~f=(i, label) =>
+           String.is_empty(label)
+             ? None : Some(call(i, value ++ "." ++ label))
+         ),
     ];
   };
 
@@ -94,10 +101,10 @@ let looks_at = (labels: list(string), value: string): list(string) =>
    its names gives what its body of that type does, by position and by label. Where
    neither gives a value, the casts on its functions may differ. */
 let whole_is_of_the_outer_type =
-    (see, { binder, whole, labels, unused, _ }: case): bool =>
+    (see, { binder, whole, labels, plain, unused, _ }: case): bool =>
   List.for_all2_exn(
-    looks_at(labels, fix(binder, unused)),
-    looks_at(labels, Printf.sprintf("(%s : %s)", unused, whole)),
+    looks_at(plain, labels, fix(binder, unused)),
+    looks_at(plain, labels, Printf.sprintf("(%s : %s)", unused, whole)),
     ~f=(of_fix, of_body) => {
       let (fixed, plain) = (see(of_fix), see(of_body));
       same_result(fixed, plain)
@@ -135,6 +142,28 @@ let unrolls = (see, { binder, calling, calls, _ }: case): bool => {
   && same_errors(recursive, unrolled)
   && same_result(recursive, unrolled);
 };
+
+/* Each independent function in a recursive tuple gives what it gives alone. */
+let same_as_alone = (see, { binder, calling, functions, _ }: case) =>
+  !List.is_empty(functions)
+  && List.for_all(
+       functions,
+       ~f=((name, def, call)) => {
+         let alone = see(let_(name, def, call));
+         let together = see(let_(binder, calling, call));
+         List.is_empty(alone.errors)
+         && List.is_empty(together.errors)
+         && Option.is_some(Int.of_string_opt(alone.result))
+         && same_result(alone, together)
+         || QCheck.Test.fail_reportf(
+              "%s alone gives %s, in the group %s. Errors: %s",
+              call,
+              alone.result,
+              together.result,
+              String.concat(~sep=", ", alone.errors @ together.errors),
+            );
+       },
+     );
 
 /* What is seen of a program. An error counts once, as a `fix` repeats the binder
    of its `let`, and is known by the part of the binder it is on. That of an
@@ -199,16 +228,33 @@ let see = (src: string): seen => {
   };
 };
 
-/* One to three names, each with a label or without, which may be another's too.
+/* In a mixed group a closed entry stands anywhere among the functions.
+   The comparison with single functions leaves off annotations. The laws
+   about annotations need a written outer type, so they put `?` on it.
+   Otherwise one to three names, each with a label or without, which may be another's too.
    One to three types on the whole, and up to two on each name. A type can be `?`,
    say more or less than the others or conflict with them, and have the labels
    of the binder, others, in another order, or none. */
-let case = (rs): case => {
+let case = (~mixed, ~annotate=true, rs): case => {
   let names = List.take(["f", "g", "h"], 1 + below(3, rs));
+  let plain = mixed ? Some(below(List.length(names) + 1, rs)) : None;
+  let names =
+    switch (plain) {
+    | None => names
+    | Some(i) =>
+      let (left, right) = List.split_n(names, i);
+      left @ ["v", ...right];
+    };
   let label = () =>
     pick([Unwritten, Unwritten, Name("x"), Name("y"), Name("z")], rs);
-  let labels = List.map(names, ~f=_ => label());
-  let results = List.map(names, ~f=_ => pick([Int, Bool], rs));
+  let labels =
+    List.map(names, ~f=name =>
+      mixed ? pick([Unwritten, Name(name)], rs) : label()
+    );
+  let results =
+    List.map(names, ~f=name =>
+      mixed && !String.equal(name, "v") ? Int : pick([Int, Bool], rs)
+    );
   let fn = result =>
     switch (below(6, rs)) {
     | 0
@@ -254,22 +300,46 @@ let case = (rs): case => {
     };
   /* A single name with a label would be a tuple of one. */
   let labels = List.length(names) == 1 ? [Unwritten] : labels;
+  /* Keep positions flat for the laws that project by position. */
+  let nested = !annotate && below(2, rs) == 0;
+  let plain_pattern = annotate ? "v" : pick(["_", "?", "v"], rs);
+  let singleton = annotate ? 0 : below(3, rs);
+  let wrap = (side, name) => singleton == side ? "(a=" ++ name ++ ")" : name;
+  /* With only a definition label the variable holds the tuple. */
+  let use = name => singleton == 2 ? name ++ ".a" : name;
+  let group = (parts, extra) =>
+    nested ? tuple([tuple(parts), extra]) : tuple(parts);
   let binder =
-    typed(
-      ~least=1,
-      ~most=3,
-      List.map3_exn(names, labels, results, ~f=(name, label, result) =>
-        labeled(label, typed(~least=0, ~most=2, name, () => fn(result)))
-      )
-      |> tuple,
-      whole,
-    );
-  let whole = outermost^;
+    mixed
+      ? {
+        let group =
+          group(
+            List.map2_exn(names, labels, ~f=(name, label) =>
+              labeled(
+                label,
+                String.equal(name, "v") ? plain_pattern : wrap(1, name),
+              )
+            ),
+            "_",
+          );
+        annotate ? "(" ++ group ++ " : ?)" : group;
+      }
+      : typed(
+          ~least=1,
+          ~most=3,
+          List.map3_exn(names, labels, results, ~f=(name, label, result) =>
+            labeled(label, typed(~least=0, ~most=2, name, () => fn(result)))
+          )
+          |> tuple,
+          whole,
+        );
+  let whole = mixed ? "?" : outermost^;
   let has_labels = below(2, rs) == 0;
+  let value = Test_Statics_Let.closed_leaf(rs);
   let define = (body: (string, string) => string) =>
     List.mapi(
-      List.zip_exn(names, List.zip_exn(labels, results)),
-      ~f=(i, (name, (label, result))) => {
+      List.zip_exn(names, results),
+      ~f=(i, (name, result)) => {
         /* Which function is which shows in what it gives. */
         let base =
           switch (result) {
@@ -277,15 +347,37 @@ let case = (rs): case => {
           /* Int: `results` are drawn from these two alone. */
           | _ => Int.to_string(i + 1)
           };
-        labeled(
-          has_labels ? label : Unwritten,
-          Printf.sprintf("(fun n -> %s)", body(name, base)),
-        );
+        String.equal(name, "v")
+          ? value : Printf.sprintf("(fun n -> %s)", body(name, base));
       },
+    );
+
+  let together = defs =>
+    List.map3_exn(names, labels, defs, ~f=(name, label, def) =>
+      labeled(
+        has_labels ? label : Unwritten,
+        String.equal(name, "v") ? def : wrap(2, def),
+      )
     )
-    |> tuple;
+    |> (parts => group(parts, "0"));
+  let calling =
+    define((name, base) =>
+      Printf.sprintf(
+        "if n < 1 then %s else %s%s(n - 1)",
+        base,
+        mixed ? "1 + " : "",
+        use(name),
+      )
+    );
+  let functions =
+    List.filter_map(List.zip_exn(names, calling), ~f=((name, def)) =>
+      String.equal(name, "v")
+        ? None : Some((name, wrap(2, def), use(name) ++ "(1)"))
+    );
   {
     binder,
+    plain,
+    functions,
     whole,
     labels:
       List.map(
@@ -297,20 +389,21 @@ let case = (rs): case => {
           | Explicit_none
           | Label_hole => "",
       ),
-    calling:
-      define((name, base) =>
-        Printf.sprintf("if n < 1 then %s else %s(n - 1)", base, name)
-      ),
-    unused: define((_, base) => base),
+    calling: together(calling),
+    unused: together(define((_, base) => base)),
     idle:
       define((_, base) =>
         Printf.sprintf(
           "let _ = (fun () -> (%s)) in %s",
-          String.concat(~sep=", ", names),
+          String.concat(
+            ~sep=", ",
+            List.filter(names, ~f=x => !String.equal(x, "v")),
+          ),
           base,
         )
-      ),
-    calls: tuple(List.map(names, ~f=name => name ++ "(1)")),
+      )
+      |> together,
+    calls: tuple(List.map(functions, ~f=((_, _, call)) => call)),
   };
 };
 
@@ -322,12 +415,12 @@ let shown = ({ binder, calling, unused, _ }: case) =>
     unused,
   );
 
-let law = (name, holds) =>
+let law = (~quick=10, name, holds) =>
   QuickAndSlow.law(
-    ~quick=10,
+    ~quick,
     ~count=1000,
     name,
-    QCheck.make(case, ~print=shown),
+    QCheck.make(rs => case(~mixed=below(6, rs) == 0, rs), ~print=shown),
     holds,
   );
 
@@ -351,10 +444,340 @@ let order_at_each_annotation = () => {
   x_first("(z=2,x=1)", "waits");
 };
 
+/* Require a tuple of integers so two computations stuck at the same
+   unresolved name cannot satisfy either law. */
+let group_result = src => {
+  let (m, elab) = StandaloneProgram.statics_and_elab(Programs.parse(src));
+  let (result, _) = Evaluator.evaluate(~env=Builtins.env_init, elab);
+  let rec integers = e =>
+    switch (Exp.strip_value_wrappers(e).term) {
+    | Atom(Int(_)) => true
+    | Tuple([_, _] as entries) =>
+      List.for_all(entries, ~f=entry => integers(TupleEntry.value(entry)))
+    | _ => false
+    };
+  if (!integers(result) || !List.is_empty(Test_Statics_Prelude.errors(m))) {
+    QCheck.Test.fail_reportf(
+      "Expected unmarked integers for %s, got %s",
+      src,
+      Test_Statics_ElabTypes.text(result),
+    );
+  };
+  Test_Statics_ElabTypes.text(result);
+};
+
+/* Same-typed edits of a plain entry preserve every function call and mark. */
+let plain_edit = ((mixed, _, replacement)) =>
+  String.equal(group_result(mixed), group_result(replacement));
+
+/* Each side of the tuple gives what it gives in its own scope. */
+let separate_groups = ((_, (group, separate), _)) =>
+  String.equal(group_result(group), group_result(separate));
+
+/* The outer f is deliberately different. Both inner functions read outer x. */
+let groups = rs => {
+  let outer = "let sibling = 7 in let x = 7 in let f = fun n -> 42 in ";
+  let step = Int.to_string(1 + below(5, rs));
+  let f = "fun n -> if n < 1 then x + sibling else " ++ step ++ " + g(n - 1)";
+  let g = "fun n -> if n < 1 then x + 1 else f(n - 1)";
+  let plain = pick(["x + 1", "f(0)", "x + f(1)"], rs);
+  let other = Programs.gen_int(rs);
+  let pair = (a, b) => "(" ++ a ++ ", " ++ b ++ ")";
+  let shape = below(4, rs);
+  let wrap =
+    pick(
+      [Fn.id, x => "(outer=" ++ x ++ ")", x => "(outer=(inner=" ++ x ++ "))"],
+      rs,
+    );
+  /* Only an unlabeled tuple can acquire an outer label implicitly.
+     The reordered literal already has labels, so write its wrapper. */
+  let (pattern, rhs) =
+    switch (shape) {
+    | 0 => (
+        "(a=f, b=x, c=g)",
+        (v => wrap("(b=" ++ v ++ ", c=" ++ g ++ ", a=" ++ f ++ ")")),
+      )
+    | 1 => ("((x, f), g)", (v => pair(pair(v, f), g)))
+    | 2 => (
+        "(f,x,g)",
+        (
+          v =>
+            wrap(
+              "((b="
+              ++ v
+              ++ ",c="
+              ++ g
+              ++ ",a="
+              ++ f
+              ++ ") : (a=Int -> Int,b=Int,c=Int -> Int))",
+            )
+        ),
+      )
+    | _ => ("(f, x, g)", (v => "( " ++ f ++ ", " ++ v ++ ", " ++ g ++ ")"))
+    };
+  let pattern = wrap(pattern);
+  let calls = pair("f(2)", "g(1)");
+  let all = pair(calls, "x");
+  let mixed = (v, body) => outer ++ let_(pattern, rhs(v), body);
+  let functions = "(" ++ let_("(f, g)", pair(f, g), "(f, g)") ++ ")";
+  let separate =
+    outer
+    ++ let_(
+         "(first, second)",
+         functions,
+         let_("x", plain, "((first(2), second(1)), x)"),
+       );
+  (
+    mixed(plain, calls),
+    (mixed(plain, all), separate),
+    mixed(other, calls),
+  );
+};
+
+let group_law = (name, holds) =>
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=100,
+    name,
+    QCheck.make(groups, ~print=((a, (b, c), d)) =>
+      String.concat(~sep="\n", [a, b, c, d])
+    ),
+    holds,
+  );
+
 let tests = (
   "Statics.Binders",
   List.concat([
+    [
+      Alcotest.test_case(
+        "An alias supplies the recursive name in a source type",
+        `Quick,
+        () => {
+          let seen = ref([]);
+          let f_typ = (ctx, ty: Typ.t) => {
+            switch (ty.term) {
+            | Atom(Bool) =>
+              seen :=
+                [
+                  List.filter(["f", "x"], ~f=name =>
+                    Option.is_some(Ctx.lookup_var(ctx, name))
+                  ),
+                  ...seen^,
+                ]
+            /* Only the annotation in the function is Bool. */
+            | _ => ()
+            };
+            ty;
+          };
+          let f_decl = (ctx, tp, def) => {
+            let (head, params) = Typ.head_and_params(tp);
+            let (_, below) = Typ.bind_alias(ctx, head, ~params);
+            (below, tp, def);
+          };
+          let check_source = source => {
+            seen := [];
+            let program = AtOnce.exp(source);
+            ignore(
+              Typ.map_types_in_exp(
+                {
+                  f_typ,
+                  f_decl,
+                  f_binder: (ctx, _) => ctx,
+                },
+                Ctx.empty,
+                program,
+              ),
+            );
+            Alcotest.(
+              check(
+                list(list(string)),
+                "only the function enters scope",
+                [["f"]],
+                seen^,
+              )
+            );
+          };
+          let use = t =>
+            " in let (f,x) : "
+            ++ t
+            ++ " = (b=9,a=fun n -> if (true : Bool) then 1 else f(n)) in f";
+          check_source("type T = (a=Int -> Int,b=Int)" ++ use("T"));
+          check_source("type T(t) = (a=t -> t,b=t)" ++ use("T(Int)"));
+        },
+      ),
+      Alcotest.test_case(
+        "WrittenNames resolves aliases for recursive tuple bindings",
+        `Quick,
+        () => {
+          let free_ref = name =>
+            Exp.map_term(~f_exp=(go, e) =>
+              switch (e.term) {
+              | Var(x) when String.equal(x, name) => {
+                  ...e,
+                  term: BuiltinFun(x),
+                }
+              /* Only the marked outer reference becomes a free builtin. */
+              | _ => go(e)
+              }
+            );
+          let binders_after = (free_names, source) => {
+            let exp =
+              List.fold(free_names, ~init=AtOnce.exp(source), ~f=(e, name) =>
+                free_ref(name, e)
+              );
+            switch (Any.written_apart(Exp(exp))) {
+            | Exp({ term: TyAlias(_, _, { term: Let(p, _, _), _ }), _ }) =>
+              Pat.bound_vars(p)
+            /* The test always wraps a single let inside a type alias. */
+            | _ => Alcotest.fail("expected type alias around let")
+            };
+          };
+          List.iter(
+            [
+              ("type T = (a=Int -> Int,b=Int)", "T"),
+              ("type T(t) = (a=t -> t,b=t)", "T(Int)"),
+            ],
+            ~f=((decl, use)) => {
+              Alcotest.(
+                check(
+                  list(string),
+                  decl ++ ": plain and outer uses keep written names",
+                  ["f", "x"],
+                  binders_after(
+                    ["f", "x"],
+                    decl
+                    ++ " in let (f,x) : "
+                    ++ use
+                    ++ " = (b=f(0),a=fun n -> x(0)) in 0",
+                  ),
+                )
+              );
+              Alcotest.(
+                check(
+                  list(string),
+                  decl ++ ": outer use inside function renames recursive f",
+                  ["f'", "x"],
+                  binders_after(
+                    ["f"],
+                    decl
+                    ++ " in let (f,x) : "
+                    ++ use
+                    ++ " = (b=9,a=fun n -> f(0)) in 0",
+                  ),
+                )
+              );
+            },
+          );
+        },
+      ),
+    ],
+    [
+      Alcotest.test_case(
+        "Definition annotations order recursive names",
+        `Quick,
+        () => {
+          let check = (~expected="7", src) =>
+            Alcotest.(check(string))(src, expected, group_result(src));
+          check(
+            "let x = 7 in let (f,x) = ((b=9,a=fun n -> x) : (a=Int -> Int,b=Int)) in f(0)",
+          );
+          check(
+            "type T = (a=Int -> Int,b=Int) in let x = 7 in let ((f,x),z) = (((b=9,a=fun n -> x),0) : (T,Int)) in f(0)",
+          );
+          check(
+            "let x = 7 in let (f,x) = (((b=9,a=fun n -> x) : (a=Int -> Int,b=Int)) : ?) in f(0)",
+          );
+          check(
+            "let x = 7 in let (f,x) = (((b=9,a=fun n -> x) : (a=Int -> Int,b=Int)) : (?,?)) in f(0)",
+          );
+          check(
+            "let x = 7 in let ((f,x),z) = ((((b=9,a=fun n -> x),0) : ((a=Int -> Int,b=Int),Int)) : (?,Int)) in f(0)",
+          );
+          check(
+            "let x = 7 in let ((f,x) : ?) : (a=Int -> Int,b=Int) = (b=9,a=fun n -> x) in f(0)",
+          );
+          check(
+            "let x = 7 in let ((f,x) : (?,?)) : (a=Int -> Int,b=Int) = (b=9,a=fun n -> x) in f(0)",
+          );
+          check(
+            "let x = 7 in let (((f,x) : ?),z) : ((a=Int -> Int,b=Int),Int) = ((b=9,a=fun n -> x),0) in f(0)",
+          );
+          check(
+            ~expected="1",
+            "let f = fun _ -> 8 in let (f,x) = (((b=9,a=fun n -> if n < 1 then 1 else f(n - 1)) : (a=Int -> Int,b=Int)) : ?) in f(1)",
+          );
+          check(
+            ~expected="1",
+            "let f = fun _ -> 8 in let ((f,x) : ?) : (a=Int -> Int,b=Int) = (b=9,a=fun n -> if n < 1 then 1 else f(n - 1)) in f(1)",
+          );
+        },
+      ),
+      Alcotest.test_case(
+        "Projecting from an annotated tuple preserves labels and recursion",
+        `Quick,
+        () => {
+          let check = (~expected="7", src) =>
+            Alcotest.(check(string))(src, expected, group_result(src));
+          check(
+            "let x = 7 in let (f,x) = ((m=(b=9,a=fun n -> x)) : (m=(a=Int -> Int,b=Int))).m in f(0)",
+          );
+          check(
+            "type T = (m=(a=Int -> Int,b=Int)) in let x = 7 in let (f,x) = ((m=(b=9,a=fun n -> x)) : T).m in f(0)",
+          );
+          check(
+            ~expected="1",
+            "let f = fun _ -> 8 in let (f,x) = ((m=(b=9,a=fun n -> if n < 1 then 1 else f(n - 1))) : (m=(a=Int -> Int,b=Int))).m in f(1)",
+          );
+          check(
+            ~expected="1",
+            "let f = fun _ -> 8 in let f = ((fun n -> if n < 1 then 1 else f(n - 1),9) : (a=Int -> Int,b=Int)).a in f(1)",
+          );
+          check(
+            ~expected="1",
+            "type T = (a=Int -> Int,b=Int) in let f = fun _ -> 8 in let f = ((fun n -> if n < 1 then 1 else f(n - 1),9) : T).a in f(1)",
+          );
+          check(
+            ~expected="1",
+            "let f = fun _ -> 8 in let f = ((fun n -> if n < 1 then 1 else f(n - 1)) : (a=Int -> Int)).a in f(1)",
+          );
+          check(
+            ~expected="1",
+            "let f = fun _ -> 8 in let (f,x) = ((fun n -> if n < 1 then 1 else f(n - 1),9) : (m=(Int -> Int,Int))).m in f(1)",
+          );
+        },
+      ),
+      Alcotest.test_case(
+        "Source grouping follows nested type labels", `Quick, () =>
+        switch (
+          AtOnce.exp(
+            "let ((f,x),y) : ((a=Int -> Int,b=Int),Int) = ((b=9,a=fun n -> f(n)),0) in f",
+          ).
+            term
+        ) {
+        | Let(p, d, _) =>
+          Alcotest.(
+            check(
+              list(string),
+              "recursive names",
+              ["f"],
+              List.map(RecursiveBinding.group(p, d).functions, ~f=fst),
+            )
+          )
+        /* Only the source let exposes both inputs to grouping. */
+        | _ => Alcotest.fail("expected let")
+        }
+      ),
+    ],
+    group_law(
+      "A plain edit preserves the functions and their marks",
+      plain_edit,
+    ),
+    group_law(
+      "Function and plain groups agree with separate scopes",
+      separate_groups,
+    ),
     law(
+      ~quick=3,
       "a binder's types: the elaboration has the program's type",
       elaboration_keeps_types,
     ),
@@ -370,7 +793,7 @@ let tests = (
       "a binder's types: a let whose recursion is idle is one without",
       idle_recursion_is_a_let(see),
     ),
-    law("a binder's types: a recursive let unrolls", unrolls(see)),
+    law(~quick=4, "a binder's types: a recursive let unrolls", unrolls(see)),
     [
       Alcotest.test_case(
         "each annotation reads labels in its own order",
@@ -378,5 +801,12 @@ let tests = (
         order_at_each_annotation,
       ),
     ],
+    QuickAndSlow.law(
+      ~quick=2,
+      ~count=200,
+      "each recursive function beside a value gives what it gives alone",
+      QCheck.make(case(~mixed=true, ~annotate=false), ~print=shown),
+      same_as_alone(see),
+    ),
   ]),
 );

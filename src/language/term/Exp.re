@@ -341,106 +341,7 @@ let info_ids = (e: t): list(Id.t) =>
   | ModuleExp(_) => IdTagged.ids(e)
   };
 
-/* The entry of tuple e named by the label l */
-let dot_entry = (e: t, l: TermBase.Label.t): option(t) =>
-  switch (strip_wrappers(e).term) {
-  | Tuple(entries) =>
-    Option.bind(Label.name(l), ~f=name => TupleEntry.find(name, entries))
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | DynamicErrorHole(_)
-  | Deferral(_)
-  | Undefined
-  | Atom(_)
-  | DrvQuote(_)
-  | LabelLit(_)
-  | ListLit(_)
-  | TupleExtension(_)
-  | Dot(_)
-  | Asc(_)
-  | Parens(_)
-  | Projector(_)
-  | Fun(_)
-  | TypFun(_)
-  | Closure(_)
-  | BuiltinFun(_)
-  | Var(_)
-  | Let(_)
-  | Theorem(_)
-  | Forall(_)
-  | FixF(_)
-  | TyAlias(_)
-  | Use(_)
-  | Ap(_)
-  | TypAp(_)
-  | DeferredAp(_)
-  | If(_)
-  | Seq(_)
-  | Test(_)
-  | HintedTest(_)
-  | Filter(_)
-  | Cons(_)
-  | ListConcat(_)
-  | UnOp(_)
-  | BinOp(_)
-  | Match(_)
-  | LivelitName(_)
-  | Constructor(_)
-  | Module(_)
-  | ModuleExp(_) => None
-  };
-
-// Typfun should be treated as a function here as this is only used to
-// determine when to allow for recursive definitions in a let binding.
-let rec is_fun = (e: t) => {
-  switch (e.term) {
-  | Parens(e)
-  | Projector(_, e) => is_fun(e)
-  | Asc(e, _) => is_fun(e)
-  | TypFun(_)
-  | Fun(_)
-  | BuiltinFun(_) => true
-  | Dot(e, l) => Option.exists(dot_entry(e, l), ~f=is_fun)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | DynamicErrorHole(_)
-  | Deferral(_)
-  | Undefined
-  | Atom(_)
-  | DrvQuote(_)
-  | LabelLit(_)
-  | ListLit(_)
-  | Tuple(_)
-  | TupleExtension(_)
-  | Var(_)
-  | Let(_)
-  | Theorem(_)
-  | Forall(_)
-  | FixF(_)
-  | TyAlias(_)
-  | Use(_)
-  | Ap(_)
-  | TypAp(_)
-  | DeferredAp(_)
-  | If(_)
-  | Seq(_)
-  | Test(_)
-  | HintedTest(_)
-  | Filter(_)
-  | Cons(_)
-  | ListConcat(_)
-  | Closure(_)
-  | UnOp(_)
-  | BinOp(_)
-  | Match(_)
-  | LivelitName(_)
-  | Constructor(_)
-  | Module(_)
-  | ModuleExp(_) => false
-  };
-};
+let is_fun = e => RecursiveBinding.is_fun(e);
 
 /* The items of a module literal, the form a module value takes (not
    looking through parens). */
@@ -494,58 +395,6 @@ let module_items = (e: t): option(list(Mod.t)) =>
 
 /* Whether the term is itself a module (not looking through parens). */
 let is_module = (e: t): bool => Option.is_some(module_items(e));
-
-let rec is_tuple_of_functions = (e: t) =>
-  is_fun(e)
-  || (
-    switch (e.term) {
-    | Asc(e, _)
-    | Parens(e)
-    | Projector(_, e) => is_tuple_of_functions(e)
-    | Tuple(es) =>
-      es |> List.for_all(~f=entry => is_fun(TupleEntry.value(entry)))
-    | Dot(e, l) => Option.exists(dot_entry(e, l), ~f=is_tuple_of_functions)
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | DynamicErrorHole(_)
-    | Deferral(_)
-    | Undefined
-    | Atom(_)
-    | DrvQuote(_)
-    | LabelLit(_)
-    | ListLit(_)
-    | TupleExtension(_)
-    | Fun(_)
-    | TypFun(_)
-    | Closure(_)
-    | BuiltinFun(_)
-    | Var(_)
-    | Let(_)
-    | Theorem(_)
-    | Forall(_)
-    | FixF(_)
-    | TyAlias(_)
-    | Use(_)
-    | Ap(_)
-    | TypAp(_)
-    | DeferredAp(_)
-    | If(_)
-    | Seq(_)
-    | Test(_)
-    | HintedTest(_)
-    | Filter(_)
-    | Cons(_)
-    | ListConcat(_)
-    | UnOp(_)
-    | BinOp(_)
-    | Match(_)
-    | LivelitName(_)
-    | Constructor(_)
-    | Module(_)
-    | ModuleExp(_) => false
-    }
-  );
 
 let rec ctr_name = (e: t): option(Constructor.t) =>
   switch (e.term) {
@@ -629,64 +478,6 @@ let number_deferrals =
     | _ => (n, arg)
     }
   );
-
-let rec get_num_of_functions = (e: t) =>
-  if (is_fun(e)) {
-    Some(1);
-  } else {
-    switch (e.term) {
-    | Parens(e)
-    | Projector(_, e) => get_num_of_functions(e)
-    /* the functions of the projected entry, as is_tuple_of_functions
-       looks through it */
-    | Dot(e, l) =>
-      switch (dot_entry(e, l)) {
-      | Some(exp) => get_num_of_functions(exp)
-      | None => None
-      }
-    | Tuple(es) => is_tuple_of_functions(e) ? Some(List.length(es)) : None
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | DynamicErrorHole(_)
-    | FixF(_)
-    | Closure(_)
-    | BuiltinFun(_)
-    | Asc(_)
-    | Deferral(_)
-    | Undefined
-    | Atom(_)
-    | LabelLit(_)
-    | ListLit(_)
-    | TupleExtension(_)
-    | Fun(_)
-    | TypFun(_)
-    | Var(_)
-    | Let(_)
-    | Theorem(_)
-    | Forall(_)
-    | Filter(_)
-    | TyAlias(_)
-    | Use(_)
-    | Ap(_)
-    | TypAp(_)
-    | DeferredAp(_)
-    | If(_)
-    | Seq(_)
-    | Test(_)
-    | HintedTest(_)
-    | Cons(_)
-    | ListConcat(_)
-    | UnOp(_)
-    | BinOp(_)
-    | Match(_)
-    | LivelitName(_)
-    | Constructor(_)
-    | Module(_)
-    | ModuleExp(_)
-    | DrvQuote(_) => None
-    };
-  };
 
 let (replace_all_ids, replace_all_ids_typ) = {
   /* fresh ids, implicit nodes staying implicit (Id.derive_implicit);
@@ -1231,6 +1022,57 @@ let free_vars_with_paths = (~path, e: t): list(Var.t) => {
   List.dedup_and_sort(~compare=String.compare, found^);
 };
 let free_vars = free_vars_with_paths(~path=(_, _) => ());
+
+/* A definition may also refer to a binder through a module path or a quotation. */
+let mentions = (bound, def) => {
+  let is_bound = x => List.mem(bound, x, ~equal=String.equal);
+  /* Most definitions do not have the names at all, which this one walk
+     settles. It also finds the uses free_vars does not count: a
+     module's name is written as a constructor, and a derivation quotes
+     names (any derivation counts, whatever it quotes). */
+  let has_name = ref(false);
+  let has_other_use = ref(false);
+  let f_exp = (continue, e: t) => {
+    switch (e.term) {
+    | Var(x) when is_bound(x) => has_name := true
+    | Constructor(x, _) when is_bound(x) => has_other_use := true
+    | DrvQuote(_) => has_other_use := true
+    /* Every other form has a name in an expression inside, whatever
+       forms there are. */
+    | _ => ()
+    };
+    has_other_use^ ? e : continue(e);
+  };
+  /* A path of types in the definition may start at a binder. */
+  let f_typ = (continue, ty: Typ.t) => {
+    switch (ty.term) {
+    | Var(x) when is_bound(TyVar.written(x)) => has_other_use := true
+    /* Every other form has a name in a type or expression inside,
+       whatever forms there are. */
+    | _ => ()
+    };
+    has_other_use^ ? ty : continue(ty);
+  };
+  let f_any = (continue, any: TermBase.Any.t) => {
+    switch (any) {
+    | Drv(_) => has_other_use := true
+    | Exp(_)
+    | Pat(_)
+    | TPat(_)
+    | Typ(_)
+    | Rul(_)
+    | Mod(_)
+    | Sig(_)
+    | Hyp(_)
+    | MPat(_)
+    | Label(_)
+    | Any(_) => ()
+    };
+    continue(any);
+  };
+  ignore(map_term(~f_exp, ~f_typ, ~f_any, def));
+  has_other_use^ || has_name^ && List.exists(free_vars(def), ~f=is_bound);
+};
 
 /* Written out by form, as map_term leaves out a constructor's type, a closure's
    environment and a derivation's terms. */

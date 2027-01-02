@@ -1328,9 +1328,10 @@ and gen_tuple_definition = (scope, fuel, st) => {
     [Printf.sprintf("let %s = %s", pattern, definition)],
   );
 }
-/* One recursive function, or two that may call each other. A call is on a
-   smaller argument, or on the same one from the second to the first. Past 2
-   the recursion ends at once, so that a program takes few steps. */
+/* One recursive function, alone or beside an integer, or two that may call each
+   other. A call is on a smaller argument, or on the same one from the second to
+   the first. Past 2 the recursion ends at once, so that a program takes few
+   steps. */
 and gen_recursive_definition = (scope, st) => {
   let f1 = name(scope, Arrow(Int, Int), st);
   let f2 = f1 ++ "g";
@@ -1390,7 +1391,21 @@ and gen_recursive_definition = (scope, st) => {
       step,
     );
   };
-  if (is_single) {
+  if (is_single && percent(40, st)) {
+    let (pattern, _, _) =
+      gen_tuple_pattern(
+        ~recursive=true,
+        scope,
+        (f1, Arrow(Int, t1)),
+        (f2, Int),
+        st,
+      );
+    let definition = gen_function([call(f1, smaller, t1)], t1);
+    (
+      bind(after, f2, Int),
+      [Printf.sprintf("let %s = (%s, %s)", pattern, definition, digit(st))],
+    );
+  } else if (is_single) {
     let (binder, _) =
       gen_binder(~is_told=false, scope, (f1, Arrow(Int, t1)), st);
     let definition = gen_function([call(f1, smaller, t1)], t1);
@@ -1821,6 +1836,23 @@ let gen_types = (options: options, st): (scope, list(string)) => {
 let written_out = definitions =>
   String.concat(List.map(definitions, ~f=d => d ++ " in\n"));
 
+let with_quantified_aliases = (options, program) => {
+  let (prefix, aliases) = quantified_aliases(options);
+  String.is_substring(program, ~substring=prefix)
+    ? written_out(aliases) ++ program : program;
+};
+
+/* An integer expression with its local type declarations. */
+let gen_int = st => {
+  let (scope, types) = gen_types(running, st);
+  "("
+  ++ with_quantified_aliases(
+       running,
+       written_out(types) ++ gen_exp(scope, Int, 2, st),
+     )
+  ++ ")";
+};
+
 /* Exercise a member read as the result of the program. A suspended
    match can otherwise be hidden behind an unused binding. */
 let gen_member_read = st => {
@@ -1865,9 +1897,7 @@ let gen = (~one_result=false, options: options, st): string => {
   let result =
     one_result ? pick(shown, st) : String.concat(~sep=", ", shown);
   let program = written_out(types @ definitions) ++ "(" ++ result ++ ")";
-  let (prefix, aliases) = quantified_aliases(options);
-  String.is_substring(program, ~substring=prefix)
-    ? written_out(aliases) ++ program : program;
+  with_quantified_aliases(options, program);
 };
 
 type typed = {

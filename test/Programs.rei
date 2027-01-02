@@ -9,8 +9,8 @@ open Language;
      expression without them; a label can be written `_` or be a hole,
    - `let`, `type`, `use`, `test`, `theorem` and `module` at the top, inside expressions,
      functions and modules; patterns of several names; one or two recursive
-     functions, a call always on a smaller argument; functions with their
-     parameter on the left,
+     functions, sometimes beside an integer, a call always on a smaller
+     argument; functions with their parameter on the left,
    - modules with a signature or without, in modules and in signatures, read by
      `M.x` or by their labels, and with a type that has parameters, `M.T(Int)`;
      aliases of aliases, a recursive type, one with a parameter, fields of a
@@ -192,3 +192,5 @@ let has_module: Exp.t => bool;
 /* For other generators */
 let pick: list('a) => QCheck.Gen.t('a);
 let percent: int => QCheck.Gen.t(bool);
+
+let gen_int: QCheck.Gen.t(string);

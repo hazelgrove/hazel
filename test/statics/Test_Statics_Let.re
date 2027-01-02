@@ -300,6 +300,9 @@ let type_only_agrees = (what, code) =>
     )
   );
 
+let closed_leaf =
+  QCheck.Gen.oneof_list(["1", "true", "?", "(a=1)", "(b=true, a=1)"]);
+
 /* Programs of the forms a type-only pass leaves parts out of, and of those
    beside them that it must not: lets whose variables are ascribed, in all, in
    part or not at all, also with types that are partly unknown; labeled tuples
@@ -329,11 +332,7 @@ let gen_labeled = (size: int): QCheck.Gen.t(string) => {
       "A -> (a=A)",
       "poly A -> A -> (a=A)",
     ]);
-  let leaf =
-    oneof_weighted([
-      (4, name),
-      (3, oneof_list(["1", "true", "?", "(a=1)", "(b=true, a=1)"])),
-    ]);
+  let leaf = oneof_weighted([(4, name), (3, closed_leaf)]);
   let rec go = size => size <= 0 ? leaf : compound(size)
   and compound = size => {
     let e = go(size - 1);
@@ -491,6 +490,11 @@ let recursive_use_is_checked = (what, use) =>
     },
   );
 
+let has_free_f = code =>
+  List.exists(errors(statics(parse_exp(code))), ~f=((_, marks)) =>
+    List.mem(marks, Language.Mark.Free("f"), ~equal=Poly.equal)
+  );
+
 /* An ascribed definition's own type says whether its let is recursive: only
    then is F in scope in it. The definition is `fun x -> f(x)`, ascribed TY,
    and WRITE puts wrappers around that. */
@@ -504,10 +508,6 @@ let ascription_decides = (~write=Fn.id, ty, ~recursive) => {
     ),
     `Quick,
     () => {
-      let has_free_f = code =>
-        List.exists(errors(statics(parse_exp(code))), ~f=((_, marks)) =>
-          List.mem(marks, Language.Mark.Free("f"), ~equal=Poly.equal)
-        );
       let code =
         Printf.sprintf(
           "type F = Int -> Int in type N = Int in let f = %s in 1",
@@ -536,17 +536,19 @@ let ascription_decides = (~write=Fn.id, ty, ~recursive) => {
    type and not an ALFA expression's: an error, and one the co_ctx knows
    nothing of. The early passes over an unannotated `$f` have it at `?`, where
    it is none. */
-let quote_is_checked = (what, code) =>
+let quote_is_checked = (~free=false, what, code) =>
   Alcotest.test_case(
     "a derivation's quote of the function around it is checked: " ++ what,
     `Quick,
-    () =>
-    Alcotest.check(
-      Alcotest.int,
-      "errors",
-      1,
-      List.length(Statics.Map.error_ids(statics(parse_exp(code)))),
-    )
+    () => {
+      let map = statics(parse_exp(code));
+      switch (List.map(Statics.Map.error_ids(map), ~f=Id.Map.find_exn(map))) {
+      | [InfoDrv({ status: InHole(FreeVar), _ })] when free => ()
+      | [InfoDrv({ status: InHole(VarNoJoin(_)), _ })] when !free => ()
+      /* Any other diagnostic or count misses the expected scope error. */
+      | _ => Alcotest.fail(code)
+      };
+    },
   );
 
 /* A submodule can call itself too, by a name written as a constructor. */
@@ -1172,6 +1174,72 @@ let tests = (
       Some(int()),
     ),
     Alcotest.test_case(
+      "A pattern hole leaves the function recursive", `Quick, () =>
+      Alcotest.check(
+        Alcotest.int,
+        "errors",
+        0,
+        List.length(
+          errors(statics(AtOnce.exp("let (f, ?) = (fun _ -> f, 0) in f"))),
+        ),
+      )
+    ),
+    Alcotest.test_case("A singleton definition keeps its name", `Quick, () =>
+      Alcotest.check(
+        Alcotest.int,
+        "errors",
+        0,
+        List.length(
+          errors(statics(AtOnce.exp("let f = (a=fun _ -> f) in f"))),
+        ),
+      )
+    ),
+    Alcotest.test_case(
+      "Only the eager call is unbound",
+      `Quick,
+      () => {
+        let code = "let (len, two) = (fun n -> if n < 1 then 0 else len(n - 1), len(2)) in len(two)";
+        let exp = AtOnce.exp(code);
+        let marks = errors(statics(exp));
+        Alcotest.check(Alcotest.int, "one error", 1, List.length(marks));
+        switch (exp.term) {
+        | Let(_, rhs, _) =>
+          let entry =
+            switch (Language.Exp.strip_wrappers(rhs).term) {
+            | Tuple([_, entry]) => TupleEntry.value(entry)
+            | _ => Alcotest.fail("expected a pair")
+            };
+          switch (Language.Exp.strip_wrappers(entry).term) {
+          | Ap(_, fn, _) =>
+            Alcotest.check(
+              Alcotest.bool,
+              "on the eager len",
+              true,
+              Id.equal(Language.Exp.rep_id(fn), fst(List.hd_exn(marks))),
+            )
+          | _ => Alcotest.fail("expected an application")
+          };
+        | _ => Alcotest.fail("expected a tuple")
+        };
+      },
+    ),
+    Alcotest.test_case(
+      "a strict entry cannot force its own group, even under a projection",
+      `Quick,
+      () =>
+      List.iter(
+        ["f(2)", "(a=1, b=f(2)).a", "[fun m -> f(m)]"],
+        ~f=entry => {
+          let code =
+            Printf.sprintf(
+              "let (f, x) = (fun n -> if n < 1 then 0 else 1 + f(n - 1), %s) in x",
+              entry,
+            );
+          Alcotest.check(Alcotest.bool, code, true, has_free_f(code));
+        },
+      )
+    ),
+    Alcotest.test_case(
       "a let-bound function that calls itself is still recursive",
       `Quick,
       () => {
@@ -1353,6 +1421,16 @@ let tests = (
     ),
   ]
   @ [
+    fully_consistent_typecheck(
+      "A closed derivation leaves the projected function recursive",
+      "let $f = (a=fun n -> if n < 1 then 0 else $f(n - 1), b=of_alfa_exp 1 end).a in $f(1)",
+      Some(int()),
+    ),
+    quote_is_checked(
+      ~free=true,
+      "a quote in an eager sibling reads the outer scope",
+      "let $f = (a=fun n -> if n < 1 then 0 else $f(n - 1), b=of_alfa_exp $f end).a in $f(1)",
+    ),
     quote_is_checked(
       "unannotated",
       "let $f = fun x : Int -> (let d = of_alfa_exp $f end in 1) in $f(1)",

@@ -1017,32 +1017,39 @@ let check_incremental_against_fresh =
    tracked (an outer variable, an outer binding it shadows, a module's
    recursive member). Each template's literals take distinctive values so
    that each edit lands on the literal meant; every comparison must happen. */
-let recursive_templates = [
-  (
-    "a recursive function",
-    "let f = fun n -> if n == 0 then {a} else f(n - 1) + {b} in f({c})",
-  ),
-  (
-    "an outer variable read inside the recursion",
-    "let k = {a} in let go = fun i -> if i == 0 then k else go(i - 1) in go({c}) + {b}",
-  ),
-  (
-    "an outer variable read in the base case",
-    "let outer = {a} in let go = fun i -> if i == 0 then outer + {b} else go(i - 1) in go({c})",
-  ),
-  (
-    "a recursive name shadowing an outer binding",
-    "let go = {a} in let go = fun i -> if i == 0 then {b} else go(i - 1) in go({c})",
-  ),
-  (
-    "a recursive helper inside a recursive function",
-    "let f = fun n -> let g = fun m -> if m == 0 then {a} else g(m - 1) + 1 in if n == 0 then g({b}) else f(n - 1) in f({c})",
-  ),
-  (
-    "a module's recursive member",
-    "module M = { let sum = fun n -> if n == 0 then {a} else n + sum(n - 1); let k = {b} } in M.sum({c}) + M.k",
-  ),
-];
+let recursive_templates =
+  [
+    (
+      "a recursive function",
+      "let f = fun n -> if n == 0 then {a} else f(n - 1) + {b} in f({c})",
+    ),
+    (
+      "an outer variable read inside the recursion",
+      "let k = {a} in let go = fun i -> if i == 0 then k else go(i - 1) in go({c}) + {b}",
+    ),
+    (
+      "an outer variable read in the base case",
+      "let outer = {a} in let go = fun i -> if i == 0 then outer + {b} else go(i - 1) in go({c})",
+    ),
+    (
+      "a recursive name shadowing an outer binding",
+      "let go = {a} in let go = fun i -> if i == 0 then {b} else go(i - 1) in go({c})",
+    ),
+    (
+      "a recursive helper inside a recursive function",
+      "let f = fun n -> let g = fun m -> if m == 0 then {a} else g(m - 1) + 1 in if n == 0 then g({b}) else f(n - 1) in f({c})",
+    ),
+    (
+      "a module's recursive member",
+      "module M = { let sum = fun n -> if n == 0 then {a} else n + sum(n - 1); let k = {b} } in M.sum({c}) + M.k",
+    ),
+  ]
+  @ QuickAndSlow.in_full_run([
+      (
+        "the value beside a recursive function",
+        "let (f, k) = (fun n -> if n == 0 then 0 else f(n - 1) + {b}, {a}) in f({c}) + k",
+      ),
+    ]);
 
 let fill = (template: string, a: int, b: int, c: int): string =>
   List.fold_left(
@@ -1096,6 +1103,11 @@ let literal_edit_test = (name, src, ~from) =>
   );
 
 let literal_edit_tests = [
+  literal_edit_test(
+    "after editing the value beside a recursive function",
+    "let (f, x) = (fun n -> if n < 1 then 0 else f(n - 1), 17) in f(2) + x",
+    ~from=17,
+  ),
   /* #2457: the program gets stuck on `let true = A`. The residual keeps `x`'s
      binding, which reuse must not lose. */
   literal_edit_test(

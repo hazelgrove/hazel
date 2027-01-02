@@ -222,15 +222,15 @@ let rec is_tuple_of_vars = (pat: t) =>
     | Projector(_, pat)
     | Asc(pat, _) => is_tuple_of_vars(pat)
     | Tuple(pats) =>
-      pats
-      |> List.for_all(~f=entry =>
-           entry |> TupleEntry.value |> is_var |> Option.is_some
-         )
+      List.for_all(pats, ~f=entry =>
+        is_tuple_of_vars(TupleEntry.value(entry))
+      )
+    /* It stands for an entry as a name does, and binds nothing. */
+    | Wild
+    | EmptyHole
+    | MultiHole(_) => true
     | LabelLit(_)
     | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | Wild
     | Atom(_)
     | ListLit(_)
     | Cons(_, _)

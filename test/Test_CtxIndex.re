@@ -360,7 +360,7 @@ let gen_step: QCheck.Gen.t((string, Ctx.t => (Ctx.t, list(Ctx.entry)))) =
               (ctx: Ctx.t) => {
                 let onto = extend_all(Ctx.empty, onto);
                 (
-                  Ctx.retail(~from=ctx, ~onto, extend_all(ctx, es))
+                  Ctx.retail(~from=ctx, ~onto, (), extend_all(ctx, es))
                   |> Option.value_exn,
                   List.rev(es) @ onto.entries,
                 );
