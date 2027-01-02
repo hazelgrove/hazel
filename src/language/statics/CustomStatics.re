@@ -189,31 +189,40 @@ let labels_to_info_map =
       module S: ExpressionStatics,
       ~ctx: Ctx.t,
       ~expected_labels: option(list(string))=?,
+      ~select=false,
       labs: list(Exp.t),
       m: Map.t,
     )
     : (list(option(string)), Map.t) => {
-  List.fold(
+  let (labels, m) =
+    map_m(analyze_label_to_info_map((module S), ~ctx), labs, m);
+  let repeated = TupleEntry.is_repeated_name(() => List.filter_opt(labels));
+  map_m2(
+    (lab, label, m) =>
+      switch (label, expected_labels) {
+      | (Some(name), Some(expected))
+          when !List.mem(expected, name, ~equal=String.equal) =>
+        /* A missing field has no inferred label. Keep repeated selections
+           for LabelOperations.type_ to close both slots, even if a hole
+           that could have supplied the field has just closed. */
+        (
+          Option.some_if(select && repeated(name), name),
+          append_mark_exp(m, lab, [InvalidLabel(name, expected)]),
+        )
+      | (Some(name), _) when select && repeated(name) => (
+          label,
+          append_mark_exp(
+            m,
+            lab,
+            [DuplicateLabel(name, Label(name) |> Typ.temp)],
+          ),
+        )
+      | (Some(_), _)
+      | (None, _) => (label, m)
+      },
     labs,
-    ~init=([], m),
-    ~f=((labels: list(option(string)), m: Map.t), label) => {
-      let (lab_name, m) =
-        analyze_label_to_info_map((module S), ~ctx, label, m);
-      /* If expected_labels provided and this label isn't in the set,
-         mark it InvalidLabel and suppress the label name */
-      let (lab_name, m) =
-        switch (lab_name, expected_labels) {
-        | (Some(name), Some(expected))
-            when !List.mem(expected, name, ~equal=String.equal) => (
-            None,
-            append_mark_exp(m, label, [InvalidLabel(name, expected)]),
-          )
-        | (Some(_), Some(_))
-        | (Some(_), None)
-        | (None, Some(_) | None) => (lab_name, m)
-        };
-      (labels @ [lab_name], m);
-    },
+    labels,
+    m,
   );
 };
 
@@ -274,25 +283,31 @@ let add_builtin_ap =
   );
 };
 
+let should_wrap_label = arg =>
+  is_malformed_label(arg) && !Exp.is_deferral(arg);
+
 /* The arguments' elaborations, given the arguments, those after the first
    being labels. A malformed label stays malformed: elaborating it can drop
    what is around the `a` of (`a`), and evaluating it does, after which the
    builtin would use a label that statics marked as a bad one. The `_` of a
    partial application is filled later, so it stays. */
 let keep_malformed_labels =
-    (args: list(Exp.t), elabs: list(Exp.t)): list(Exp.t) =>
+    (~receiver=Fn.id, args: list(Exp.t), elabs: list(Exp.t)): list(Exp.t) =>
   List.mapi(List.zip_exn(args, elabs), ~f=(i, (arg, elab)) =>
-    i > 0 && is_malformed_label(arg) && !Exp.is_deferral(arg)
-      ? IdTagged.fresh_deterministic(
-          Exp.rep_id(elab),
-          MultiHole([Exp(elab)]): Exp.term,
-        )
-      : elab
+    i == 0
+      ? receiver(elab)
+      : should_wrap_label(arg)
+          ? IdTagged.fresh_deterministic(
+              Exp.rep_id(elab),
+              MultiHole([Exp(elab)]): Exp.term,
+            )
+          : elab
   );
 
 /* The same for a full application's argument, a tuple */
 let keep_malformed_labels_in =
-    (args: list(Exp.t), arg_info: Info.exp, m: Map.t): (Info.exp, Map.t) => {
+    (~receiver=?, args: list(Exp.t), arg_info: Info.exp, m: Map.t)
+    : (Info.exp, Map.t) => {
   let keep = (elab: Exp.t): Exp.t =>
     switch (LabeledTupleStaticsHelpers.literal_entries(elab)) {
     | Some(entries) => {
@@ -301,7 +316,11 @@ let keep_malformed_labels_in =
           Tuple(
             TupleEntry.with_values(
               entries,
-              keep_malformed_labels(args, positional_arguments(entries)),
+              keep_malformed_labels(
+                ~receiver?,
+                args,
+                positional_arguments(entries),
+              ),
             ),
           ),
       }
@@ -317,30 +336,34 @@ let keep_malformed_labels_in =
   );
 };
 
-/* The type of an argument tuple, given its entries' values and their types. They
-   are written without labels, so they have none, as in any tuple. */
-let type_of_arguments = (ctx, arguments: list((Exp.t, Typ.t))): Typ.t =>
-  Prod(
-    List.map(arguments, ~f=((e, ty)) =>
-      LabeledTupleStaticsHelpers.type_of_unlabeled(ctx, e, ty)
-    ),
-  )
-  |> Typ.temp;
-
-/* A builtin reads its argument tuple's type and marks its own way. The rest of
-   the tuple's info stands as the tuple rule made it. */
-let retype_argument =
-    (arg_info: Info.exp, ~elab_syn_ty: Typ.t, ~syn_ty: Typ.t, m: Map.t) =>
+/* The tuple rule already knows the written labels, including repeated
+   names and explicit nonlabels. Only a malformed argument replaced with
+   a MultiHole by keep_malformed_labels changes type. */
+let retype_argument = (arg_info: Info.exp, labs, m: Map.t) => {
+  let retype = (ty: Typ.t) =>
+    switch (ty.term) {
+    | Prod([first, ...rest]) =>
+      let fields =
+        List.map2_exn(rest, labs, ~f=(entry, lab) =>
+          should_wrap_label(lab)
+            ? Typ.closed_if(true, TupleEntry.map(_ => unknown, entry))
+            : entry
+        );
+      Typ.temp(Prod([first, ...fields]));
+    /* Only the argument tuple has positions to update. */
+    | _ => ty
+    };
   Map.replace_exp(
     Exp.rep_id(arg_info.user_term),
     {
       ...arg_info,
-      elab_syn_ty,
-      syn_ty,
+      elab_syn_ty: retype(arg_info.elab_syn_ty),
+      syn_ty: retype(arg_info.syn_ty),
       marks: [],
     },
     m,
   );
+};
 
 // Common fallback for invalid arguments
 let invalid_args_fallback =
@@ -407,8 +430,7 @@ let handle_tuple_operation =
       ~fn_info: Info.exp,
       ~ctx: Ctx.t,
       ~compute_result_type,
-      /* Marks on the label arguments beyond each one's own */
-      ~mark_labels=(_, _, m) => m,
+      ~select=false,
       m: Map.t,
       arg: Exp.t,
     ) => {
@@ -420,34 +442,54 @@ let handle_tuple_operation =
       /* All source tuple nodes get their infos here. What follows reads them,
          and rewrites those of the tuple and the labels. */
       let (arg_info, _, m) = uexp_to_info_map(~ctx, ~ana=syn, arg, m);
-      let (arg_info, m) =
-        keep_malformed_labels_in([tup, ...labs], arg_info, m);
       let (labeled_tup_info: option(tuple_type), tup_info, m: Map.t) =
         analyze_tuple_argument((module S), ~ctx, m, tup);
 
       let expected_labels = Option.bind(labeled_tup_info, ~f=extract_labels);
       let (labels, m) =
-        labels_to_info_map((module S), ~ctx, ~expected_labels?, labs, m);
-      let m = mark_labels(labs, labels, m);
-
-      let args_typ =
-        type_of_arguments(
-          ctx,
-          [
-            (tup, tup_info.elab_syn_ty),
-            ...List.map(labs, ~f=lab => (lab, unknown)),
-          ],
+        labels_to_info_map(
+          (module S),
+          ~ctx,
+          ~expected_labels?,
+          ~select,
+          labs,
+          m,
         );
-
-      let m =
-        retype_argument(arg_info, ~elab_syn_ty=args_typ, ~syn_ty=args_typ, m);
+      /* An editable slot can still supply a requested field. Rechecking
+         the elaborated tuple alone would close the slot and change the
+         result of selecting or omitting that field. */
+      let open_field =
+        Option.is_none(expected_labels)
+        && Option.exists(labeled_tup_info, ~f=entries =>
+             List.exists(List.filter_opt(labels), ~f=name =>
+               Option.is_none(TupleEntry.find(name, entries))
+             )
+           );
+      let receiver = d =>
+        switch (Exp.strip_wrappers(d).term) {
+        | Asc(_) => d
+        /* Only an ascription already records the receiver type. */
+        | _ when open_field =>
+          IdTagged.elab_ascription(
+            d,
+            Asc(
+              d,
+              embedded_typ(ctx, tup_info.elab_syn_ty) |> Typ.all_ids_temp,
+            ): Exp.term,
+          )
+        | _ => d
+        };
+      let (arg_info, m) =
+        keep_malformed_labels_in(~receiver, [tup, ...labs], arg_info, m);
+      let m = retype_argument(arg_info, labs, m);
 
       add_builtin_ap(
         (module S),
         ~annotation,
         ~fn_info,
         ~arg_info,
-        ~elab_syn_ty=compute_result_type(labeled_tup_info, labels, ~labs),
+        ~elab_syn_ty=
+          compute_result_type(labeled_tup_info, labels, ~labs, ~open_field),
         ~marks=[],
         m,
       );
@@ -488,33 +530,12 @@ let project_labels_statics =
     ~fn_info,
     ~ctx,
     ~compute_result_type=
-      (labeled_tup_info, labels, ~labs as _) =>
+      (labeled_tup_info, labels, ~labs as _, ~open_field as _) =>
         LabelOperations.(
           type_(project(~field=field_type(labeled_tup_info), labels))
         ),
     m,
     arg,
-  );
-};
-
-/* A repeated label gives select_labels a tuple with that label twice, which is
-   marked as a written one is, each time it is there, and counts as none, as in a
-   written one (LabelOperations) */
-let mark_duplicate_labels =
-    (labs: list(Exp.t), labels: list(option(string)), m: Map.t): Map.t => {
-  let is_repeated =
-    TupleEntry.is_repeated_name(() => List.filter_opt(labels));
-  List.fold2_exn(labs, labels, ~init=m, ~f=(m, lab, label) =>
-    switch (label) {
-    | Some(name) when is_repeated(name) =>
-      append_mark_exp(
-        m,
-        lab,
-        [DuplicateLabel(name, Label(name) |> Typ.temp)],
-      )
-    | Some(_)
-    | None => m
-    }
   );
 };
 
@@ -533,11 +554,11 @@ let select_labels_statics =
     ~fn_info,
     ~ctx,
     ~compute_result_type=
-      (labeled_tup_info, labels, ~labs as _) =>
+      (labeled_tup_info, labels, ~labs as _, ~open_field as _) =>
         LabelOperations.(
           type_(select(~field=field_type(labeled_tup_info), labels))
         ),
-    ~mark_labels=mark_duplicate_labels,
+    ~select=true,
     m,
     arg,
   );
@@ -566,19 +587,14 @@ let omit_labels_statics =
     ~fn_info,
     ~ctx,
     ~compute_result_type=
-      (labeled_tup_info, labels, ~labs) => {
+      (labeled_tup_info, labels, ~labs, ~open_field) => {
         let labels_to_drop = List.filter_opt(labels);
         switch (labeled_tup_info) {
         | None => unknown
         /* A hole may be filled with any of the tuple's labels. */
         | Some(_) when List.exists(labs, ~f=is_label_hole) => unknown
         /* An open entry may be the one to drop */
-        | Some(labeled_tup_info)
-            when
-              List.exists(labeled_tup_info, ~f=Typ.is_open_entry)
-              && List.exists(labels_to_drop, ~f=label =>
-                   Option.is_none(TupleEntry.find(label, labeled_tup_info))
-                 ) => unknown
+        | Some(_) when open_field => unknown
         | Some(labeled_tup_info) =>
           LabelOperations.(type_(omit(labels_to_drop, labeled_tup_info)))
         };
@@ -604,7 +620,7 @@ let group_by_label_statics =
       let (arg_info, _, m) = uexp_to_info_map(~ctx, ~ana=syn, arg, m);
       let (arg_info, m) =
         keep_malformed_labels_in([table, pivot_label], arg_info, m);
-      let (row_info: option(tuple_type), table_info, m) =
+      let (row_info: option(tuple_type), _, m) =
         analyze_table_argument((module S), ~ctx, m, table);
 
       let expected_labels = Option.bind(row_info, ~f=extract_labels);
@@ -619,21 +635,7 @@ let group_by_label_statics =
         | (None, Some(_) | None) => m
         };
 
-      let m =
-        retype_argument(
-          arg_info,
-          ~elab_syn_ty=
-            type_of_arguments(
-              ctx,
-              [(table, table_info.elab_syn_ty), (pivot_label, unknown)],
-            ),
-          ~syn_ty=
-            type_of_arguments(
-              ctx,
-              [(table, table_info.syn_ty), (pivot_label, unknown)],
-            ),
-          m,
-        );
+      let m = retype_argument(arg_info, [pivot_label], m);
 
       let pivot_type =
         Option.map2(row_info, label, ~f=(entries: tuple_type, label: string) =>

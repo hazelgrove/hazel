@@ -137,8 +137,9 @@ let has_label_call = (~satisfying=_ => true, info_map, exp) => {
     switch (e.term) {
     | Ap(_, fn, _)
     | DeferredAp(fn, _) => found := found^ || reads_labels(e, fn)
-    /* The exception covers just these two call forms. For every other
-       expression, continue visits any such calls in its children. */
+    /* Only Ap and DeferredAp dispatch to custom statics in Statics.
+       A reference or a type application alone reads no labels. In every
+       form, continue still checks the children for nested calls. */
     | _ => ()
     };
     continue(e);
@@ -855,9 +856,8 @@ let check_elaboration_has_type = (exp: Language.Exp.t): unit =>
     check_elaboration_preserves_type(~exactly=true, exp),
   );
 
-/* Statics says more of these calls than of their elaborations. The first is so
-   on dev too: a slot that closes can no longer be the one of the label. In the
-   others the check that a module goes through `?` stands around the tuple of
+/* Statics says more of these calls than of their elaborations. The
+   check that a module goes through `?` stands around the tuple of
    arguments, where the builtin does not see the label. Remove
    loses_label_information from the law on whole programs once this row fails. */
 let label_builtins_lose_their_type =
@@ -867,7 +867,6 @@ let label_builtins_lose_their_type =
     () =>
     List.iter(
       [
-        ("select_labels((?, 1), `x`)", "(x=?)"),
         ("select_labels((a={let x=1}, b=2), `b`)", "(b=Int)"),
         ("omit_labels((a={let x=1}, b=2), `a`)", "(b=Int)"),
       ],
@@ -1224,6 +1223,26 @@ f|},
       )
     ),
     label_builtins_lose_their_type,
+    Alcotest.test_case(
+      "Label calls keep written argument labels and closed duplicate slots",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "omit_labels(x=(), ?)",
+          "group_by_label(rows=[], pivot=1)",
+          "select_labels(((), ?), `x`, `x`)",
+          "select_labels((?, 1), `x`)",
+          "select_labels(((), ?), `y`, `x`)",
+          "omit_labels(((), ?), `x`)",
+        ],
+        ~f=src => {
+          let exp = parse_exp(src);
+          check_elaboration_has_type(exp);
+          check_subexp_synthesis_agrees(exp);
+        },
+      )
+    ),
     Alcotest.test_case(
       "A local function with a builtin name gets no exception",
       `Quick,
