@@ -92,7 +92,8 @@ let cells_that_go = {
                 );
               };
               let ran = in_flight();
-              act(page, action);
+              Test_HazelDB.commit(() => apply_one(page, action));
+              settle(page);
               check(bool, "some ran", false, List.is_empty(gone(ran)));
               check(list(string), "none does now", [], gone(in_flight()));
             });
@@ -105,8 +106,20 @@ let cells_that_go = {
 let tests = (
   "Undo during a run",
   [
-    test_case(
-      "Revert after an unreadable import can finish the run", `Quick, () =>
+    /* An unreadable import is rejected without crashing or cancelling the run. */
+    test_case("An unreadable import leaves the run alone", `Quick, () =>
+      with_page((page, ~run as _, ~finish) => {
+        type_(page, "1 + 1");
+        refresh(page);
+        let in_flight = () => Option.is_some(WorkerClient.latest_request^);
+        check(bool, "in flight before", true, in_flight());
+        act(page, Globals(FinishImportAll(Some("("))));
+        check(bool, "in flight after", true, in_flight());
+        finish();
+        check_shown("finished", ("1 + 1", "2"), page);
+      })
+    ),
+    test_case("Revert after an error screen can finish the run", `Quick, () =>
       with_page((page, ~run as _, ~finish) => {
         type_(page, "1 + 1");
         refresh(page);
@@ -114,10 +127,10 @@ let tests = (
         check(bool, "in flight before", true, in_flight());
         let on_error_screen = action =>
           switch (apply_one(page, action)) {
-          | () => fail("expected the import error screen")
+          | () => fail("expected the error screen")
           | exception (Crashed(_)) => ()
           };
-        on_error_screen(Globals(FinishImportAll(Some("("))));
+        CrashHandling.current_exception := Some(Update("boom"));
         check(bool, "in flight after", true, in_flight());
         complete(page);
         on_error_screen(Queue.dequeue_exn(page.scheduled));

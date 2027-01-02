@@ -30,7 +30,7 @@ of the Recursive Fibonacci exercise, and "stale" no longer decodes as a zipper.
   $ node -e 'const fs = require("fs");
   > fs.writeFileSync("submission.json", JSON.stringify({
   >   settings: "", explainThisModel: "", scratch: "", tutorial: "",
-  >   documentation: "", log: "",
+  >   documentation: "", configuration: "", log: "",
   >   exercise: fs.readFileSync("exercise.sexp", "utf8") }))'
   $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-json submission.json >grades.json 2>notes
   $ node -e 'JSON.parse(require("fs").readFileSync("grades.json", "utf8"))'

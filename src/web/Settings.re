@@ -190,11 +190,16 @@ module Store = {
       };
 
     let key = Store.Settings;
+    let contents = Store.Preference;
     let default = () => Model.init;
   });
 
   /* An unreadable import must leave the user's current preferences intact. */
-  let import = data => save(deserialize(data, reject));
+  let import = data =>
+    switch (Store.sexp(key_string, t_of_sexp, data)) {
+    | Ok(settings) => save(settings)
+    | Error(_) => reject()
+    };
   let export = () => serialize(load());
 };
 

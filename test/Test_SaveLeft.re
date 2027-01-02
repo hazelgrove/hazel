@@ -9,14 +9,8 @@ module H = Virtual_dom_test_helpers.Node_helpers;
 let with_clean_store = TestStore.with_clean_store;
 
 let run = (m: History.Model.t, action: Page.Update.t): History.Model.t =>
-  History.Update.update(
-    ~import_log=_ => (),
-    ~get_log_and=_ => (),
-    ~schedule_action=_ => (),
-    action,
-    m,
-  ).
-    model;
+  Test_HazelDB.update(History.Update.update, action, m);
+
 let run_all = (m, actions) => List.fold(actions, ~init=m, ~f=run);
 
 /* As on a page load: the slide each mode opens at first, unless stored. */
@@ -926,6 +920,13 @@ module Law = {
       ~shrink=QCheck.Shrink.list,
       oneof_weighted([
         (2, redo_elsewhere),
+        (
+          1,
+          map(
+            rest => [GoToMode(Tutorial), Undo, Redo, ...rest],
+            list_size(int_bound(4), step),
+          ),
+        ),
         (1, list_size(int_range(1, 25), step)),
       ]),
     );
@@ -1171,20 +1172,109 @@ module Law = {
     );
   };
 
-  let holds = steps => {
-    let _: t =
-      List.fold(
-        steps,
-        ~init=start(),
-        ~f=(t, step) => {
-          let t = take(t, step);
-          check(t);
-          t;
-        },
+  let label = place =>
+    switch (place) {
+    | Slide(prefix, name) => (
+        String.equal(prefix, "scratch") ? "Scratch" : "Documentation",
+        name,
+      )
+    | Lesson(i) => (
+        "Tutorial",
+        Util.Id.to_string(List.nth_exn(TutorialSettings.lessons, i).id),
+      )
+    | Exercise(i) => (
+        "Exercises",
+        Util.Id.to_string(
+          Exercise.id_of(List.nth_exn(ExerciseSettings.exercises, i)),
+        ),
+      )
+    };
+
+  /* Each logged action in the exported log sits under the section for the
+     work seen on screen, with no empty or consecutive duplicate sections. */
+  let sections_match = (~flush: Test_HazelDB.flush, places) => {
+    let log = ref("");
+    Log.get_and(text => log := text);
+    flush();
+    let expected = List.map(places, ~f=label);
+    let actual =
+      switch (Sexplib.Sexp.of_string(log^)) {
+      | List(items) =>
+        let current = ref(None);
+        let had_action = ref(false);
+        let assigned =
+          List.filter_map(items, ~f=(item: Sexplib.Sexp.t) =>
+            switch (item) {
+            | List([
+                Atom("Section"),
+                List([Atom("build"), Atom(build)]),
+                List([Atom("mode"), Atom(mode)]),
+                List([Atom("assignment"), List([Atom(id)])]),
+              ])
+                when String.equal(build, BuildMeta.label) =>
+              let next = (mode, id);
+              if (Option.is_some(current^) && ! had_action^) {
+                QCheck.Test.fail_reportf("empty section in %s", log^);
+              };
+              if (Option.equal(Poly.equal, current^, Some(next))) {
+                QCheck.Test.fail_reportf(
+                  "duplicate consecutive section in %s",
+                  log^,
+                );
+              };
+              current := Some(next);
+              had_action := false;
+              None;
+            /* The wire format allows only headers and actions. Every
+               other S-expression must pass the action decoder. */
+            | _ =>
+              ignore(Log.Entry.t_of_sexp(item));
+              had_action := true;
+              switch (current^) {
+              | Some(section) => Some(section)
+              | None =>
+                QCheck.Test.fail_reportf("action before section in %s", log^)
+              };
+            }
+          );
+        if (Option.is_some(current^) && ! had_action^) {
+          QCheck.Test.fail_reportf("trailing empty section in %s", log^);
+        };
+        assigned;
+      | Atom(_) => QCheck.Test.fail_reportf("non-list log %s", log^)
+      };
+    if (!Poly.equal(expected, actual)) {
+      QCheck.Test.fail_reportf(
+        "sections_match: expected %s, got %s\nexported: %s",
+        QCheck.Print.list(
+          QCheck.Print.pair(QCheck.Print.string, QCheck.Print.string),
+          expected,
+        ),
+        QCheck.Print.list(
+          QCheck.Print.pair(QCheck.Print.string, QCheck.Print.string),
+          actual,
+        ),
+        log^,
       );
-    HazelDB.kv_clear();
-    true;
+    };
   };
+
+  let holds = steps =>
+    Test_HazelDB.with_transactions((~flush, ~get as _) => {
+      let (_, places) =
+        List.fold_map(
+          steps,
+          ~init=start(),
+          ~f=(t, step) => {
+            let t = take(t, step);
+            check(t);
+            Log.update(Globals(Undo), Updated.return(t.page));
+            (t, fst(on_screen(t.page)));
+          },
+        );
+      sections_match(~flush, places);
+      true;
+    });
 
   let tests =
     QuickAndSlow.law(

@@ -104,7 +104,8 @@ module Action = {
     | NextLog
     | SkipLog
     | ToggleReplay
-    | ClearLog;
+    | ClearLog
+    | LogCleared;
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =

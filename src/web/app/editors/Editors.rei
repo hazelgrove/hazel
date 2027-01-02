@@ -21,7 +21,6 @@ module StoreMode: {
   let key_string: string;
   let default: unit => Model.mode;
   let serialize: t => string;
-  let deserialize: (string, t) => t;
   let save: t => unit;
   let load: unit => t;
 };

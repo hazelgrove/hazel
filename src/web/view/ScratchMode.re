@@ -122,20 +122,34 @@ module Persist = {
   let meta_key = (prefix: string): string => prefix ++ ":_meta";
   let slide_key = (prefix: string, name: string): string =>
     prefix ++ ":" ++ name;
+  let agent_suffix = ":agent";
   let agent_key = (prefix: string, name: string): string =>
-    prefix ++ ":" ++ name ++ ":agent";
+    slide_key(prefix, name) ++ agent_suffix;
+  let is_slide_name = name => !String.is_suffix(name, ~suffix=agent_suffix);
 
   /* Whether a slide newly called `name` would write over nothing of the slides
      `names`. Distinct names are not enough: "_meta" is the roster's key, and
      "A:agent" that of A's conversation. No new name ends ":agent", with a
      slide "A" or without one: undo can bring "A" back, and its conversation,
      unchanged, would not be written again. Every new name is to pass this. */
+  let slide_keys = (prefix, name) => [
+    slide_key(prefix, name),
+    agent_key(prefix, name),
+  ];
+  let deck_keys = (prefix, names) => [
+    meta_key(prefix),
+    ...List.concat_map(names, ~f=slide_keys(prefix)),
+  ];
+
   let keys_are_free =
       (prefix: string, ~names: list(string), name: string): bool => {
-    let keys = name => [slide_key(prefix, name), agent_key(prefix, name)];
-    let used = [meta_key(prefix), ...List.concat_map(names, ~f=keys)];
-    !String.is_suffix(name, ~suffix=":agent")
-    && !List.exists(keys(name), ~f=List.mem(used, ~equal=String.equal));
+    let used = deck_keys(prefix, names);
+    is_slide_name(name)
+    && !
+         List.exists(
+           slide_keys(prefix, name),
+           ~f=List.mem(used, ~equal=String.equal),
+         );
   };
 
   let save_meta = (prefix: string, m: slide_meta): unit => {
@@ -144,13 +158,68 @@ module Persist = {
     HazelDB.kv_save(key, serialized);
   };
 
-  let load_meta = (prefix: string): option(slide_meta) =>
-    switch (HazelDB.kv_get(meta_key(prefix))) {
-    | Some(data) =>
-      try(Some(data |> Sexplib.Sexp.of_string |> slide_meta_of_sexp)) {
-      | _ => None
+  let check_names = (prefix, names) => {
+    if (List.is_empty(names)) {
+      failwith("Empty slide list");
+    };
+    /* Even a lone name can overwrite a stored chat on the next save. */
+    if (!List.for_all(names, ~f=is_slide_name)) {
+      failwith("Reserved chat key");
+    };
+    if (List.contains_dup(deck_keys(prefix, names), ~compare=String.compare)) {
+      failwith("Conflicting slide keys");
+    };
+  };
+
+  let select = (prefix, { current, names }: slide_meta): slide_meta => {
+    let current =
+      Store.selected(meta_key(prefix), current, names)
+      |> Option.value_map(~default=0, ~f=fst);
+    {
+      current,
+      names,
+    };
+  };
+
+  let load_meta = prefix =>
+    Store.read(
+      ~contents=Work,
+      meta_key(prefix),
+      sexp => {
+        let meta = slide_meta_of_sexp(sexp);
+        check_names(prefix, meta.names);
+        select(prefix, meta);
+      },
+    );
+
+  /* A lost roster needn't orphan slides. A chat may be the only saved
+     part of an untouched slide. Only scan for names without a roster:
+     deleted slides can still have keys for undo. */
+  let recover_names = (prefix, defaults) => {
+    let names =
+      HazelDB.kv_keys()
+      |> List.filter_map(~f=key =>
+           String.chop_prefix(key, ~prefix=slide_key(prefix, ""))
+           |> Option.map(~f=name =>
+                Option.value(
+                  String.chop_suffix(name, ~suffix=agent_suffix),
+                  ~default=name,
+                )
+              )
+         );
+    List.stable_dedup(names, ~compare=String.compare)
+    |> List.filter(~f=keys_are_free(prefix, ~names=defaults));
+  };
+
+  let roster = (prefix, ~default_current, ~default_names) =>
+    switch (load_meta(prefix)) {
+    | Some({ current, names }) => (current, names)
+    | None =>
+      switch (recover_names(prefix, default_names)) {
+      | [] when List.is_empty(default_names) => (0, ["Scratchpad 1"])
+      | [] => (default_current, default_names)
+      | [_, ..._] as recovered => (0, recovered @ default_names)
       }
-    | None => None
     };
 
   let save_slide_kind =
@@ -161,29 +230,23 @@ module Persist = {
     HazelDB.kv_save(key, serialized);
   };
 
-  /* Load a slide blob. Tries the new schema first; on parse failure,
-     falls back to legacy CellEditor-only blobs and wraps them as a Code kind. */
-  let load_slide_kind =
-      (prefix: string, name: string): option(Scratchpad.kind_persistent) =>
-    switch (HazelDB.kv_get(slide_key(prefix, name))) {
-    | None => None
-    | Some(data) =>
-      let sexp = Sexplib.Sexp.of_string(data);
-      switch (Scratchpad.kind_persistent_of_sexp(sexp)) {
-      | k => Some(k)
-      | exception _ =>
-        switch (CellEditor.Model.persistent_of_sexp(sexp)) {
-        | e =>
-          Some(
-            Scratchpad.CodePersist({
-              editor: Some(e),
-              agent: Agent.Persistent.persist(Agent.Utils.init()),
-            }),
-          )
-        | exception _ => None
-        }
-      };
-    };
+  /* The conversation lives solely under the :agent key. */
+  let save_editor = (prefix, name, editor) =>
+    save_slide_kind(
+      prefix,
+      name,
+      CodePersist({
+        editor,
+        agent: Agent.Persistent.persist(Agent.Utils.init()),
+      }),
+    );
+
+  let load_slide_kind = (prefix, name) =>
+    Store.read(
+      ~contents=Work,
+      slide_key(prefix, name),
+      Scratchpad.kind_persistent_of_sexp,
+    );
 
   let save_agent =
       (prefix: string, name: string, agent: Agent.Persistent.t): unit => {
@@ -194,13 +257,11 @@ module Persist = {
   };
 
   let load_agent = (prefix: string, name: string): option(Agent.Persistent.t) =>
-    switch (HazelDB.kv_get(agent_key(prefix, name))) {
-    | Some(data) =>
-      try(Some(data |> Sexplib.Sexp.of_string |> Agent.Persistent.t_of_sexp)) {
-      | _ => None
-      }
-    | None => None
-    };
+    Store.read(
+      ~contents=Work,
+      agent_key(prefix, name),
+      Agent.Persistent.t_of_sexp,
+    );
 
   /* Change-gate for agent saves: serializing a long conversation on
      every editor autosave is the expensive part, so skip when the agent
@@ -211,24 +272,16 @@ module Persist = {
   let last_agent_save_ts: Hashtbl.t(string, float) =
     Hashtbl.create(~size=8, (module String));
 
+  let forget_saved_agent = key => {
+    Hashtbl.remove(last_saved_agent, key);
+    Hashtbl.remove(last_agent_save_ts, key);
+  };
+
   let save_slide = (~autosave: bool, prefix: string, sp: Scratchpad.t): unit =>
     switch (sp.dormant, sp.kind) {
     | (true, _) => () /* never write a placeholder over the stored slide */
     | (false, Code({ editor, agent })) =>
-      switch (CellEditor.Model.persist(editor)) {
-      | e =>
-        /* The slide blob carries the editor only; the conversation
-           lives solely under the :agent key (it used to be embedded
-           here TOO, doubling every write and boot deserialization). */
-        save_slide_kind(
-          prefix,
-          sp.name,
-          CodePersist({
-            editor: Some(e),
-            agent: Agent.Persistent.persist(Agent.Utils.init()),
-          }),
-        )
-      };
+      save_editor(prefix, sp.name, Some(CellEditor.Model.persist(editor)));
       let agent_key_str = slide_key(prefix, sp.name);
       /* the agent model changes on every streamed chunk, so a physical
          equality gate saved (and serialized, several MB) many times a
@@ -268,8 +321,7 @@ module Persist = {
            hidden. Whatever it holds then has to be saved, also what was in the
            store before, or a reload would bring the journaled one back. */
         if (HazelDB.journaling^) {
-          Hashtbl.remove(last_saved_agent, agent_key_str);
-          Hashtbl.remove(last_agent_save_ts, agent_key_str);
+          forget_saved_agent(agent_key_str);
         } else {
           Hashtbl.set(last_saved_agent, ~key=agent_key_str, ~data=agent);
           Hashtbl.set(last_agent_save_ts, ~key=agent_key_str, ~data=now);
@@ -315,66 +367,60 @@ module Persist = {
     };
   };
 
-  let load_scratchpad =
-      (~settings, prefix: string, name: string): Scratchpad.t => {
-    switch (load_slide_kind(prefix, name)) {
-    | Some(CodePersist({ editor: e, agent })) =>
-      let agent = Option.value(load_agent(prefix, name), ~default=agent);
-      Scratchpad.{
-        name,
-        kind:
+  /* Export and lazy hydration read exactly the same pair of keys. An
+     untouched slide has no editor, so its name determines its built-in
+     source and whether it is a derivation. */
+  let load_persistent = (prefix, name): Scratchpad.persistent => {
+    let code = (editor, fallback) =>
+      Scratchpad.CodePersist({
+        editor,
+        agent:
+          Option.value_or_thunk(load_agent(prefix, name), ~default=fallback),
+      });
+    let kind =
+      switch (load_slide_kind(prefix, name)) {
+      | Some(DrvPersist(_) as kind) => kind
+      | Some(CodePersist({ editor, agent })) => code(editor, () => agent)
+      | None => code(None, () => Agent.Persistent.persist(Agent.Utils.init()))
+      };
+    {
+      name,
+      kind,
+    };
+  };
+
+  let load_scratchpad = (~settings, prefix, name): Scratchpad.t => {
+    let kind: Scratchpad.kind =
+      switch (load_persistent(prefix, name).kind) {
+      | CodePersist({ editor, agent }) =>
+        switch (editor, Init.find_documentation_drv_spec(name)) {
+        | (None, Some(spec)) =>
+          Scratchpad.mk_drv(~settings, name, spec).kind
+        /* An edited code slide always supplies its own source. */
+        | (editor, _) =>
           Code({
             editor:
-              (
-                switch (e) {
-                | Some(e) => e
-                | None => Init.default_documentation_slide_name(name)
-                }
+              Option.value_or_thunk(editor, ~default=() =>
+                Init.default_documentation_slide_name(name)
               )
               |> CellEditor.Model.unpersist(~settings),
             agent: Agent.Persistent.unpersist(agent),
-          }),
-        dormant: false,
-      };
-    | Some(DrvPersist(p)) =>
-      Scratchpad.{
-        name,
-        kind:
-          Drv(
-            DerivationExerciseMode.Model.unpersist(
-              ~settings,
-              ~instructor_mode=false,
-              p,
-              DerivationExercise.blank_spec(~title=name, ~module_name=name),
-            ),
+          })
+        }
+      | DrvPersist(p) =>
+        Drv(
+          DerivationExerciseMode.Model.unpersist(
+            ~settings,
+            ~instructor_mode=false,
+            p,
+            DerivationExercise.blank_spec(~title=name, ~module_name=name),
           ),
-        dormant: false,
-      }
-    | None =>
-      /* No persisted data for this slide. If the name matches a Drv
-         documentation slide, seed it as a derivation scratchpad from the
-         registered spec. Otherwise fall back to a code slide (either the
-         named documentation slide, or an empty code scratchpad). */
-      switch (Init.find_documentation_drv_spec(name)) {
-      | Some(spec) => Scratchpad.mk_drv(~settings, name, spec)
-      | None =>
-        let agent =
-          switch (load_agent(prefix, name)) {
-          | Some(p) => Agent.Persistent.unpersist(p)
-          | None => Agent.Utils.init()
-          };
-        Scratchpad.{
-          name,
-          kind:
-            Code({
-              editor:
-                Init.default_documentation_slide_name(name)
-                |> CellEditor.Model.unpersist(~settings),
-              agent,
-            }),
-          dormant: false,
-        };
-      }
+        )
+      };
+    {
+      name,
+      kind,
+      dormant: false,
     };
   };
 
@@ -386,11 +432,7 @@ module Persist = {
         ~default_current: int,
       )
       : Model.t => {
-    let (current, names) =
-      switch (load_meta(prefix)) {
-      | Some(meta) => (meta.current, meta.names)
-      | None => (default_current, default_names)
-      };
+    let (current, names) = roster(prefix, ~default_current, ~default_names);
     Model.{
       current,
       scratchpads:
@@ -427,93 +469,48 @@ module Persist = {
   let export_all =
       (prefix: string, ~default_names: list(string), ~default_current: int)
       : string => {
-    let (current, names) =
-      switch (load_meta(prefix)) {
-      | Some(meta) => (meta.current, meta.names)
-      | None => (default_current, default_names)
-      };
-    let scratchpads: list(Scratchpad.persistent) =
-      List.map(
-        ~f=
-          name =>
-            switch (load_slide_kind(prefix, name)) {
-            | Some(CodePersist({ editor, agent })) =>
-              let agent =
-                Option.value(load_agent(prefix, name), ~default=agent);
-              Scratchpad.{
-                name,
-                kind:
-                  CodePersist({
-                    editor,
-                    agent,
-                  }),
-              };
-            | Some(DrvPersist(_) as k) =>
-              Scratchpad.{
-                name,
-                kind: k,
-              }
-            | None =>
-              let agent =
-                switch (load_agent(prefix, name)) {
-                | Some(a) => a
-                | None => Agent.Persistent.persist(Agent.Utils.init())
-                };
-              Scratchpad.{
-                name,
-                kind:
-                  CodePersist({
-                    editor: None,
-                    agent,
-                  }),
-              };
-            },
-        names,
-      );
+    let (current, names) = roster(prefix, ~default_current, ~default_names);
+    let scratchpads = List.map(names, ~f=load_persistent(prefix));
     let persistent: Model.persistent = (current, scratchpads);
     persistent |> Model.sexp_of_persistent |> Sexplib.Sexp.to_string;
   };
 
-  /* Deserialize monolithic export format and distribute to per-slide keys. */
-  let import_all = (prefix: string, data: string): unit =>
-    try({
-      let persistent: Model.persistent =
-        data |> Sexplib.Sexp.of_string |> Model.persistent_of_sexp;
-      let (current, scratchpads) = persistent;
-      let names =
-        List.map(~f=(sp: Scratchpad.persistent) => sp.name, scratchpads);
-      save_meta(
-        prefix,
-        {
-          current,
-          names,
-        },
-      );
-      List.iter(
-        ~f=
-          (sp: Scratchpad.persistent) =>
-            switch (sp.kind) {
-            | CodePersist({ editor, agent }) =>
-              switch (editor) {
-              | Some(_) =>
-                save_slide_kind(
-                  prefix,
-                  sp.name,
-                  CodePersist({
-                    editor,
-                    agent,
-                  }),
-                )
-              | None => ()
-              };
-              save_agent(prefix, sp.name, agent);
-            | DrvPersist(_) as k => save_slide_kind(prefix, sp.name, k)
-            },
-        scratchpads,
-      );
-    }) {
-    | _ => print_endline("ScratchMode.Persist.import_all: error")
+  let import_slide = (prefix, slide: Scratchpad.persistent) => {
+    forget_saved_agent(slide_key(prefix, slide.name));
+    switch (slide.kind) {
+    | CodePersist({ editor, agent }) =>
+      save_agent(prefix, slide.name, agent);
+      save_editor(prefix, slide.name, editor);
+    | DrvPersist(_) as kind => save_slide_kind(prefix, slide.name, kind)
     };
+  };
+
+  let prepare_import = (prefix, data) =>
+    Store.sexp(
+      prefix,
+      sexp => {
+        let (current, slides) = Model.persistent_of_sexp(sexp);
+        let names = List.map(slides, ~f=(s: Scratchpad.persistent) => s.name);
+        check_names(prefix, names);
+        () => {
+          save_meta(
+            prefix,
+            select(
+              prefix,
+              {
+                current,
+                names,
+              },
+            ),
+          );
+          List.iter(slides, ~f=import_slide(prefix));
+        };
+      },
+      data,
+    );
+
+  let import_all = (prefix, data) =>
+    prepare_import(prefix, data) |> Store.commit;
 };
 
 /* A link never writes over a scratchpad. Its text goes to the first of
@@ -901,7 +898,6 @@ module Update = {
           "Are you SURE you want to delete this slide? You will lose any existing code that you have written, and course staff have no way to restore it!",
         );
       if (confirmed) {
-        WorkerClient.cancel();
         let new_sp =
           ListUtil.remove_nth(model.current, model.scratchpads)
           |> Option.value(~default=model.scratchpads);
@@ -925,7 +921,14 @@ module Update = {
                   current: max(model.current - 1, 0),
                 },
               );
-        Updated.return(m);
+        /* Cancelling the replacement of the last documentation slide
+           leaves the original slide selected. */
+        if (List.is_empty(m.scratchpads)) {
+          model |> return_quiet;
+        } else {
+          WorkerClient.cancel();
+          Updated.return(m);
+        };
       } else {
         model |> return_quiet;
       };
@@ -991,31 +994,34 @@ module Update = {
         let scratchpad = List.nth_exn(model.scratchpads, model.current);
         switch (scratchpad.kind) {
         | Code({ agent, _ }) =>
-          let new_data =
-            data
-            |> Sexplib.Sexp.of_string
-            |> CellEditor.Model.persistent_of_sexp
+          let parse = sexp =>
+            CellEditor.Model.persistent_of_sexp(sexp)
             |> CellEditor.Model.unpersist(~settings=settings.core);
-          WorkerClient.cancel();
-
-          let scratchpads =
-            ListUtil.put_nth(
-              model.current,
-              {
-                ...scratchpad,
-                kind:
-                  Code({
-                    editor: new_data,
-                    agent,
-                  }),
-              },
-              model.scratchpads,
-            );
-          {
-            ...model,
-            scratchpads,
-          }
-          |> Updated.return;
+          switch (Store.sexp("the slide file", parse, data)) {
+          | Error(_) =>
+            Store.report("This file is not a Hazel slide. Nothing imported.");
+            model |> return_quiet;
+          | Ok(new_data) =>
+            WorkerClient.cancel();
+            let scratchpads =
+              ListUtil.put_nth(
+                model.current,
+                {
+                  ...scratchpad,
+                  kind:
+                    Code({
+                      editor: new_data,
+                      agent,
+                    }),
+                },
+                model.scratchpads,
+              );
+            {
+              ...model,
+              scratchpads,
+            }
+            |> Updated.return;
+          };
         | Drv(_) => model |> return_quiet
         };
       };

@@ -55,12 +55,14 @@ globalThis.Worker ??= class Worker {
   }
   terminate() {}
 };
+// Captured at bundle load. The import test delivers the read result itself.
+globalThis.FileReader ??= class FileReader { readAsText() {} };
 if (typeof IDBKeyRange === "undefined") {
   globalThis.IDBKeyRange = {
-    only: () => ({}),
-    bound: () => ({}),
-    lowerBound: () => ({}),
-    upperBound: () => ({}),
+    only: v => ({lower: v, upper: v}),
+    bound: (lower, upper, openLower, openUpper) => ({lower, upper, openLower: !!openLower, openUpper: !!openUpper}),
+    lowerBound: (lower, openLower) => ({lower, openLower: !!openLower}),
+    upperBound: (upper, openUpper) => ({upper, openUpper: !!openUpper}),
   };
 }
 if (typeof indexedDB === "undefined") {

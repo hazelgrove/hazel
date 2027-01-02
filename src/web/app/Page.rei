@@ -12,11 +12,17 @@ module Model: {
   /* The current lesson's reference panel, if in Tutorial and it has one. */
   let tutorial_reference_of:
     Editors.Model.t => option(TutorialReferencePanel.context);
+  let with_meta_down: (bool, t) => t;
   let with_live: (Globals.Live.t, t) => t;
   let keep_environment: (~live_rows: bool=?, ~from: t, t) => t;
   let reset: unit => t;
 };
 module Store: {
+  type phase =
+    | Idle
+    | Reading
+    | Saving;
+  let phase: ref(phase);
   let load: unit => Model.t;
   let save: (~autosave: bool=?, Model.t) => unit;
   /* Saves the page, then downloads all that is saved. */
@@ -39,10 +45,20 @@ module Update: {
     | ExplainThis(ExplainThisUpdate.update)
     | MakeActive(selection)
     | Benchmark(benchmark_action)
+    | ImportFinished(bool)
     | Refresh
     | Start
     | Save;
   let equal: (t, t) => bool;
+  let schedule_reply: (t => unit, t) => unit;
+  let read_import:
+    (
+      Js_of_ocaml.Js.t(Js_of_ocaml.File.file),
+      option(string) => unit,
+      Model.t
+    ) =>
+    Model.t;
+  let finish_import: (~schedule_action: t => unit, ~replaced: bool) => unit;
   let update_global:
     (
       ~import_log: string => unit,

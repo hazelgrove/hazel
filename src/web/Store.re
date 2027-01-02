@@ -1,22 +1,10 @@
 // A generic key-value store backed by IndexedDB (via HazelDB cache)
 
-/* Legacy localStorage read — for one-time migration of pre-existing
-   data to IndexedDB. Safe to remove once all users have upgraded. */
-let legacy_get = (k: string): option(string) =>
-  try({
-    let local_store =
-      Js_of_ocaml.Dom_html.window##.localStorage
-      |> Js_of_ocaml.Js.Optdef.get(_, () => assert(false));
-    local_store##getItem(Js_of_ocaml.Js.string(k))
-    |> (
-      x =>
-        Js_of_ocaml.Js.Opt.get(x, () => assert(false))
-        |> Js_of_ocaml.Js.to_string
-        |> Option.some
-    );
-  }) {
-  | _ => None
-  };
+/* Work needs a recovery copy. Preferences can contain private settings
+   and should quietly fall back to their defaults. */
+type contents =
+  | Work
+  | Preference;
 
 type key =
   | Settings
@@ -43,6 +31,146 @@ let key_to_string =
   | Derivation(key) => "DERIVATIONS" ++ Haz3lcore.Id.to_string(key)
   | Exercise(id) => "TUTORIAL" ++ Haz3lcore.Id.to_string(id);
 
+/* Keep parse failures at the boundary. A parser exception can include
+   the whole input (even private settings), so identify it by key instead. */
+let decode = (key, parse, data) =>
+  Result.try_with(() => parse(data))
+  |> Result.map_error(~f=_ => "Could not read " ++ key ++ ".");
+
+let sexp = (key, of_sexp, data) =>
+  decode(key, text => of_sexp(Sexplib.Sexp.of_string(text)), data);
+
+let report = message =>
+  HazelDB.after_import(() => {
+    Js_of_ocaml.
+      /* The node test page has no dialogs. */
+      (
+        if (Js.Optdef.test(Js.Unsafe.get(Dom_html.window, "alert"))) {
+          Dom_html.window##alert(Js.string(message));
+        }
+      )
+  });
+
+/* Autosave (also the unload journal) must be free to save edits to a
+   replacement. Keep the exact original outside the live key space first.
+   A later failure of the same key must not overwrite an earlier copy. */
+let recovery_prefix = "recovery:";
+let clear_live = () =>
+  HazelDB.kv_clear(
+    ~keep=String.is_prefix(~prefix=recovery_prefix),
+    ~failed=() => report("Could not clear previous work for replay."),
+    (),
+  );
+
+let preserve = (key, data, reason) => {
+  /* Another tab may have saved a different original since this one
+     loaded. A local count cannot reserve a key across tabs. */
+  let backup = recovery_prefix ++ HazelDB.digest(data) ++ ":" ++ key;
+  if (Option.is_none(HazelDB.kv_get(backup))) {
+    HazelDB.kv_save(backup, data);
+    report(
+      reason
+      ++ " The original text is in this browser’s IndexedDB under "
+      ++ backup
+      ++ ".",
+    );
+  };
+};
+
+let read = (~contents, ~label=?, key, of_sexp) => {
+  let stored = HazelDB.kv_get(key);
+  Option.bind(stored, ~f=data =>
+    switch (sexp(Option.value(label, ~default=key), of_sexp, data)) {
+    | Ok(value) => Some(value)
+    | Error(reason) =>
+      switch (contents) {
+      | Work => preserve(key, data, reason)
+      | Preference => print_endline(reason)
+      };
+      None;
+    }
+  );
+};
+
+/* The slide index refers to the saved order, which may differ from the
+   order shown. Only an empty list needs a caller-supplied default. */
+let selected = (key, index, items) =>
+  switch (List.nth(items, index)) {
+  | Some(item) => Some((index, item))
+  | None =>
+    report(
+      key
+      ++ " has no slide at position "
+      ++ Int.to_string(index)
+      ++ ". Opening the first slide.",
+    );
+    List.hd(items) |> Option.map(~f=first => (0, first));
+  };
+
+/* A file can span several stores. Prepare each write first, including
+   resolution of exercise ids, then commit only a complete set. */
+type prepared = Result.t(unit => unit, string);
+
+let accept = result =>
+  switch (result) {
+  | Ok(value) => Some(value)
+  | Error(reason) =>
+    report(reason ++ " Nothing imported.");
+    None;
+  };
+
+let commit = (~before=() => (), ~finished=_ => (), writes: prepared) =>
+  Option.iter(
+    accept(writes),
+    ~f=write => {
+      before();
+      HazelDB.with_import(
+        ~finished=() => finished(true),
+        ~failed=
+          () => {
+            finished(false);
+            report("Could not save the import. Nothing imported.");
+          },
+        write,
+      );
+    },
+  );
+
+let lookup = (specs, id_of, id) =>
+  List.find(specs, ~f=spec => Haz3lcore.Id.equal(id_of(spec), id));
+
+let known_id = (specs, id_of, id) =>
+  switch (lookup(specs, id_of, id)) {
+  | Some(_) => id
+  | None => failwith("Unknown exercise id")
+  };
+
+let prepare_exercises =
+    (~name, ~specs, ~id_of, ~save_current, ~save, current, rows) => {
+  let available = id => Option.is_some(lookup(specs, id_of, id));
+  let (restored, skipped) =
+    List.partition_tf(rows, ~f=((id, _)) => available(id));
+  let missing = List.map(skipped, ~f=fst);
+  let selected = available(current);
+  () => {
+    List.iter(restored, ~f=((id, value)) => save(id, value));
+    if (selected) {
+      save_current(current);
+    };
+    let missing = selected ? missing : [current, ...missing];
+    List.stable_dedup(missing, ~compare=Haz3lcore.Id.compare)
+    |> List.iter(~f=id =>
+         report(
+           "Skipped unavailable "
+           ++ name
+           ++ " "
+           ++ Haz3lcore.Id.to_string(id)
+           ++ ".",
+         )
+       );
+  };
+};
+
 /* The items of `to_` (the current index and all items) that are off screen
    and that the store may lack, given that everything off screen in `from`
    is stored: the one that just left the screen, and any that `from` holds
@@ -64,6 +192,7 @@ module F =
            type t;
            let default: unit => t;
            let key: key;
+           let contents: contents;
          },
        ) => {
   include STORE_KIND;
@@ -73,17 +202,6 @@ module F =
   let serialize = (data: t) => {
     data |> sexp_of_t |> Sexplib.Sexp.to_string;
   };
-
-  /* `default` can be costly (a tutorial lesson's parses it), so it runs only
-     when there is nothing else to return. */
-  let deserialize = (data: string, default: unit => t) =>
-    try(data |> Sexplib.Sexp.of_string |> t_of_sexp) {
-    /* Exceptions are an open type, and whichever one decoding raises, the
-       data is unreadable and only the default is left. */
-    | _ =>
-      print_endline("Could not deserialize " ++ key_to_string(key) ++ ".");
-      default();
-    };
 
   let save = (data: t): unit => {
     let serialized = serialize(data);
@@ -95,30 +213,10 @@ module F =
     default();
   };
 
-  /* Load from IndexedDB cache, falling back to legacy localStorage
-     for migration of pre-existing data. */
-  let load = (): t =>
-    switch (HazelDB.kv_get(key_string)) {
-    | Some(data) => deserialize(data, default)
-    | None =>
-      switch (legacy_get(key_string)) {
-      | None => default()
-      | Some(data) => deserialize(data, default)
-      }
-    };
+  let load_named = label =>
+    read(~contents, ~label, key_string, t_of_sexp)
+    |> Option.value_or_thunk(~default);
 
-  let export = () =>
-    switch (HazelDB.kv_get(key_string)) {
-    | Some(data) => data
-    | None =>
-      switch (legacy_get(key_string)) {
-      | None => serialize(default())
-      | Some(data) => data
-      }
-    };
-
-  let import = data => {
-    let data = deserialize(data, default);
-    save(data);
-  };
+  let load = () => load_named(key_string);
+  let export = () => serialize(load());
 };

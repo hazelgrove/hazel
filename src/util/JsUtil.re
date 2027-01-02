@@ -79,7 +79,7 @@ let download_json = (filename, contents): unit =>
 let read_file = (file, k) => {
   let reader = [%js new File.fileReader];
   reader##readAsText(file);
-  reader##.onload :=
+  reader##.onloadend :=
     Dom.handler(_ => {
       let result = reader##.result;
       let option = Js.Opt.to_option(File.CoerceTo.string(result));

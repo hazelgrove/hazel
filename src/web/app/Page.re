@@ -51,6 +51,15 @@ module Model = {
         },
       };
 
+  let with_meta_down = (meta_down, page: t) =>
+    with_live(
+      {
+        ...page.globals.live,
+        meta_down,
+      },
+      page,
+    );
+
   /* Keep what belongs to the live page when replacing the whole model — on
      undo/redo, import, log import, or crash recovery. The culling range is
      the one exception: it belongs to the live editor, so it is kept only
@@ -99,7 +108,16 @@ module Model = {
   };
 };
 
+let commit_import = Store.commit;
+let report = Store.report;
 module Store = {
+  /* Hold the page still from the last save through delivery of the
+     transaction result. A leave in that interval journals the cache. */
+  type phase =
+    | Idle
+    | Reading
+    | Saving;
+  let phase = ref(Idle);
   let load = (): Model.t => {
     let globals = Globals.Model.load();
     let editors =
@@ -116,11 +134,12 @@ module Store = {
     };
   };
 
-  let save = (~autosave=false, m: Model.t): unit => {
-    Editors.Store.save(~autosave, m.editors);
-    Globals.Model.save(m.globals);
-    ExplainThisModel.Store.save(m.explain_this);
-  };
+  let save = (~autosave=false, m: Model.t): unit =>
+    if (phase^ != Saving) {
+      Editors.Store.save(~autosave, m.editors);
+      Globals.Model.save(m.globals);
+      ExplainThisModel.Store.save(m.explain_this);
+    };
 
   /* An export reads the store, so the page is saved first. */
   let export_submission =
@@ -213,11 +232,53 @@ module Update = {
     | ExplainThis(ExplainThisUpdate.update)
     | MakeActive(selection)
     | Benchmark(benchmark_action)
+    | ImportFinished(bool)
     | Refresh
     | Start
     | Save;
 
   let equal = phys_equal;
+
+  /* Unlike input from the view, scheduled actions include one-shot
+     replies from the worker and assistant. Keep them for the page that
+     requested them. Replacing its queue also retires its late callbacks. */
+  let replies: ref(Queue.t(t)) = ref(Queue.create());
+  /* Hold replies from the start of either file read. Once the reader
+     schedules a reset, a reply sent to the event loop could outlive the
+     page even if its callback ran before the reset was applied. */
+  let read_import = (file, receive, model) => {
+    Store.phase := Reading;
+    JsUtil.read_file(file, receive);
+    /* An inert page loses focus and cannot hear the key release. */
+    Model.with_meta_down(false, model);
+  };
+
+  let finish_import = (~schedule_action, ~replaced) => {
+    Store.phase := Idle;
+    if (replaced) {
+      replies := Queue.create();
+    } else {
+      Queue.iter(replies^, ~f=schedule_action);
+      Queue.clear(replies^);
+    };
+  };
+
+  let schedule_reply = (schedule: t => unit) => {
+    let page = replies^;
+    action =>
+      if (phys_equal(page, replies^)) {
+        switch (Store.phase^) {
+        | Idle => schedule(action)
+        | Reading
+        | Saving => Queue.enqueue(page, action)
+        };
+      };
+  };
+
+  let schedule_editor = schedule => {
+    let reply = schedule_reply(schedule);
+    action => reply(Editors(action));
+  };
 
   let update_settings = (action, model: Model.t) => {
     let tutorial_reference_available =
@@ -248,7 +309,7 @@ module Update = {
     let updated =
       Editors.Update.update(
         ~globals,
-        ~schedule_action=a => schedule_action(Editors(a)),
+        ~schedule_action=schedule_editor(schedule_action),
         ~apply_settings,
         action,
         model.editors,
@@ -314,10 +375,11 @@ module Update = {
       |> Updated.return_quiet(~scroll=IfCaretVisible);
     | Set(action) => update_settings(action, model)
     | SetAgentGlobals(agent_globals_action) =>
+      let reply = schedule_reply(schedule_action);
       let agent_globals =
         AgentGlobals.Update.update(
           agent_globals_action, model.globals.settings.agent_globals, action =>
-          schedule_action(Globals(SetAgentGlobals(action)))
+          reply(Globals(SetAgentGlobals(action)))
         );
       {
         ...model,
@@ -358,17 +420,14 @@ module Update = {
         model;
       };
     | InitImportAll(file) =>
-      JsUtil.read_file(file, data =>
-        schedule_action(Globals(FinishImportAll(data)))
-      );
-      model |> return_quiet;
-    | SetMetaDown(meta_down) =>
-      model
-      |> Model.with_live({
-           ...model.globals.live,
-           meta_down,
-         })
+      read_import(
+        file,
+        data => schedule_action(Globals(FinishImportAll(data))),
+        model,
+      )
       |> return_quiet
+    | SetMetaDown(meta_down) =>
+      model |> Model.with_meta_down(meta_down) |> return_quiet
     | SetSettingsFilter(settings_filter) =>
       model
       |> Model.with_live({
@@ -389,35 +448,30 @@ module Update = {
         globals: model.globals,
       }
       |> return_quiet
-    | FinishImportAll(None) => model |> return_quiet
+    | FinishImportAll(None) =>
+      finish_import(~schedule_action, ~replaced=false);
+      report("Could not read the file. Nothing imported.");
+      model |> return_quiet;
     | FinishImportAll(Some(data)) =>
-      /* A file need not replace everything that is open. */
-      Store.save(model);
-      switch (
-        Export.import_all(
-          ~import_log,
-          data,
-          ~exercise_specs=ExerciseSettings.exercises,
-          ~tutorial_lessons=TutorialSettings.lessons,
-        )
-      ) {
-      | exception (Settings.Store.Unsupported_format(message)) =>
-        Dom_html.window##alert(Js.string(message));
-        return_quiet(model);
-      | () =>
-        /* the imported color scheme: the theme is applied at startup, not
-           by whichever mode is open */
-        ConfigurationMode.apply_theme_at_startup();
-        /* Not the live culling range: the imported program may be shorter,
-           and the range would hide its probes until the scroll position
-           caught up. */
-        let imported = Store.load();
-        /* Only a successful import replaces the page. */
-        WorkerClient.cancel();
-        imported
-        |> Model.keep_environment(~live_rows=false, ~from=model)
-        |> return;
+      Export.prepare_import(
+        ~import_log,
+        data,
+        ~exercise_specs=ExerciseSettings.exercises,
+        ~tutorial_lessons=TutorialSettings.lessons,
+      )
+      |> commit_import(
+           ~before=
+             () => {
+               /* The file may omit some of the current work. */
+               Store.save(model);
+               Store.phase := Saving;
+             },
+           ~finished=ok => schedule_action(ImportFinished(ok)),
+         );
+      if (Store.phase^ != Saving) {
+        finish_import(~schedule_action, ~replaced=false);
       };
+      model |> return_quiet;
     | ExportForInit =>
       let (filename, contents) =
         switch (model.editors) {
@@ -560,6 +614,23 @@ module Update = {
     | Benchmark(Finish) =>
       Benchmark.finish();
       model |> Updated.return_quiet;
+    | ImportFinished(ok) =>
+      let replaced =
+        Store.phase^ == Saving && ok && ! HazelDB.saves_suspended^;
+      finish_import(~schedule_action, ~replaced);
+      if (replaced) {
+        ConfigurationMode.apply_theme_at_startup();
+        /* The new program may be shorter. Measure its visible rows anew.
+           The file already supplied the log. */
+        let imported = Store.load();
+        /* Only a successful import replaces the page. */
+        WorkerClient.cancel();
+        imported
+        |> Model.keep_environment(~live_rows=false, ~from=model)
+        |> return(~logged=false);
+      } else {
+        model |> return_quiet;
+      };
     | Refresh => model |> Updated.return_quiet(~recalculate=true)
     | Start => model |> return(~historic=false) // Triggers recalculation at the start
     | Save =>
@@ -632,7 +703,7 @@ module Update = {
                 dynamics: false,
               },
           ~autoprobe_mode=model.globals.settings.autoprobe_mode,
-          ~schedule_action=a => schedule_action(Editors(a)),
+          ~schedule_action=schedule_editor(schedule_action),
           ~is_edited,
           model.editors,
         );
@@ -1206,10 +1277,24 @@ module View = {
       ~overrides=model.globals.settings.shortcut_overrides,
       cursor.contextual_actions,
     );
+    let waiting = Store.phase^ != Idle;
+    let input =
+      waiting ? [Attr.create("inert", "")] : handlers(~inject, model);
+    let status =
+      waiting
+        ? [
+          Node.create(
+            "dialog",
+            ~attrs=[Attr.create("open", "")],
+            [text("Importing…")],
+          ),
+        ]
+        : [];
     div(
-      ~attrs=[Attr.id("page"), ...handlers(~inject, model)],
+      ~attrs=[Attr.id("page"), ...input],
       [FontSpecimen.view]
-      @ main_view(~log_model, ~get_log_and, ~cursor, ~inject, model),
+      @ main_view(~log_model, ~get_log_and, ~cursor, ~inject, model)
+      @ status,
     );
   };
 };

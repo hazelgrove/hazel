@@ -319,12 +319,21 @@ module IDBStore: {
 };
 type db = Ezjs_min.t(Ezjs_idb.Types.iDBDatabase);
 let db_name_for_branch: string => string;
+let digest: string => string;
 let kv_save: (string, string) => unit;
+let kv_keys: unit => list(string);
 let kv_get: string => option(string);
-let kv_clear: (~callback: unit => unit=?, unit) => unit;
+let kv_clear:
+  (
+    ~callback: unit => unit=?,
+    ~keep: string => bool=?,
+    ~failed: unit => unit=?,
+    unit
+  ) =>
+  unit;
 let kv_load_all: (list((string, string)) => unit) => unit;
 /* Runs `save` (which calls kv_save) with its writes going to the journal,
-   after those still on their way to the database. */
+   after cached values whose writes failed or could still be lost. */
 let kv_journal: (unit => unit) => unit;
 /* The in-memory key-value cache; exposed so tests can reset it. */
 let cache: ref(Util.Maps.StringMap.t(string));
@@ -344,12 +353,26 @@ let journaling: ref(bool);
 let journaled: ref(Util.Maps.StringMap.t(string));
 let journal_entry: (~base: option(string), string) => string;
 /* A write of `key` committed: rebase or drop its journal entry. */
-let kv_committed: (string, string) => unit;
-/* A clear committed: rebase journaled entries onto the empty store. */
-let kv_cleared: unit => unit;
+let kv_committed: (~importing: bool=?, string, string) => unit;
+/* A clear committed: rebase journaled entries onto the remaining keys. */
+let kv_cleared: (~keep: string => bool=?, unit) => unit;
 /* Moves a previous page's journal into the cache and the database. */
 let recover_journal: unit => unit;
-let log_add: (string, string) => unit;
+/* During collection, deliver notices only after the import commits.
+   Outside an import they are immediate. */
+let after_import: (unit => unit) => unit;
+let with_import:
+  (~failed: unit => unit, ~finished: unit => unit, unit => unit) => unit;
+let log_append:
+  (~failed: unit => unit, ~committed: unit => unit, ~header: string, string) =>
+  unit;
+let log_replace:
+  (
+    ~failed: unit => unit,
+    ~committed: unit => unit,
+    list((string, string))
+  ) =>
+  unit;
 let log_get_all: (list(string) => unit) => unit;
 let log_clear: (~callback: unit => unit=?, unit) => unit;
 let clear_all: (~callback: unit => unit=?, unit) => unit;
