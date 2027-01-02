@@ -156,6 +156,47 @@ let rebinding_moves_the_key = () => {
   check(pressed, "no key", ([], false), palette.press("ctrl+j"));
 };
 
+/* Equivalent physical chords (e.g. [Meta2, Ctrl] vs [Meta, Alt] on PC) must
+   canonicalize to the same key so conflict detection and rebinding agree. */
+let reassigning_equivalent_physical_chord = () => {
+  let saved = Util.Os.is_mac^;
+  Exn.protect(
+    ~finally=() => Util.Os.is_mac := saved,
+    ~f=
+      () => {
+        Util.Os.is_mac := false;
+        let statics_key = A.S.string_of_binding(Bound([Meta2, Ctrl], "x"));
+        let fold_key = A.S.string_of_binding(Bound([Meta, Alt], "x"));
+        check(
+          option(string),
+          "equivalent PC chords canonicalize identically",
+          Some("ctrl+alt+x"),
+          statics_key,
+        );
+        check(option(string), "same canonical chord", statics_key, fold_key);
+        let overrides = [
+          (A.label(A.Fold), fold_key),
+          (A.label(A.Statics), statics_key),
+        ];
+        check(
+          bool,
+          "conflict reported for equivalent physical chord",
+          true,
+          !List.is_empty(A.conflicts(~overrides)),
+        );
+        let palette = mk_palette();
+        palette.refresh([(A.Statics, statics_key)]);
+        palette.refresh([(A.Fold, fold_key), (A.Statics, statics_key)]);
+        check(
+          pressed,
+          "first explicit action wins on equivalent chord",
+          (["Fold 2"], true),
+          palette.press("ctrl+alt+x"),
+        );
+      },
+  );
+};
+
 let tests = [
   (
     "PaletteHotkeys",
@@ -169,6 +210,11 @@ let tests = [
         "rebinding an action moves its key",
         `Quick,
         rebinding_moves_the_key,
+      ),
+      test_case(
+        "reassigning an equivalent physical chord hands ownership to the first row",
+        `Quick,
+        reassigning_equivalent_physical_chord,
       ),
     ],
   ),

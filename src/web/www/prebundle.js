@@ -25,6 +25,32 @@ NinjaKeys.prototype.close = function (...args) {
   return result;
 };
 
+const fieldSelector = '.text-projector-input, .cp-text, select';
+const inField = target => !!target?.closest?.(fieldSelector);
+
+// Suppress only the palette-opening hotkey inside projector text fields and
+// dropdowns (Ctrl+K edits text on a Mac), keeping the chord eligible if the
+// user assigned Undo or Redo to it.
+const ninjaRegister = NinjaKeys.prototype._registerInternalHotkeys;
+if (ninjaRegister) {
+  NinjaKeys.prototype._registerInternalHotkeys = function () {
+    const openHotkey = this.openHotkey;
+    this.openHotkey = '';
+    try {
+      ninjaRegister.call(this);
+    } finally {
+      this.openHotkey = openHotkey;
+    }
+    if (openHotkey) {
+      hotkeys(openHotkey, (event) => {
+        if (inField(event.target || event.srcElement)) return;
+        event.preventDefault();
+        this.visible ? this.close() : this.open();
+      });
+    }
+  };
+}
+
 // This is the default behavior for the hotkeys module but I'm overriding it for the
 // ninja-keys command palette (which lives inside a shadow DOM).
 hotkeys.filter = event => {
@@ -49,13 +75,10 @@ hotkeys.filter = event => {
   }
 
   // The user's keys for Undo and Redo work in the text of a projector and on a
-  // dropdown (NinjaKeys.accepts), but the key that opens the palette does not:
-  // Ctrl+K edits text on a Mac. The classes here are those of
+  // dropdown (NinjaKeys.accepts). The classes here are those of
   // JsUtil.text_projector_selector.
-  if (target.closest?.('.text-projector-input, .cp-text, select')) {
-    const opensPalette = (event.metaKey || event.ctrlKey)
-      && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'k';
-    return !opensPalette;
+  if (inField(target)) {
+    return true;
   }
 
   let flag = true;
