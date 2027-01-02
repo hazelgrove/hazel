@@ -29,6 +29,7 @@ type binding = {
 type scope = {
   types: String.Map.t(list(binding)),
   values: String.Map.t(list(binding)),
+  ctx: Ctx.t,
   depth: int,
   in_definition: bool,
 };
@@ -146,13 +147,7 @@ let projection = (t: T.t): T.t => {
 };
 
 let apart =
-    (
-      ~ctx=?,
-      ~same_type=Equality.semantic.typ,
-      ~functions,
-      ~keep=(~exposed as _, _) => (),
-      any: TermBase.Any.t,
-    ) => {
+    (~ctx=?, ~functions, ~keep=(~exposed as _, _) => (), any: TermBase.Any.t) => {
   let variables = ref([]);
   /* One node, even one binder id, can occur in more than one scope.
      Record the choices in traversal order, one for each occurrence. */
@@ -330,8 +325,80 @@ let apart =
       | Projector(_, t) => head(t)
       | _ => ty
       };
-    let constructors = (scope, member, ty) => {
-      let sum = head(ty);
+    let alias_head_and_params = (tp: TPat.t) =>
+      switch (TPat.unwrap_parens(tp).term) {
+      | Var(x) => (Some((x, TPat.declared_name(tp, x), tp)), [])
+      | Param(head, params) =>
+        let head = TPat.unwrap_parens(head);
+        let head_opt =
+          switch (head.term) {
+          | Var(x) => Some((x, TPat.declared_name(head, x), head))
+          | Param(_)
+          | Tuple(_)
+          | Parens(_)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_) => None
+          };
+        (head_opt, params);
+      | Parens(_)
+      | Tuple(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_) => (None, [])
+      };
+    let declared_family = (tp: TPat.t, ty: T.t) => {
+      let (head_opt, params) = alias_head_and_params(tp);
+      let family =
+        switch (params) {
+        | [] => ty
+        | [param] => Make.Typ.typ_abs(param, ty)
+        | [_, ..._] => Make.Typ.typ_abs(Make.TPat.tuple(params), ty)
+        };
+      let family =
+        switch (head_opt) {
+        | None => family
+        | Some((x, site, head_tp)) =>
+          let free = TypWalk.free_vars(family);
+          if (List.mem(free, site, ~equal=TyVar.equal)) {
+            Make.Typ.rec_(TPat.rename(site, head_tp), family);
+          } else if (List.mem(free, x, ~equal=TyVar.equal)) {
+            Make.Typ.rec_(head_tp, family);
+          } else {
+            family;
+          };
+        };
+      (head_opt, List.length(params), family);
+    };
+    let extend_type =
+        (~arity=0, ctx: Ctx.t, name: TyVar.t, tp: TPat.t, kind: Ctx.kind) =>
+      Ctx.extend_tvar(
+        ctx,
+        {
+          name,
+          in_term: name,
+          id: TPat.rep_id(tp),
+          written_at: IdTagged.place(tp),
+          kind,
+          typ_kind: TypKind.of_param_count(arity),
+        },
+      );
+    let constructors = (scope, member, tp, ty) => {
+      let (head_opt, arity, family) = declared_family(tp, ty);
+      let ctx =
+        switch (head_opt) {
+        | None => scope.ctx
+        | Some((x, site, head_tp)) =>
+          let ctx =
+            extend_type(~arity, scope.ctx, site, head_tp, Singleton(family));
+          TyVar.equal(x, site)
+            ? ctx : extend_type(~arity, ctx, x, head_tp, Singleton(family));
+        };
+      let scope = {
+        ...scope,
+        ctx,
+      };
+      let sum = head(family);
       switch (sum.term) {
       | Sum(entries) =>
         List.fold(entries, ~init=scope, ~f=(scope, entry) =>
@@ -339,7 +406,7 @@ let apart =
           | Variant(x, _, _) =>
             add_value(
               scope,
-              bind(~member, ~label=x, ~sum, TyVar.at(x, Builtin)),
+              bind(~member, ~label=x, ~sum=family, TyVar.at(x, Builtin)),
             )
           | BadEntry(_) => scope
           }
@@ -738,7 +805,8 @@ let apart =
         };
       let (def, arg) = family(schema);
       let sum = head(def);
-      let same = other => Equality.semantic.typ(sum, other);
+      let matches = declared =>
+        Compare.is_instance(scope.ctx, ~family=declared, def);
       let restore = (~missing=false, ()) =>
         switch (sum.term) {
         /* Only a sum that declares x is a spelling for it. In an
@@ -853,13 +921,12 @@ let apart =
       | Some(e) => e
       | None =>
         switch (visible(scope, x), ctx) {
-        | ([b, ..._], _) => Option.exists(b.sum, ~f=same) ? body : restore()
+        | ([b, ..._], _) =>
+          Option.exists(b.sum, ~f=matches) ? body : restore()
         | ([], None) => body
         | ([], Some(ctx)) =>
-          /* Compare the family while it is still polymorphic. Two
-             families can have all the same tags yet use a parameter
-             differently, e.g. Some(a) and Some([a]). Only an evaluated
-             constructor can already have specialized a payload. */
+          /* Compare against the declared family. When the constructor has
+             already been specialized, [def] must be an instance of it. */
           switch (Ctx.lookup_value(ctx, x)) {
           /* A reader can supply the sum at a result. A definition
              must check on its own, before any uses of its name. */
@@ -872,23 +939,7 @@ let apart =
                 ~f=Ctx.lookup_alias(ctx),
               )
               |> Option.value_or_thunk(~default=() => fst(family(v.typ)));
-            let known =
-              switch (def.term, declared.term) {
-              | (Sum(entries), TypAbs(p, { term: Sum(known), _ })) =>
-                let parameters = TPat.tyvars_of(p);
-                ConstructorMap.equal(
-                  (payload, formal: T.t) =>
-                    switch (formal.term) {
-                    | Var(x) when List.mem(parameters, x, ~equal=TyVar.equal) =>
-                      true
-                    | _ => same_type(payload, formal)
-                    },
-                  entries,
-                  known,
-                );
-              | _ => same_type(def, declared)
-              };
-            known ? body : restore();
+            matches(declared) ? body : restore();
           }
         }
       };
@@ -964,23 +1015,38 @@ let apart =
           );
         wrap(Match(expr(scope, scrut), cases));
       | TypFun(tp, body, n) =>
-        let (inside, tp, bs) = parameters(scope, tp);
+        let (inside, tp_shown, bs) = parameters(scope, tp);
+        let inside = {
+          ...inside,
+          ctx:
+            List.fold(
+              TPat.binders_of(tp), ~init=inside.ctx, ~f=(ctx, binder) =>
+              switch (TPat.tyvar_of_utpat(binder)) {
+              | Some(x) =>
+                let site = TPat.declared_name(binder, x);
+                let ctx = extend_type(ctx, site, binder, Abstract);
+                TyVar.equal(x, site)
+                  ? ctx : extend_type(ctx, x, binder, Abstract);
+              | None => ctx
+              }
+            ),
+        };
         let body = expr(inside, body);
         quantifier(
           ~outside=
             !Option.exists(let_rhs, ~f=phys_equal(e))
             && List.exists(bs, ~f=b => b.mentioned),
           scope,
-          tp,
+          tp_shown,
         );
-        wrap(TypFun(tp, body, n));
+        wrap(TypFun(tp_shown, body, n));
       | TyAlias(tp, def, body) =>
-        let (below, inside, tp) = declaration(scope, tp);
+        let (below, inside, tp_shown) = declaration(scope, tp);
         let member = empty();
-        let below = constructors(below, member, def);
+        let below = constructors(below, member, tp, def);
         outside(
           member,
-          wrap(TyAlias(tp, typ(inside, def), expr(below, body))),
+          wrap(TyAlias(tp_shown, typ(inside, def), expr(below, body))),
         );
       | Module(items) =>
         let member = empty();
@@ -1034,13 +1100,13 @@ let apart =
           }: Mod.t,
         );
       | ModType(tp, def) =>
-        let (below, inside, tp) = declaration(~member, scope, tp);
-        let below = constructors(below, member, def);
+        let (below, inside, tp_shown) = declaration(~member, scope, tp);
+        let below = constructors(below, member, tp, def);
         (
           below,
           {
             ...item,
-            term: ModType(tp, typ(inside, def)),
+            term: ModType(tp_shown, typ(inside, def)),
           }: Mod.t,
         );
       | _ => (
@@ -1051,6 +1117,7 @@ let apart =
     let scope = {
       types: String.Map.empty,
       values: String.Map.empty,
+      ctx: Option.value(ctx, ~default=Ctx.empty),
       depth: 0,
       in_definition: false,
     };

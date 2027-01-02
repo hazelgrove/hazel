@@ -686,7 +686,7 @@ let form = (judgment, a: key, b: key) => {
    too many: a definition that calls itself with seven parameters in two other
    orders comes up in 5,040 orders, and two such ones in millions of pairs. So it
    stops after [max_uses_again] too. A meet makes more of them (Typ.meet_of). */
-let run = (~branching=?, s, question): answer => {
+let run = (~bindings=?, ~branching=?, s, question): answer => {
   let queue = Queue.singleton(question);
   let asked = Hash_set.Poly.create();
   /* The new variables are from 0 up. One below was in the question from the start. */
@@ -694,6 +694,39 @@ let run = (~branching=?, s, question): answer => {
   /* Of those that are the self of two signatures, these. */
   let selves = Hashtbl.create((module Int));
   let used = ref(false);
+  let param_index = (head: head): option(int) =>
+    switch (bindings) {
+    | None => None
+    | Some(bs) =>
+      switch (head) {
+      | Variable(Unknown_var(New(id))) when id <= (-2) =>
+        let i = (-2) - id;
+        i < Array.length(bs) ? Some(i) : None;
+      | Variable(_)
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Label(_)
+      | List(_)
+      | Arrow(_)
+      | Prod(_)
+      | Sum(_)
+      | Abs(_)
+      | Poly(_)
+      | Sig(_)
+      | Hidden(_)
+      | Applied(_) => None
+      }
+    };
+  let mentions_local = (v: value): bool =>
+    List.exists(needs(s, v), ~f=({ what, _ }) =>
+      switch (what) {
+      | An_unknown(New(i)) when i >= (-1) => true
+      | An_unknown(Around(_) | Self_around(_) | Self_outside(_) | New(_))
+      | A_name(_)
+      | Of_nobody => false
+      }
+    );
   let same_path = {
     /* Only where the whole question is whether two can be one. */
     let can_be_one =
@@ -886,18 +919,30 @@ let run = (~branching=?, s, question): answer => {
       Stopped;
     } else {
       let (head1, head2) = (head_of(s, a), head_of(s, b));
-      if (is_a_hole(head1) || is_a_hole(head2)) {
-        used := true;
-      };
-      switch (head1, head2) {
-      | (Sig(_), Sig(_)) => Hashtbl.set(selves, ~key=next^, ~data=(a, b))
-      /* No other head has a self. */
-      | _ => ()
-      };
-      switch (parts(s, ~next, ~same_path, judgment, head1, head2)) {
-      | Some(questions) => ask(questions)
-      | None when s.casts => by_place(judgment, a, b)
-      | None => No
+      switch (param_index(head2), bindings) {
+      | (Some(i), Some(bs)) =>
+        switch (bs[i]) {
+        | Some(prev) => ask([Types(judgment, a, prev)])
+        | None when mentions_local(a) => No
+        | None =>
+          bs[i] = Some(a);
+          go();
+        }
+      | (None, _)
+      | (Some(_), None) =>
+        if (is_a_hole(head1) || is_a_hole(head2)) {
+          used := true;
+        };
+        switch (head1, head2) {
+        | (Sig(_), Sig(_)) => Hashtbl.set(selves, ~key=next^, ~data=(a, b))
+        /* No other head has a self. */
+        | _ => ()
+        };
+        switch (parts(s, ~next, ~same_path, judgment, head1, head2)) {
+        | Some(questions) => ask(questions)
+        | None when s.casts => by_place(judgment, a, b)
+        | None => No
+        };
       };
     };
   };
@@ -964,6 +1009,76 @@ let paths = (~branching=?, ctx, p: TermBase.Typ.t, q: TermBase.Typ.t) => {
   | (Some(_) | None, _) => No
   };
 };
+
+let is_instance =
+    (ctx, ~family: TermBase.Typ.t, candidate: TermBase.Typ.t): bool =>
+  phys_equal(candidate, family)
+  || {
+    let s = scope(ctx);
+    let (a, b) = (of_typ(s, candidate), of_typ(s, family));
+    let answer =
+      switch (head_of(s, a)) {
+      | Abs(_) => run(s, Types(Equal, a, b))
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Label(_)
+      | Variable(_)
+      | List(_)
+      | Arrow(_)
+      | Prod(_)
+      | Sum(_)
+      | Poly(_)
+      | Sig(_)
+      | Hidden(_)
+      | Applied(_) =>
+        let param_count = ref(0);
+        let rec open_abs = (seen, v) =>
+          switch (head_of(s, v)) {
+          | Abs(_, body, env) when !List.mem(seen, body.id, ~equal=Int.equal) =>
+            let first = param_count^;
+            let opened =
+              Question.opened(
+                s,
+                body,
+                env,
+                ~by=
+                  i => {
+                    param_count := max(param_count^, first + i + 1);
+                    New((-2) - (first + i));
+                  },
+                ~self=New(-1),
+              );
+            open_abs([body.id, ...seen], opened);
+          | Abs(_)
+          | Unknown(_)
+          | Atom(_)
+          | DrvQuoteTy(_)
+          | Label(_)
+          | Variable(_)
+          | List(_)
+          | Arrow(_)
+          | Prod(_)
+          | Sum(_)
+          | Poly(_)
+          | Sig(_)
+          | Hidden(_)
+          | Applied(_) => v
+          };
+        let opened = open_abs([], b);
+        if (param_count^ == 0) {
+          run(s, Types(Equal, a, opened));
+        } else {
+          let bindings = Array.create(~len=param_count^, None);
+          run(~bindings, s, Types(Equal, a, opened));
+        };
+      };
+    switch (answer) {
+    | Yes(_) => true
+    | No
+    | Stopped => false
+    };
+  };
 
 type fit =
   | As_it_is

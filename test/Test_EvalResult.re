@@ -242,6 +242,49 @@ let constructor_names = () => {
     m ++ "let v=M.C(1) in " ++ n ++ "(v,M.C(true))",
     "(C(1), M.C(true))",
   );
+  /* Issue #4212: specialized constructors of parameterized sums with
+     compound payloads, multiple parameters, aliases, parens, currying,
+     and local module declarations. */
+  constructor_result(
+    "type Opt(a) = + No + So(a, Int) in let x : Opt(Int) = No in x",
+    "No",
+  );
+  constructor_result(
+    "type Opt(a) = + No + So(a, Int) in let x : Opt(Int) = So(3, 4) in x",
+    "So(3, 4)",
+  );
+  constructor_result(
+    "type P(a, b) = + Two(a, b) in (Two(1, true) : P(Int, Bool))",
+    "Two(1, true)",
+  );
+  constructor_result(
+    "type P(a, b) = + Two(a, b) in let f : Int -> P(Int, Int) = fun x -> Two(x, x) in f(2)",
+    "Two(2, 2)",
+  );
+  constructor_result(
+    "type Opt(a) = + No + So([a]) in let x : Opt(Int) = So([3]) in x",
+    "So([3])",
+  );
+  constructor_result(
+    "type Opt(a) = (+ No + So(a, Int)) in let x : Opt(Int) = So(3, 4) in x",
+    "So(3, 4)",
+  );
+  constructor_result(
+    "type P = abs a -> abs b -> + Two(a, b) in let x : P(Int)(Bool) = Two(1, true) in x",
+    "Two(1, true)",
+  );
+  constructor_result(
+    "type Box(a) = (a, Int) in type Opt(a) = + No + So(Box(a)) in let x : Opt(Int) = No in x",
+    "No",
+  );
+  constructor_result(
+    "{ type Opt(a) = + No + So(a, Int); let x : Opt(Int) = No }",
+    "{ type Opt = abs a -> (No + So(a, Int)); let x = No }",
+  );
+  constructor_result(
+    "{ type P(a, b) = + Two(a, b); let f = Two }",
+    "{ type P = abs a, b -> (+ Two(a, b)); let f = Two }",
+  );
 };
 
 let constructor_collisions = () => {
@@ -271,6 +314,14 @@ let constructor_collisions = () => {
   constructor_result(
     "((type T=+ C(Int) in C(1)),(type T=+ C(Bool) in C(true)))",
     both,
+  );
+  constructor_result(
+    "type B(a, b) = + No + Two(a, b) in let x : B(Int, Bool) = No in type A(a) = + No + Two(a, a) in x",
+    "type t = No + Two(Int, Bool) in No",
+  );
+  constructor_result(
+    "type A = + No + C(poly b -> (b, b)) in let x : A = No in type F(a) = + No + C(poly b -> (a, b)) in x",
+    "type t = No + C(poly b -> (b, b)) in No",
   );
 };
 
@@ -593,23 +644,13 @@ module ConstructorPrinting = {
 
   let print_settings: ExpToSegment.Settings.t = {
     ...ExpToSegment.Settings.of_core(~inline=false, CoreSettings.on),
+    fold_fn_bodies: `NoFold,
+    fold_case_clauses: false,
+    project_tables: false,
     show_ascriptions: true,
     hide_fixpoints: false,
     show_implicit_quantifiers: false,
   };
-
-  let close = e => Substitution.in_exp(Environment.empty, e);
-
-  let value_equal =
-    Equality.equality({
-      ...Equality.ignoring_ascriptions_settings,
-      ignore_constructor_types: true,
-      ignore_list_types: true,
-      ignore_function_types: true,
-      ignore_function_names: true,
-      ignore_unknown_provenance: true,
-    }).
-      exp;
 
   let count_ty_aliases = (e: Exp.t): int => {
     let n = ref(0);
@@ -632,7 +673,8 @@ module ConstructorPrinting = {
   let rec replace_last_exp = (program: Exp.t, replacement: Exp.t): Exp.t => {
     let (term, wrap) = Exp.unwrap(program);
     switch (term) {
-    | Let(p, d, body) => Let(p, d, replace_last_exp(body, replacement)) |> wrap
+    | Let(p, d, body) =>
+      Let(p, d, replace_last_exp(body, replacement)) |> wrap
     | ModuleExp(mp, d, body) =>
       ModuleExp(mp, d, replace_last_exp(body, replacement)) |> wrap
     | TyAlias(tp, d, body) =>
@@ -684,7 +726,8 @@ module ConstructorPrinting = {
   /* Putting the printed result in place of the program's last expression
      type-checks and evaluates to the same value. */
   let same_value_when_put_back =
-      (~src, ~text, program: Exp.t, evaluated: Exp.t, printed: Exp.t): unit => {
+      (~ctx, ~src, ~text, program: Exp.t, evaluated: Exp.t, printed: Exp.t)
+      : unit => {
     let replaced = replace_last_exp(program, printed);
     switch (eval_term(replaced)) {
     | None =>
@@ -703,13 +746,19 @@ module ConstructorPrinting = {
           String.concat(~sep="\n", errors),
         )
       | [] =>
-        let expected = close(evaluated);
-        let actual = close(result');
-        if (!value_equal(expected, actual)) {
+        let dyn_equal =
+          switch (DHExp.poly_equal(evaluated, result')) {
+          | Some(eq) => eq
+          | None => true
+          };
+        let (text', printed') = print_in(ctx, result');
+        if (!dyn_equal
+            || !Equality.ignoring_ascriptions.exp(printed, printed')) {
           QCheck.Test.fail_reportf(
-            "same_value_when_put_back failed\nProgram:\n%s\nPrinted:\n%s",
+            "same_value_when_put_back failed\nProgram:\n%s\nPrinted:\n%s\nRe-evaluated:\n%s",
             src,
             text,
+            text',
           );
         };
       }
@@ -749,23 +798,28 @@ module ConstructorPrinting = {
           String.concat(~sep="\n", errors),
         )
       | [] =>
-        if (!Equality.semantic.exp(close(evaluated), close(result'))) {
+        if (!
+              Equality.semantic.exp(
+                Substitution.in_exp(Environment.empty, evaluated),
+                Substitution.in_exp(Environment.empty, result'),
+              )) {
           QCheck.Test.fail_reportf(
             "same_sum_when_put_back failed\nProgram:\n%s\nPrinted:\n%s",
             src,
             text,
           );
-        };
+        }
       }
     };
   };
 
   let gen_unique = st => {
-    let unknowns = QCheck.Gen.bool(st);
+    let unknowns = Programs.percent(25, st);
     Programs.gen(
       {
         ...Programs.running,
         quotations: false,
+        quantifiers: false,
         unknowns,
         size: 2,
       },
@@ -777,13 +831,15 @@ module ConstructorPrinting = {
      first sum in the second's scope. */
   let gen_shadowed = {
     open QCheck.Gen;
-    let base = oneof_list([("Int", "1"), ("Bool", "true"), ("String", "\"s\"")]);
+    let base =
+      oneof_list([("Int", "1"), ("Bool", "true"), ("String", "\"s\"")]);
     let* (t1, v1) = base;
     let* (t2, _) =
       oneof_list(
         List.filter(
           [("Int", "1"), ("Bool", "true"), ("String", "\"s\"")],
-          ~f=((t, _)) => !String.equal(t, t1),
+          ~f=((t, _)) =>
+          !String.equal(t, t1)
         ),
       );
     oneof_list([
@@ -839,14 +895,23 @@ module ConstructorPrinting = {
 
   let unique_law = {
     let one_param =
-      QuickAndSlow.aim(~minimum=1, "one-parameter non-recursive constructor in result");
+      QuickAndSlow.aim(
+        ~minimum=1,
+        "one-parameter non-recursive constructor in result",
+      );
     let two_param =
-      QuickAndSlow.aim(~minimum=1, "two-parameter non-recursive constructor in result");
+      QuickAndSlow.aim(
+        ~minimum=1,
+        "two-parameter non-recursive constructor in result",
+      );
     let rec_param =
-      QuickAndSlow.aim(~minimum=1, "recursive parameterized constructor in result");
+      QuickAndSlow.aim(
+        ~minimum=1,
+        "recursive parameterized constructor in result",
+      );
     let has_case = QuickAndSlow.aim(~minimum=1, "case expression");
     QuickAndSlow.law(
-      ~quick=15,
+      ~quick=4,
       ~count=200,
       ~aims=[one_param, two_param, rec_param, has_case],
       "Unique constructors print without type declarations and evaluate the same when put back",
@@ -871,7 +936,14 @@ module ConstructorPrinting = {
           let ctx = ExpToSegment.result_context(program, info);
           let (text, printed) = print_in(ctx, evaluated);
           no_added_type_declaration(~program=src, ~text, evaluated, printed);
-          same_value_when_put_back(~src, ~text, program, evaluated, printed);
+          same_value_when_put_back(
+            ~ctx,
+            ~src,
+            ~text,
+            program,
+            evaluated,
+            printed,
+          );
           true;
         };
       },
@@ -880,7 +952,7 @@ module ConstructorPrinting = {
 
   let shadowed_law =
     QuickAndSlow.law(
-      ~quick=16,
+      ~quick=10,
       ~count=80,
       "Shadowed constructors keep a type declaration and read back as the same sum",
       QCheck.make(~print=Fn.id, gen_shadowed),

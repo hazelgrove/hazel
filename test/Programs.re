@@ -715,8 +715,7 @@ and gen_intro = (scope, t, fuel, st): string => {
         t,
         st,
       )
-    | `D2 =>
-      gen_untold(scope, Printf.sprintf("D2([%s])", exp(t1)), t, st)
+    | `D2 => gen_untold(scope, Printf.sprintf("D2([%s])", exp(t1)), t, st)
     }
   | PairSum(t1, t2) =>
     percent(60, st)
