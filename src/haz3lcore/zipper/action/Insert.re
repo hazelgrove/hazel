@@ -476,8 +476,9 @@ let open_empty_brackets = (z: t, ~root): option(t) =>
   switch (z.caret, z.selection.content, neighbor_token(Right, z)) {
   | (Inner(0), [], Some(t)) when Token.is_empty_brackets(t) =>
     let (l, r) = Token.split_nth(t, 1);
+    let was = Zipper.zip(z);
     split_halves(~auto_indent=false, z, l, r, ~root)
-    |> Option.map(~f=remold_regrout(Right, ~root));
+    |> Option.map(~f=Zipper.settle(~was, ~root, ~d=Right));
   | (Inner(_) | Outer, _, _) => None
   };
 

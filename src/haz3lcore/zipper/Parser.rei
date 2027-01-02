@@ -11,8 +11,10 @@ let next_keys: (Zipper.t, list(string)) => (list(string), list(string));
    is after the end of an operand that it would go on with: a quote after a closed
    string opens the next one. And in a file, so is a trigger after a name. */
 let is_apart: (~loading: bool, ~last: string, Zipper.t, list(string)) => bool;
-/* What the pastes below leave is not settled: see Settle. */
-let try_segment_paste: (string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
+/* The pastes below settle once and accept only if the seam stayed intact. */
+let try_segment_paste:
+  (~ci: option(Language.Info.t)=?, string, Zipper.t, ~root: Sort.t) =>
+  option(Zipper.t);
 /* Type the text. It is settled, also before if `was` is given: the settled code
    that `zipper_init` was made of. When continuing a read, `last` is the previous key. */
 let to_zipper:
@@ -49,9 +51,10 @@ type read_error =
 let recover:
   (~limit: int=?, ~observe: int => unit=?, string, ~root: Sort.t) =>
   Core.result((Segment.t, Refractors.RefractorList.t), read_error);
-/* The text put in at the caret as one piece, in time linear in its length, if
-   it stands by itself there: then settling this gives what typing it gives,
-   up to ids. Otherwise why it does not. */
+/* Put the text in at the caret as one piece and settle once, in time linear in
+   its length, if settling leaves the pasted pieces and their surroundings
+   intact. Otherwise why it fell back. */
 let paste_apart:
-  (string, Zipper.t, ~root: Sort.t) => Core.result(Zipper.t, string);
+  (~ci: option(Language.Info.t)=?, string, Zipper.t, ~root: Sort.t) =>
+  Core.result(Zipper.t, string);
 let to_term: (string, ~root: Sort.t) => option(Language.Exp.t);

@@ -7,9 +7,14 @@ type state = {
   col_target: option(int),
 };
 
-/* Only a deletion can pass an identity to the new hole at the caret. */
-let edited = z => (z, None);
+/* Only a deletion can pass an identity to the new hole at the caret.
+   A linear paste settles once to check its seam, so it skips the outer settle. */
+type outcome =
+  | Unsettled(Zipper.t, option(Id.t))
+  | Settled(Zipper.t);
+let edited = z => Unsettled(z, None);
 let ok = z => Ok(edited(z));
+let ok_settled = z => Ok(Settled(z));
 let return = (error: Action.Failure.t, z: option(Zipper.t)) =>
   switch (z) {
   | Some(z) => ok(z)
@@ -407,9 +412,10 @@ let act =
       a: Action.t,
       { zipper: z, col_target }: state,
     )
-    : Action.Result.t((Zipper.t, option(Id.t))) => {
+    : Action.Result.t(outcome) => {
   let destruct = d =>
     Destruct.go(d, z, ~root)
+    |> Option.map(~f=((z, grout_id)) => Unsettled(z, grout_id))
     |> Result.of_option(~error=Action.Failure.Cant_destruct);
   switch (a) {
   | Introduce =>
@@ -433,15 +439,16 @@ let act =
     |> return(Cant_insert)
   | Paste(clipboard) =>
     let clipboard = normalize_paste(z, clipboard);
-    switch (Parser.try_segment_paste(clipboard, z, ~root)) {
-    | Some(z) => ok(z)
+    let ci = Indicated.ci_of(z, statics.info_map);
+    switch (Parser.try_segment_paste(~ci, clipboard, z, ~root)) {
+    | Some(z) => ok_settled(z)
     | None =>
       /* console-visible paste telemetry (dev): which parser ran and why */
       let n = string_of_int(String.length(clipboard)) ++ " chars";
-      switch (Parser.paste_apart(clipboard, z, ~root)) {
+      switch (Parser.paste_apart(~ci, clipboard, z, ~root)) {
       | Ok(z) =>
         print_endline("Paste (" ++ n ++ "): linear path");
-        ok(z);
+        ok_settled(z);
       | Error(why) =>
         print_endline("Paste (" ++ n ++ "): typed in, as " ++ why);
         /* Typed over what is selected, a bracket or a quote would go
@@ -1033,8 +1040,14 @@ let go =
   let run = (a, z, edit) => {
     let reformat = reformat(~settings, a, z);
     edit()
-    |> Result.map(~f=((z', grout_id)) =>
-         settle(~grout_id, ~statics, ~was=state.zipper, ~root, a, z')
+    |> Result.map(~f=outcome =>
+         (
+           switch (outcome) {
+           | Unsettled(z', grout_id) =>
+             settle(~grout_id, ~statics, ~was=state.zipper, ~root, a, z')
+           | Settled(z') => z'
+           }
+         )
          |> reformat
          |> prune_comments(a)
        );

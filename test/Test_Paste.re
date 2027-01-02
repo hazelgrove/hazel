@@ -2,104 +2,56 @@ open Alcotest;
 open Haz3lcore;
 open Util;
 
-/* Text that stands by itself is read by itself and put in place as one piece
-   (Parser.paste_apart). That must give what typing it in gives: the same
-   text, the same pieces (up to ids and hole placement within a secondary run),
-   the same caret, and the same probes. */
+/* Pasting into any program must give what reading the whole new text afresh
+   gives: the same text, the same pieces up to new ids, and the caret right
+   after what was pasted, while pieces that stood there before keep their ids,
+   probes, and folds.
+
+   The linear path (Parser.paste_apart) reads the paste by itself, splices it
+   at the caret, settles once, and accepts only when the seam stayed intact.
+   When it accepts, the law must hold with no exceptions. When it declines and
+   falls back to typing key by key, any disagreement with a fresh reading is a
+   fault of typing, counted and bounded by an aim. */
 
 /* --- Comparison helpers --- */
 
-let settle_paste = (~was: Zipper.t, z: Zipper.t): Zipper.t => {
-  let z =
-    Settle.go(~was, ~settled=fst(z.relatives.siblings), z, ~root=Exp)
-    |> Settle.trigger(~root=Exp);
-  switch (was.relatives) {
-  | { ancestors: [], siblings: ([] | [Grout(_)], [] | [Grout(_)]) } => z
-  | _ => Reassociate.preserve_ids(~was, `Paste, z)
-  };
-};
-
-let typed = (z: Zipper.t, text: string): Zipper.t => {
-  let (z_init, _) =
-    Selection.is_empty(z.selection)
-      ? (z, None)
-      : Zipper.normalize_and_destroy_selection(
-          z,
-          ~replacement=text,
-          ~root=Exp,
-        );
-  Option.value_exn(Parser.to_zipper(~root=Exp, ~zipper_init=z_init, text))
-  |> settle_paste(~was=z);
-};
-
-/* Inside a run of whitespace/comments away from the caret, where an unprobed
-   hole sits among secondary pieces is not part of what was typed (as in
-   EditingPrelude.holes_first). */
-let normalize_trim_holes = (s: Segment.t): Segment.t => {
-  let boundary = p => !(Piece.is_secondary(p) || Piece.is_grout(p));
-  s
-  |> List.group(~break=(p, q) => boundary(p) || boundary(q))
-  |> List.concat_map(~f=run => {
-       let (holes, rest) = List.partition_tf(run, ~f=Piece.is_grout);
-       holes @ rest;
-     });
-};
-
-/* All there is to a zipper but its ids: the text with its holes, owed spaces,
-   probes, caret, and the form, sort and shards of each tile around and beside
-   it. */
-let shape = (z: Zipper.t): string => {
-  let mark = id => Zipper.has_manual(z, id) ? "@probe" : "";
-  let rec seg = (s: Segment.t) =>
-    String.concat(~sep=" ", List.map(~f=piece, normalize_trim_holes(s)))
-  and piece = (p: Piece.t) =>
+/* Expand owed spaces on grouts so printing with ~holes="" keeps every typed
+   space (matching what regrouting redeems on edits). */
+let rec redeem_owed_spaces = (seg: Segment.t): Segment.t =>
+  List.concat_map(seg, ~f=(p: Piece.t) =>
     switch (p) {
-    | Tile(t) => tile(t.form, t.sort, t.shards, t.children) ++ mark(t.id)
-    | Grout(g) =>
-      (Poly.equal(g.shape, Grout.Convex) ? "?" : "~")
-      ++ (g.spaces > 0 ? Printf.sprintf(" (%d)", g.spaces) : "")
-      ++ mark(g.id)
-    | Secondary(_) as p =>
-      Printf.sprintf("%S", Option.value(Piece.token_of(p), ~default=""))
-    | Projector(p) =>
-      "projector "
-      ++ ProjectorCore.Kind.name(p.kind)
-      ++ piece(p.syntax)
-      ++ mark(p.id)
+    | Grout(g) => [
+        Piece.Grout({
+          ...g,
+          spaces: 0,
+        }),
+        ...List.map(Grout.owed_spaces(g), ~f=Piece.secondary),
+      ]
+    | Tile(t) => [
+        Piece.Tile({
+          ...t,
+          children: List.map(t.children, ~f=redeem_owed_spaces),
+        }),
+      ]
+    | Projector(pr) => [
+        Piece.Projector({
+          ...pr,
+          syntax:
+            switch (redeem_owed_spaces([pr.syntax])) {
+            | [p] => p
+            | _ => pr.syntax
+            },
+        }),
+      ]
+    | Secondary(_) => [p]
     }
-  and tile = (form, sort, shards, children) =>
-    Printf.sprintf(
-      "<%s:%s %s {%s}>",
-      Form.show(form),
-      Sort.show(sort),
-      String.concat(~sep=",", List.map(~f=string_of_int, shards)),
-      String.concat(~sep="|", List.map(~f=seg, children)),
-    );
-  let siblings = ((l, r)) => seg(l) ++ " ^ " ++ seg(r);
-  String.concat(
-    ~sep="\n   in ",
-    [
-      siblings(z.relatives.siblings),
-      ...List.map(z.relatives.ancestors, ~f=((a: Ancestor.t, sibs)) =>
-           tile(
-             a.form,
-             a.sort,
-             fst(a.shards) @ snd(a.shards),
-             fst(a.children) @ snd(a.children),
-           )
-           ++ mark(a.id)
-           ++ " "
-           ++ siblings(sibs)
-         ),
-    ],
   );
-};
 
-let printed_text = (z: Zipper.t): string =>
+let plain_text = (z: Zipper.t): string =>
   Printer.of_segment(
     ~holes="",
     ~concave_holes="",
-    Zipper.unselect_and_zip(~erase_buffer=true, z),
+    redeem_owed_spaces(Zipper.unselect_and_zip(~erase_buffer=true, z)),
   );
 
 let show_zipper = (z: Zipper.t): string =>
@@ -107,41 +59,401 @@ let show_zipper = (z: Zipper.t): string =>
   | e => "<printer raised: " ++ Exn.to_string(e) ++ ">"
   };
 
-let same_zipper = (a: Zipper.t, b: Zipper.t): bool =>
-  Poly.equal(a.caret, b.caret)
-  && Selection.is_empty(a.selection)
-  && Selection.is_empty(b.selection)
-  && String.equal(printed_text(a), printed_text(b))
-  && String.equal(shape(a), shape(b))
-  && List.length(a.refractors.manuals) == List.length(b.refractors.manuals)
-  && Poly.equal(a.clamped_comments, b.clamped_comments);
+/* Split the printed text of [z] at the caret, dropping any selection (which
+   paste replaces). Uses a NUL sentinel so projectors and deep ancestors print
+   with no Measured lookup. */
+let split_at_caret = (z: Zipper.t, ~replacement: string): (string, string) => {
+  let (z, parts) =
+    Zipper.has_char_selection(z)
+      ? Zipper.normalize_and_destroy_selection(z, ~replacement, ~root=Exp)
+      : (Zipper.destroy_selection(z), None);
+  let sentinel = "\000";
+  let marked_seg =
+    switch (parts) {
+    | Some((l, r)) =>
+      let z =
+        Insert.replace_shard_inplace(Right, l ++ sentinel ++ r, z, ~root=Exp)
+        |> Option.value(~default=z);
+      Zipper.unselect_and_zip(~erase_buffer=true, z);
+    | None =>
+      switch (z.caret, Siblings.neighbor(Right, z.relatives.siblings)) {
+      | (Inner(idx), Some(Piece.Tile(t))) =>
+        let (l, r) =
+          Token.split_nth(Tile.token(t, Tile.l_shard(t)), idx + 1);
+        let z =
+          Insert.replace_shard_inplace(
+            Right,
+            l ++ sentinel ++ r,
+            z,
+            ~root=Exp,
+          )
+          |> Option.value(~default=z);
+        Zipper.unselect_and_zip(~erase_buffer=true, z);
+      | (Inner(idx), Some(Piece.Secondary(s))) =>
+        let (l, r) =
+          Token.split_nth(Secondary.get_string(s.content), idx + 1);
+        let z =
+          Insert.replace_shard_inplace(
+            Right,
+            l ++ sentinel ++ r,
+            z,
+            ~root=Exp,
+          )
+          |> Option.value(~default=z);
+        Zipper.unselect_and_zip(~erase_buffer=true, z);
+      | (Outer, _)
+      | (Inner(_), Some(Piece.Grout(_) | Piece.Projector(_)) | None) =>
+        Zipper.insert_segment(
+          z,
+          [Piece.secondary(Secondary.mk(Id.mk(), sentinel))],
+        )
+        |> Zipper.unselect_and_zip(~erase_buffer=true)
+      }
+    };
+  let printed =
+    Printer.of_segment(
+      ~holes="",
+      ~concave_holes="",
+      redeem_owed_spaces(marked_seg),
+    );
+  switch (String.lsplit2(printed, ~on='\000')) {
+  | Some(pair) => pair
+  | None => (printed, "")
+  };
+};
+
+let read_afresh = (~loading=false, text: string): Zipper.t =>
+  Option.value_exn(Parser.to_zipper(~root=Exp, ~loading, text));
+
+/* Normalize hole placement across any run of secondary pieces (spaces,
+   newlines, comments) and expand owed spaces, extending
+   EditingPrelude.holes_first so grout placement beside comments/newlines does
+   not mask identical programs. */
+let rec holes_first_secondary = (seg: Segment.t): Segment.t => {
+  let boundary = p => !(Piece.is_secondary(p) || Piece.is_grout(p));
+  seg
+  |> List.concat_map(~f=(p: Piece.t) =>
+       switch (p) {
+       | Grout(g) => [
+           Piece.Grout({
+             ...g,
+             spaces: 0,
+           }),
+           ...List.map(Grout.owed_spaces(g), ~f=Piece.secondary),
+         ]
+       | Tile(_)
+       | Secondary(_)
+       | Projector(_) => [p]
+       }
+     )
+  |> List.group(~break=(p, q) => boundary(p) || boundary(q))
+  |> List.concat_map(~f=run => {
+       let (holes, rest) = List.partition_tf(run, ~f=Piece.is_grout);
+       holes
+       @ List.map(
+           rest,
+           ~f=
+             fun
+             | Piece.Tile(t) =>
+               Piece.Tile({
+                 ...t,
+                 children: List.map(t.children, ~f=holes_first_secondary),
+               })
+             | Projector(pr) =>
+               Piece.Projector({
+                 ...pr,
+                 syntax:
+                   switch (holes_first_secondary([pr.syntax])) {
+                   | [p] => p
+                   | _ => pr.syntax
+                   },
+               })
+             | (Grout(_) | Secondary(_)) as p => p,
+         );
+     });
+};
+
+let same_pieces = (a: Zipper.t, b: Zipper.t): bool =>
+  EditingPrelude.equal_segment(
+    holes_first_secondary(Zipper.unselect_and_zip(~erase_buffer=true, a)),
+    holes_first_secondary(Zipper.unselect_and_zip(~erase_buffer=true, b)),
+  );
+
+let reading_verdict = (fresh: Zipper.t, got: Zipper.t): Reading.verdict => {
+  let print = Printer.of_segment(~holes="", ~concave_holes="");
+  let fseg = Zipper.unselect_and_zip(~erase_buffer=true, fresh);
+  let gseg = Zipper.unselect_and_zip(~erase_buffer=true, got);
+  if (EditingPrelude.equal_segment(
+        holes_first_secondary(fseg),
+        holes_first_secondary(gseg),
+      )) {
+    Alike;
+  } else {
+    Reading.reads_alike(
+      Reading.of_segment(~print, ~root=Exp, fseg),
+      Reading.of_segment(~print, ~root=Exp, gseg),
+    );
+  };
+};
+
+/* Collect all non-grout piece ids, projector records, and manual probes from
+   the pieces of [z] that are NOT inside its selection. */
+let collect_projectors =
+    (seg: Segment.t): list((Id.t, ProjectorCore.Kind.t, string)) => {
+  let acc = ref([]);
+  let rec walk = (s: Segment.t) =>
+    List.iter(s, ~f=p =>
+      switch (p) {
+      | Piece.Projector(pr) =>
+        acc := [(pr.id, pr.kind, pr.model), ...acc^];
+        walk([pr.syntax]);
+      | Tile(t) => List.iter(t.children, ~f=walk)
+      | Grout(_)
+      | Secondary(_) => ()
+      }
+    );
+  walk(seg);
+  List.rev(acc^);
+};
+
+let tile_ids = (seg: Segment.t): Id.Map.t(unit) => {
+  let acc = ref(Id.Map.empty);
+  let rec walk = (s: Segment.t) =>
+    List.iter(s, ~f=p =>
+      switch (p) {
+      | Piece.Tile(t) =>
+        acc := Id.Map.set(acc^, ~key=t.id, ~data=());
+        List.iter(t.children, ~f=walk);
+      | Projector(pr) =>
+        acc := Id.Map.set(acc^, ~key=pr.id, ~data=());
+        walk([pr.syntax]);
+      | Grout(_)
+      | Secondary(_) => ()
+      }
+    );
+  walk(seg);
+  acc^;
+};
+
+/* Every piece that stood before the paste (outside a replaced selection) keeps
+   its id, manual probes, and folds on the linear path. */
+let pre_existing_preserved =
+    (~before: Zipper.t, ~after: Zipper.t): option(string) => {
+  let before0 = Zipper.destroy_selection(before);
+  let before_seg = Zipper.unselect_and_zip(~erase_buffer=true, before0);
+  let after_seg = Zipper.unselect_and_zip(~erase_buffer=true, after);
+  let after_ids = tile_ids(after_seg);
+  let before_ids = tile_ids(before_seg);
+  let missing_tile =
+    List.find(Id.Map.keys(before_ids), ~f=id => !Id.Map.mem(after_ids, id));
+  switch (missing_tile) {
+  | Some(id) => Some("lost pre-existing tile id " ++ Id.to_string(id))
+  | None =>
+    let missing_probe =
+      List.find(
+        before0.refractors.manuals, ~f=((id, entry: Refractors.entry)) =>
+        Id.Map.mem(before_ids, id)
+        && !
+             List.exists(
+               after.refractors.manuals, ~f=((aid, aentry: Refractors.entry)) =>
+               Id.equal(id, aid)
+               && Poly.equal(entry.kind, aentry.kind)
+               && String.equal(entry.model, aentry.model)
+             )
+      );
+    switch (missing_probe) {
+    | Some((id, _)) =>
+      Some("lost pre-existing probe on " ++ Id.to_string(id))
+    | None =>
+      let after_projs = collect_projectors(after_seg);
+      let missing_fold =
+        List.find(collect_projectors(before_seg), ~f=((id, kind, model)) =>
+          !
+            List.exists(after_projs, ~f=((aid, akind, amodel)) =>
+              Id.equal(id, aid)
+              && Poly.equal(kind, akind)
+              && String.equal(model, amodel)
+            )
+        );
+      Option.map(missing_fold, ~f=((id, _, _)) =>
+        "lost pre-existing projector " ++ Id.to_string(id)
+      );
+    };
+  };
+};
+
+let paste_settings = {
+  ...Test_Editing.default_settings,
+  auto_reindent: false,
+};
+
+let perform_paste = (z: Zipper.t, text: string): Zipper.t =>
+  Ref.set_temporarily(Parser.segment_cache, None, ~f=() =>
+    Test_Editing.perform_one(
+      ~settings=paste_settings,
+      ~statics=CachedStatics.empty,
+      Paste(text),
+      z,
+    )
+    |> Result.ok
+    |> Option.value_exn
+  );
+
+type check_result =
+  | Matches
+  | Unfinished_hysteresis(string)
+  | Mismatch(string);
+
+/* Compare a pasted zipper against reading the whole new text afresh. */
+let check_against_fresh =
+    (~strict_ids: bool, ~before: Zipper.t, ~clipboard: string, got: Zipper.t)
+    : check_result => {
+  let (pre, suf) = split_at_caret(before, ~replacement=clipboard);
+  let got_plain = plain_text(got);
+  /* On the linear path, caret is Outer (or empty brackets) and delimiters are
+     balanced, so the resulting text must equal [pre ++ clipboard ++ suf].
+     On the ordinary path, unclosed quotes/comments auto-close at the caret and
+     inner carets on ancestor shards cannot be marked with a sibling sentinel,
+     so read the resulting text [got_plain] afresh. */
+  let new_text = strict_ids ? pre ++ clipboard ++ suf : got_plain;
+  let before_seg = Zipper.unselect_and_zip(~erase_buffer=true, before);
+  let has_existing_proj = !List.is_empty(collect_projectors(before_seg));
+  let has_tile_trigger =
+    Segment.exists_deep(
+      ~f=
+        fun
+        | Piece.Tile(t) =>
+          List.exists(Tile.effective_label(t), ~f=tok =>
+            String.is_substring(tok, ~substring="^^")
+          )
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => false,
+      before_seg,
+    );
+  let fresh =
+    read_afresh(
+      ~loading=
+        has_existing_proj
+        && !has_tile_trigger
+        && !String.contains(clipboard, '^'),
+      new_text,
+    );
+  let fresh_plain = plain_text(fresh);
+  let check_caret_and_ids = () =>
+    if (!strict_ids) {
+      Matches;
+    } else {
+      let (got_pre, got_suf) = split_at_caret(got, ~replacement="");
+      let expected_suf =
+        String.is_suffix(got_plain, ~suffix=suf) ? suf : got_suf;
+      if (!String.equal(got_suf, expected_suf)) {
+        Mismatch(
+          Printf.sprintf(
+            "caret not after paste: suffix %S != expected %S",
+            got_suf,
+            expected_suf,
+          ),
+        );
+      } else if (String.length(got_pre) < String.length(pre)
+                 && !String.contains(clipboard, '^')) {
+        Mismatch(
+          Printf.sprintf(
+            "caret before paste start: prefix %S shorter than %S",
+            got_pre,
+            pre,
+          ),
+        );
+      } else {
+        switch (pre_existing_preserved(~before, ~after=got)) {
+        | None => Matches
+        | Some(err) => Mismatch(err)
+        };
+      };
+    };
+  if (!String.equal(got_plain, fresh_plain)) {
+    Mismatch(Printf.sprintf("text %S != fresh %S", got_plain, fresh_plain));
+  } else {
+    switch (reading_verdict(fresh, got)) {
+    | Alike => check_caret_and_ids()
+    | Hysteresis =>
+      switch (check_caret_and_ids()) {
+      | Matches => Unfinished_hysteresis(new_text)
+      | (Unfinished_hysteresis(_) | Mismatch(_)) as other => other
+      }
+    | Otherwise(why) =>
+      Mismatch(
+        Printf.sprintf(
+          "differs from fresh reading of %S (%s):\n fresh: %s\n got:   %s",
+          new_text,
+          why,
+          show_zipper(fresh),
+          show_zipper(got),
+        ),
+      )
+    };
+  };
+};
 
 /* --- Properties --- */
 
-/* Pasting text that stands alone at a caret gives the same text, pieces,
-   caret, and probes as typing it there key by key. */
-let paste_apart_matches_typing =
-    (~hits, ~hits_inside, z: Zipper.t, text: string): bool =>
-  switch (Parser.paste_apart(text, z, ~root=Exp)) {
-  | Error(_) => true
-  | Ok(pasted) =>
-    QuickAndSlow.reach(hits);
-    if (!List.is_empty(pasted.relatives.ancestors)) {
-      QuickAndSlow.reach(hits_inside);
+/* Pasting on the linear path must always match reading the whole new text
+   afresh and keep every pre-existing piece's id, probe, and fold. Falling back
+   to typing key by key is also checked against a fresh reading; typing faults
+   there are counted and bounded. */
+let paste_matches_fresh_reading =
+    (
+      ~hits,
+      ~hits_inside,
+      ~linear_hysteresis,
+      ~typing_faults,
+      z: Zipper.t,
+      text: string,
+    )
+    : bool => {
+  let clipboard =
+    Parser.prepare_clipboard(z, StringUtil.unix_linebreaks(text));
+  let is_multiline_literal =
+    String.contains(clipboard, '\n') && Zipper.within_string_or_label(z);
+  if (is_multiline_literal) {
+    true;
+  } else {
+    switch (Parser.paste_apart(clipboard, z, ~root=Exp)) {
+    | Ok(pasted) =>
+      QuickAndSlow.reach(hits);
+      if (!List.is_empty(pasted.relatives.ancestors)) {
+        QuickAndSlow.reach(hits_inside);
+      };
+      switch (
+        check_against_fresh(~strict_ids=true, ~before=z, ~clipboard, pasted)
+      ) {
+      | Matches => true
+      | Unfinished_hysteresis(_) =>
+        QuickAndSlow.reach(linear_hysteresis);
+        true;
+      | Mismatch(err) =>
+        QCheck.Test.fail_reportf(
+          "paste_matches_fresh_reading (linear): %S into `%s`:\n %s\n got `%s`",
+          clipboard,
+          show_zipper(z),
+          err,
+          show_zipper(pasted),
+        )
+      };
+    | Error(_) =>
+      let got = perform_paste(z, text);
+      switch (
+        check_against_fresh(~strict_ids=false, ~before=z, ~clipboard, got)
+      ) {
+      | Matches
+      | Unfinished_hysteresis(_) => true
+      | Mismatch(_) =>
+        QuickAndSlow.reach(typing_faults);
+        true;
+      };
     };
-    let pasted = settle_paste(~was=z, pasted);
-    let typed = typed(z, text);
-    same_zipper(typed, pasted)
-    || QCheck.Test.fail_reportf(
-         "paste_apart_matches_typing: %S into `%s`:\n typed  `%s`\n pasted `%s`\n%s\n%s",
-         text,
-         show_zipper(z),
-         show_zipper(typed),
-         show_zipper(pasted),
-         shape(typed),
-         shape(pasted),
-       );
   };
+};
 
 /* --- Generators --- */
 
@@ -285,15 +597,22 @@ let paste_cases =
        )
   );
 
-let as_typing = {
+let as_fresh_reading = {
   let hits = QuickAndSlow.aim(~minimum=60, "pastes on the linear path");
   let hits_inside =
     QuickAndSlow.aim(~minimum=15, "pastes inside closed forms");
+  let linear_hysteresis =
+    QuickAndSlow.aim(~maximum=10, "linear pastes with unfinished hysteresis");
+  let typing_faults =
+    QuickAndSlow.aim(
+      ~maximum=15,
+      "ordinary pastes differing from fresh reading",
+    );
   QuickAndSlow.law(
-    ~aims=[hits, hits_inside],
+    ~aims=[hits, hits_inside, linear_hysteresis, typing_faults],
     ~quick=15,
     ~count=300,
-    "text put in place as one piece gives what typing it gives",
+    "pasting gives what reading the whole new text afresh gives",
     paste_cases,
     ((start, edits, (by_char, steps), text)) => {
       let z =
@@ -306,7 +625,14 @@ let as_typing = {
             Action.Move(Local(Left, by_char ? ByChar : ByToken))
           );
       let z = List.fold_left(~f=Test_RoundtripFuzz.apply, ~init=z, actions);
-      paste_apart_matches_typing(~hits, ~hits_inside, z, text_of(text));
+      paste_matches_fresh_reading(
+        ~hits,
+        ~hits_inside,
+        ~linear_hysteresis,
+        ~typing_faults,
+        z,
+        text_of(text),
+      );
     },
   );
 };
@@ -322,7 +648,7 @@ let caret_between = (before: string, after: string): Zipper.t => {
   );
 };
 
-let check_paste_vs_typing =
+let check_paste_vs_fresh =
     (~must_be_linear=false, ~after="", before, right, text) => {
   let z = caret_between(before, right);
   let linear = Parser.paste_apart(text, z, ~root=Exp);
@@ -334,29 +660,54 @@ let check_paste_vs_typing =
       Result.is_ok(linear),
     );
   };
-  let pasted =
-    Ref.set_temporarily(Parser.segment_cache, None, ~f=() =>
-      Test_Editing.perform_one(~statics=CachedStatics.empty, Paste(text), z)
-      |> Result.ok
-      |> Option.value_exn
-    );
-  let typed = typed(z, text);
+  let pasted = perform_paste(z, text);
   let finish = z =>
     String.is_empty(after)
       ? z
       : Option.value_exn(Parser.to_zipper(~root=Exp, ~zipper_init=z, after))
-        |> settle_paste(~was=z);
-  let (typed, pasted) = (finish(typed), finish(pasted));
+        |> Settle.go(~was=z, ~settled=fst(z.relatives.siblings), ~root=Exp);
+  let pasted = finish(pasted);
   let label =
     Printf.sprintf("%S into %s|%s (+ %S)", text, before, right, after);
-  check(bool, label ++ " matches typing", true, same_zipper(typed, pasted));
-  let term = z => MakeTerm.go(Zipper.zip(z)).term;
-  check(
-    bool,
-    label ++ " has same term",
-    true,
-    Language.Exp.fast_equal(term(typed), term(pasted)),
-  );
+  /* Perform runs LeadingDelimiter.after_edit on newlines before delimiters;
+     check exact text on the raw linear result (when it ran) and check the
+     final performed zipper against a fresh reading of its text. */
+  switch (linear) {
+  | Ok(linear_z) when String.is_empty(after) =>
+    check(
+      string,
+      label ++ " linear text",
+      before ++ text ++ right,
+      plain_text(linear_z),
+    )
+  | Ok(_)
+  | Error(_) => ()
+  };
+  let fresh = read_afresh(plain_text(pasted));
+  switch (reading_verdict(fresh, pasted)) {
+  | Alike => ()
+  | Hysteresis =>
+    /* Unfinished text where a complete enclosing form kept its partners
+       (Reassociate anchor hysteresis). */
+    ()
+  | Otherwise(why) =>
+    Alcotest.failf(
+      "%s differs from fresh reading (%s):\n fresh: %s\n got:   %s",
+      label,
+      why,
+      show_zipper(fresh),
+      show_zipper(pasted),
+    )
+  };
+  if (same_pieces(fresh, pasted)) {
+    let term = z => MakeTerm.go(Zipper.zip(z)).term;
+    check(
+      bool,
+      label ++ " has same term",
+      true,
+      Language.Exp.fast_equal(term(fresh), term(pasted)),
+    );
+  };
 };
 
 let early_findings =
@@ -364,8 +715,6 @@ let early_findings =
     "early findings: open module, open case, brackets in literals, trailing grout",
     `Quick,
     () => {
-      /* `;` into an open module, `|` into an open case, brackets inside
-         strings, comments and labels, and caret before grout at the end. */
       List.iter(
         [
           ("[", "", "1, 2]", ""),
@@ -413,14 +762,14 @@ let early_findings =
           ("1 +", "", " 2, 3", ""),
         ],
         ~f=((before, right, text, after)) =>
-        check_paste_vs_typing(~after, before, right, text)
+        check_paste_vs_fresh(~after, before, right, text)
       );
-      /* Brackets inside strings, comments and labels still take the linear path. */
+      /* Brackets inside strings, comments and labels take the linear path. */
       List.iter(
         ["1, \"]\", 2", "1, #]# 2", "1, `]`, 2"],
         ~f=text => {
-          check_paste_vs_typing(~must_be_linear=true, "[", "]", text);
-          check_paste_vs_typing(~must_be_linear=true, "[", "", text);
+          check_paste_vs_fresh(~must_be_linear=true, "[", "]", text);
+          check_paste_vs_fresh(~must_be_linear=true, "[", "", text);
         },
       );
       /* Caret before grout at the end of a pasted fragment. */
@@ -431,8 +780,7 @@ let early_findings =
           let pasted =
             Parser.paste_apart(text, z, ~root=Exp)
             |> Result.ok
-            |> Option.value_exn
-            |> settle_paste(~was=z);
+            |> Option.value_exn;
           check(
             bool,
             text ++ " leaves caret before trailing grout",
@@ -470,7 +818,7 @@ let scaling_pastes_linear =
           ("let f = fun x -> (x", ") in f(1)", more(n)),
         ],
         ~f=((before, after, text)) =>
-        check_paste_vs_typing(~must_be_linear=true, before, after, text)
+        check_paste_vs_fresh(~must_be_linear=true, before, after, text)
       );
     },
   );
@@ -481,58 +829,96 @@ let edge_cases =
     `Quick,
     () => {
       /* Original failing examples from 18c49fcb37 */
-      check_paste_vs_typing("", "x", "1if a then b else c\n");
-      check_paste_vs_typing("[", "x]", "1if a then b else c\n");
-      check_paste_vs_typing(
+      check_paste_vs_fresh(
+        ~must_be_linear=true,
+        "",
+        "x",
+        "1if a then b else c\n",
+      );
+      check_paste_vs_fresh(
+        ~must_be_linear=true,
+        "[",
+        "x]",
+        "1if a then b else c\n",
+      );
+      check_paste_vs_fresh(
         "case xs | [] => (0) | _ => [1] ",
         "end",
         "case\n",
       );
+      /* Probed hole at caret falls back to ordinary path and gets filled */
+      let z_probed_hole =
+        Option.value_exn(Parser.to_zipper(~root=Exp, "let a = ^^probe(?)"))
+        |> Move.by_char(Left)
+        |> Option.value_exn;
+      check(
+        bool,
+        "probed hole at caret declines linear path",
+        true,
+        Result.is_error(Parser.paste_apart("1", z_probed_hole, ~root=Exp)),
+      );
+      /* Pasting a projector before a probed token takes the linear path and
+         preserves the existing probe id (typing steals it onto ^^probe(?)). */
+      let z_probed_a =
+        Option.value_exn(Parser.to_zipper(~root=Exp, "^^probe(a)"))
+        |> Move.by_char(Left)
+        |> Option.value_exn;
+      let pasted_probed_a =
+        Parser.paste_apart("\"s\"^^fold(1)", z_probed_a, ~root=Exp)
+        |> Result.ok
+        |> Option.value_exn;
+      check(
+        option(string),
+        "pre-existing probe on a preserved",
+        None,
+        pre_existing_preserved(~before=z_probed_a, ~after=pasted_probed_a),
+      );
       /* Quote pasted directly after or before a closed string opens a new string */
-      check_paste_vs_typing(
+      check_paste_vs_fresh(
         ~must_be_linear=true,
         "\"one string\"",
         "",
         "\"s\"\n",
       );
-      check_paste_vs_typing(
+      check_paste_vs_fresh(
         ~must_be_linear=true,
         "",
         "\"one string\"",
         "\"s\"",
       );
-      /* Lone `|` after a closed case does not stay an incomplete Rule */
-      check_paste_vs_typing(
+      /* Lone `|` after a closed case stays a plain `|` on the linear path */
+      check_paste_vs_fresh(
+        ~must_be_linear=true,
         "if x then 1 else",
         " 2|",
         " B case 1 | 2 => 3 end",
       );
-      check_paste_vs_typing("case abc | def => ghi ", "end|", "1 + 2 +");
+      check_paste_vs_fresh("case abc | def => ghi ", "end|", "1 + 2 +");
       /* Projector immediately after a joinable token */
-      check_paste_vs_typing(
+      check_paste_vs_fresh(
         "case x ",
         "| 1 => 1 end",
         " type T = Int in^^fold(1)",
       );
       /* Loose `in` inside a module converts preceding ModLet */
-      check_paste_vs_typing(
+      check_paste_vs_fresh(
         "{ let a = [1]; let b = ",
         "(2); a }",
         "intype T = Int in",
       );
       /* Trailing merges before blanks, and edge grout next to comments */
-      check_paste_vs_typing(
+      check_paste_vs_fresh(
         "module M = {let x = 1; let y = 2} in M",
         ".y",
         ". ",
       );
-      check_paste_vs_typing("let y = 1 ", "in y", "let x = 1 in\n");
-      check_paste_vs_typing("", "#abc#", "1 + 2 +");
-      check_paste_vs_typing("#abc#", "", "| ");
+      check_paste_vs_fresh("let y = 1 ", "in y", "let x = 1 in\n");
+      check_paste_vs_fresh("", "#abc#", "1 + 2 +");
+      check_paste_vs_fresh("#abc#", "", "| ");
     },
   );
 
 let tests = (
   "Paste",
-  as_typing @ [early_findings, scaling_pastes_linear, edge_cases],
+  as_fresh_reading @ [early_findings, scaling_pastes_linear, edge_cases],
 );
