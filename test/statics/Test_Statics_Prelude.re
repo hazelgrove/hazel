@@ -888,6 +888,16 @@ let text_without_tag_ids = (text: string): string =>
     |> String.concat(~sep="~")
   };
 
+/* The written parameter pattern of `let _ = fun p -> ... in ...`.
+   Any other parse means the test input no longer has that fixed shape. */
+let let_fun_param = (exp: Exp.t): Pat.t =>
+  switch (exp.term) {
+  | Let(_, { term: Fun(p, _, _, _), _ }, _) => p
+  /* Only a top-level let binding a function supplies the parameter under test;
+     any other parsed expression is a malformed test fixture. */
+  | _ => Alcotest.fail("expected a function binding")
+  };
+
 /* The errors of [term] each time it is checked, as the same objects in another
    program, like what is around an edit. */
 let errors_each_time =

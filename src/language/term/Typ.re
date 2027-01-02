@@ -1166,6 +1166,8 @@ let rec subst = (s: t, x: TPat.t): (t => t) => {
           switch (term_of(ty)) {
           | Var(y) when TyVar.equal(str, y) =>
             also_called(IdTagged.called(ty), replacement)
+          /* Only substituting the variable discards the node carrying `called`;
+             every other constructor keeps its annotation through `within`. */
           | _ => within(scope, ty)
           };
         }

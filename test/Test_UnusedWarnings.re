@@ -409,11 +409,7 @@ let tests = (
       `Quick,
       () => {
         let exp = parse_exp("let _ : (x=Int) -> Int = fun x -> 0 in 0");
-        let binder =
-          switch (exp.term) {
-          | Let(_, { term: Fun(p, _, _, _), _ }, _) => Pat.rep_id(p)
-          | _ => fail("expected a function binding")
-          };
+        let binder = Pat.rep_id(let_fun_param(exp));
         check(
           list(string),
           "unused sites",
@@ -421,6 +417,16 @@ let tests = (
           unused_by((id, _) => Id.to_string(id), statics(exp)),
         );
       },
+    ),
+    check_unused(
+      "a nested inferred label leaves only one unused warning",
+      "let _ : (a=(x=Int), b=Int) -> Int = fun (x,y) -> y in 0",
+      ["x"],
+    ),
+    check_unused(
+      "a sibling type clears the warning on a nested inferred label",
+      "let _ : (a=(m={type T=Int}), b=Int) -> Int = fun (m, x : m.T) -> x in 0",
+      [],
     ),
     check_unused(
       "a sibling type uses a twice lifted parameter",

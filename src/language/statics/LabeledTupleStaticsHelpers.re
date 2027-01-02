@@ -1074,7 +1074,7 @@ let apply_inferred_label_exp =
   };
 
 let apply_inferred_label_pat =
-    (~inferred_label: option(string), info: Info.pat, m: Map.t)
+    (~inferred_label: option(string), pat: Pat.t, info: Info.pat, m: Map.t)
     : (Info.pat, Map.t) =>
   switch (inferred_label) {
   | Some(_) =>
@@ -1082,7 +1082,9 @@ let apply_inferred_label_pat =
       ...info,
       inferred_label,
     };
-    let m = Map.add_info(Pat.info_ids(info.user_term), InfoPat(info), m);
+    /* Update under the written entry pattern, not info.user_term, which may be
+       a lifted tuple whose generated `=` tile has no tile in the source. */
+    let m = Map.add_info(Pat.info_ids(pat), InfoPat(info), m);
     (info, m);
   | None => (info, m)
   };

@@ -554,41 +554,118 @@ let delimiter_tests = [
 
 /* === Case expressions === */
 
-let case_tests = [
-  test_format_seg(
-    ~name="A standalone comment between rules",
-    ~width=16,
-    ~input={|case s | 0 => 0 # z #
+/* Removing standalone comments between case rules leaves the preceding rule's
+   layout unchanged, including any same-line comment on that rule. */
+let standalone_comment_leaves_preceding_rule_unchanged =
+    (
+      ~width: int,
+      ~standalone: list(string),
+      ~with_comment: string,
+      ~without_comment: string,
+    )
+    : bool => {
+  let before_next_rule = text =>
+    String.split_lines(text)
+    |> List.take_while(~f=line =>
+         !String.is_prefix(String.lstrip(line), ~prefix="| _")
+       );
+  let lines_with = before_next_rule(format_seg(~width, with_comment));
+  let lines_without = before_next_rule(format_seg(~width, without_comment));
+  let keep = List.length(lines_with) - List.length(standalone);
+  if (keep < 0) {
+    false;
+  } else {
+    let (rule_lines, comment_lines) = List.split_n(lines_with, keep);
+    List.equal(String.equal, rule_lines, lines_without)
+    && List.equal(
+         String.equal,
+         List.map(comment_lines, ~f=String.strip),
+         standalone,
+       );
+  };
+};
+
+let gen_case_with_standalone_comment = {
+  open QCheck.Gen;
+  let* width = int_range(10, 60);
+  let* body = oneof_list(["0", "1 + 2", "f(a, b)"]);
+  let* same_line = oneof_list(["", " # z #", " # note #"]);
+  let standalone_line =
+    map(n => "# " ++ String.make(n, 'c') ++ " #", int_range(1, 30));
+  let+ standalone = list_size(int_range(1, 2), standalone_line);
+  let first_rule = "case s | 0 => " ++ body ++ same_line;
+  let with_comment =
+    String.concat(
+      ~sep="\n",
+      [first_rule, ...standalone] @ ["| _ => 1 end"],
+    );
+  let without_comment = first_rule ++ "\n| _ => 1 end";
+  (width, standalone, with_comment, without_comment);
+};
+
+let case_comment_law =
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=150,
+    "standalone comments between rules do not alter the preceding rule's layout",
+    QCheck.make(
+      ~print=
+        ((width, _, with_comment, _)) =>
+          Printf.sprintf("width=%d\n%s", width, with_comment),
+      gen_case_with_standalone_comment,
+    ),
+    ((width, standalone, with_comment, without_comment)) =>
+    standalone_comment_leaves_preceding_rule_unchanged(
+      ~width,
+      ~standalone,
+      ~with_comment,
+      ~without_comment,
+    )
+    || QCheck.Test.fail_reportf(
+         "standalone_comment_leaves_preceding_rule_unchanged failed at width=%d:\nwith:\n%s\nwithout:\n%s",
+         width,
+         format_seg(~width, with_comment),
+         format_seg(~width, without_comment),
+       )
+  );
+
+let case_tests =
+  case_comment_law
+  @ [
+    test_format_seg(
+      ~name="A standalone comment between rules",
+      ~width=16,
+      ~input={|case s | 0 => 0 # z #
 # fallback #
 | _ => 1 end|},
-    ~expected={|case s
+      ~expected={|case s
 | 0 => 0 # z #
   # fallback #
 | _ => 1
 end|},
-    (),
-  ),
-  test_format(
-    ~name="Case always breaks rules",
-    ~input={|case x | 0 => "zero" | 1 => "one" end|},
-    ~expected={|case x
+      (),
+    ),
+    test_format(
+      ~name="Case always breaks rules",
+      ~input={|case x | 0 => "zero" | 1 => "one" end|},
+      ~expected={|case x
 | 0 => "zero"
 | 1 => "one"
 end|},
-    (),
-  ),
-  test_format(
-    ~name="Case breaks rules",
-    ~width=25,
-    ~input={|case x | 0 => "zero" | 1 => "one" | _ => "other" end|},
-    ~expected={|case x
+      (),
+    ),
+    test_format(
+      ~name="Case breaks rules",
+      ~width=25,
+      ~input={|case x | 0 => "zero" | 1 => "one" | _ => "other" end|},
+      ~expected={|case x
 | 0 => "zero"
 | 1 => "one"
 | _ => "other"
 end|},
-    (),
-  ),
-];
+      (),
+    ),
+  ];
 
 /* === Modules === */
 

@@ -45,7 +45,12 @@ let separate_parameter_ids = (tp: Language.TPat.t) =>
           ~f=List.mem(ids, ~equal=Util.Id.equal),
         )
     );
-  | _ => true
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Var(_)
+  | Tuple(_)
+  | Parens(_) => true
   };
 
 /* `terms` has, for each tile's id under which [term] has a term, a term of one

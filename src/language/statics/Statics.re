@@ -6626,15 +6626,28 @@ and upat_to_info_map =
       | Var(_) =>
         /* As on a copied binder, Typ.bind_local uses the occurrence for
            paths and the written place for references in the editor. */
-        let ids = [
-          Id.derive_implicit(~salt, id),
-          ...Option.to_list(IdTagged.place(upat)),
-        ];
-        IdTagged.mk_internal(
-          MPat.renamed_ids(IdTagged.ids(upat), ids),
-          term,
-        );
-      | _ => IdTagged.derived(~salt, id, term)
+        let ids =
+          MPat.renamed_ids(
+            ~occurrence=(~implicit as _) => Id.derive_implicit(~salt, id),
+            upat,
+          );
+        IdTagged.mk_internal(ids, term);
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | Wild
+      | Atom(_)
+      | ListLit(_)
+      | Qualified(_)
+      | Constructor(_)
+      | Cons(_)
+      | Tuple(_)
+      | LabelLit(_)
+      | Parens(_)
+      | Projector(_)
+      | TypeParams(_)
+      | Ap(_)
+      | Asc(_) => IdTagged.derived(~salt, id, term)
       };
     };
     /* In a tuple of each inner label */
@@ -7177,6 +7190,7 @@ and upat_to_info_map =
             let (info, m) =
               LabeledTupleStaticsHelpers.apply_inferred_label_pat(
                 ~inferred_label,
+                value,
                 info,
                 m,
               );

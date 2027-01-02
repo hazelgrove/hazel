@@ -1367,9 +1367,190 @@ let recursive_label =
     },
   );
 
+/* Every reference's definition site is the written parameter. */
+let definition_is_written_parameter =
+    (~binder: Id.t, m: Statics.Map.t, use: Info.t): bool =>
+  Option.equal(Id.equal, Statics.Map.binding_site_of(m, use), Some(binder));
+
+/* A reference and the written parameter highlight each other. */
+let highlights_pair_written_parameter =
+    (~binder: Id.t, ~use_id: Id.t, m: Statics.Map.t, use: Info.t): bool =>
+  switch (Statics.Map.lookup(binder, m)) {
+  | None => false
+  | Some(binder_info) =>
+    has_id(highlight_ids(m, use), binder)
+    && has_id(highlight_ids(m, binder_info), use_id)
+  };
+
+/* Only the written parameter id carries an unused warning when unused,
+   and no id in the raw map carries one when used. */
+let unused_warning_only_at_written_parameter =
+    (~used: bool, ~name: string, ~binder: Id.t, m: Statics.Map.t): bool => {
+  let sites =
+    Id.Map.fold(m, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
+      switch (Info.warnings_of(info)) {
+      | [Pat(UnusedVar(x))] when String.equal(x, name) => [id, ...acc]
+      /* Only an unused-variable warning on this parameter counts. */
+      | _ => acc
+      }
+    );
+  used ? List.is_empty(sites) : List.equal(Id.equal, sites, [binder]);
+};
+
+type lifted_param_usage =
+  | Unused_val
+  | Used_val
+  | Used_mod_body
+  | Used_mod_sibling;
+
+let gen_lifted_param_case = {
+  open QCheck.Gen;
+  let* depth = int_range(0, 3);
+  let* in_tuple = bool;
+  let* outer_labeled = in_tuple ? bool : return(false);
+  let+ usage =
+    in_tuple
+      ? oneof_list([Unused_val, Used_val, Used_mod_body, Used_mod_sibling])
+      : oneof_list([Unused_val, Used_val, Used_mod_body]);
+  let name =
+    switch (usage) {
+    | Unused_val
+    | Used_val => "x"
+    | Used_mod_body
+    | Used_mod_sibling => "m"
+    };
+  let base_ty =
+    switch (usage) {
+    | Unused_val
+    | Used_val => "Int"
+    | Used_mod_body => "{ let v : Int }"
+    | Used_mod_sibling => "{ type T = Int }"
+    };
+  let rec lift = (n, ty) =>
+    if (n == 0) {
+      ty;
+    } else {
+      let label = Printf.sprintf("l%d", n);
+      lift(n - 1, Printf.sprintf("(%s=%s)", label, ty));
+    };
+  let entry_ty = lift(depth, base_ty);
+  let (param_ty, pat_src, body_src) =
+    if (in_tuple) {
+      let first_ty = outer_labeled ? "a=" ++ entry_ty : entry_ty;
+      let second_pat =
+        switch (usage) {
+        | Used_mod_sibling => "y : m.T"
+        | Unused_val
+        | Used_val
+        | Used_mod_body => "y"
+        };
+      let body =
+        switch (usage) {
+        | Unused_val => "y"
+        | Used_val => "x + y"
+        | Used_mod_body => "m.v + y"
+        | Used_mod_sibling => "y"
+        };
+      (
+        Printf.sprintf("(%s, b=Int)", first_ty),
+        Printf.sprintf("(%s, %s)", name, second_pat),
+        body,
+      );
+    } else {
+      let body =
+        switch (usage) {
+        | Unused_val => "0"
+        | Used_val => "x"
+        | Used_mod_body => "m.v"
+        | Used_mod_sibling => "0"
+        };
+      (entry_ty, name, body);
+    };
+  let used =
+    switch (usage) {
+    | Unused_val => false
+    | Used_val
+    | Used_mod_body
+    | Used_mod_sibling => true
+    };
+  let src =
+    Printf.sprintf(
+      "let _ : %s -> Int = fun %s -> %s in 0",
+      param_ty,
+      pat_src,
+      body_src,
+    );
+  (src, name, used);
+};
+
+let lifted_param_law =
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=200,
+    "lifted parameters keep their written site for navigation, highlights and warnings",
+    QCheck.make(~print=((src, _, _)) => src, gen_lifted_param_case),
+    ((src, name, used)) => {
+      let exp = parse_exp(src);
+      let m = statics(exp);
+      let param_pat = Test_Statics_Prelude.let_fun_param(exp);
+      let binder =
+        List.find_exn(Pat.bindings(param_pat), ~f=b =>
+          String.equal(b.name, name)
+        ).
+          id;
+      let find_param_refs = (info_map: Statics.Map.t, name: string) =>
+        Id.Map.fold(
+          nodes(info_map),
+          ~init=[],
+          ~f=(~key as id, ~data as info: Info.t, acc) =>
+          switch (info) {
+          | InfoExp({ user_term: { term: Var(n), _ }, _ })
+              when String.equal(n, name) => [
+              (id, info),
+              ...acc,
+            ]
+          | InfoTyp({
+              user_term: { term: Var(n), _ },
+              expects: ProjectionExpected,
+              _,
+            })
+              when String.equal(TyVar.written(n), name) => [
+              (id, info),
+              ...acc,
+            ]
+          /* Only value references and module-path roots name the parameter. */
+          | _ => acc
+          }
+        );
+      let refs_ok =
+        if (used) {
+          let refs = find_param_refs(m, name);
+          !List.is_empty(refs)
+          && List.for_all(refs, ~f=((use_id, use)) =>
+               definition_is_written_parameter(~binder, m, use)
+               && highlights_pair_written_parameter(~binder, ~use_id, m, use)
+             );
+        } else {
+          true;
+        };
+      if (!refs_ok) {
+        QCheck.Test.fail_reportf(
+          "definition_is_written_parameter / highlights_pair_written_parameter failed for: %s",
+          src,
+        );
+      };
+      unused_warning_only_at_written_parameter(~used, ~name, ~binder, m)
+      || QCheck.Test.fail_reportf(
+           "unused_warning_only_at_written_parameter failed for: %s",
+           src,
+         );
+    },
+  );
+
 let tests = (
   "VarHighlight",
-  [
+  lifted_param_law
+  @ [
     test_sig_module_highlight,
     test_value_member_highlight,
     test_case(
@@ -1379,11 +1560,7 @@ let tests = (
         let exp = parse_exp("let f : (x=Int) -> Int = fun x -> x in f(1)");
         let m = statics(exp);
         let (use_id, use) = first("x reference", find_var_refs(m, "x"));
-        let binder =
-          switch (exp.term) {
-          | Let(_, { term: Fun(p, _, _, _), _ }, _) => Pat.rep_id(p)
-          | _ => fail("expected a function binding")
-          };
+        let binder = Pat.rep_id(Test_Statics_Prelude.let_fun_param(exp));
         let info = Option.value_exn(Statics.Map.lookup(binder, m));
         check(
           option(string),
