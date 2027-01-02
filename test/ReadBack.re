@@ -787,10 +787,9 @@ let without_short_forms =
     _,
   );
 
-/* TODO: a quotation in which evaluation has put another prints without the
-   parentheses that it needs (see "A quotation put in another loses its
-   grouping"). With each quotation as its words in their order, two terms differ
-   in nothing else. */
+/* Some derivation forms still lose grouping when evaluation puts one
+   quotation inside another. Compare their printed words, including the
+   parentheses the printer restores around binary expressions. */
 let quotations_as_text =
   Exp.map_term(
     ~f_exp=
