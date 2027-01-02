@@ -34,43 +34,6 @@ let set_segment_cache = (seg: option(Segment.t), str: string): unit =>
   | _ => ()
   };
 
-/* Would splicing [text] at the caret merge with a neighboring token
-   (e.g. pasting `+2` right after `x1`), as if typed there? A whole-piece
-   selection is replaced by the paste, so its own edge tokens are not
-   neighbors. A char-level selection (an edge inside a token) cannot be
-   spliced over at all — replacing its pieces would drop their unselected
-   characters — so it counts as a merge; Perform's Paste splits such a
-   selection off (normalize_char_selection) before any path runs. */
-let boundary_merges = (text: string, z: Zipper.t): bool => {
-  switch (Token.to_list(text)) {
-  | _ when Zipper.has_char_selection(z) => true
-  | [] => false
-  | [first_char, ..._] as chars =>
-    let z = Zipper.destroy_selection(z);
-    let last_char = List.last_exn(chars);
-    /* Typed, it would join what is on the other side of a hole too, where that
-       is all there is between them. */
-    let z =
-      Zipper.update_siblings(
-        ((l, r)) =>
-          (
-            List.rev(l) |> List.drop_while(~f=Piece.is_gap) |> List.rev,
-            List.drop_while(r, ~f=Piece.is_gap),
-          ),
-        z,
-      );
-    let left =
-      Option.exists(Zipper.neighbor_token(Left, z), ~f=t =>
-        Form.is_potential_token(Token.append(t, first_char))
-      );
-    let right =
-      Option.exists(Zipper.neighbor_token(Right, z), ~f=t =>
-        Form.is_potential_token(Token.append(last_char, t))
-      );
-    left || right;
-  };
-};
-
 /* The keys that type a text. */
 let keys_of = (text: string): list(string) =>
   Token.to_list(Util.StringUtil.unix_linebreaks(text));

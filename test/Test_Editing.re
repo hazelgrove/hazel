@@ -6125,22 +6125,6 @@ let select_all_copy_paste = z0 => {
   check(list(string), "same lines", lines(z0), lines(z2));
 };
 
-/* boundary_merges on a char-level selection: Perform normalizes first, so
-   this guard is only reachable by calling it directly */
-let boundary_merges_char_selection = () => {
-  let z = perform(Zipper.init(), mk({|foo¦bar|}) @ sel_r(3));
-  check(bool, "char selection merges", true, Parser.boundary_merges("1", z));
-  check(
-    bool,
-    "whole-piece selection does not",
-    false,
-    Parser.boundary_merges(
-      "1 +",
-      perform(Zipper.init(), mk({|x = ¦foo + bar|}) @ sel_r(3)),
-    ),
-  );
-};
-
 let paste_over_selection_tests =
   [
     test_case(
@@ -6153,11 +6137,6 @@ let paste_over_selection_tests =
       select_all_copy_paste(
         OneLessonPage.lesson("Probes / Task - Crop Plotter").your_impl,
       )
-    ),
-    test_case(
-      "boundary_merges treats a char selection as a merge",
-      `Quick,
-      boundary_merges_char_selection,
     ),
   ]
   /* Char-level selections: the unselected rest of the word survives */

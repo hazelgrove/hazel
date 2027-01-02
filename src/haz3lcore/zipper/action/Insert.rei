@@ -23,9 +23,6 @@ let place: (Zipper.t, ~root: Language.Sort.t) => Form.Expansion.place;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type appendability = option((Util.Direction.t, Token.t));
 let parens_edge_case: (string, Zipper.t) => bool;
-let take_grout:
-  (~apart: bool=?, ~accept: Util.Id.t => bool, Zipper.t) =>
-  option((Util.Id.t, Zipper.t));
 let symbolic_edge: (Util.Direction.t, Token.t, Zipper.t) => bool;
 let will_merge: Zipper.t => option((Token.t, Token.t));
 let read_on: (Zipper.t, ~root: Sort.t) => Zipper.t;
