@@ -119,8 +119,8 @@ let sort_after: (~skip_labels: bool, Sort.t, t) => Sort.t;
 let rescan: t => t;
 let set_free:
   (
-    ~was: t=?,
-    ~surviving: Lazy.t(Util.Id.Set.t)=?,
+    ~was: t,
+    ~surviving: Lazy.t(Util.Id.Set.t),
     ~opened: list(Util.Id.t),
     t,
     Sort.t

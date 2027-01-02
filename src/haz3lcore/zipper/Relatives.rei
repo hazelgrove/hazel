@@ -13,7 +13,7 @@ let sort: (~root: Sort.t, ~skip_labels: bool=?, t) => Sort.t;
 let remold: (t, Sort.t) => t;
 let regrout: (~grout_id: Util.Id.t=?, Util.Direction.t, t) => t;
 let settle: (~was: Segment.t, ~settled: Segment.t=?, ~root: Sort.t, t) => t;
-let set_free: (~was: Segment.t=?, ~root: Sort.t, t) => option(t);
+let set_free: (~was: Segment.t, ~root: Sort.t, t) => option(t);
 let absorb: (Ancestor.t, Siblings.t) => option((Ancestor.t, Siblings.t));
 let reassemble: t => t;
 /* How many tokens and gaps come before the caret, for Segment.split_tokens. */

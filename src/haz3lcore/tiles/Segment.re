@@ -2841,8 +2841,8 @@ let release_all_shards = (sort: Sort.t, t: Tile.t): t =>
  * of the place. The molds are to be right. */
 let set_free =
     (
-      ~was: t=[],
-      ~surviving: Lazy.t(Id.Set.t)=lazy(Id.Set.empty),
+      ~was: t,
+      ~surviving: Lazy.t(Id.Set.t),
       ~opened: list(Id.t),
       seg: t,
       sort: Sort.t,
