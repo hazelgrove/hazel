@@ -828,7 +828,7 @@ let probe_all_tests = [
 
 /* CodeWithStatics records the first pass before cleanup can change the
    probe set and legitimately trigger a second statics calculation. */
-let after_edit = (z, edit) => {
+let after_edit = (~expected_statics="Deferred", z, edit) => {
   let settings = probe_all_settings(true).core;
   let statics =
     CachedStatics.init(
@@ -875,7 +875,7 @@ let after_edit = (z, edit) => {
       check(
         option(string),
         "first statics pass",
-        Some("Deferred"),
+        Some(expected_statics),
         Option.map(
           List.hd_exn(Metrics.history^).statics_outcome,
           ~f=Metrics.show_statics_outcome,
@@ -1084,13 +1084,53 @@ let deletion_tests = {
       backspace,
       "3",
     ),
-    deleted_probes(
+    test_case(
       "merge probed shards",
-      "xlet ^^probe(=)^^probe(in)",
-      2,
-      Move(Point(at(0, 1), None)),
-      backspace,
-      "let =in",
+      `Quick,
+      () => {
+        let loaded =
+          PersistentZipper.parse_text(
+            ~source="merge probed shards",
+            ~root=Exp,
+            "xlet ^^probe(=)^^probe(in)",
+          )
+          |> Option.value_exn;
+        let selected =
+          Test_Editing.perform(loaded, [Move(Point(at(0, 1), None))]);
+        check(
+          int,
+          "placed before edit",
+          2,
+          List.length(selected.refractors.manuals),
+        );
+        /* Joining the delimiters moves the probe onto `let` during the edit, so
+           CodeWithStatics sees the target id change and recomputes statics. */
+        let z =
+          after_edit(~expected_statics="Recomputed", selected, backspace);
+        let seg = Zipper.unselect_and_zip(z);
+        check(
+          string,
+          "remaining code",
+          "let =in",
+          Printer.of_segment(~holes="", ~refractors=[], seg),
+        );
+        let live_ids = Segment.IDs.all(seg);
+        let targets = List.map(z.refractors.manuals, ~f=fst);
+        check(
+          int,
+          "coalesced probe on joined form",
+          1,
+          List.length(targets),
+        );
+        check(
+          bool,
+          "surviving probe is live",
+          true,
+          List.for_all(targets, ~f=id =>
+            List.mem(live_ids, id, ~equal=Id.equal)
+          ),
+        );
+      },
     ),
   ];
 };

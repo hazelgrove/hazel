@@ -149,41 +149,50 @@ let keep_inside = (z: t): t =>
   | (Inner(_) | Outer, _) => z
   };
 
+let no_joining_probes: (option((Tile.t, Tile.t) => unit), t => t) = (
+  None,
+  Fun.id,
+);
+
 /* A loose delimiter acquires its form's id. Move its manual only if
    the old id disappeared and the new id survived the chosen reading.
-   Several probes on one form coalesce, with the opener's taking priority. */
-let joining_probes = (z: t) => {
-  let moves = ref([]);
-  let joined = (old: Tile.t, form: Tile.t) =>
-    if (old.id != form.id && has_manual(z, old.id)) {
-      moves := [(old.id, form.id), ...moves^];
-    };
-  let restore = (z: t) =>
-    if (List.is_empty(moves^)) {
-      z;
-    } else {
-      let live = Id.Set.of_list(Segment.ids(zip(z)));
-      List.fold(moves^, ~init=z, ~f=(z, (id, target)) =>
-        !Id.Set.mem(live, id) && Id.Set.mem(live, target)
-          ? move_manual(~keep_existing=true, ~from_id=id, ~to_id=target, z)
-          : z
-      );
-    };
-  (joined, restore);
-};
+   Several probes on one form coalesce, with the opener's taking priority.
+   With no manual probes, return None so delimiter walks pay no callback cost. */
+let joining_probes = (z: t) =>
+  if (List.is_empty(z.refractors.manuals)) {
+    no_joining_probes;
+  } else {
+    let moves = ref([]);
+    let joined = (old: Tile.t, form: Tile.t) =>
+      if (old.id != form.id && has_manual(z, old.id)) {
+        moves := [(old.id, form.id), ...moves^];
+      };
+    let restore = (z: t) =>
+      if (List.is_empty(moves^)) {
+        z;
+      } else {
+        let live = Id.Set.of_list(Segment.ids(zip(z)));
+        List.fold(moves^, ~init=z, ~f=(z, (id, target)) =>
+          !Id.Set.mem(live, id) && Id.Set.mem(live, target)
+            ? move_manual(~keep_existing=true, ~from_id=id, ~to_id=target, z)
+            : z
+        );
+      };
+    (Some(joined), restore);
+  };
 
 /* Finish an edit or a reassociation. Either can displace a delimiter,
  * and its new mold decides whether it can stand on its own. */
 let settle = (~grout_id=?, ~was, ~settled=[], ~root, ~d: Direction.t, z: t): t => {
   let (joined, restore) = joining_probes(z);
   let relatives =
-    Relatives.settle(~was, ~settled, ~joined, ~root, z.relatives);
+    Relatives.settle(~was, ~settled, ~joined?, ~root, z.relatives);
   /* What can stand where the delimiter is, the molds say. */
   let relatives =
     switch (Relatives.set_free(~root, relatives)) {
     | None => relatives
     | Some(freed) =>
-      Relatives.settle(~was=Relatives.zip(relatives), ~joined, ~root, freed)
+      Relatives.settle(~was=Relatives.zip(relatives), ~joined?, ~root, freed)
     };
   let d = Direction.toggle(d);
   let z =
@@ -218,7 +227,7 @@ let settle = (~grout_id=?, ~was, ~settled=[], ~root, ~d: Direction.t, z: t): t =
  * ID, then absorbs them into the parent via reassemble_parent-style
  * logic. This handles delimiters (e.g. =) re-inserted via paste with
  * fresh IDs that don't match their ancestor tile. */
-let rescan_parent_shards = (~joined, relatives: Relatives.t): Relatives.t => {
+let rescan_parent_shards = (~joined=?, relatives: Relatives.t): Relatives.t => {
   /* Convert the monotiles of `sibs`, which stand inside `target`, that match
    * the shards it is missing there, by the same rules as beside the caret:
    * Segment.rescan, between the delimiters of `target`. Then absorb them into
@@ -236,7 +245,7 @@ let rescan_parent_shards = (~joined, relatives: Relatives.t): Relatives.t => {
       let (l, r) = sibs;
       let rescanned =
         Segment.rescan_recording(
-          ~joined,
+          ~joined?,
           delimiter(List.last_exn(fst(target.shards)))
           @ l
           @ r
@@ -350,7 +359,7 @@ let rescan = (z: t): t => {
     relatives: reopen_pair(z),
   };
   let siblings =
-    Siblings.rescan(~joined, z.relatives.siblings)
+    Siblings.rescan(~joined?, z.relatives.siblings)
     |> Option.value(~default=z.relatives.siblings);
   {
     ...z,
@@ -359,7 +368,7 @@ let rescan = (z: t): t => {
         ...z.relatives,
         siblings,
       })
-      |> rescan_parent_shards(~joined),
+      |> rescan_parent_shards(~joined?),
   }
   |> restore;
 };
