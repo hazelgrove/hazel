@@ -1,6 +1,5 @@
 open Alcotest;
 open Language;
-open Test_Evaluator_Prelude;
 
 /* Sample focus upkeep against real evaluations. A program is loaded under
  * a multi probe on its root (autoprobe's All mode) and evaluated once. */
@@ -43,15 +42,25 @@ let ephemeral_on_row =
   };
 
 /* ~unprobed_rows: lines whose probe is suppressed before evaluating. */
-let load = (~unprobed_rows: list(int)=[], code: string): editor => {
+let load =
+    (~probe_all=false, ~unprobed_rows: list(int)=[], code: string): editor => {
   let z =
     switch (Haz3lcore.Parser.to_zipper(~root=Exp, code)) {
     | Some(z) => z
     | None => fail("Failed to parse: " ++ code)
     };
   let term = Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-  let (info_map, elaborated) =
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+  let settings = {
+    ...CoreSettings.on,
+    probe_all,
+  };
+  let statics =
+    Haz3lcore.CachedStatics.init_from_term(
+      ~settings,
+      ~is_dynamic_term=false,
+      term,
+    );
+  let Haz3lcore.CachedStatics.{ info_map, elaborated, _ } = statics;
   let syntax =
     Haz3lcore.CachedSyntax.mk(
       z,
@@ -77,15 +86,21 @@ let load = (~unprobed_rows: list(int)=[], code: string): editor => {
       ~info_map,
       ~dyn_map=Id.Map.empty,
     );
+  let hidden = List.map(~f=ephemeral_on_row(z, syntax), unprobed_rows);
   let z =
     z
-    |> Haz3lcore.ProbePerform.add_suppression(
-         List.map(~f=ephemeral_on_row(z, syntax), unprobed_rows),
-       )
+    |> Haz3lcore.ProbePerform.add_suppression(hidden)
     |> Haz3lcore.ProbePerform.add_ids_from_multi_term(~syntax, ~info_map);
+  List.iter(hidden, ~f=id =>
+    if (Id.Map.mem(z.refractors.multis.ephemerals, id)) {
+      fail("a suppressed probe returned on recalculation");
+    }
+  );
+  let Haz3lcore.CachedStatics.{ targets, _ } =
+    Haz3lcore.CachedStatics.with_targets(~settings, z, statics);
   let (_, state) =
     Evaluator.evaluate(
-      ~eval_info=EvalInfo.of_targets(targets_of_zipper(z, info_map)),
+      ~eval_info=EvalInfo.of_info_map(~probe_all, ~targets, info_map),
       ~env=Builtins.env_init,
       elaborated,
     );
@@ -159,7 +174,7 @@ clamp(92)|};
 type step =
   /* The projector's pointerdown sends Focus; then a click on a type probe's
      arrow sends its new model, and one on a value the sample. */
-  | Click(int)
+  | Click(int, int)
   /* Pin the selected call, or unpin it. */
   | Pin
   /* Turn a value probe into a type probe, or the reverse. */
@@ -174,6 +189,30 @@ type probed = {
   kinds: list((int, Haz3lcore.ProjectorCore.Kind.t)),
   auto: bool,
   steps: list(step),
+};
+
+let empty_clicks =
+  QuickAndSlow.aim(~minimum=1, "clicks on unevaluated branches");
+let later = QuickAndSlow.aim(~minimum=15, "clicks beyond the first sample");
+
+/* The focus records the exact invocation clicked, even for equal values. */
+let clicked_sample = (sample: Sample.t, focus: Sample.Focus.t) => {
+  check(
+    bool,
+    "focus anchors the clicked invocation",
+    true,
+    Option.equal(
+      Sample.equal_span_ref,
+      Some(Sample.ref_of_sample(sample)),
+      focus.anchor,
+    ),
+  );
+  check(
+    option(pair(int, int)),
+    "steps of the clicked invocation",
+    Some((sample.step_start, sample.step_end)),
+    focus.step_range,
+  );
 };
 
 /* Take the steps, and check after each that only value probes choose the
@@ -225,7 +264,7 @@ let only_value_probes_select = (ed: editor, { kinds, auto, steps, _ }) => {
         zipper: f(m.state.zipper),
       },
     });
-  let click = (m: Editor.Model.t, id, kind: ProjectorCore.Kind.t) => {
+  let click = (m: Editor.Model.t, id, k, kind: ProjectorCore.Kind.t) => {
     let idx =
       ProjectorPerform.refractor_list(m.state.zipper)
       |> List.findi(~f=(_, id') => Id.equal(id, id'))
@@ -240,31 +279,46 @@ let only_value_probes_select = (ed: editor, { kinds, auto, steps, _ }) => {
         fail("a click on a type probe changed the sample focus");
       };
       m;
-    | (_, []) => m
-    | (_, [first, ..._]) =>
+    | (Probe, []) =>
+      QuickAndSlow.reach(empty_clicks);
+      if (Option.exists(focus_of(m).anchor, ~f=r => Id.equal(r.probe_id, id))) {
+        fail("an unevaluated probe selected a call");
+      };
+      m;
+    | (Probe, samples) =>
+      let sample = List.nth_exn(samples, k);
       switch (focus_of(m).anchor) {
       /* Among autoprobe's probes, Focus alone may take one around this. */
       | Some({ probe_id, _ }) when auto || Id.equal(probe_id, id) => ()
       | _ => fail("a click on a value probe selected no call of it")
       };
-      act(
-        m,
-        Project(
-          SampleFocus(
-            Capture(Sample.capture_of_sample(first), ap_id_of(ed, id)),
+      let m =
+        act(
+          m,
+          Project(
+            SampleFocus(
+              Capture(Sample.capture_of_sample(sample), ap_id_of(ed, id)),
+            ),
           ),
-        ),
-      );
+        );
+      if (k > 0) {
+        QuickAndSlow.reach(later);
+      };
+      clicked_sample(sample, focus_of(m));
+      m;
+    /* This fixture builds only type and value probes. Anything else
+       means the setup no longer describes the click being tested. */
+    | _ => fail("unexpected projector in probe click")
     };
   };
   let take = (m: Editor.Model.t, step) => {
     let toggle = (toggle, id) =>
       with_zipper(m, toggle(~syntax=m.syntax, id, ed.info_map));
     switch (step) {
-    | Click(row) =>
+    | Click(row, k) =>
       let id = probe_on_row(ed, row);
       switch (kind_at(m, id)) {
-      | Some(kind) => click(m, id, kind)
+      | Some(kind) => click(m, id, k, kind)
       | None => m
       };
     | Pin =>
@@ -368,6 +422,10 @@ let law_programs =
   lazy(
     [
       (calls, [1, 2, 4, 5]),
+      (
+        "let f(x) =\nif x > 0\nthen x\nelse 0 in\nf(1);\nf(1)",
+        [0, 1, 2, 3, 4, 5],
+      ),
       (clamp, [0, 1, 2, 3, 4, 5, 7, 8, 9]),
       (
         "let f(x) =\nx + 1 in\nlet g(y) =\nf(y) * 2 in\ng(1);\ng(f(3))",
@@ -382,8 +440,14 @@ let loaded = code =>
 let arb_probed = {
   open QCheck.Gen;
   let gen = {
-    let* (code, (rows, _)) = oneof_list(Lazy.force(law_programs));
+    let* (code, (rows, ed)) = oneof_list(Lazy.force(law_programs));
     let row = oneof_list(rows);
+    let click = {
+      let* r = row;
+      let n = List.length(samples_of(ed, probe_on_row(ed, r)));
+      let+ k = int_bound(max(0, n - 1));
+      Click(r, k);
+    };
     let* kinds =
       List.map(rows, ~f=row =>
         oneof_weighted([
@@ -399,7 +463,7 @@ let arb_probed = {
       list_size(
         int_range(1, 8),
         oneof_weighted([
-          (5, map(r => Click(r), row)),
+          (5, click),
           (1, return(Pin)),
           (2, map(r => Switch(r), row)),
           (1, return(Type_space)),
@@ -426,13 +490,280 @@ let arb_probed = {
 
 let only_value_probes_select_law =
   QuickAndSlow.law(
-    ~quick=40,
+    ~quick=24,
     ~count=400,
+    ~aims=[later, empty_clicks],
     "only value probes choose the selected call",
     arb_probed,
     probed => {
       only_value_probes_select(snd(loaded(probed.code)), probed);
       true;
+    },
+  );
+
+/* Keep a call site fixed while its caller, argument and captured value vary.
+   Equal arguments still have different callers. */
+let call_program = ((k, args)) =>
+  sprintf(
+    "let k = %d in\nlet f(x) =\nx + k in\nlet g(y) =\nf(y) in\n%s",
+    k,
+    List.map(args, ~f=sprintf("g(%d)")) |> String.concat(~sep=";\n"),
+  );
+
+let nested_calls = {
+  open QCheck.Gen;
+  let gen =
+    pair(int_range(1, 9), list_size(int_range(2, 5), int_bound(4)));
+  QCheck.make(~print=call_program, gen);
+};
+
+let samples_on = (ed, row) => samples_of(ed, probe_on_row(ed, row));
+let value = Test_Evaluator_Probes.format_sample_value;
+let captured = (v: CallStack.elided_value) =>
+  switch (v) {
+  | Val(e) => value(e)
+  | Opaque => fail("an integer was opaque")
+  };
+
+/* In source order the parameter gets each argument, and both the body
+   and the call give its sum with the captured k. */
+let call_values = (ed, k, args) => {
+  let row_values = row =>
+    List.map(samples_on(ed, row), ~f=(s: Sample.t) => value(s.value));
+  let sums = List.map(args, ~f=x => Int.to_string(x + k));
+  let inputs = List.map(args, ~f=Int.to_string);
+  check(list(string), "parameter", inputs, row_values(1));
+  check(list(string), "body", sums, row_values(2));
+  check(list(string), "call", sums, row_values(4));
+  check(
+    list(option(string)),
+    "arguments",
+    List.map(inputs, ~f=s => Some(s)),
+    List.map(samples_on(ed, 4), ~f=(s: Sample.t) =>
+      Option.map(s.args, ~f=captured)
+    ),
+  );
+};
+
+/* The menu on x + k has exactly its two bindings for this invocation. */
+let body_bindings = (ed, k, args) => {
+  let bindings = (s: Sample.t) =>
+    List.map(s.env, ~f=(e: Sample.Env.entry) =>
+      (e.binding.name, captured(e.value))
+    )
+    |> List.sort(~compare=Poly.compare);
+  check(
+    list(list(pair(string, string))),
+    "body bindings",
+    List.map(args, ~f=x =>
+      [("k", Int.to_string(k)), ("x", Int.to_string(x))]
+    ),
+    List.map(samples_on(ed, 2), ~f=bindings),
+  );
+};
+
+let step_into = (ed, call: Sample.t) => {
+  open Haz3lcore;
+  let frame =
+    switch (call.frame) {
+    | Some(frame) => frame
+    | None => fail("Step Into: the call has no frame")
+    };
+  let scheduled = FocusEffect.scheduled^;
+  Exn.protect(
+    ~f=
+      () =>
+        ProbePerform.go(
+          ~statics={
+            ...CachedStatics.empty,
+            info_map: ed.info_map,
+          },
+          ~syntax=ed.syntax,
+          StepInto(call.call_stack, frame),
+          ed.z,
+        ),
+    ~finally=() => FocusEffect.scheduled := scheduled,
+  );
+};
+
+/* The ith f(y) is inside the ith written g call, even for equal arguments. */
+let step_into_body = (ed, k, args) =>
+  List.iteri(
+    args,
+    ~f=(i, x) => {
+      let call = List.nth_exn(samples_on(ed, 4), i);
+      let z = step_into(ed, call);
+      let focus = z.refractors.sample_focus;
+      let path = [probe_on_row(ed, 4), probe_on_row(ed, 5 + i)];
+      let on_path = stack =>
+        List.equal(Id.equal, path, CallStack.ids_of_stack(stack));
+      check(
+        bool,
+        "Step Into pins the chosen invocation",
+        true,
+        Option.exists(focus.pinned_stack, ~f=on_path),
+      );
+      check(
+        bool,
+        "Step Into enters it",
+        true,
+        on_path(Sample.Focus.effective_stack(focus)),
+      );
+      shows(ed, z, 1, Int.to_string(x));
+      shows(ed, z, 2, Int.to_string(x + k));
+    },
+  );
+
+let repeated =
+  QuickAndSlow.aim(~minimum=15, "programs with repeated arguments");
+
+let nested_call_law =
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=100,
+    ~aims=[repeated],
+    "each call shows its argument, result and bindings through Step Into",
+    nested_calls,
+    ((k, args) as input) => {
+      if (List.contains_dup(args, ~compare=Int.compare)) {
+        QuickAndSlow.reach(repeated);
+      };
+      let ed = load(~probe_all=true, call_program(input));
+      call_values(ed, k, args);
+      body_bindings(ed, k, args);
+      step_into_body(ed, k, args);
+      true;
+    },
+  );
+
+/* Pin f(2), then remove that probe while keeping x. */
+let removed_pin =
+  test_case(
+    "Removing a pinned call keeps its body selected (#2985)",
+    `Quick,
+    () => {
+      open Haz3lcore;
+      let ed = load("let f(x) =\nx in\nf(1);\nf(2)");
+      let body = probe_on_row(ed, 1);
+      let site = probe_on_row(ed, 3);
+      let z =
+        Zipper.update_refractors(ed.z, _ => Refractors.init)
+        |> Zipper.add_manual(body, Probe)
+        |> Zipper.add_manual(site, Probe);
+      let z = click(ed, z, 3, 0);
+      let pin = Action.TogglePin(z.refractors.sample_focus.call_stack);
+      let pinned = SampleFocusPerform.go(z, pin);
+      shows(ed, pinned, 1, "2");
+      let remove = z => {
+        let z =
+          ProbePerform.toggle_manual(
+            ~syntax=ed.syntax,
+            site,
+            ~info_map=ed.info_map,
+            z,
+          );
+        check(
+          bool,
+          "only the body remains probed",
+          true,
+          List.equal(
+            Id.equal,
+            [body],
+            List.map(z.refractors.manuals, ~f=fst),
+          ),
+        );
+        z;
+      };
+      let ed = {
+        ...ed,
+        dynamics: Id.Map.singleton(body, samples_of(ed, body)),
+      };
+      shows(ed, remove(SampleFocusPerform.go(pinned, pin)), 1, "2");
+      let removed = remove(pinned);
+      check(
+        bool,
+        "pin dropped",
+        true,
+        Option.is_none(removed.refractors.sample_focus.pinned_stack),
+      );
+      shows(ed, removed, 1, "2");
+      check(
+        bool,
+        "removed pin has no span",
+        true,
+        Option.is_none(removed.refractors.sample_focus.pinned_span),
+      );
+    },
+  );
+
+let body_info = (ed, sample_focus, id) => {
+  let entry = Id.Map.find_exn(ed.z.refractors.multis.ephemerals, id);
+  switch (
+    Web.RefractorView.mk_data(
+      ~refractors=Id.Map.singleton(id, entry),
+      ~syntax=ed.syntax,
+      ~indicated=None,
+      ~statics=ed.info_map,
+      ~dynamics=ed.dynamics,
+      ~sample_focus,
+      ~editor_active=true,
+      (),
+    )
+  ) {
+  | [data] => data.info
+  | []
+  | [_, _, ..._] => fail("expected a visible probe on the body")
+  };
+};
+
+/* A pin permits browsing other samples of the pinned call itself.
+   The body must keep showing the pinned invocation in both drawers. */
+let pinned_table =
+  test_case(
+    "A pinned body shows the same call as text and as a table",
+    `Quick,
+    () => {
+      open Haz3lcore;
+      module D = Test_ProbeDrawer;
+      let ed =
+        load("let f(x) =\n[(x=x)] in\nlet g(y) =\nf(y) in\ng(1); g(2)");
+      let z = click(ed, ed.z, 3, 1);
+      let z =
+        ProbePerform.go(
+          ~statics={
+            ...CachedStatics.empty,
+            info_map: ed.info_map,
+          },
+          ~syntax=ed.syntax,
+          Pin(z.refractors.sample_focus.call_stack, probe_on_row(ed, 3)),
+          z,
+        );
+      let z = click(ed, z, 3, 0);
+      clicked_sample(
+        List.hd_exn(samples_on(ed, 3)),
+        z.refractors.sample_focus,
+      );
+      let id = probe_on_row(ed, 1);
+      let info = body_info(ed, z.refractors.sample_focus, id);
+      let compare_drawers = () => {
+        let plain =
+          D.drawer(info, D.update(info, ToggleDrawerMode, D.plain));
+        check(
+          string,
+          "pinned body as text",
+          "[(x = 2)]",
+          D.H.inner_text(plain),
+        );
+        let rich = D.drawer(info, D.model_of("table"));
+        let cells =
+          D.H.select(rich, ~selector="td .value")
+          |> List.map(~f=D.H.inner_text);
+        check(list(string), "pinned cell", ["2"], cells);
+      };
+      Exn.protect(
+        ~f=() => D.in_window(Single, compare_drawers),
+        ~finally=() => Hashtbl.remove(ProbeProj.Settings.offset, id),
+      );
     },
   );
 
@@ -477,16 +808,16 @@ let tests = (
             auto: false,
             steps: [
               /* nothing selected, then a call, then a pinned one */
-              Click(2),
-              Click(2),
-              Click(4),
-              Click(2),
+              Click(2, 0),
+              Click(2, 0),
+              Click(4, 0),
+              Click(2, 0),
               Pin,
-              Click(2),
+              Click(2, 0),
               /* type probes only */
               Switch(4),
               Type_space,
-              Click(4),
+              Click(4, 0),
             ],
           },
           {
@@ -496,7 +827,7 @@ let tests = (
             code: clamp,
             kinds: [(2, Probe), (4, Probe)],
             auto: false,
-            steps: [Click(2), Switch(2), Click(2)],
+            steps: [Click(2, 0), Switch(2), Click(2, 0)],
           },
         ],
         ~f=probed =>
@@ -504,5 +835,7 @@ let tests = (
       )
     ),
   ]
-  @ only_value_probes_select_law,
+  @ [removed_pin, pinned_table]
+  @ only_value_probes_select_law
+  @ nested_call_law,
 );
