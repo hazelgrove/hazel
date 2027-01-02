@@ -2,9 +2,9 @@ open Haz3lcore;
 open Language;
 open MenhirParser;
 
-/* The fast parser reads a text as the editor does, or it gives up and the
-   editor's own reader takes over. Never a third thing: a text it reads otherwise
-   loads as another program than the one that was saved.
+/* Loading and typing should agree except where typing expands a probe
+   before its right neighbour exists. There the grammar gives the grouping
+   and the trigger text gives the tokens the probe covers.
 
    A text has up to four readings: the editor's, the grammar's own term, what
    FastParse weaves of that and the text, and what loads. The properties below
@@ -144,33 +144,34 @@ let hole_after_a_type_or_in_braces = (text: string): bool => {
   go([false], tokens_of(text));
 };
 
+/* The caller has consumed the opening parenthesis. */
+let rec after_group = (depth, tokens) =>
+  switch (tokens) {
+  | [")", ...rest] when depth == 1 => rest
+  | [")", ...rest] => after_group(depth - 1, rest)
+  | ["(", ...rest] => after_group(depth + 1, rest)
+  | [_, ...rest] => after_group(depth, rest)
+  | [] => []
+  };
+
 /* `parses_the_program`, at a `^^fold(...)` that is an entry of a sum, a label
    after a `.` or beside a `⧖`: the projector makes another term of a bare name
    there, and the grammar drops the trigger. FastParse puts it back. */
 let folded_entry_or_label = (text: string): bool => {
   /* What follows the trigger's parentheses, and those of its arguments */
-  let rec after = (depth, tokens) =>
+  let rec after = tokens =>
     switch (tokens) {
-    | [_, ..._]
-        when
-          depth == 0
-          && !
-               List.mem(
-                 ["(", "()"],
-                 List.hd_exn(tokens),
-                 ~equal=String.equal,
-               ) => tokens
-    | [")", ...rest] => after(depth - 1, rest)
-    | ["(", ...rest] => after(depth + 1, rest)
-    | [_, ...rest] => after(depth, rest)
-    | [] => []
+    | ["(", ...rest] => after(after_group(1, rest))
+    | ["()", ...rest] => after(rest)
+    | []
+    | [_, ..._] => tokens
     };
   let rec go = (before, tokens) =>
     switch (tokens) {
     | [token, ...rest] when Token.is_projector_invoke(token) =>
       List.mem([".", "+", "⧖"], before, ~equal=String.equal)
       || (
-        switch (after(0, rest)) {
+        switch (after(rest)) {
         | ["+" | "⧖", ..._] => true
         | _ => false
         }
@@ -193,30 +194,38 @@ let quote_left_open = (text: string): bool =>
   )
   |> Option.is_some;
 
-/* `parses_the_program` and `editor_keeps_the_text`, at a `^^probe(...)` around
-   an infix operator that no parentheses hold together. KNOWN FAILURE, on dev too:
-   `^^probe(x + 1) * 2` loads as `x + 1 * 2`, with the probe on all of it, as
-   both readers take a saved probe for a mark on what is written, and not for
-   parentheses. The editor writes
-   `^^probe((x + 1)) * 2`. */
-let probe_around_an_operator = (text: string): bool => {
-  let rec holds_operator = (depth, tokens) =>
+/* Only one manual pin fits on a root. When the entire operand is
+   another invocation, the outer pin wins (closing order). */
+let shares_root = tokens =>
+  switch (tokens) {
+  | [token, "(", ...rest]
+      when Option.is_some(Triggers.refractor_of_invoke_token(token)) =>
+    Option.equal(String.equal, List.hd(after_group(1, rest)), Some(")"))
+  | []
+  | [_, ..._] => false
+  };
+
+/* Typing can merge coincident pins or extend a probed operator or
+   the final branch of an if.
+   Its printed text then differs from the source. Loading sees the entire
+   expression and can keep the target grouped. */
+let probe_can_change = (text: string): bool => {
+  let rec can_extend = (depth, tokens) =>
     switch (tokens) {
-    | ["(" | "[" | "{", ...rest] => holds_operator(depth + 1, rest)
-    | [")" | "]" | "}", ...rest] =>
-      depth > 1 && holds_operator(depth - 1, rest)
+    | ["(" | "[" | "{", ...rest] => can_extend(depth + 1, rest)
+    | [")" | "]" | "}", ...rest] => depth > 1 && can_extend(depth - 1, rest)
     | [token, ...rest] =>
       depth == 1
-      && Token.is_potential_operator(token)
-      || holds_operator(depth, rest)
+      && (Token.is_potential_operator(token) || String.equal(token, "if"))
+      || can_extend(depth, rest)
     | [] => false
     };
   let rec go = tokens =>
     switch (tokens) {
-    | [token, ...rest] =>
-      Option.is_some(Triggers.refractor_of_invoke_token(token))
-      && holds_operator(0, rest)
-      || go(rest)
+    | [token, "(", ...rest]
+        when Option.is_some(Triggers.refractor_of_invoke_token(token)) =>
+      shares_root(rest) || can_extend(1, rest) || go(rest)
+    | [_, ...rest] => go(rest)
     | [] => false
     };
   go(tokens_of(text));
@@ -244,8 +253,8 @@ let probed_type_binder = (text: string): bool => {
 let exceptions = [
   ("parses_the_program", hole_after_a_type_or_in_braces),
   ("parses_the_program", folded_entry_or_label),
-  ("parses_the_program", probe_around_an_operator),
-  ("editor_keeps_the_text", probe_around_an_operator),
+  ("parses_the_program", probe_can_change),
+  ("editor_keeps_the_text", probe_can_change),
   ("editor_keeps_the_text", probed_type_binder),
   ("editor_keeps_the_text", quote_left_open),
 ];
@@ -256,6 +265,61 @@ type speed =
   | NotLanded
   /* The grammar refuses the text */
   | GivesUp;
+
+/* Compare the tokens inside every trigger, including nested ones.
+   Grouping parentheses do not count, but a trigger's closing edge does.
+   Spaces can move outside the trigger when the editor prints a pin. */
+let probe_coverage = (~source=false, text) => {
+  let rec skip_shared = (stack, tokens) =>
+    switch (tokens) {
+    | [token, "(", ...rest]
+        when
+          Option.is_some(Triggers.refractor_of_invoke_token(token))
+          && Option.equal(
+               String.equal,
+               List.hd(after_group(1, rest)),
+               Some(")"),
+             ) =>
+      skip_shared([false, ...stack], rest)
+    | _ => go(stack, tokens)
+    }
+  and go = (stack, tokens) =>
+    switch (tokens) {
+    | [token, "(", ...rest]
+        when Option.is_some(Triggers.refractor_of_invoke_token(token)) => [
+        token,
+        ...source
+             ? skip_shared([true, ...stack], rest)
+             : go([true, ...stack], rest),
+      ]
+    | ["(", ...rest] => go([false, ...stack], rest)
+    | [")", ...rest] =>
+      switch (stack) {
+      | [true, ...stack] => [")", ...go(stack, rest)]
+      | [false, ...stack] => go(stack, rest)
+      | [] => tokens
+      }
+    | [token, ...rest] when Token.is_implicit_hole_marker(token) =>
+      go(stack, rest)
+    | [token, ...rest] => [token, ...go(stack, rest)]
+    | [] => []
+    };
+  go([], tokens_of(text));
+};
+
+/* Every saved trigger must cover the same tokens, even if typing also agrees. */
+let keeps_probes = (text, loaded) =>
+  List.equal(
+    String.equal,
+    probe_coverage(~source=true, text),
+    probe_coverage(MarkerParse.to_text(loaded)),
+  );
+
+/* Loading groups the marked operand as the grammar does. Type holes
+   already have a separate disagreement with the grammar. */
+let groups_probes = (text, term, loaded) =>
+  hole_after_a_type_or_in_braces(text)
+  || Test_MenhirFuzz.equal_terms(term, read(segment(loaded)));
 
 /* How a text loads, the properties that fail for it, and those that fail as an
    exception says. */
@@ -268,18 +332,43 @@ type outcome = {
 let outcome = (text: string): outcome => {
   let term = menhir_term(text);
   let fast = PersistentZipper.fast_load(~root=Exp, text);
-  let editor =
+  let typed =
     editor_zipper(text)
     |> Option.value_or_thunk(~default=() =>
          failwith("the editor does not read " ++ text)
        );
+  let kept = editor_keeps_the_text(~text, ~editor=typed);
+  /* Typing sees only the prefix at trigger expansion. In that case
+     check the saved text by typing it back, and check it against the
+     source and grammar independently below. */
+  let probed =
+    List.exists(tokens_of(text), ~f=Triggers.is_refractor_trigger);
+  let moved = !kept && probe_can_change(text);
+  let editor =
+    switch (fast) {
+    | Ok((_, loaded)) when moved =>
+      editor_zipper(MarkerParse.to_text(loaded)) |> Option.value_exn
+    | Ok(_)
+    | Error(_) => typed
+    };
   let on_loading = holds =>
     Option.for_all(Result.ok(fast), ~f=((woven, loaded)) =>
       holds(woven, loaded)
     );
   let (excused, broken) =
     [
-      ("editor_keeps_the_text", editor_keeps_the_text(~text, ~editor)),
+      ("editor_keeps_the_text", kept),
+      (
+        "keeps_probes",
+        !probed || on_loading((_, loaded) => keeps_probes(text, loaded)),
+      ),
+      (
+        "groups_probes",
+        !probed
+        || Option.for_all(term, ~f=t =>
+             on_loading((_, loaded) => groups_probes(text, t, loaded))
+           ),
+      ),
       (
         "loads_the_program",
         on_loading((_, loaded) => loads_the_program(~loaded, ~editor)),
@@ -295,7 +384,9 @@ let outcome = (text: string): outcome => {
       ),
       (
         "parses_the_program",
-        Option.for_all(term, ~f=term => parses_the_program(~term, ~editor)),
+        Option.for_all(term, ~f=term =>
+          parses_the_program(~term, ~editor=typed)
+        ),
       ),
     ]
     |> List.filter_map(~f=((property, holds)) =>
@@ -470,6 +561,26 @@ let gen_marked_chain: QCheck.Gen.t(list(string)) = {
   };
 };
 
+/* Give an extendible operand a right neighbour. The two triggers may
+   share a root, and a sum annotation can precede the calculation. */
+let gen_probed_expression = {
+  open QCheck.Gen;
+  let* x = oneof_list(["1", "x", "f()"]);
+  let* operand =
+    oneof_list([x, x ++ "+2", "if true then " ++ x ++ " else 2"]);
+  let probe = "^^probe(" ++ operand ++ ")";
+  let* marked =
+    oneof_list([
+      probe,
+      "^^statics(" ++ probe ++ ")",
+      "^^probe(" ++ probe ++ ")",
+    ]);
+  let* prefix =
+    oneof_list([[], ["let f : ^^statics(+ A + B) -> Int = ? in"]]);
+  let+ op = oneof_list(["+", "*", "-"]);
+  prefix @ [marked, op, "3"];
+};
+
 /* Empty brackets mostly stay `[]`: with a gap in them Menhir gives up. */
 let rec close_brackets = (tokens: list((string, string))) =>
   switch (tokens) {
@@ -515,8 +626,8 @@ let arb_text = (~fuel=?, ()) => {
   make(~print=text_of, ~shrink=Shrink.list_spine, gen);
 };
 
-/* All five properties, on random texts. Giving up on everything would satisfy
-   the last four, so a share of the texts has to load. */
+/* Check the properties on random texts. A share of the texts must load
+   so the parser cannot pass by giving up on everything. */
 let random_texts = {
   let loads = QuickAndSlow.aim(~minimum=7000, "load fast");
   let not_landed = QuickAndSlow.aim("parse, and are left to the editor");
@@ -860,6 +971,31 @@ let agree = [
     ],
   ),
   (
+    "a sum type inside a trigger",
+    ["let f : ^^statics(+ A + B) -> Int = ? in ^^probe(1+2)*3"],
+  ),
+  (
+    "probe grouping with whitespace, nested and separate targets",
+    [
+      "^^statics(^^probe(x))",
+      "^^probe(if true then 1 else 2) + 1",
+      "^^probe( 1 + 2 ) * 3",
+      "^^probe(^^probe(1+2)*3)",
+      "^^probe(^^probe(1+2)) * 3",
+      "^^statics(^^probe(1+2)) * 3",
+      "^^probe(1+2)*^^probe(3+4)",
+      "(^^probe(1 + 2) * 3, (1 + 2) * 3, ^^probe(fun x -> x)(1))",
+    ],
+  ),
+  (
+    "a trigger groups its operand before a tighter operator",
+    [
+      "^^probe(1 + 2) * 3",
+      "case 1 | ^^probe(A :: A) ( ^o^ ) => 1 end ",
+      "let ^^probe(x :: x) : ? # c # -> ( a = Int )#c#⧖ ? = 1 in 2 ",
+    ],
+  ),
+  (
     "a call in a type path can take a nested tuple of literals",
     ["x:F((1,2),3).T", "x:F(A,(a=1,b=B.x)).T"],
   ),
@@ -1070,26 +1206,23 @@ let module_with_int_type = text => {
   };
 };
 
-/* Each text of a table has all five properties, and loads fast if it must. */
+/* Every text obeys the agreement checks, and complete examples must load fast. */
+let check_agreement = (~must_load, text) => {
+  let { broken, speed, _ } = outcome(text);
+  Alcotest.(check(list(string)))(text, [], broken);
+  switch (speed) {
+  | GivesUp when must_load => Alcotest.fail("the grammar gives up: " ++ text)
+  | NotLanded when must_load => Alcotest.fail("FastParse gives up: " ++ text)
+  | Loads
+  | GivesUp
+  | NotLanded => ()
+  };
+};
+
 let table = (~must_load, rows) =>
   List.map(rows, ~f=((name, texts)) =>
     Alcotest.test_case(name, `Quick, () =>
-      List.iter(
-        texts,
-        ~f=text => {
-          let { broken, speed, _ } = outcome(text);
-          Alcotest.(check(list(string)))(text, [], broken);
-          switch (speed) {
-          | Loads => ()
-          | GivesUp when must_load =>
-            Alcotest.fail("the grammar gives up: " ++ text)
-          | NotLanded when must_load =>
-            Alcotest.fail("FastParse gives up: " ++ text)
-          | GivesUp
-          | NotLanded => ()
-          };
-        },
-      )
+      List.iter(texts, ~f=check_agreement(~must_load))
     )
   );
 
@@ -1116,5 +1249,18 @@ let tests = (
       },
     ),
   ]
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=100,
+      "agreement on complete probed expressions",
+      QCheck.make(
+        ~print=Fn.id,
+        QCheck.Gen.map(String.concat(~sep=" "), gen_probed_expression),
+      ),
+      text => {
+        check_agreement(~must_load=true, text);
+        true;
+      },
+    )
   @ random_texts,
 );

@@ -51,11 +51,17 @@ Each printed line is the indicated file line and the carets pick out
 the unbound variable named in the diagnostic.
 
   $ node -e '
-  > const forms = ["^^fold(1)", "^^probe(1)", "^^table([(a=1)])", "^^fold(1 +\n2)"];
+  > const forms = [
+  >   "^^fold(1)", "^^probe(1)", "^^table([(a=1)])", "^^fold(1 +\n2)",
+  >   "^^statics(^^probe(X+2))*3", "^^probe(^^probe(X+2)*3)",
+  >   "^^probe(^^statics(^^probe_unused(X+2)))*3"
+  > ];
   > let n = 0;
   > for (const form of forms)
-  >   for (const gap of [" ", "\n  ", "\n\n"])
-  >     console.log("let a = " + form + " in" + gap + "missing" + n++ + ";");
+  >   for (const gap of [" ", "\n  ", "\n\n"]) {
+  >     const expr = form.replace("X", () => "missing" + n++);
+  >     console.log("let a = " + expr + " in" + gap + "missing" + n++ + ";");
+  >   }
   > console.log("0");' >program
   $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - <program 2>errors
   [124]
@@ -64,8 +70,9 @@ the unbound variable named in the diagnostic.
   > const lines = read("program").split("\n");
   > const errors = read("errors");
   > for (const name of read("program").match(/missing\d+/g)) {
-  >   const line = lines.findIndex(s => s.includes(name + ";"));
-  >   const col = lines[line].indexOf(name);
+  >   const word = new RegExp("\\b" + name + "\\b");
+  >   const line = lines.findIndex(s => word.test(s));
+  >   const col = lines[line].search(word);
   >   const n = line + 1;
   >   const pad = " ".repeat(String(n).length);
   >   const expected = ["error: Variable " + name + " is not bound",
@@ -89,3 +96,63 @@ other. The caret belongs under x in both files.
     --> -:2:9
   2 | ^^probe(x)
     |         ^
+
+Grouping a probe for evaluation must leave file columns alone, both
+inside the probe and after it. Written parentheses still count.
+
+  $ printf '^^probe(x + 2) * y' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep -E ' --> |^1 \||\^$' errors
+    --> -:1:9
+  1 | ^^probe(x + 2) * y
+    |         ^
+    --> -:1:18
+  1 | ^^probe(x + 2) * y
+    |                  ^
+  $ printf '(^^probe(x + 2)) * 3' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep ' --> ' errors
+    --> -:1:10
+  $ printf '^^probe(1+2) * 3; test true end' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js test -v - >results
+  $ grep '^PASS' results
+  PASS [line 1]: test true end
+
+Two triggers on the same operand leave one editor pin. Both invocations
+still occupy space in the file. Losing the inner one used to shift the
+earlier carets to columns 10 and 16 and cut the excerpt to "st true end;".
+
+  $ printf '^^probe(x+2)*y; ^^statics(^^probe(1))' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep -E ' --> |^1 \||\^$' errors
+    --> -:1:9
+  1 | ^^probe(x+2)*y; ^^statics(^^probe(1))
+    |         ^
+    --> -:1:14
+  1 | ^^probe(x+2)*y; ^^statics(^^probe(1))
+    |              ^
+  $ printf '^^probe(1+2) * 3; test true end; ^^statics(^^probe(1))' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js test -v - >results
+  $ grep '^PASS' results
+  PASS [line 1]: test true end
+
+Count both invocations even when the pins have the same name. The
+second pair has distinct operands, so neither invocation is missing.
+
+  $ printf '^^probe(^^probe(f(1))) + ^^probe(^^probe(x) + 1) + y' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep ' --> ' errors
+    --> -:1:17
+    --> -:1:42
+    --> -:1:52
+
+A pin discards an unused option. Its spelling still counts in the file,
+and must not undo the grouping correction on the earlier probe.
+
+  $ printf '^^probe(x+2)*y; ^^statics_unused(1); z' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep ' --> ' errors
+    --> -:1:9
+    --> -:1:14
+    --> -:1:38
+  $ printf '^^probe(1+2) * 3; test true end; ^^statics_unused(1)' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js test -v - >results
+  $ grep '^PASS' results
+  PASS [line 1]: test true end

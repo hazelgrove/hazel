@@ -120,6 +120,7 @@ let sort_of: (Skel.t, t) => Sort.t;
 let root_id: (Skel.t, t) => Util.Id.t;
 let tiles: t => list(Tile.t);
 let deep_tile_complete: Piece.segment => bool;
+let invocation: (Token.t, t) => t;
 let parenthesize: (~sort: Sort.t=?, t) => Piece.t;
 let unparenthesize: t => t;
 let split_space_run: t => (list(Piece.t), t);
