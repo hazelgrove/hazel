@@ -832,51 +832,272 @@ let test_undefined = ((program, name)) =>
     )
   );
 
-/* [e] with its parts at these places a hole each, from the first again after the last,
-   and those parts. */
-let with_holes = (places, e: Exp.t): (Exp.t, list(Any.t)) => {
-  let next = ref(0);
-  let gone = ref([]);
+/* Count the parts once. Each edit starts a fresh walk and returns
+   both the changed expression and what the holes replaced. */
+let edits = (e: Exp.t) => {
   let holed = places => {
-    next := 0;
+    let next = ref(0);
+    let gone = ref([]);
     let is_next = () => {
       let it = List.mem(places, next^, ~equal=Int.equal);
       incr(next);
       it;
     };
-    Exp.map_term(
-      ~f_exp=
-        (continue, e) =>
-          switch (e.term) {
-          /* It leaves an argument open and is none. */
-          | Deferral(_) => e
-          | _ when is_next() =>
-            gone := [(Exp(e): Any.t), ...gone^];
-            {
-              ...e,
-              term: EmptyHole,
-            };
-          | _ => continue(e)
-          },
-      ~f_typ=
-        (continue, ty) =>
-          switch (ty.term) {
-          /* The arguments of an application are no type. */
-          | TypTuple(_) => continue(ty)
-          | _ when is_next() =>
-            gone := [(Typ(ty): Any.t), ...gone^];
-            {
-              ...ty,
-              term: Unknown(Hole(EmptyHole)),
-            };
-          | _ => continue(ty)
-          },
-      e,
-    );
+    let rec f_exp = (continue, e: Exp.t) =>
+      switch (e.term) {
+      /* A deferral leaves the argument open. */
+      | EmptyHole
+      | Deferral(_) => e
+      | Invalid(_)
+      | MultiHole(_)
+      | DynamicErrorHole(_, _)
+      | Undefined
+      | Atom(_)
+      | DrvQuote(_, _)
+      | ListLit(_)
+      | Constructor(_, _)
+      | Fun(_, _, _, _)
+      | TypFun(_, _, _)
+      | Tuple(_)
+      | LabelLit(_)
+      | Dot(_, _)
+      | LivelitName(_)
+      | Var(_)
+      | Let(_, _, _)
+      | Theorem(_, _, _)
+      | Forall(_, _)
+      | FixF(_, _, _)
+      | TyAlias(_, _, _)
+      | Use(_, _)
+      | Ap(_, _, _)
+      | TypAp(_, _)
+      | DeferredAp(_, _)
+      | If(_, _, _)
+      | Seq(_, _)
+      | Test(_)
+      | HintedTest(_, _)
+      | Filter(_, _)
+      | Closure(_, _)
+      | Parens(_)
+      | Projector(_, _)
+      | Cons(_, _, _)
+      | ListConcat(_, _, _)
+      | UnOp(_, _)
+      | BinOp(_, _, _)
+      | BuiltinFun(_)
+      | Match(_, _)
+      | TupleExtension(_, _)
+      | Asc(_, _)
+      | Module(_)
+      | ModuleExp(_, _, _) =>
+        if (is_next()) {
+          gone := [(Exp(e): Any.t), ...gone^];
+          {
+            ...e,
+            term: EmptyHole,
+          };
+        } else {
+          continue(e);
+        }
+      }
+    and f_typ = (continue, ty: Typ.t) =>
+      switch (ty.term) {
+      /* Lists have an unwritten element type. A deferred argument
+         keeps a parameter open and replacing it changes the arity. */
+      | Unknown(_)
+      | Deferral => ty
+      /* Visit the arguments, skipping their wrapper. */
+      | TypTuple(_) => continue(ty)
+      | Sum(variants) =>
+        if (is_next()) {
+          gone := [(Typ(ty): Any.t), ...gone^];
+          {
+            ...ty,
+            term: Unknown(Hole(EmptyHole)),
+          };
+        } else {
+          /* Replacing a variant name turns it into a hole and drops its
+             payload, so record the whole variant in [gone]. */
+          let variants =
+            List.map(
+              variants,
+              ~f=
+                fun
+                | ConstructorMap.Variant(c, ann, payload) as v =>
+                  if (is_next()) {
+                    gone :=
+                      [
+                        (
+                          Typ({
+                            ...ty,
+                            term: Sum([v]),
+                          }): Any.t
+                        ),
+                        ...gone^,
+                      ];
+                    ConstructorMap.BadEntry(
+                      {
+                        term: Unknown(Hole(EmptyHole)),
+                        annotation: IdTagged.IdTag.mk_internal(ann.ids),
+                      }: Typ.t,
+                    );
+                  } else {
+                    ConstructorMap.Variant(
+                      c,
+                      ann,
+                      Option.map(~f=map_typ, payload),
+                    );
+                  }
+                | ConstructorMap.BadEntry(t) =>
+                  ConstructorMap.BadEntry(map_typ(t)),
+            );
+          {
+            ...ty,
+            term: Sum(variants),
+          };
+        }
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Var(_)
+      | List(_)
+      | Arrow(_, _)
+      | TypAbs(_, _)
+      | TypParamAp(_, _)
+      | Prod(_)
+      | Label(_)
+      | Parens(_)
+      | Projector(_, _)
+      | Rec(_, _)
+      | Poly(_, _)
+      | ProdProjection(_, _)
+      | ProdExtension(_, _)
+      | Sig(_)
+      | TypeMember(_)
+      | Path(_) =>
+        if (is_next()) {
+          gone := [(Typ(ty): Any.t), ...gone^];
+          {
+            ...ty,
+            term: Unknown(Hole(EmptyHole)),
+          };
+        } else {
+          continue(ty);
+        }
+      }
+    and map_typ = ty => Typ.map_term(~f_exp, ~f_typ, ty);
+    let result = Exp.map_term(~f_exp, ~f_typ, e);
+    (next^, (result, gone^));
   };
-  let _: Exp.t = holed([]);
-  let holed = holed(List.map(places, ~f=n => n % next^));
-  (holed, gone^);
+  let (n, _) = holed([]);
+  (n, places => snd(holed(places)));
+};
+
+/* Draw places in the unedited program. Pruning a parent shortens the walk. */
+let with_holes = (places, e) => {
+  let (n, edit) = edits(e);
+  QCheck.assume(n > 0);
+  edit(List.map(places, ~f=i => i % n));
+};
+
+/* TermBase maps a sum entry's name as Var. Its original expectation
+   distinguishes a constructor from a reference to a type of the same name. */
+let removed_names = (before, gone: list(Any.t)) => {
+  let constructors = ref([]);
+  let variables = ref([]);
+  List.iter(gone, ~f=part =>
+    ignore(
+      Any.map_term(
+        ~f_typ=
+          (continue, ty) => {
+            switch (ty.term) {
+            | Var(x) =>
+              let names =
+                switch (Id.Map.find(before, Typ.rep_id(ty))) {
+                | Some(Info.InfoTyp(t))
+                    when Info.typ_is_constructor_expected(t) => constructors
+                | Some(
+                    Info.InfoTyp(_) | InfoDrv(_) | InfoExp(_) | InfoPat(_) |
+                    InfoTPat(_) |
+                    InfoMod(_) |
+                    InfoSig(_) |
+                    InfoHyp(_) |
+                    InfoMPat(_) |
+                    InfoLabel(_) |
+                    Secondary(_),
+                  )
+                | None => variables
+                };
+              names := [TyVar.written(x), ...names^];
+            | Unknown(_)
+            | Atom(_)
+            | DrvQuoteTy(_)
+            | List(_)
+            | Arrow(_, _)
+            | TypAbs(_, _)
+            | TypParamAp(_, _)
+            | TypTuple(_)
+            | Deferral
+            | Sum(_)
+            | Prod(_)
+            | Label(_)
+            | Parens(_)
+            | Projector(_, _)
+            | Rec(_, _)
+            | Poly(_, _)
+            | ProdProjection(_, _)
+            | ProdExtension(_, _)
+            | Sig(_)
+            | TypeMember(_)
+            | Path(_) => ()
+            };
+            continue(ty);
+          },
+        part,
+      ),
+    )
+  );
+  (constructors^, variables^);
+};
+
+/* A use can lose its implicit quantifier or start needing a type argument.
+   Compare the binder at that use before and after with the erased variables. */
+let changed_quantifier = (before, variables, exp: Info.exp, mark, ana, syn) => {
+  let implicit_vars = ty =>
+    switch (ImplicitQuantification.split_implicit_poly(ty)) {
+    | None => []
+    | Some((tp, _)) => List.map(TPat.tyvars_of(tp), ~f=TyVar.written)
+    };
+  let has = List.mem(~equal=String.equal);
+  switch (Id.Map.find(before, Exp.rep_id(exp.user_term))) {
+  | Some(Info.InfoExp(old)) =>
+    let old_vars = implicit_vars(old.syn_ty);
+    let new_vars = implicit_vars(syn);
+    let lost =
+      List.exists(variables, ~f=v => has(old_vars, v) && !has(new_vars, v));
+    let gained =
+      List.exists(variables, ~f=v => has(new_vars, v) && !has(old_vars, v));
+    ConstructorStaticsHelpers.is_poly(ana)
+    && lost
+    || gained
+    && Option.is_some(
+         ImplicitQuantification.type_arguments_message(
+           Info.ctx_of_mark(exp, mark),
+           exp.user_term,
+           ~with_subject=true,
+           ~ana,
+           ~syn,
+         ),
+       );
+  | Some(
+      Info.InfoDrv(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
+      InfoSig(_) |
+      InfoHyp(_) |
+      InfoMPat(_) |
+      InfoLabel(_) |
+      Secondary(_),
+    )
+  | None => false
+  };
 };
 
 /* A name whose binder became a hole does not count, by its reason:
@@ -884,8 +1105,7 @@ let with_holes = (places, e: Exp.t): (Exp.t, list(Any.t)) => {
      stands. Nothing defines it, and an uppercase name that nothing defines is an error
      where `?` is expected, too;
    - a type variable that is quantified where it is used, and is among what is gone. */
-let is_of_what_went = (infos, gone: list(Any.t)) => {
-  let undefined = ref([]);
+let is_of_what_went = (before, gone) => {
   let rec is_open = (ctx, ana) =>
     switch (Typ.term_of(Typ.head(ctx, ana))) {
     | Unknown(_) => true
@@ -894,62 +1114,46 @@ let is_of_what_went = (infos, gone: list(Any.t)) => {
     /* Any other type is one, and has it or not. */
     | _ => false
     };
-  let find = (ctx, ana, marks) =>
-    List.iter(
-      marks,
-      ~f=
-        fun
-        | Mark.FreeConstructor(c) when is_open(ctx, ana) =>
-          undefined := [c, ...undefined^]
-        | _ => (),
-    );
-  Id.Map.iter(infos, ~f=(info: Info.t) =>
-    switch (info) {
-    | InfoExp({ ctx, ana, marks, _ }) => find(ctx, ana, marks)
-    | InfoPat({ ctx, ana, marks, _ }) => find(ctx, ana, marks)
-    /* Nothing else is a constructor. */
-    | _ => ()
-    }
-  );
-  let names = ref([]);
-  let add = x => names := [x, ...names^];
-  List.iter(gone, ~f=part =>
-    ignore(
-      Any.map_term(
-        ~f_typ=
-          (continue, ty) => {
-            switch (ty.term) {
-            | Sum(variants) =>
-              List.iter(
-                variants,
-                ~f=
-                  fun
-                  | ConstructorMap.Variant(c, _, _) => add(c)
-                  | BadEntry(_) => (),
-              )
-            | Var(x) => add(TyVar.written(x))
-            /* No other type has a name that it could bind. */
-            | _ => ()
-            };
-            continue(ty);
-          },
-        part,
+  let (constructors, variables) = removed_names(before, gone);
+  let lost = name => List.mem(constructors, name, ~equal=String.equal);
+  (info: Info.t) => {
+    let allowed = (mark: Mark.t) =>
+      switch (mark, info) {
+      | (FreeConstructor(name), InfoExp({ ctx, ana, _ }))
+      | (FreeConstructor(name), InfoPat({ ctx, ana, _ })) =>
+        lost(name) || is_open(ctx, ana)
+      | (ModuleMemberNotFound({ name, _ }), _) => lost(name)
+      | (
+          ExpectationMismatch({ ana, syn, is_undecided: false, _ }),
+          InfoExp(exp),
+        )
+          when !List.is_empty(variables) =>
+        changed_quantifier(before, variables, exp, mark, ana, syn)
+      /* Any other mark (including future ones) is an unexpected error and must fail the law. */
+      | _ => false
+      };
+    let marks = Info.marks_of(info);
+    !List.is_empty(marks) && List.for_all(marks, ~f=allowed);
+  };
+};
+
+/* Erasing parts of an accepted program adds no error except a lost binding. */
+let no_added_error = (before, holed, gone, infos) => {
+  let found = Id.Map.filter(infos, ~f=Info.is_error);
+  let added =
+    Id.Map.is_empty(found)
+      ? []
+      : Id.Map.filter(found, ~f=Fn.non(is_of_what_went(before, gone)))
+        |> Haz3lcore.ErrorPrint.all;
+  if (!List.is_empty(added)) {
+    Alcotest.fail(
+      String.concat(
+        ~sep="\n",
+        ["a hole adds no error", QCheck_Util.show_core_exp(holed), ...added],
       ),
-    )
-  );
-  let (constructors, variables) =
-    List.partition_tf(names^, ~f=x => Char.is_uppercase(x.[0]));
-  let says = (error, what) =>
-    List.exists(what, ~f=substring => String.is_substring(error, ~substring));
-  error =>
-    says(error, ["Constructor is not defined"])
-    && says(error, undefined^ @ constructors)
-    || says(
-         error,
-         List.map(constructors, ~f=c => "Module has no member " ++ c),
-       )
-    || says(error, ["Expecting type poly", "it needs a type argument"])
-    && !List.is_empty(variables);
+    );
+  };
+  Id.Map.is_empty(found);
 };
 
 /* Write the result of label inference in parameter order on both sides.
@@ -977,9 +1181,15 @@ let tuple_calls = {
   );
 };
 
-/* Two holes side by side can be filled differently, so a third of the programs have
-   more than one. */
-let gen: Gen.t((string, list(int))) = {
+/* Give the counter programs the signature under which all are accepted. */
+let counters =
+  Test_ModuleDesign.(
+    List.map(programs, ~f=((_, program, _)) =>
+      by_name(~signature=given, program)
+    )
+  );
+
+let gen = {
   open Gen;
   let written =
     List.concat_map(Test_HiddenTypesDesign.programs, ~f=((_, rows)) =>
@@ -990,30 +1200,56 @@ let gen: Gen.t((string, list(int))) = {
         }
       )
     )
-    @ List.map(Test_ModuleDesign.programs, ~f=((_, program, _)) => program)
+    @ List.filter_map(ModulePrograms.rows, ~f=((_, _, verdict, program)) =>
+        switch (verdict) {
+        | Right
+        | Gives(_) => Some(program)
+        | Refused
+        | Says(_) => None
+        }
+      )
+    @ counters
     @ List.concat_map(Test_ModuleCallsDesign.programs, ~f=((_, rows)) =>
-        List.map(rows, ~f=(r: Test_ModuleCallsDesign.row) => r.program)
+        List.filter_map(rows, ~f=(r: Test_ModuleCallsDesign.row) =>
+          switch (r.gives) {
+          | Gives(_) => Some(r.program)
+          | Errors(_) => None
+          }
+        )
       );
-  let program =
-    oneof([
-      tuple_calls,
-      oneof_list(written),
-      map(
-        (p: Laws.scoped_pair) => Laws.decl_scoped ++ p.s,
-        Laws.gen_scoped_pair,
-      ),
-      map(
-        ((_, pre, client, f, arg)) => pre ++ client(f, arg),
-        Laws.gen_call,
-      ),
-    ]);
+  oneof([
+    tuple_calls,
+    oneof_list(written),
+    map(
+      (p: Laws.scoped_pair) => Laws.decl_scoped ++ p.s,
+      Laws.gen_scoped_pair,
+    ),
+    map(
+      ((_, pre, client, f, arg)) => pre ++ client(f, arg),
+      Laws.gen_call,
+    ),
+  ]);
+};
+
+/* Only the slow cases draw from generators that can also produce refusals. */
+let cases = program => {
+  open Gen;
   let place = int_bound(10000);
-  pair(
-    program,
-    oneof_weighted([
-      (2, list_size(return(1), place)),
-      (1, list_size(int_range(2, 3), place)),
-    ]),
+  QCheck.make(
+    ~print=
+      ((program, places)) =>
+        fmt(
+          "parts %s of %s",
+          String.concat(~sep=", ", List.map(places, ~f=Int.to_string)),
+          program,
+        ),
+    pair(
+      program,
+      oneof_weighted([
+        (2, list_size(return(1), place)),
+        (1, list_size(int_range(2, 3), place)),
+      ]),
+    ),
   );
 };
 
@@ -1052,23 +1288,13 @@ let labeled_call_input = (infos: Statics.Map.t) =>
 /* Erasing parts of a correct program after label inference adds no error. */
 let hole_adds_no_error = ((program, places)) => {
   let e = read(program);
-  if (!List.is_empty(errors(e))) {
+  let before = Test_Statics_Prelude.statics(e);
+  if (Id.Map.exists(before, ~f=Info.is_error)) {
     None;
   } else {
     let (holed, gone) = with_holes(places, e);
     let infos = Test_Statics_Prelude.statics(holed);
-    switch (Haz3lcore.ErrorPrint.all(infos)) {
-    | [] => Some((infos, gone))
-    | found =>
-      switch (List.filter(found, ~f=e => !is_of_what_went(infos, gone, e))) {
-      | [] => None
-      | new_ =>
-        let program =
-          Haz3lcore.ExpToSegment.read_exp_to_segment(holed)
-          |> Haz3lcore.Printer.of_segment(~holes="?");
-        Alcotest.fail(String.concat(~sep="\n", [program, ...new_]));
-      }
-    };
+    no_added_error(before, holed, gone, infos) ? Some((infos, gone)) : None;
   };
 };
 
@@ -1084,16 +1310,8 @@ let law = {
     ~parts=6,
     ~aims=[holds, several, known, unknown],
     "after label inference a hole adds no error",
-    QCheck.make(
-      ~print=
-        ((program, places)) =>
-          fmt(
-            "parts %s of %s",
-            String.concat(~sep=", ", List.map(places, ~f=Int.to_string)),
-            program,
-          ),
-      gen,
-    ),
+    cases(Gen.oneof([tuple_calls, Gen.oneof_list(counters)])),
+    ~slow_cases=cases(gen),
     QuickAndSlow.count_applicable(
       (checked, draw) => {
         Option.iter(
@@ -1409,4 +1627,400 @@ let tests = (
   @ tuple_joins
   @ tuple_branches
   @ [other_types, known_inputs, several_counts_replaced_holes],
+);
+
+let step_limit = 100000;
+
+/* Evaluation must finish even when the result is blocked on a hole. */
+let evaluation_ends = (e, elab) => {
+  switch (
+    Evaluator.evaluate_and_limit(~env=Builtins.env_init, ~step_limit, elab)
+  ) {
+  | LimitedCompleted((value, _)) => value
+  | StepLimitExceeded =>
+    Alcotest.fail("evaluation ends\n" ++ QCheck_Util.show_core_exp(e))
+  };
+};
+
+/* Check the verdict and any stated result, keeping the static information for edits. */
+let base_verdict = (program, e, verdict: ModulePrograms.verdict) => {
+  let (infos, elab) = StandaloneProgram.statics_and_elab(e);
+  let found = Haz3lcore.ErrorPrint.all(infos);
+  let check_accepted = expected => {
+    Alcotest.(check(list(string)))(program, [], found);
+    let value = evaluation_ends(e, elab);
+    Option.iter(expected, ~f=expected =>
+      Alcotest.(check(string))(
+        program,
+        expected,
+        Test_Evaluator_Prelude.printed_with_ascriptions(value)
+        |> Test_ModuleDesign.on_one_line,
+      )
+    );
+    Some(infos);
+  };
+  switch (verdict) {
+  | Right => check_accepted(None)
+  | Gives(expected) => check_accepted(Some(expected))
+  | Refused =>
+    Alcotest.(check(bool))(
+      "refused: " ++ program,
+      true,
+      !List.is_empty(found),
+    );
+    if (Laws.is_limit_error(found)) {
+      Alcotest.fail("comparison stopped before refusal\n" ++ program);
+    };
+    None;
+  | Says(message) =>
+    Alcotest.(check(list(string)))(
+      program,
+      [message],
+      List.map(found, ~f=s => snd(Test_ModuleDesign.split_error(s))),
+    );
+    None;
+  };
+};
+
+/* Pruning a parent removes its descendants from the walk. Redraw if a
+   place was repeated or the shorter walk did not reach it. */
+let several_holes = (n, edit, size, rand) => {
+  let rec draw = attempts => {
+    if (attempts == 0) {
+      Alcotest.fail(fmt("could not place %d holes among %d parts", size, n));
+    };
+    let places =
+      Gen.list_size(Gen.return(size), Gen.int_bound(n - 1), rand);
+    let (_, gone) as edited = edit(places);
+    List.length(gone) == size ? edited : draw(attempts - 1);
+  };
+  draw(1000);
+};
+
+/* On each single edit and a random pair and triple, check both laws. */
+let check_edits = (~observe=(_, _) => (), name, e, before) => {
+  let (n, edit) = edits(e);
+  let rand =
+    Stdlib.Random.State.make([|QuickAndSlow.seed, String.hash(name)|]);
+  let check = ((holed, gone)) => {
+    let (infos, elab) = StandaloneProgram.statics_and_elab(holed);
+    ignore(no_added_error(before, holed, gone, infos));
+    observe(holed, evaluation_ends(holed, elab));
+  };
+  for (i in 0 to n - 1) {
+    check(edit([i]));
+  };
+  List.iter([2, 3], ~f=size => check(several_holes(n, edit, size, rand)));
+};
+
+let program_case = ((speed, name, verdict, program)) =>
+  Alcotest.test_case(
+    name,
+    speed,
+    () => {
+      /* A diagnostic may be about syntax that only the editor accepts. */
+      let e =
+        switch ((verdict: ModulePrograms.verdict)) {
+        | Says(_) => AtOnce.exp(program)
+        | Right
+        | Gives(_)
+        | Refused => read(program)
+        };
+      switch (base_verdict(program, e, verdict)) {
+      | Some(before) => check_edits(name, e, before)
+      | None => ()
+      };
+    },
+  );
+
+let singles = e => {
+  let (n, edit) = edits(e);
+  List.init(n, ~f=i => edit([i]));
+};
+
+let single_texts = program =>
+  List.map(singles(read(program)), ~f=((holed, _)) =>
+    QCheck_Util.show_core_exp(holed)
+  );
+
+/* Count the holes in the printed edits independently of the walk. */
+let check_list_edits = () => {
+  let edits = ref([]);
+  let results = ref([]);
+  let observe = (exp, result) => {
+    let text = QCheck_Util.show_core_exp(exp);
+    edits := [text, ...edits^];
+    if (String.equal(text, "[1 + 2, ?, 5]")) {
+      results := [QCheck_Util.show_core_exp(result), ...results^];
+    };
+  };
+  let e = read("[1+2, 4, 5]");
+  let (before, _) = StandaloneProgram.statics_and_elab(e);
+  check_edits(~observe, "list", e, before);
+  Alcotest.(check(int))(
+    "distinct edits",
+    8,
+    List.length(List.dedup_and_sort(edits^, ~compare=String.compare)),
+  );
+  Alcotest.(check(list(int)))(
+    "visible holes",
+    [1, 1, 1, 1, 1, 1, 2, 3],
+    List.rev_map(edits^, ~f=String.count(~f=Char.equal('?'))),
+  );
+  Alcotest.(check(list(string)))(
+    "the unedited sum evaluates",
+    ["[3, ?:Int, 5]"],
+    results^,
+  );
+};
+
+/* Arguments are editable individually, except for the slots left open. */
+let check_arguments = () => {
+  let program = "type F(a) = a in (1 : F(_)(Int))";
+  let e = read(program);
+  Alcotest.(check(list(string)))("before", [], errors(e));
+  List.iter(singles(e), ~f=((holed, _)) =>
+    Alcotest.(check(list(string)))(
+      QCheck_Util.show_core_exp(holed),
+      [],
+      errors(holed),
+    )
+  );
+  let arguments = single_texts("1 : F(Int, Bool)");
+  List.iter(["1:F(?, Bool)", "1:F(Int, ?)"], ~f=expected =>
+    Alcotest.(check(bool))(
+      expected,
+      true,
+      List.mem(arguments, expected, ~equal=String.equal),
+    )
+  );
+};
+
+/* Removing A cannot excuse a missing member Aa. */
+let check_names = () => {
+  let (infos, _) =
+    StandaloneProgram.statics_and_elab(
+      read("module M = { let x = 1 } in M.Aa"),
+    );
+  let lost = program => {
+    let e = read(program);
+    let (before, _) = StandaloneProgram.statics_and_elab(e);
+    is_of_what_went(before, [Exp(e)]);
+  };
+  let marked = Id.Map.filter(infos, ~f=Info.is_error);
+  Alcotest.(check(int))("missing Aa", 1, Id.Map.length(marked));
+  Alcotest.(check(bool))(
+    "lost Aa",
+    true,
+    Id.Map.for_all(marked, ~f=lost("type T = + Aa in 1")),
+  );
+  Alcotest.(check(bool))(
+    "lost A",
+    false,
+    Id.Map.exists(marked, ~f=lost("type T = + A in 1")),
+  );
+  Alcotest.(check(bool))(
+    "Aa is a type alias",
+    false,
+    Id.Map.exists(marked, ~f=lost("type Aa = Int in (1 : Aa)")),
+  );
+};
+
+/* Erasing b cannot account for a lost type argument of id over a. */
+let check_quantifier = () => {
+  let e =
+    read(
+      "let other = fun (y : b) -> y in let id = fun (x : a) -> x in id@<Int>(1)",
+    );
+  let (before, _) = StandaloneProgram.statics_and_elab(e);
+  Alcotest.(check(list(string)))(
+    "before",
+    [],
+    Haz3lcore.ErrorPrint.all(before),
+  );
+  let changed =
+    List.filter_map(singles(e), ~f=((holed, gone)) =>
+      switch (gone) {
+      | [Typ({ term: Var(x), _ })] =>
+        Some((TyVar.written(x), (holed, gone)))
+      /* Filter to single type-variable erasures; any other erased form is ignored. */
+      | _ => None
+      }
+    );
+  let erased = List.Assoc.find_exn(changed, ~equal=String.equal);
+  let (holed, gone) = erased("a");
+  let (infos, _) = StandaloneProgram.statics_and_elab(holed);
+  let marked = Id.Map.filter(infos, ~f=Info.is_error);
+  Alcotest.(check(int))("missing quantifier", 1, Id.Map.length(marked));
+  Alcotest.(check(bool))(
+    "lost a",
+    true,
+    Id.Map.for_all(marked, ~f=is_of_what_went(before, gone)),
+  );
+  Alcotest.(check(bool))(
+    "lost b",
+    false,
+    Id.Map.exists(marked, ~f=is_of_what_went(before, snd(erased("b")))),
+  );
+  /* Erasing a in another binding cannot excuse an unrelated error on id
+     when id still keeps its own implicit poly a. */
+  let shared =
+    read(
+      "let other = fun (y : a) -> y in let id = fun (x : a) -> x in id@<Int>(1)",
+    );
+  let (before_shared, _) = StandaloneProgram.statics_and_elab(shared);
+  Alcotest.(check(list(string)))(
+    "shared before",
+    [],
+    Haz3lcore.ErrorPrint.all(before_shared),
+  );
+  let (holed_other, gone_other) =
+    List.find_exn(singles(shared), ~f=((holed, gone)) =>
+      switch (gone) {
+      | [Typ({ term: Var(x), _ })]
+          when
+            String.equal(TyVar.written(x), "a")
+            && List.is_empty(errors(holed)) =>
+        true
+      /* Filter to single type-variable erasures of [a]; any other erased form is ignored. */
+      | _ => false
+      }
+    );
+  let wrong_poly =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) =>
+          switch (e.term) {
+          | TypAp(fn, _) => {
+              ...e,
+              term:
+                Asc(
+                  fn,
+                  Typ.temp(
+                    Poly(
+                      TPat.temp(Var(TyVar.of_written("c"))),
+                      Typ.temp(Atom(Bool)),
+                    ),
+                  ),
+                ),
+            }
+          /* Only the type application is replaced to check id under an incompatible poly expectation. */
+          | _ => continue(e)
+          },
+      holed_other,
+    );
+  let (poly_infos, _) = StandaloneProgram.statics_and_elab(wrong_poly);
+  let poly_marked = Id.Map.filter(poly_infos, ~f=Info.is_error);
+  Alcotest.(check(bool))(
+    "incompatible poly expectation",
+    true,
+    !Id.Map.is_empty(poly_marked),
+  );
+  Alcotest.(check(bool))(
+    "kept poly a is not lost",
+    false,
+    Id.Map.exists(
+      poly_marked,
+      ~f=is_of_what_went(before_shared, gone_other),
+    ),
+  );
+  let dropped_typap =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) =>
+          switch (e.term) {
+          | TypAp(fn, _) => fn
+          /* Only the type application is stripped so id keeps its original id without type arguments. */
+          | _ => continue(e)
+          },
+      holed_other,
+    );
+  let (dropped_infos, _) = StandaloneProgram.statics_and_elab(dropped_typap);
+  let dropped_marked = Id.Map.filter(dropped_infos, ~f=Info.is_error);
+  Alcotest.(check(int))(
+    "missing type argument",
+    1,
+    Id.Map.length(dropped_marked),
+  );
+  Alcotest.(check(bool))(
+    "kept poly a is not gained",
+    false,
+    Id.Map.exists(
+      dropped_marked,
+      ~f=is_of_what_went(before_shared, gone_other),
+    ),
+  );
+};
+
+/* Replacing a sum constructor drops its payload too, so erased payload names
+   must be recorded in [gone]. */
+let check_sum_payload = () => {
+  let check_program = (name, program) => {
+    let e = read(program);
+    let (before, _) = StandaloneProgram.statics_and_elab(e);
+    Alcotest.(check(list(string)))(
+      name ++ " before",
+      [],
+      Haz3lcore.ErrorPrint.all(before),
+    );
+    check_edits(name, e, before);
+  };
+  check_program(
+    "sum payload type variable",
+    "let f = fun (x : + Ok(a)) -> x in f@<Int>(?)",
+  );
+  check_program(
+    "sum payload nested constructor",
+    "type T = + Ok(+ Inner) in fun (x : T) -> case x | Ok(Inner) => 1 end",
+  );
+};
+
+let checks = [
+  Alcotest.test_case(
+    "only written parts change",
+    `Quick,
+    () => {
+      Alcotest.(check(list(string)))(
+        "empty list",
+        ["?"],
+        single_texts("[]"),
+      );
+      Alcotest.(check(list(string)))(
+        "expression hole",
+        [],
+        single_texts("?"),
+      );
+      Alcotest.(check(list(string)))(
+        "type hole",
+        ["?", "?:?"],
+        single_texts("1 : ?"),
+      );
+    },
+  ),
+  Alcotest.test_case("deferred arguments stay open", `Quick, check_arguments),
+  Alcotest.test_case(
+    "a lost constructor only excuses its own name",
+    `Quick,
+    check_names,
+  ),
+  Alcotest.test_case(
+    "only the erased type variable loses its quantifier",
+    `Quick,
+    check_quantifier,
+  ),
+  Alcotest.test_case(
+    "replacing a sum constructor records its payload",
+    `Quick,
+    check_sum_payload,
+  ),
+  Alcotest.test_case(
+    "each single edit, a pair and a triple are evaluated",
+    `Quick,
+    check_list_edits,
+  ),
+];
+
+let programs = (
+  "Module programs",
+  List.map(ModulePrograms.rows, ~f=program_case) @ checks,
 );
