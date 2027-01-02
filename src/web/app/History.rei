@@ -27,7 +27,7 @@ module Update: {
   let update:
     (
       ~import_log: ActionLog.Entry.s => unit,
-      ~get_log_and: (string => unit) => unit,
+      ~get_log_and: Page.log_reader,
       ~schedule_action: t => unit,
       t,
       Model.t
@@ -45,7 +45,7 @@ module Update: {
 module View: {
   let view:
     (
-      ~get_log_and: (string => unit) => unit,
+      ~get_log_and: Page.log_reader,
       ~inject: Update.t => Ui_effect.t(unit),
       Model.t,
       ~log_model: LogSidebar.Model.t

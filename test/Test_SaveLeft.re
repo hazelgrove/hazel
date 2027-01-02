@@ -220,8 +220,10 @@ let editing_does_not_save =
    ago has to be there too. */
 let export_saves_the_page =
   with_clean_store(() => {
-    let m = open_in(Exercises);
+    let i = index_of_kind(`Code);
+    let m = run_all(open_in(Exercises), [exercise(i), answer(`Code)]);
     let before = m.current.globals.settings.core.statics;
+    let at_click = run(m, Globals(Set(Statics)));
     Test_ExportAll.leave_out_lessons();
     /* Return a checked empty log and let the real export click a fake link. */
     module Js = Js_of_ocaml.Js;
@@ -248,15 +250,19 @@ let export_saves_the_page =
                 before,
                 Settings.Store.load().core.statics,
               );
-              reply("()");
+              /* The user edits this answer and leaves before the read finishes. */
+              let latest = run_all(at_click, [paste, exercise_after(i)]);
+              check(bool, "saved on departure", true, in_store(Exercises));
+              reply("()", latest.current);
             },
           ~schedule_action=_ => (),
           Editors(Exercises(ExportSubmission)),
-          run(m, Globals(Set(Statics))),
+          at_click,
         ),
       )
     );
     check(bool, "export completed", true, exported^);
+    check(bool, "export kept the newer answer", true, in_store(Exercises));
     check(bool, "statics", !before, Settings.Store.load().core.statics);
   });
 
@@ -615,8 +621,7 @@ let saved_log_version =
     FakePage.with_props(
       FakePage.window, [("alert", Js.Unsafe.inject(record))], () =>
       Page.Store.export_submission(
-        ~get_log_and=f => f("((4 (1 Start)) (3 (2 Save)))"),
-        page,
+        ~get_log_and=f => f("((4 (1 Start)) (3 (2 Save)))", page),
         ~filename="refused.json",
       )
     );
