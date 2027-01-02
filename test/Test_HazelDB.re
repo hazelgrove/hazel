@@ -78,7 +78,7 @@ module DB = {
     globalThis.writes = [];
     globalThis.transactions = [];
     globalThis.hold = -1;
-    globalThis.opens = [[], []];
+    globalThis.opens = [[], [], []];
     globalThis.oldOpen = indexedDB.open;
     globalThis.oldAlert = globalThis.alert;
     globalThis.alerts = [];
@@ -330,7 +330,25 @@ let batch_tests = {
     case("a second tab collected a reused item", () => {
       DB.js("disk.delete('one')");
       DB.foreign_set("head", "other");
-      kv_batch(() => kv_save(~dependencies=() => ["one"], "head", "edited"));
+      kv_tx(
+        ~id="head",
+        ~read=["head"],
+        ~ops=[("head", Some("edited"))],
+        ~apply=
+          c => {
+            let st = (c.writer, c.seq);
+            let f_st = Option.map(c.found("head"), ~f=fst);
+            Option.equal(
+              stamp_equal,
+              f_st,
+              Option.map(c.base("head"), ~f=fst),
+            )
+              ? [("head", st, Some("edited"))]
+              : [("head", st, c.view("head")), ("one", st, c.view("one"))];
+          },
+        ~journal=_ => [],
+        (),
+      );
       DB.commit();
       DB.load();
       check(option(string), "restored", Some("body one"), kv_get("one"));
@@ -339,7 +357,18 @@ let batch_tests = {
       DB.js("disk.delete('one')");
       DB.foreign_set("head", "other");
       DB.hold(0);
-      kv_batch(() => kv_save(~dependencies=() => ["one"], "head", "edited"));
+      kv_tx(
+        ~id="head",
+        ~read=["head"],
+        ~ops=[("head", Some("edited"))],
+        ~apply=
+          c => {
+            let st = (c.writer, c.seq);
+            [("head", st, c.view("head")), ("one", st, c.view("one"))];
+          },
+        ~journal=_ => [],
+        (),
+      );
       save("two", "one");
       DB.start(0);
       DB.commit();
@@ -452,9 +481,17 @@ let batch_tests = {
       );
     }),
     case("hide, undo, hide again or exceed quota", () => {
+      /* Undo after a dirty hide writes a revert entry until a live commit
+         clears the dirty mark, protecting against an in-flight replay. */
       kv_journal(() => save("two", "one"));
       kv_journal(() => save("one", "two"));
-      check(int, "undo", 0, DB.entries());
+      check(int, "revert journaled", 1, DB.entries());
+      DB.crash();
+      DB.drain();
+      expect("one", ["two"]);
+      /* After a live commit, a clean hide writes nothing. */
+      kv_journal(() => ());
+      check(int, "clean hide writes nothing", 0, DB.entries());
       kv_journal(() => save("two", "one"));
       set_fail(true);
       kv_journal(() => save("three", "one"));
@@ -503,11 +540,12 @@ let batch_tests = {
       check(int, "just the other build", 1, DB.entries());
       kv_journal(() => kv_save("setting", "undo"));
       kv_journal(() => kv_save("setting", "new"));
-      check(int, "reverted", 1, DB.entries());
-      /* Undo on a visible page drops the stale hide journal for that key. */
-      kv_journal(() => kv_save("setting", "hidden"));
+      /* Visible undo drops the hide journal and commits the revert. */
       kv_save("setting", "new");
+      DB.drain();
       check(int, "visible undo dropped journal", 1, DB.entries());
+      kv_journal(() => kv_save("setting", "new"));
+      check(int, "clean hide after commit", 1, DB.entries());
       /* Pre-existing unstamped records are kept with the sentinel stamp ("", 0),
          and newly saved payloads containing or starting with NUL round-trip. */
       DB.js("disk.set('legacy', 'unstamped')");

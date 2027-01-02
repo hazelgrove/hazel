@@ -498,6 +498,7 @@ module DeckHistory = {
       DB.drain();
       let tabs = Array.init(2, ~f=_ => another_tab(() => HazelDB.tab^));
       let owner = Hashtbl.create((module String));
+      Hashtbl.set(owner, ~key=id(first), ~data=0);
       Hashtbl.set(owner, ~key=id(second), ~data=1);
       let expected = Hashtbl.create((module String));
       let keep = s => Hashtbl.set(expected, ~key=id(s), ~data=s);
@@ -652,9 +653,7 @@ module DeckHistory = {
         | EditAndHide
         | Message =>
           let chat = Poly.equal(action, Message);
-          if (mine(current)
-              || String.equal(current.name, "first")
-              && Bool.equal(chat, i == 1)) {
+          if (mine(current)) {
             let (editor, agent) = code(current);
             let s =
               if (chat) {
@@ -784,10 +783,6 @@ module DeckHistory = {
       test(
         "an edit and a switch survive another tab's addition",
         [(1, AddNamed), (1, Commit), (0, EditAndSwitch)],
-      ),
-      test(
-        "a message does not veto a program at close",
-        [(1, Message), (1, Commit), (0, Edit)],
       ),
       test(
         "switching to a deleted slide does not restore its name",
@@ -974,7 +969,9 @@ let collect = () =>
     let final = Work.type_key(Work.act(Move(End), Work.load()));
     Work.save(final);
     DB.drain();
-    Alcotest.(check(int, "one superseded definition", size + 1, count()));
+    /* Rule 2 writes the whole slide on conflict, leaving both the other tab's
+       replacement and this tab's superseded definition until startup GC. */
+    Alcotest.(check(int, "two superseded definitions", size + 2, count()));
     let read = DB.load;
     DB.reset_count();
     read();
@@ -982,7 +979,7 @@ let collect = () =>
       check(int, "one read and cleanup transaction", 1, DB.pending())
     );
     DB.abort();
-    Alcotest.(check(int, "no independent removal", size + 1, count()));
+    Alcotest.(check(int, "no independent removal", size + 2, count()));
     read();
     DB.commit();
     Alcotest.(check(int, "live items only", size, count()));
@@ -1063,13 +1060,33 @@ let independent_lists = edit_before_add =>
     another_tab(() => {
       same_slide("newer program", winner, Work.load());
       let names = Option.value_exn(SlideStore.load_meta(Scratch)).names;
+      let recovered_name = Work.name ++ " 1";
       Alcotest.(
         check(
-          list(string),
-          "addition survived",
-          SlideDeck.names(both),
-          names,
+          bool,
+          "addition and recovered conflict both survived",
+          List.equal(
+            String.equal,
+            List.sort(names, ~compare=String.compare),
+            List.sort(
+              [Work.name, second.name, recovered_name],
+              ~compare=String.compare,
+            ),
+          ),
+          true,
         )
+      );
+      same_slide(
+        "recovered conflicting edit",
+        {
+          ...mine,
+          name: recovered_name,
+        },
+        SlideStore.load_slide(
+          ~settings=Language.CoreSettings.on,
+          Scratch,
+          recovered_name,
+        ),
       );
       same_slide(
         "added program",

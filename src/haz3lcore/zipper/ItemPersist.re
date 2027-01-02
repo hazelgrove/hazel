@@ -89,6 +89,25 @@ let is_key = String.is_prefix(~prefix=item_prefix);
 let item_key = id => item_prefix ++ id;
 let keys = t => List.map(t.roster, ~f=item_key);
 
+let clone = (~get, ~put, { roster, context }: t): t => {
+  let remap = Hashtbl.create((module String));
+  let roster =
+    List.map(roster, ~f=id =>
+      switch (Hashtbl.find(remap, id)) {
+      | Some(new_id) => new_id
+      | None =>
+        let new_id = Id.to_string(Id.mk());
+        Hashtbl.set(remap, ~key=id, ~data=new_id);
+        Option.iter(get(item_key(id)), ~f=put(item_key(new_id)));
+        new_id;
+      }
+    );
+  {
+    roster,
+    context,
+  };
+};
+
 type saved = {
   slices: list((string, Segment.t)),
   manuals: Refractors.RefractorList.t,

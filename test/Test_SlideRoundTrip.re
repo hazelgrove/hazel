@@ -698,6 +698,7 @@ module Edits = {
         let reopened = read();
         HazelDB.kv_journal(() => store(old));
         store(reopened);
+        Test_HazelDB.DB.drain();
         Alcotest.(
           check(
             int,
