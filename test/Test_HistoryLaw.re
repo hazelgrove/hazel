@@ -62,6 +62,26 @@ let historic = (before, key) =>
   | PasteClipboard => true
   };
 
+/* Moving dismisses an inline suggestion even when the caret is already at the edge. */
+let move_dismisses = (key, after) =>
+  switch (key) {
+  | Edit(Move(_)) =>
+    Option.iter(TyDi.get_unparsed_buffer(zipper(after)), ~f=text =>
+      wrong(
+        "history",
+        "move kept an inline suggestion",
+        show_key(key) ++ " left " ++ text,
+      )
+    )
+  | Undo
+  | Redo
+  | Tab
+  | PasteClipboard => ()
+  /* Only explicit moves must dismiss an inline suggestion; other edits
+     may validly open, update, or leave a suggestion in place. */
+  | Edit(_) => ()
+  };
+
 let start = () => {
   let past = ref([]);
   let future = ref([]);
@@ -74,6 +94,7 @@ let start = () => {
       dest := [before, ...dest^];
     };
   (before, key, _clipboard, after) => {
+    move_dismisses(key, after);
     switch (key) {
     | Undo => restore("undo", past, future, before, after)
     | Redo => restore("redo", future, past, before, after)
@@ -153,6 +174,7 @@ let restored_offer =
         );
       };
       play(word @ [Tab, Undo, Tab], "theorem ");
+      play(word @ [Edit(Move(Local(Right, ByChar))), Tab], "th");
       play(dismissed @ [Edit(Insert("x")), Undo, Tab], "th");
       play(dismissed @ [Undo, Redo, Tab], "th");
     },

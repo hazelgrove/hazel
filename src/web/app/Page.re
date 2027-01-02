@@ -99,6 +99,8 @@ module Model = {
   };
 };
 
+type log_reader = ((string, Model.t) => unit) => unit;
+
 module Store = {
   let load = (): Model.t => {
     let globals = Globals.Model.load();
@@ -122,22 +124,23 @@ module Store = {
     ExplainThisModel.Store.save(m.explain_this);
   };
 
-  /* An export reads the store, so the page is saved first. */
-  let export_submission =
-      (~get_log_and: (string => unit) => unit, m: Model.t, ~filename: string)
-      : unit => {
-    save(m);
-    let settings = m.globals.settings;
-    get_log_and(log =>
-      JsUtil.download_json(
-        filename,
+  /* Save the current page only after the asynchronous log read succeeds. */
+  let export_submission = (~get_log_and: log_reader, ~filename: string): unit => {
+    get_log_and((log, m) => {
+      let settings = m.globals.settings;
+      switch (
         Export.export_all(
+          ~save=() => save(m),
           ~settings=settings.core,
           ~instructor_mode=settings.instructor_mode,
           ~log,
-        ),
-      )
-    );
+        )
+      ) {
+      | exception ExportFormat.Refused =>
+        JsUtil.alert(ExportFormat.export_message)
+      | file => JsUtil.download_json(filename, file)
+      };
+    });
   };
 };
 
@@ -201,21 +204,7 @@ module Update = {
     };
   };
 
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  type benchmark_action =
-    | Start
-    | Finish;
-
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  type t =
-    | Globals(Globals.Update.t)
-    | Editors(Editors.Update.t)
-    | ExplainThis(ExplainThisUpdate.update)
-    | MakeActive(selection)
-    | Benchmark(benchmark_action)
-    | Refresh
-    | Start
-    | Save;
+  include ActionLog.Action;
 
   let equal = phys_equal;
 
@@ -391,33 +380,26 @@ module Update = {
       |> return_quiet
     | FinishImportAll(None) => model |> return_quiet
     | FinishImportAll(Some(data)) =>
+      let all = Export.parse_all(data);
       /* A file need not replace everything that is open. */
       Store.save(model);
-      switch (
-        Export.import_all(
-          ~import_log,
-          data,
-          ~exercise_specs=ExerciseSettings.exercises,
-          ~tutorial_lessons=TutorialSettings.lessons,
-        )
-      ) {
-      | exception (Settings.Store.Unsupported_format(message)) =>
-        Dom_html.window##alert(Js.string(message));
-        return_quiet(model);
-      | () =>
-        /* the imported color scheme: the theme is applied at startup, not
-           by whichever mode is open */
-        ConfigurationMode.apply_theme_at_startup();
-        /* Not the live culling range: the imported program may be shorter,
-           and the range would hide its probes until the scroll position
-           caught up. */
-        let imported = Store.load();
-        /* Only a successful import replaces the page. */
-        WorkerClient.cancel();
-        imported
-        |> Model.keep_environment(~live_rows=false, ~from=model)
-        |> return;
-      };
+      Export.import_all(
+        ~import_log,
+        all,
+        ~exercise_specs=ExerciseSettings.exercises,
+        ~tutorial_lessons=TutorialSettings.lessons,
+      );
+      /* the imported color scheme: the theme is applied at startup, not
+         by whichever mode is open */
+      ConfigurationMode.apply_theme_at_startup();
+      /* Not the live culling range: the imported program may be shorter,
+         and the range would hide its probes until the scroll position
+         caught up. */
+      let imported = Store.load();
+      WorkerClient.cancel();
+      imported
+      |> Model.keep_environment(~live_rows=false, ~from=model)
+      |> return;
     | ExportForInit =>
       let (filename, contents) =
         switch (model.editors) {
@@ -518,7 +500,7 @@ module Update = {
       ) => {
     let globals = {
       ...model.globals,
-      export_submission: Store.export_submission(~get_log_and, model),
+      export_submission: Store.export_submission(~get_log_and),
     };
     switch (action) {
     | Globals(action) =>
@@ -1100,7 +1082,7 @@ module View = {
 
   let main_view =
       (
-        ~get_log_and: (string => unit) => unit,
+        ~get_log_and: log_reader,
         ~log_model,
         ~inject: Update.t => Ui_effect.t(unit),
         ~cursor: Cursor.cursor(Editors.Update.t),
@@ -1110,7 +1092,7 @@ module View = {
     let globals = {
       ...globals,
       inject_global: x => inject(Globals(x)),
-      export_submission: Store.export_submission(~get_log_and, model),
+      export_submission: Store.export_submission(~get_log_and),
       get_log_count: _ =>
         failwith("get_log_count is deprecated, use Log.get_count_sync"),
     };

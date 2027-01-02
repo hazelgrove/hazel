@@ -16,7 +16,7 @@ let cells_that_go = {
     Editors(Scratch(DrvAction(MapEditor(f))));
   let derivation: list(Page.Update.t) = [
     Editors(Scratch(AddDrvSlide)),
-    map_drv(DerivationExercise.add_abbr(~index=0)),
+    map_drv(AddAbbr(0)),
   ];
   let import =
     lazy(
@@ -46,7 +46,7 @@ let cells_that_go = {
       "a tree is deleted",
       `Quick,
       derivation,
-      () => map_drv(DerivationExercise.del_premise(~pos=Trees(0, Value))),
+      () => map_drv(DeletePremise(Trees(0, Value))),
     ),
     (
       "a derivation is reset",
@@ -117,7 +117,31 @@ let tests = (
           | () => fail("expected the import error screen")
           | exception (Crashed(_)) => ()
           };
-        on_error_screen(Globals(FinishImportAll(Some("("))));
+        /* A refused envelope leaves the page running. A broken exercise
+           inside an accepted file still takes us to the error screen. */
+        module Js = Js_of_ocaml.Js;
+        let message = ref("");
+        let alert = Js.wrap_callback(msg => message := Js.to_string(msg));
+        let before = WorkerClient.latest_request^;
+        FakePage.with_props(
+          FakePage.window, [("alert", Js.Unsafe.inject(alert))], () =>
+          apply_one(page, Globals(FinishImportAll(Some("("))))
+        );
+        check(string, "refused", ExportFormat.message, message^);
+        check(
+          bool,
+          "same run",
+          true,
+          phys_equal(before, WorkerClient.latest_request^),
+        );
+        let damaged =
+          {
+            ...Test_LivePage.small_export(Off),
+            exercise: "(",
+          }
+          |> Export.to_json
+          |> Yojson.Safe.to_string;
+        on_error_screen(Globals(FinishImportAll(Some(damaged))));
         check(bool, "in flight after", true, in_flight());
         complete(page);
         on_error_screen(Queue.dequeue_exn(page.scheduled));

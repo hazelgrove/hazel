@@ -90,51 +90,44 @@ module Model = {
     | Config(_) => []
     };
   };
+
+  /* Map over every editor a mode holds: [cell] runs on every
+     [CellEditor.Model.t], and [editor] runs on every [Haz3lcore.Editor.t]
+     (both inside cells and in stitched modes' part-editor records).
+     What a mode computed from its editors is out of date afterwards, so its
+     map_editors empties that for [calculate] to fill, and names every field of
+     its record so that a new one has to be considered.
+     Exhaustive over all modes, slide kinds, and exercise kinds so
+     mode-agnostic passes (such as undo history slimming) cover new modes
+     automatically. */
+  let map_editors =
+      (
+        ~editor: Haz3lcore.Editor.t => Haz3lcore.Editor.t=Fn.id,
+        ~cell: CellEditor.Model.t => CellEditor.Model.t=Fn.id,
+        model: t,
+      )
+      : t => {
+    let cell = c => c |> cell |> CellEditor.Model.map_editor(editor);
+    switch (model) {
+    | Scratch(m) => Scratch(ScratchMode.Model.map_editors(~editor, ~cell, m))
+    | Documentation(m) =>
+      Documentation(ScratchMode.Model.map_editors(~editor, ~cell, m))
+    | Config(m) => Config(ConfigurationMode.Model.map_editors(~cell, m))
+    | Tutorial(m) =>
+      Tutorial(TutorialsMode.Model.map_editors(~editor, ~cell, m))
+    | Exercises(m) =>
+      Exercises(ExercisesMode.Model.map_editors(~editor, ~cell, m))
+    };
+  };
 };
 
-/* Legacy-friendly wrapper for the Store.Mode key. Old persisted values
-   may read as "Derivations"; we accept that during deserialization and
-   coerce to Scratch. */
-module StoreMode = {
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  type t = Model.mode;
-  let key_string = Store.key_to_string(Store.Mode);
-  let default = (): Model.mode => Tutorial;
-
-  let serialize = (data: t) => data |> sexp_of_t |> Sexplib.Sexp.to_string;
-
-  let deserialize = (data: string, default: t) =>
-    switch (Sexplib.Sexp.of_string(data)) {
-    | sexp =>
-      switch (t_of_sexp(sexp)) {
-      | m => m
-      | exception _ =>
-        /* Legacy: was "Derivations" or otherwise unparseable; fall back. */
-        switch (sexp) {
-        | Sexplib.Sexp.Atom("Derivations") => Model.Scratch
-        | _ =>
-          print_endline("Could not deserialize " ++ key_string ++ ".");
-          default;
-        }
-      }
-    | exception _ =>
-      print_endline("Could not deserialize " ++ key_string ++ ".");
-      default;
-    };
-
-  let save = (data: t): unit =>
-    HazelDB.kv_save(key_string, serialize(data));
-
-  let load = (): t =>
-    switch (HazelDB.kv_get(key_string)) {
-    | Some(data) => deserialize(data, default())
-    | None =>
-      switch (Store.legacy_get(key_string)) {
-      | None => default()
-      | Some(data) => deserialize(data, default())
-      }
-    };
-};
+module StoreMode =
+  Store.F({
+    [@deriving (show({ with_path: false }), sexp, yojson)]
+    type t = Model.mode;
+    let key = Store.Mode;
+    let default = (): t => Tutorial;
+  });
 
 module Store = {
   let scratch_defaults = () => {

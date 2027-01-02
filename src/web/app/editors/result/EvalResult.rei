@@ -22,6 +22,7 @@ module Model: {
     pending_eval_ids: Language.EvalWorklist.t,
     asked: option(int),
     display,
+    pending_selection: option((Util.Point.t, Util.Point.t)),
     theorems: Theorems.Model.t,
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -51,6 +52,8 @@ module Model: {
   let takes_answer: (int, t) => bool;
   let get_elaboration: t => option(Language.Exp.t);
   let get_value: t => option(Language.Exp.t);
+  let drop_results: t => t;
+  let for_history: (~statics: Haz3lcore.CachedStatics.t, t) => t;
 };
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
