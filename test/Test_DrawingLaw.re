@@ -285,8 +285,8 @@ let reshaped = () => {
   );
 };
 
-/* Looking only as far as the first visible ancestor gives the same
-   mark as inspecting every written ancestor, including inside a fold. */
+/* Looking up the first two written parents or the first visible one
+   agrees with inspecting the full ancestry, including inside a fold. */
 let same_ancestors = (~info_map, measured, whole) =>
   Id.Map.for_alli(
     info_map,
@@ -296,11 +296,16 @@ let same_ancestors = (~info_map, measured, whole) =>
         List.find([id, ...parents], ~f=id =>
           Option.is_some(Measured.find_opt_by_id(id, whole))
         );
-      Option.equal(
+      List.equal(
         Id.equal,
-        Language.Info.parent_id_of(info),
-        List.hd(parents),
+        Language.Info.first_ancestors(~n=2, info),
+        List.take(parents, 2),
       )
+      && Option.equal(
+           Id.equal,
+           Language.Info.parent_id_of(info),
+           List.hd(parents),
+         )
       && Option.equal(
            Id.equal,
            ErrorSites.located(~info_map, ~measured, id),
@@ -322,7 +327,7 @@ let picture = (~globals, ~statics: CachedStatics.t, editor: Editor.t) => {
     );
   let whole = whole_for(Segment.ids(editor.syntax.segment), s);
   require(
-    "immediate and nearest visible parents",
+    "first two written parents and nearest visible ancestor",
     same_ancestors(~info_map=statics.info_map, s.measured, whole),
   );
   require(

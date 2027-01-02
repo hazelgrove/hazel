@@ -129,7 +129,13 @@ let enclosing_projection = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
       )
     | None => None
     };
-  switch (Statics.Map.ancestors_of(id, info_map)) {
+  switch (
+    Option.value_map(
+      Statics.Map.lookup(id, info_map),
+      ~default=[],
+      ~f=Info.first_ancestors(~n=2),
+    )
+  ) {
   | [parent, ...rest] =>
     switch (projection_at(parent)) {
     | Some(_) as found => found

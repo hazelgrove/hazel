@@ -573,6 +573,14 @@ let written = id => !Id.is_implicit(id);
 let ancestors_of = (info: t): ancestors =>
   List.filter(all_ancestors_of(info), ~f=written);
 
+/* Stop after n written parents, even inside a long chain of lets. */
+let first_ancestors = (~n, info) =>
+  all_ancestors_of(info)
+  |> Sequence.of_list
+  |> Sequence.filter(~f=written)
+  |> Sequence.take(_, n)
+  |> Sequence.to_list;
+
 /* A warning at each let in a chain must not walk up the whole
    chain at each step to find its immediate written parent. */
 let find_ancestor = (~f, info) =>

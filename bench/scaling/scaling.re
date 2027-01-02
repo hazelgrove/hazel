@@ -36,6 +36,7 @@ type stage =
   | Statics
   /* zipper to CachedSyntax */
   | Syntax
+  | WarningSites
   /* a cold evaluation, recording the incremental cache as the worker does */
   | Eval
   /* one digit typed into the middle of a program the editor has open: the
@@ -55,6 +56,7 @@ let stage_name = (stage: stage): string =>
   | Format => "format"
   | Statics => "statics"
   | Syntax => "syntax"
+  | WarningSites => "warning sites"
   | Eval => "eval"
   | Edit => "edit"
   | Reeval => "re-eval"
@@ -71,6 +73,7 @@ let expected = (stage: stage): float =>
   | Format
   | Statics
   | Syntax
+  | WarningSites
   | Eval => 1.
   /* KNOWN EXCEPTION for every family. An edit should cost about the same
      whatever the size of the program (0, in #2771), but the editor redoes
@@ -1007,10 +1010,35 @@ let show_separators = n => {
   work;
 };
 
+/* An unused name at every depth. Finding the enclosing projection
+   of each mark used to visit every enclosing let. Count just the
+   sites the editor draws, after the program has been checked. */
+let unused = "unused names in a let chain";
+let warning_sites = n => {
+  let (_, text) = EditorWork.drawing_program(~brackets=true, "chain", n + 2);
+  let z = EditorWork.zipper_of(text);
+  let st = EditorWork.statics(~is_dynamic_term=false, z);
+  let measured = EditorWork.syntax(z, st).measured;
+  skip_uncounted();
+  let (shown, work) =
+    count(() =>
+      ErrorSites.drawn(~info_map=st.info_map, ~measured, st.warning_ids)
+    );
+  if (List.length(shown) < n
+      || !List.equal(Id.equal, shown, List.sort(Id.compare, st.warning_ids))) {
+    failwith(
+      Printf.sprintf("Expected a warning on each of %d unused names", n),
+    );
+  };
+  work;
+};
+
 let check = (~verbose: bool, name: string) => {
   let rows =
     if (name == probe) {
       probe_rows();
+    } else if (name == unused) {
+      [measure_row(unused, WarningSites, [128, 256, 512], warning_sites)];
     } else if (name == missing_separators) {
       [
         measure_row(missing_separators, Syntax, [8, 16, 32], show_separators),
@@ -1174,6 +1202,7 @@ let () =
     print_endline(spaces);
     print_endline(nested_edit);
     print_endline(missing_separators);
+    print_endline(unused);
     List.iter((f: Families.t) => print_endline(f.name), Families.all);
   | ["--verbose", name] => check(~verbose=true, name)
   | [name] => check(~verbose=false, name)
