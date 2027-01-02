@@ -465,7 +465,7 @@
   position: absolute;
   opacity: 0;
 }
-.fold-row > .code, .fold-row > .with-definition {
+.fold-row > .code, .fold-head > .code, .fold-row > .with-definition {
   display: inline-block;
   vertical-align: top;
 }
@@ -577,7 +577,8 @@
 .ci-expanded-body .fold-row {
   line-height: 1.45;
 }
-.ci-expanded-body .fold-row > .code {
+.ci-expanded-body .fold-row > .code,
+.ci-expanded-body .fold-head > .code {
   line-height: inherit;
   vertical-align: baseline;
 }

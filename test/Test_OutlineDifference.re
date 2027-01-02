@@ -470,6 +470,52 @@ let multiline_abstract_and_sum_highlights = () => {
     ["Int", "Bool", "Int", "String", "Float", "Bool"],
     texts(tuple_sum_view, ".mismatch-part"),
   );
+
+  /* Type aliases inside compound types keep mismatch marks on their reference row. */
+  let alias_entry =
+    Test_ContextInspector.alias_entry("type UserId = Int in 1", "UserId");
+  let alias_ctx = Ctx.of_entries([TVarEntry(alias_entry)]);
+  let alias_view =
+    Web.TypeComparisonView.draw(
+      ~place=Panel("alias-member", 72, 10),
+      ~globals=Test_ContextInspector.globals,
+      ~ctx=alias_ctx,
+      ~expected=
+        Typ.fresh(
+          Sig(
+            Open([
+              Sig.val_item("id", Typ.fresh(Var(alias_entry.name))),
+              Sig.val_item("name", str_ty),
+            ]),
+          ),
+        ),
+      ~actual=
+        Typ.fresh(
+          Sig(
+            Open([
+              Sig.val_item("id", bool_ty),
+              Sig.val_item("name", str_ty),
+            ]),
+          ),
+        ),
+      () =>
+      []
+    )
+    |> List.hd_exn
+    |> H.unsafe_convert_exn;
+  let alias_cols = H.select(alias_view, ~selector=".compared-type");
+  check(
+    list(string),
+    "type alias member on expected side is marked",
+    ["UserId"],
+    texts(List.nth_exn(alias_cols, 0), ".mismatch-part"),
+  );
+  check(
+    list(string),
+    "concrete member on actual side is marked",
+    ["Bool"],
+    texts(List.nth_exn(alias_cols, 1), ".mismatch-part"),
+  );
 };
 
 let poly_wrapper_descends_to_differing_member = () => {

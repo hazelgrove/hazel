@@ -18,7 +18,7 @@ let rec lines = (o: out('source)) =>
     let text =
       switch (body) {
       | Text(t, _)
-      | Reference(_, t, _)
+      | Reference(_, t, _, _)
       | Summary(_, t) => t
       | Pretty(_, seg, _)
       | Segment(seg) => Printer.of_segment(~holes="?", seg)
@@ -323,7 +323,7 @@ let auto_layout_respects_budget = ((v, width, max_rows)) => {
   let cols = Util.Unicode.Width.columns_of_string;
   let rec fits_width = (indent, o) =>
     switch (o) {
-    | Row(label, Text(s, _) | Reference(_, s, _), suffix) =>
+    | Row(label, Text(s, _) | Reference(_, s, _, _), suffix) =>
       indent + cols(label) + cols(s) + cols(suffix) <= width
     | Row(label, Summary(_, s), suffix) =>
       String.is_substring(s, ~substring="…")

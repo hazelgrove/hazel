@@ -33,7 +33,7 @@ let refocus = (head: Js.t(Dom_html.element), key, more) =>
 
 let mk =
     (~tabbable=true, ~view_inline=?, ~change, ~view_seg, o: out('source)) => {
-  let head = (~definition=false, key, choice, label) => {
+  let head = (~definition=false, ~content=?, key, choice, label) => {
     let (kind, attrs, caret) =
       switch (choice) {
       | Open(opening) => (
@@ -110,7 +110,7 @@ let mk =
           ],
           [],
         ),
-        text(label),
+        ...Option.value(content, ~default=[text(label)]),
       ],
     );
   };
@@ -126,10 +126,16 @@ let mk =
       row([text(label), view_seg(seg), text(suffix)])
     | Row(label, Summary(key, s), suffix) =>
       row([head(key, Open(true), label ++ s), text(suffix)])
-    | Row(label, Reference(key, s, _), suffix) =>
+    | Row(label, Reference(key, s, seg, _), suffix) =>
       row([
         text(label),
-        head(~definition=true, key, Open(true), s),
+        head(
+          ~definition=true,
+          ~content=?Option.map(seg, ~f=seg => [view_seg(seg)]),
+          key,
+          Open(true),
+          s,
+        ),
         text(suffix),
       ])
     | Row(label, Pretty(key, seg, _), suffix) =>

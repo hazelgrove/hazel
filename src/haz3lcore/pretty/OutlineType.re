@@ -238,23 +238,25 @@ let rec make =
       | None => atom()
       | Some(def) =>
         let name = text(print(ty));
-        group(
-          ~inline,
-          ~reference=name,
-          ~opener=name ++ " =",
-          ~closer="",
-          ~separator="",
-          ~child=
-            t =>
-              (
-                "",
-                child(
-                  Naming.called_applied(ctx, Lazy.force(t))
-                  |> Typ.members_as_written,
+        let ref_node =
+          group(
+            ~inline,
+            ~reference=name,
+            ~opener=name ++ " =",
+            ~closer="",
+            ~separator="",
+            ~child=
+              t =>
+                (
+                  "",
+                  child(
+                    Naming.called_applied(ctx, Lazy.force(t))
+                    |> Typ.members_as_written,
+                  ),
                 ),
-              ),
-          [def],
-        );
+            [def],
+          );
+        compare ? with_segment(lazy(print(ty)), ref_node) : ref_node;
       }
     };
   already_paren

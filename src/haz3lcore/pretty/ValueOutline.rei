@@ -61,7 +61,7 @@ type body('source) =
   | Text(string, option('source))
   | Segment(Segment.t)
   | Summary(string, string)
-  | Reference(string, string, option('source))
+  | Reference(string, string, option(Segment.t), option('source))
   | Pretty(string, Segment.t, int)
   | More(string, int, int, string);
 type out('source) =

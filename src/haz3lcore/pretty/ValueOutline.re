@@ -130,7 +130,7 @@ type body('source) =
   | Text(string, option('source))
   | Segment(Segment.t)
   | Summary(string, string)
-  | Reference(string, string, option('source))
+  | Reference(string, string, option(Segment.t), option('source))
   | Pretty(string, Segment.t, int)
   | More(string, int, int, string);
 
@@ -267,7 +267,9 @@ let layout = (~width, ~rows, ~folds, root) => {
         suffix,
       });
     | Group({ reference: Some(name), _ }) =>
-      row(Reference(key, name, n.origin))
+      row(
+        Reference(key, name, Option.map(n.segment, ~f=Lazy.force), n.origin),
+      )
     | Group(g) =>
       let brief = () => g.opener ++ ellipsis ++ g.closer;
       switch (Poly.(choice == Some(false)) ? None : flat(n, room)) {
