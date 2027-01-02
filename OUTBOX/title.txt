@@ -1,0 +1,1 @@
+Scope type application memoization to the input being expanded
