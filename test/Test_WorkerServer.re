@@ -444,10 +444,10 @@ let test_cancel_drops_in_flight = () =>
     },
   );
 
-/* The cost gate: a request takes the incremental path when its program is
- * large or its previous evaluation was expensive. Uses id-preserving edits —
- * re-parsing would mint fresh ids and nothing could be reused regardless of
- * the gate. */
+/* The cost gate: a request takes the incremental path when its previous
+ * evaluation took many steps for the size of its program. Uses id-preserving
+ * edits — re-parsing would mint fresh ids and nothing could be reused
+ * regardless of the gate. */
 let request =
     (~prev=IncrEval.empty, exp: Exp.t)
     : (WorkerServer.key, WorkerServer.Request.value) => {
@@ -464,18 +464,7 @@ let request =
 };
 
 /* The cache that the worker's evaluation of a request leaves. */
-let run_request = value => {
-  switch (WorkerServer.start_evaluation(value)) {
-  | CompletedImmediately(_) => fail("evaluation failed")
-  | Yielding(evaluation) =>
-    switch (
-      Evaluator.run_yielding_slice(~step_budget=Int.max_value, evaluation)
-    ) {
-    | EvaluationCompleted((_, state)) => state.incr_eval
-    | EvaluationYielded(_) => fail("evaluation yielded")
-    }
-  };
-};
+let run_request = Test_EvalResult.run_worker_request;
 
 let run = (~prev=?, exp) => run_request(snd(request(~prev?, exp)));
 
@@ -533,27 +522,18 @@ let fib_17_id = (elab: Exp.t): Id.t => {
   };
 };
 
-/* The bug report's program, which had 19 for the 17: this is just over the
-   threshold. */
+/* The bug report's program, with 17 in place of 19. */
 let fib_src = "let fib = fun x -> if x < 1 then 1 else fib(x-1) + fib(x-2) in\nfib(17) + 1";
 
-/* Crossing 100,000 steps for real takes over half a second. The quick test
-   below gives the same edit costs on both sides of that boundary. */
+/* Evaluating fib(17) takes over half a second. The quick test
+   below gives the same edit costs on both sides of the reuse threshold. */
 let test_expensive_small_program_reuses = (): test_case(_) =>
   test_case(
     "an expensive small program reuses its last evaluation",
     `Slow,
     () => {
       let exp1 = Test_Evaluator_Prelude.parse_exp(fib_src);
-      let (_, req1) = request(exp1);
-      check(
-        bool,
-        "small enough that the size gate alone would skip incremental",
-        true,
-        Id.Map.length(req1.eval_info_map.statics)
-        < WorkerServer.incremental_min_statics,
-      );
-      let incr1 = run_request(req1);
+      let incr1 = run(exp1);
       check(
         bool,
         "cold run has nothing to reuse",
@@ -562,15 +542,6 @@ let test_expensive_small_program_reuses = (): test_case(_) =>
       );
       /* the cold run went from scratch (no prev) and still recorded entries */
       let cold_steps = incr1.steps;
-      check(
-        bool,
-        Printf.sprintf(
-          "cold run is over the cost threshold (%d steps)",
-          cold_steps,
-        ),
-        true,
-        cold_steps >= WorkerServer.incremental_min_prev_steps,
-      );
 
       let exp2 = set_addend(2, exp1);
       let (_, req2) = request(~prev=incr1, exp2);
@@ -636,7 +607,7 @@ let test_cheap_small_program_skips_reuse = (): test_case(_) =>
         false,
         reused(incr1.steps),
       );
-      let threshold = WorkerServer.incremental_min_prev_steps;
+      let threshold = WorkerServer.incremental_min_steps;
       check(bool, "just below the threshold", false, reused(threshold - 1));
       let incr_at = run_at(threshold);
       check(
@@ -648,6 +619,507 @@ let test_cheap_small_program_skips_reuse = (): test_case(_) =>
       check(bool, "cold run recorded steps", true, incr1.steps > 0);
       /* Replayed entries carry their steps, so the gate stays on. */
       check(int, "cost survives reuse", incr1.steps, incr_at.steps);
+    },
+  );
+
+/* The rule alone, on requests that differ only in the two numbers it reads. */
+let test_reuse_rule = (): test_case(_) =>
+  test_case(
+    "reuses after enough steps, in all and for each expression",
+    `Quick,
+    () => {
+      let exp = Test_Evaluator_Prelude.parse_exp("let x = 1 in x + 1");
+      let incr = run(exp);
+      let (_, value) = request(~prev=incr, exp);
+      let (_, entry) = Id.Map.min_elt_exn(value.eval_info_map.statics);
+      let sized = (size): Id.Map.t(EvalInfo.entry) =>
+        List.init(size, ~f=_ => (Id.mk(), entry)) |> Id.Map.of_list;
+      let value = (~entries=incr.entries, ~size, ~steps, ()) => {
+        ...value,
+        eval_info_map: {
+          ...value.eval_info_map,
+          statics: sized(size),
+        },
+        prev: {
+          ...incr,
+          entries,
+          steps,
+        },
+      };
+      let expect = (msg, expected, value) => {
+        check(bool, msg, expected, WorkerServer.wants_incremental(value));
+        let sent = WorkerServer.without_unused_cache(value);
+        check(
+          bool,
+          msg ++ ": the cache is sent only if it is used",
+          expected,
+          !IncrEval.is_empty(sent.prev),
+        );
+        check(
+          bool,
+          msg ++ ": the worker decides as the client did",
+          expected,
+          WorkerServer.wants_incremental(sent),
+        );
+      };
+      let least = WorkerServer.incremental_min_steps;
+      let each = WorkerServer.incremental_min_steps_per_expression;
+      let size = 2 * least / each;
+      expect(
+        "short, few steps",
+        false,
+        value(~size=5, ~steps=least - 1, ()),
+      );
+      expect("short, many steps", true, value(~size=5, ~steps=least, ()));
+      expect(
+        "long, few steps for its size",
+        false,
+        value(~size, ~steps=each * size - 1, ()),
+      );
+      expect(
+        "long, many steps for its size",
+        true,
+        value(~size, ~steps=each * size, ()),
+      );
+      expect(
+        "nothing to reuse",
+        false,
+        value(~entries=Id.Map.empty, ~size, ~steps=each * size, ()),
+      );
+    },
+  );
+
+let test_stream_is_due = (): test_case(_) =>
+  test_case(
+    "a stream update waits for as much evaluation as the last took to send",
+    `Quick,
+    () => {
+      let due = (unsent, last_send) =>
+        WorkerServer.stream_is_due(
+          ~unsent=Time_ns.Span.of_ms(unsent),
+          ~last_send=Time_ns.Span.of_ms(last_send),
+        );
+      check(bool, "the first is sent after one slice", true, due(15., 0.));
+      check(bool, "too soon", false, due(15., 80.));
+      check(bool, "enough evaluated", true, due(80., 80.));
+    },
+  );
+
+let collect_streamed_tests =
+    (messages: list(WorkerServer.ServerMessage.t), expr: Exp.t) => {
+  /* WorkerClient clears the request on Result and drops later streams. */
+  let outbox =
+    List.fold_until(
+      messages, ~init=IncrEval.empty_outbox, ~finish=Fn.id, ~f=(acc, msg) =>
+      switch (msg) {
+      | WorkerServer.ServerMessage.Stream({ update, _ }) =>
+        Continue(IncrEval.merge_outbox(update, acc))
+      | Result(_) => Stop(acc)
+      | Ack(_)
+      | Coverage(_) => Continue(acc)
+      }
+    );
+  StreamCollector.collect_stream_state(outbox, expr).tests
+  |> TestMap.to_list
+  |> List.length;
+};
+
+/* Whether stream updates are due is set by hand below, not left to the clock:
+ * after a send that took a minute none is, after one that took no time the
+ * next is. */
+let with_last_send = (last_send, model: WorkerServer.model) =>
+  switch (model.runtime) {
+  | Running(running) => {
+      ...model,
+      runtime:
+        Running({
+          ...running,
+          last_send,
+        }),
+    }
+  | Idle
+  | Starting => model
+  };
+let nothing_due = with_last_send(Time_ns.Span.of_sec(60.));
+let all_due = with_last_send(Time_ns.Span.zero);
+
+let start_batch = (batch: WorkerServer.Request.batch): WorkerServer.model => {
+  latest_request:
+    Some({
+      request_id: 1,
+      batch,
+    }),
+  runtime: Starting,
+  slice_already_scheduled: false,
+};
+
+let recording_post = () => {
+  let messages: ref(list(WorkerServer.ServerMessage.t)) = ref([]);
+  (msg => messages := messages^ @ [msg], messages);
+};
+
+/* Force all slices to wait so that only a final flush can send an update. */
+let drive_throttled_slices = (~step_budget=?, ~step_limit=?, batch) => {
+  let (post, messages) = recording_post();
+  let rec drive = (model: WorkerServer.model) =>
+    switch (model.runtime) {
+    | Idle => messages^
+    | Starting
+    | Running(_) =>
+      drive(
+        WorkerServer.run_scheduled_slice(
+          ~post,
+          ~step_budget?,
+          ~step_limit?,
+          nothing_due(model),
+        ),
+      )
+    };
+  drive(start_batch(batch));
+};
+
+let result_error =
+    (messages: list(WorkerServer.ServerMessage.t))
+    : option(ProgramResult.error) =>
+  List.find_map(messages, ~f=msg =>
+    switch (msg) {
+    | WorkerServer.ServerMessage.Result({ response: [(_, Error(err))], _ }) =>
+      Some(err)
+    | Result(_)
+    | Ack(_)
+    | Stream(_)
+    | Coverage(_) => None
+    }
+  );
+
+let test_timeout_flushes_held_back_stream = (): test_case(_) =>
+  test_case(
+    "worker timeout flushes held-back stream updates",
+    `Quick,
+    () => {
+      let exp =
+        Test_Evaluator_Prelude.parse_exp(
+          "let _ = test 1 == 1 end in let f = fun x -> f(x) in f(0)",
+        );
+      let (_, req_value) = request(exp);
+      let messages =
+        drive_throttled_slices(
+          ~step_budget=25,
+          ~step_limit=200,
+          [("cell", req_value)],
+        );
+      check(
+        bool,
+        "hit worker timeout",
+        true,
+        switch (result_error(messages)) {
+        | Some(ProgramResult.Timeout) => true
+        | Some(EvaulatorError(_) | UnknownException(_))
+        | None => false
+        },
+      );
+      check(
+        int,
+        "completed test was flushed before Timeout",
+        1,
+        collect_streamed_tests(messages, req_value.expr),
+      );
+    },
+  );
+
+let test_exception_flushes_held_back_stream = (): test_case(_) =>
+  test_case(
+    "worker exception flushes held-back stream updates",
+    `Quick,
+    () => {
+      let exp =
+        Test_Evaluator_Prelude.parse_exp(
+          "let _ = test 1 == 1 end in let x = 1 + 2 in x",
+        );
+      let (_, orig_req) = request(exp);
+      let rec replace_body = (e: Exp.t): Exp.t =>
+        switch (e.term) {
+        | Let(p, d, b) => {
+            ...e,
+            term: Let(p, d, replace_body(b)),
+          }
+        /* Only walk the top-level let chain; every other expression is the
+         * final body to replace with the failing builtin call. */
+        | _ =>
+          Exp.fresh(
+            Ap(
+              Forward,
+              Exp.fresh(BuiltinFun("nonexistent_builtin")),
+              Exp.fresh(Atom(Int(Bigint.of_int(0)))),
+            ),
+          )
+        };
+      let req_value = {
+        ...orig_req,
+        expr: replace_body(orig_req.expr),
+      };
+      let messages =
+        drive_throttled_slices(
+          ~step_budget=25,
+          ~step_limit=10000,
+          [("cell", req_value)],
+        );
+      check(
+        bool,
+        "hit evaluator error",
+        true,
+        switch (result_error(messages)) {
+        | Some(ProgramResult.EvaulatorError(_)) => true
+        | Some(Timeout | UnknownException(_))
+        | None => false
+        },
+      );
+      check(
+        int,
+        "completed test was flushed before exception",
+        1,
+        collect_streamed_tests(messages, orig_req.expr),
+      );
+    },
+  );
+
+let streams = (messages: list(WorkerServer.ServerMessage.t)) =>
+  List.filter_map(messages, ~f=msg =>
+    switch (msg) {
+    | Stream({ key, update, _ }) => Some((key, update))
+    | Ack(_)
+    | Result(_)
+    | Coverage(_) => None
+    }
+  );
+
+let tests_program = "let _ = test 1 == 1 end in let _ = test 2 == 2 end in let f = fun x -> f(x) in f(0)";
+
+let test_updates_held_back_then_sent = (): test_case(_) =>
+  test_case(
+    "stream updates are held back, then sent together",
+    `Quick,
+    () => {
+      let (_, value) =
+        request(Test_Evaluator_Prelude.parse_exp(tests_program));
+      let (post, messages) = recording_post();
+      let slice = WorkerServer.run_scheduled_slice(~post, ~step_budget=25);
+      let rec run = (n, model) =>
+        n == 0 ? model : run(n - 1, slice(nothing_due(model)));
+      let model = run(20, slice(start_batch([("cell", value)])));
+      check(
+        int,
+        "nothing is sent while none is due",
+        0,
+        List.length(messages^),
+      );
+      let model = slice(all_due(model));
+      check(int, "one update once it is due", 1, List.length(messages^));
+      check(
+        int,
+        "it has what the slices before it completed",
+        2,
+        collect_streamed_tests(messages^, value.expr),
+      );
+      switch (model.runtime) {
+      | Running({ unsent, last_send, _ }) =>
+        check(
+          bool,
+          "the wait starts again",
+          true,
+          Time_ns.Span.(unsent == zero && last_send < of_sec(60.)),
+        )
+      | Idle
+      | Starting => fail("still evaluating")
+      };
+    },
+  );
+
+let test_last_item_sends_no_update = (): test_case(_) =>
+  test_case(
+    "the last item of a batch sends its result and no update before it",
+    `Quick,
+    () => {
+      let (_, value) =
+        request(Test_Evaluator_Prelude.parse_exp("let x = 1 + 2 in x + 3"));
+      let sent = keys => {
+        let messages =
+          drive_throttled_slices(List.map(keys, ~f=key => (key, value)));
+        check(
+          bool,
+          "the result comes last",
+          true,
+          switch (
+            List.filter(messages, ~f=msg =>
+              switch (msg) {
+              | Coverage(_) => false
+              | Ack(_)
+              | Stream(_)
+              | Result(_) => true
+              }
+            )
+            |> List.last
+          ) {
+          | Some(Result({ response, _ })) =>
+            List.equal(String.equal, keys, List.map(response, ~f=fst))
+          | Some(Ack(_) | Stream(_) | Coverage(_))
+          | None => false
+          },
+        );
+        List.map(streams(messages), ~f=fst);
+      };
+      check(list(string), "alone", [], sent(["a"]));
+      check(
+        list(string),
+        "after others",
+        ["a", "b"],
+        sent(["a", "b", "c"]),
+      );
+    },
+  );
+
+let test_page_leaves_out_unused_cache = (): test_case(_) =>
+  test_case(
+    "the page sends a cache only if the worker would use it",
+    `Quick,
+    () => {
+      let exp = Test_Evaluator_Prelude.parse_exp("let x = 1 in x + 1");
+      let incr = run(exp);
+      let with_steps = steps =>
+        snd(
+          request(
+            ~prev={
+              ...incr,
+              steps,
+            },
+            exp,
+          ),
+        );
+      let least = WorkerServer.incremental_min_steps;
+      let callbacks = logging_callbacks(ref([]), "page");
+      let has_cache = batch =>
+        List.map(batch, ~f=((key, value: WorkerServer.Request.value)) =>
+          (key, !IncrEval.is_empty(value.prev))
+        );
+      let batch = [
+        ("few", with_steps(least - 1)),
+        ("many", with_steps(least)),
+      ];
+      let expected = [("few", false), ("many", true)];
+      let (sent, _, _) =
+        Web.WorkerClient.prepare(None, ~request_id=2, batch, callbacks);
+      check(list(pair(string, bool)), "alone", expected, has_cache(sent));
+      let (sent, _, _) =
+        Web.WorkerClient.prepare(
+          Some(latest_of(1, ["old"], callbacks)),
+          ~request_id=2,
+          batch,
+          callbacks,
+        );
+      check(
+        list(pair(string, bool)),
+        "with what the request before still owes",
+        expected @ [("old", false)],
+        has_cache(sent),
+      );
+    },
+  );
+
+/* An edit of the 18 while fib(18) still runs. The page and the worker's loop
+ * are both the real ones, with nothing but the messages between them. */
+let test_edit_while_running_keeps_what_finished = (): test_case(_) =>
+  test_case(
+    "an edit while a program runs keeps what had finished",
+    `Slow,
+    () => {
+      let exp =
+        Test_Evaluator_Prelude.parse_exp(
+          "let fib = fun x -> if x < 1 then 1 else fib(x-1) + fib(x-2) in let a = fib(17) in let b = fib(18) in a + b",
+        );
+      let settings = CoreSettings.on;
+      let calculate = (exp, model) => {
+        let queued = ref(None);
+        let model =
+          Test_EvalResult.calculate(
+            ~settings,
+            ~queue_worker=
+              Some(
+                value => {
+                  queued := Some(value);
+                  Web.WorkerClient.new_request_id();
+                },
+              ),
+            model,
+            exp,
+          );
+        (model, queued^);
+      };
+      let update = Test_EvalResult.update_result;
+      let edited =
+        Test_Evaluator_Incremental.replace_int_lit(~from=18, ~to_=1, exp);
+      let (page, first) = calculate(exp, Web.EvalResult.Model.init);
+      let first = Option.value_exn(first);
+      check(bool, "nothing to reuse", true, IncrEval.is_empty(first.prev));
+      let page = page |> update(StartStreamingEval) |> calculate(exp) |> fst;
+      let (post, messages) = recording_post();
+      let slice = WorkerServer.run_scheduled_slice(~post);
+      let has_a = page => {
+        let (_, next) = calculate(edited, page);
+        WorkerServer.wants_incremental(Option.value_exn(next));
+      };
+      /* until fib(17), over 100,000 steps, has reached the page */
+      let rec drive = (page, model: WorkerServer.model) => {
+        messages := [];
+        let model = slice(all_due(model));
+        check(
+          bool,
+          "fib(18) still runs",
+          false,
+          switch (model.runtime) {
+          | Idle => true
+          | Starting
+          | Running(_) => false
+          },
+        );
+        let page =
+          List.fold(streams(messages^), ~init=page, ~f=(page, (_, stream)) =>
+            page
+            |> update(MergeStreamingEval(stream))
+            |> calculate(exp)
+            |> fst
+          );
+        has_a(page) ? page : drive(page, model);
+      };
+      let page = drive(page, slice(start_batch([("cell", first)])));
+      let (_, next) = calculate(edited, page);
+      let next = Option.value_exn(next);
+      let rerun = run_request(WorkerServer.without_unused_cache(next));
+      check(bool, "steps are counted", true, next.prev.steps > 100_000);
+      check(
+        bool,
+        "fib(17) is reused",
+        true,
+        Id.Map.mem(rerun.reused, fib_17_id(next.expr)),
+      );
+      let fresh = {
+        ...next,
+        prev: IncrEval.empty,
+      };
+      switch (
+        WorkerServer.evaluate_sync(next),
+        WorkerServer.evaluate_sync(fresh),
+      ) {
+      | (Ok((reused, _)), Ok((scratch, _))) =>
+        check(
+          bool,
+          "the result is that from scratch",
+          true,
+          Equality.semantic.exp(reused, scratch),
+        )
+      | (Error(_), Ok(_))
+      | (Ok(_), Error(_))
+      | (Error(_), Error(_)) => fail("evaluation failed")
+      };
     },
   );
 
@@ -666,6 +1138,14 @@ let tests = [
   (
     "WorkerServer cost gate",
     [
+      test_reuse_rule(),
+      test_stream_is_due(),
+      test_timeout_flushes_held_back_stream(),
+      test_exception_flushes_held_back_stream(),
+      test_updates_held_back_then_sent(),
+      test_last_item_sends_no_update(),
+      test_page_leaves_out_unused_cache(),
+      test_edit_while_running_keeps_what_finished(),
       test_expensive_small_program_reuses(),
       test_cheap_small_program_skips_reuse(),
     ],

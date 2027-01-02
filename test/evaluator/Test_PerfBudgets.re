@@ -188,13 +188,18 @@ let livelit_edit_test = () => {
         ++ body,
       );
     let (_, prev, _) = work(exp);
+    let edited = replace_int_lit(~from=777, ~to_=778, exp);
+    let (expr, eval_info_map) = StandaloneProgram.prepare(edited);
     check(
       bool,
       Printf.sprintf("cold run qualifies for reuse (%d steps)", prev.steps),
       true,
-      prev.steps >= WorkerServer.incremental_min_prev_steps,
+      WorkerServer.wants_incremental({
+        expr,
+        eval_info_map,
+        prev,
+      }),
     );
-    let edited = replace_int_lit(~from=777, ~to_=778, exp);
     let (result, _, steps) = work(~prev, edited);
     check(dhexp_typ, name, parse_exp("(2584, 778)"), result);
     within_budget(name, ~budget=91, steps);

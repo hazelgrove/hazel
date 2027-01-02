@@ -178,15 +178,37 @@ let check_result_hidden_by_settings = () => {
   );
 };
 
-let calculate = (~queue_worker=None, ~incremental_eval=true, model, term) => {
-  open Language;
-  let settings = {
-    ...CoreSettings.off,
-    statics: true,
-    elaborate: true,
-    dynamics: true,
-    incremental_eval,
-  };
+let update_result = (action, model) =>
+  Web.EvalResult.Update.update(
+    ~settings=Web.Settings.Model.init,
+    action,
+    model,
+  ).
+    model;
+
+let evaluation_settings = {
+  ...Language.CoreSettings.off,
+  statics: true,
+  elaborate: true,
+  dynamics: true,
+};
+
+let calculate =
+    (
+      ~settings=evaluation_settings,
+      ~queue_worker=None,
+      ~incremental_eval=?,
+      model,
+      term,
+    ) => {
+  let settings =
+    switch (incremental_eval) {
+    | Some(incremental_eval) => {
+        ...settings,
+        incremental_eval,
+      }
+    | None => settings
+    };
   Web.EvalResult.Update.calculate(
     ~settings,
     ~queue_worker,
@@ -397,78 +419,104 @@ let test_after_empty_case = () => {
   );
 };
 
-/* An edit is evaluated in the worker, and before that has finished another
-   comes. Meanwhile the marks of what was reused are of the evaluation that runs.
-   The next one gets the cache of the last that finished: entries hold for each
-   other only if one evaluation made or reused them all, and the unfinished one
-   has made only a part. */
-let test_superseded_evaluation = () => {
+/* Shared worker-recording harness for streaming supersession tests. */
+module StreamingHarness = {
   open Language;
-  let requests = ref([]);
-  let calculate =
-    calculate(
-      ~queue_worker=
-        Some(
-          request => {
-            requests := [request, ...requests^];
-            Web.WorkerClient.new_request_id();
-          },
-        ),
+
+  type t = {
+    calculate: (Web.EvalResult.Model.t, Exp.t) => Web.EvalResult.Model.t,
+    update:
+      (Web.EvalResult.Model.t, Exp.t, Web.EvalResult.Update.t) =>
+      Web.EvalResult.Model.t,
+    last_request: unit => (int, WorkerServer.Request.value),
+  };
+
+  let create = (): t => {
+    let requests = ref([]);
+    let calculate =
+      calculate(
+        ~queue_worker=
+          Some(
+            request => {
+              let id = Web.WorkerClient.new_request_id();
+              requests := [(id, request), ...requests^];
+              id;
+            },
+          ),
+      );
+    let update = (model, term, action) =>
+      calculate(update_result(action, model), term);
+    let last_request = (): (int, WorkerServer.Request.value) =>
+      List.hd_exn(requests^);
+    {
+      calculate,
+      update,
+      last_request,
+    };
+  };
+
+  let exp = () =>
+    Test_Evaluator_Prelude.parse_exp(
+      "let x = 1 + 2 in let y = 5 + 6 in let z = 100 in (x, y, z)",
     );
-  let update = (model, term, action) =>
-    calculate(
-      Web.EvalResult.Update.update(
-        ~settings=Web.Settings.Model.init,
-        action,
-        model,
-      ).
-        model,
-      term,
-    );
-  let last_request = (): WorkerServer.Request.value => List.hd_exn(requests^);
-  let start = () => {
-    let { expr, eval_info_map, prev }: WorkerServer.Request.value =
-      last_request();
+
+  let edited = (exp, n) =>
+    Test_Evaluator_Incremental.replace_int_lit(~from=100, ~to_=n, exp);
+
+  let start_request =
+      ({ expr, eval_info_map, prev }: WorkerServer.Request.value) =>
     Evaluator.start_yielding_evaluation(
       ~prev,
       ~eval_info=eval_info_map,
       ~env=Builtins.env_init,
       expr,
     );
-  };
-  let finish = evaluation =>
+
+  let run_to_completion = evaluation =>
     switch (
       Evaluator.run_yielding_slice(~step_budget=Int.max_value, evaluation)
     ) {
-    | EvaluationCompleted((result, state)) =>
-      Web.EvalResult.Update.UpdateResult(
-        ResultOk({
-          result,
-          state,
-        }),
-      )
+    | EvaluationCompleted(v) => v
     | EvaluationYielded(_) => fail("evaluation yielded")
     };
+};
+
+/* An edit is evaluated in the worker, and before that has finished another
+   comes. Meanwhile the marks of what was reused are of the evaluation that runs.
+   The next run gets exactly what this evaluation has completed. Combining
+   that with entries from an earlier evaluation could mix dependencies. */
+let test_superseded_evaluation = () => {
+  open Language;
+  let { calculate, update, last_request }: StreamingHarness.t =
+    StreamingHarness.create();
+  let start = () => StreamingHarness.start_request(snd(last_request()));
+  let finish = evaluation => {
+    let (result, state) = StreamingHarness.run_to_completion(evaluation);
+    Web.EvalResult.Update.UpdateResult(
+      ResultOk({
+        result,
+        state,
+      }),
+    );
+  };
   let reused = model =>
     Web.EvalResult.Model.latest_incr_eval(model).reused |> Id.Map.length;
-  let exp =
-    Test_Evaluator_Prelude.parse_exp(
-      "let x = 1 + 2 in let y = 5 + 6 in let z = 100 in (x, y, z)",
-    );
-  let edited = n =>
-    Test_Evaluator_Incremental.replace_int_lit(~from=100, ~to_=n, exp);
+  let exp = StreamingHarness.exp();
+  let edited = StreamingHarness.edited(exp);
 
   let model = calculate(Web.EvalResult.Model.init, exp);
-  let model = update(model, exp, StartStreamingEval);
-  let model = update(model, exp, finish(start()));
-  let finished = last_request().prev;
+  let (id1, req1) = last_request();
+  let model = update(model, exp, Answer(id1, StartStreamingEval));
+  let model = update(model, exp, Answer(id1, finish(start())));
+  let finished = req1.prev;
   check(bool, "the first has no cache", true, IncrEval.is_empty(finished));
   check(int, "and reuses nothing", 0, reused(model));
 
   let model = calculate(model, edited(101));
-  let cache = last_request().prev;
+  let (id2, req2) = last_request();
+  let cache = req2.prev;
   check(bool, "the second has one", false, IncrEval.is_empty(cache));
-  let model = update(model, edited(101), StartStreamingEval);
+  let model = update(model, edited(101), Answer(id2, StartStreamingEval));
   check(int, "no marks when it starts", 0, reused(model));
   let evaluation = start();
   let rec until_reuse = evaluation =>
@@ -480,20 +528,189 @@ let test_superseded_evaluation = () => {
         ? until_reuse(evaluation) : (evaluation, stream);
     };
   let (evaluation, stream) = until_reuse(evaluation);
-  let model = update(model, edited(101), MergeStreamingEval(stream));
+  let model =
+    update(model, edited(101), Answer(id2, MergeStreamingEval(stream)));
   check(int, "a mark once the first part is reused", 1, reused(model));
 
   let superseding = calculate(model, edited(102));
+  let (_, req3) = last_request();
+  let sent = req3.prev;
   check(
     bool,
-    "a third has the cache that the second had",
+    "the third gets just the entries completed by the second",
     true,
-    phys_equal(last_request().prev, cache),
+    Id.Map.equal(phys_equal, stream.completed.entries, sent.entries),
   );
+  check(int, "their cost", stream.completed.steps, sent.steps);
   check(int, "and no marks yet", 0, reused(superseding));
 
-  let model = update(model, edited(101), finish(evaluation));
+  /* The worker never sends an empty update. A nonempty one from the
+     superseded run would replace the cache if accepted while waiting for
+     the next ack or after a result. */
+  let check_late = (msg, action, model: Web.EvalResult.Model.t) => {
+    let late = update_result(action, model);
+    check(bool, msg, true, phys_equal(model, late));
+  };
+  check_late(
+    "ignores a superseded stream before acknowledgement",
+    Answer(id2, MergeStreamingEval(stream)),
+    superseding,
+  );
+  let failed =
+    update(
+      model,
+      edited(101),
+      Answer(id2, UpdateResult(ResultFail(Timeout))),
+    );
+  check_late(
+    "ignores a stream after failure",
+    Answer(id2, MergeStreamingEval(stream)),
+    failed,
+  );
+  check_late(
+    "ignores a bare stream after failure",
+    MergeStreamingEval(stream),
+    failed,
+  );
+  let model = update(model, edited(101), Answer(id2, finish(evaluation)));
+  check_late(
+    "ignores a stream after success",
+    Answer(id2, MergeStreamingEval(stream)),
+    model,
+  );
+  check_late(
+    "ignores a bare stream after success",
+    MergeStreamingEval(stream),
+    model,
+  );
   check(bool, "all marks at the end", true, reused(model) >= 2);
+};
+
+/* An eligible saved cache is kept when an interrupted run has only streamed
+   work below the worker reuse rule, and replaced once the stream qualifies. */
+let test_keeps_eligible_cache_until_stream_qualifies = () => {
+  open Language;
+  let { calculate, update, last_request }: StreamingHarness.t =
+    StreamingHarness.create();
+  let exp = StreamingHarness.exp();
+  let edited = StreamingHarness.edited(exp);
+
+  let model = calculate(Web.EvalResult.Model.init, exp);
+  let (id1, req1) = last_request();
+  let model = update(model, exp, Answer(id1, StartStreamingEval));
+  let (result, state) =
+    StreamingHarness.run_to_completion(StreamingHarness.start_request(req1));
+  let eligible: EvaluatorState.incr_eval = {
+    ...state.incr_eval,
+    steps: WorkerServer.incremental_min_steps,
+  };
+  let model =
+    update(
+      model,
+      exp,
+      Answer(
+        id1,
+        UpdateResult(
+          ResultOk({
+            result,
+            state: {
+              ...state,
+              incr_eval: eligible,
+            },
+          }),
+        ),
+      ),
+    );
+
+  let model = calculate(model, edited(101));
+  let (id2, req2) = last_request();
+  let model = update(model, edited(101), Answer(id2, StartStreamingEval));
+  let evaluation = StreamingHarness.start_request(req2);
+  let rec until_completed = evaluation =>
+    switch (Evaluator.run_yielding_slice(~step_budget=1, evaluation)) {
+    | EvaluationCompleted(_) => fail("finished without streaming")
+    | EvaluationYielded(evaluation) =>
+      let stream = Evaluator.drain_streaming_outbox(evaluation);
+      IncrEval.is_empty(stream.completed)
+        ? until_completed(evaluation) : stream;
+    };
+  let cheap_stream = until_completed(evaluation);
+  check(
+    bool,
+    "early stream is below the worker reuse threshold",
+    true,
+    cheap_stream.completed.steps < WorkerServer.incremental_min_steps,
+  );
+  let after_cheap =
+    update(
+      model,
+      edited(101),
+      Answer(id2, MergeStreamingEval(cheap_stream)),
+    );
+  let _ = calculate(after_cheap, edited(102));
+  let (_, req3) = last_request();
+  check(
+    bool,
+    "early stream keeps the eligible previous cache",
+    true,
+    phys_equal(eligible, req3.prev) && WorkerServer.wants_incremental(req3),
+  );
+
+  let usable_stream: IncrEval.outbox(EvaluatorState.t) = {
+    ...cheap_stream,
+    completed: {
+      ...cheap_stream.completed,
+      steps: WorkerServer.incremental_min_steps,
+    },
+  };
+  let after_usable =
+    update(
+      model,
+      edited(101),
+      Answer(id2, MergeStreamingEval(usable_stream)),
+    );
+  let superseding = calculate(after_usable, edited(102));
+  let (_, req4) = last_request();
+  check(
+    bool,
+    "usable stream replaces the previous cache",
+    true,
+    Id.Map.equal(
+      phys_equal,
+      usable_stream.completed.entries,
+      req4.prev.entries,
+    )
+    && req4.prev.steps == usable_stream.completed.steps,
+  );
+  let _ = calculate(superseding, edited(103));
+  let (_, req5) = last_request();
+  check(
+    bool,
+    "subsequent interruption retains the promoted stream cache",
+    true,
+    Id.Map.equal(
+      phys_equal,
+      usable_stream.completed.entries,
+      req5.prev.entries,
+    )
+    && req5.prev.steps == usable_stream.completed.steps,
+  );
+};
+
+/* The cache that the worker's evaluation of a request leaves. */
+let run_worker_request = value => {
+  Language.(
+    switch (WorkerServer.start_evaluation(value)) {
+    | CompletedImmediately(_) => fail("evaluation failed")
+    | Yielding(evaluation) =>
+      switch (
+        Evaluator.run_yielding_slice(~step_budget=Int.max_value, evaluation)
+      ) {
+      | EvaluationCompleted((_, state)) => state.incr_eval
+      | EvaluationYielded(_) => fail("evaluation yielded")
+      }
+    }
+  );
 };
 
 module IncrementalSetting = {
@@ -509,7 +726,12 @@ module IncrementalSetting = {
       incr_eval:
         Calculated({
           ...prev,
-          steps: WorkerServer.incremental_min_prev_steps,
+          steps:
+            max(
+              WorkerServer.incremental_min_steps,
+              WorkerServer.incremental_min_steps_per_expression
+              * (Id.Map.length(prev.entries) + 100),
+            ),
         }),
     };
     let request = ref(None);
@@ -527,7 +749,7 @@ module IncrementalSetting = {
         term,
       ),
     );
-    Test_WorkerServer.run_request(Option.value_exn(request^));
+    run_worker_request(Option.value_exn(request^));
   };
 
   let sync = (~incremental_eval, model, term) =>
@@ -668,6 +890,11 @@ let tests = (
       "an edit during an evaluation: marks and cache",
       `Quick,
       test_superseded_evaluation,
+    ),
+    test_case(
+      "an eligible cache is kept until a streamed cache qualifies",
+      `Quick,
+      test_keeps_eligible_cache_until_stream_qualifies,
     ),
   ]
   @ IncrementalSetting.law,

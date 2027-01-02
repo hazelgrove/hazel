@@ -91,6 +91,26 @@ let continues_delegation =
     delegations,
   );
 
+/* Publish at the end of the expression's timeline, including any work
+   replayed by a cache hit. */
+let publish_completed =
+    (
+      outbox: option(ref(IncrEval.outbox(EvaluatorState.t))),
+      ~steps,
+      add,
+      id,
+      entry,
+    ) =>
+  switch (outbox) {
+  | Some(outbox) =>
+    outbox :=
+      IncrEval.set_outbox_completed(
+        ~steps,
+        add(id, entry, outbox^.completed),
+        outbox^,
+      )
+  | None => ()
+  };
 let rec evaluate =
         // Constants
         (
@@ -137,7 +157,10 @@ let rec evaluate =
    * administrative steps; project checks the actual change of scope before
    * extending it. */
   let (program, parent) =
-    if (in_place) {
+    /* A step such as FixClosure can continue under the same program id.
+       Only the enclosing evaluation has all its steps and probe samples,
+       so the continuation must neither replay nor publish its entry. */
+    if (in_place && !Option.exists(current_top_id, ~f=Id.equal(expr_id))) {
       switch (EvalInfo.find_opt(expr_id, eval_info)) {
       | Some(program) =>
         let projected =
@@ -390,12 +413,14 @@ let rec evaluate =
       ) {
       | Some(entry) =>
         // Evaluation cache hit: reuse previous result
-        switch (outbox) {
-        | Some(outbox) =>
-          outbox := IncrEval.add_outbox_reused(expr_id, entry, outbox^)
-        | None => ()
-        };
         state := EvaluatorState.append(state^, entry.state);
+        publish_completed(
+          outbox,
+          ~steps=state^.step_count,
+          IncrEval.add_reused,
+          expr_id,
+          entry,
+        );
         update_outbox_current(state^);
         // Add the entry to the next incremental evaluation cache, with those
         // for all descendants skipped by this hit
@@ -439,11 +464,13 @@ let rec evaluate =
             state: EvaluatorState.clear_transient(state^),
           };
 
-          switch (outbox) {
-          | Some(outbox) =>
-            outbox := IncrEval.add_outbox_entry(expr_id, entry, outbox^)
-          | None => ()
-          };
+          publish_completed(
+            outbox,
+            ~steps=state^.step_count,
+            IncrEval.add_entry,
+            expr_id,
+            entry,
+          );
           cache := IncrEval.add_entry(expr_id, entry, cache^);
           Trampoline.return(final_value);
         };

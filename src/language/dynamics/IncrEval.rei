@@ -58,10 +58,9 @@ let is_empty: t('state) => bool;
 let outbox_is_empty: outbox('state) => bool;
 let add_entry: (Util.Id.t, entry('state), t('state)) => t('state);
 let add_reused: (Util.Id.t, entry('state), t('state)) => t('state);
-let add_outbox_entry:
-  (Util.Id.t, entry('state), outbox('state)) => outbox('state);
-let add_outbox_reused:
-  (Util.Id.t, entry('state), outbox('state)) => outbox('state);
+/* `steps`: those of the evaluation so far. */
+let set_outbox_completed:
+  (~steps: int, t('state), outbox('state)) => outbox('state);
 let set_outbox_current:
   (~id: Util.Id.t, ~state: 'state, outbox('state)) => outbox('state);
 let add_stream: (t('state), t('state)) => t('state);

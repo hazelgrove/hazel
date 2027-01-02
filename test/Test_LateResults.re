@@ -435,16 +435,36 @@ let schedule = (page: page, timeout, source) => {
   let latest = ref(0);
   let settings = () => history(page).current.globals.settings.core;
   /* Exercise incremental reuse even for the small repaste examples.
-     As in Test_WorkerServer, vary only the cost used by the worker gate.
+     Give each completed cache a cost above the client's and worker's gate;
      FreshPage still runs with an empty cache. */
-  let replay = (v: WorkerServer.Request.value) =>
-    evaluate({
-      ...v,
-      prev: {
-        ...v.prev,
-        steps: max(v.prev.steps, WorkerServer.incremental_min_prev_steps),
-      },
-    });
+  let expensive_cache = (incr: Language.EvaluatorState.incr_eval) =>
+    Language.IncrEval.is_empty(incr)
+      ? incr
+      : {
+        ...incr,
+        steps: max(incr.steps, Int.max_value),
+      };
+  let replay = (v: WorkerServer.Request.value) => {
+    let (streams, result) = evaluate(v);
+    let streams =
+      List.map(streams, ~f=(s: Language.IncrEval.outbox(_)) =>
+        {
+          ...s,
+          completed: expensive_cache(s.completed),
+        }
+      );
+    let result =
+      Result.map(result, ~f=((exp, state: Language.EvaluatorState.t)) =>
+        (
+          exp,
+          {
+            ...state,
+            incr_eval: expensive_cache(state.incr_eval),
+          },
+        )
+      );
+    (streams, result);
+  };
   let posted = () => {
     Option.iter(
       page.request^,

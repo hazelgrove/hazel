@@ -57,7 +57,8 @@ type t('state) = {
      it instead of evaluating them. What is inside one of them is not named
      here, though its own entry is kept. */
   reused: Id.Map.t(unit),
-  /* Steps of the evaluation that produced this cache. */
+  /* Steps of the evaluation that produced this cache; while it still runs,
+     those up to the last entry it completed. */
   steps: int,
 };
 
@@ -101,18 +102,14 @@ let add_reused =
   reused: Id.Map.set(incr.reused, ~key=id, ~data=()),
 };
 
-let add_outbox_entry =
-    (id: Id.t, entry: entry('state), outbox: outbox('state))
+let set_outbox_completed =
+    (~steps: int, completed: t('state), outbox: outbox('state))
     : outbox('state) => {
   ...outbox,
-  completed: add_entry(id, entry, outbox.completed),
-};
-
-let add_outbox_reused =
-    (id: Id.t, entry: entry('state), outbox: outbox('state))
-    : outbox('state) => {
-  ...outbox,
-  completed: add_reused(id, entry, outbox.completed),
+  completed: {
+    ...completed,
+    steps,
+  },
 };
 
 let set_outbox_current =
@@ -139,6 +136,8 @@ let merge_outbox =
     (stream: outbox('state), outbox: outbox('state)): outbox('state) => {
   completed: {
     ...add_stream(stream.completed, outbox.completed),
+    /* An update without entries has no steps. */
+    steps: Int.max(stream.completed.steps, outbox.completed.steps),
     reused:
       Id.Map.merge_skewed(
         outbox.completed.reused,

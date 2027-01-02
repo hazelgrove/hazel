@@ -42,13 +42,21 @@ let testable_as_shown =
   );
 
 /* As the laws compare */
-let check_runs = (~on_compared=?, ~require_comparison, ~may_diverge, runs) =>
+let check_runs =
+    (
+      ~interrupt_after=?,
+      ~on_compared=?,
+      ~require_comparison,
+      ~may_diverge,
+      runs,
+    ) =>
   Test_Evaluator_Properties.check_incremental_runs(
     ~step_limit=100_000,
     ~same=Alcotest.equal(testable_as_shown),
     ~msg="Incremental eval and fresh eval agree",
     ~require_comparison,
     ~may_diverge,
+    ~interrupt_after?,
     ~on_compared?,
     runs,
   );
@@ -534,9 +542,83 @@ let test_labeled_test = () => {
   );
 };
 
+/* FixClosure continues under the fixpoint's id. Interrupt at each step
+   around the two returns, including between their probe samples. */
+let test_interrupted_fixpoint = () => {
+  let probes: Test_Evaluator_Prelude.probes = {
+    all: true,
+    own: [],
+  };
+  let exp = Test_Evaluator_Prelude.parse_exp("let a = fix f -> 1 in a + 2");
+  let replace = Test_Evaluator_Incremental.replace_int_lit;
+  let edited = replace(~from=1, ~to_=3, exp);
+  let next = replace(~from=2, ~to_=4, edited);
+  for (steps in 1 to 60) {
+    check_runs(
+      ~interrupt_after=(steps, () => ()),
+      ~require_comparison=true,
+      ~may_diverge=false,
+      [(probes, exp), (probes, edited), (probes, next)],
+    );
+  };
+};
+
+let interrupted =
+  QuickAndSlow.aim(~minimum=1, "replayed an entry from an interrupted run");
+
+/* Editing again with only the first slice of an edited run gives the same
+   result, tests and samples as evaluating the new program from scratch. */
+let interrupted_edit_agrees = ((exp, (first, second), (steps, probing))) => {
+  let edited = ProgramEdits.apply(first, exp);
+  let run = exp => (ProgramEdits.probes_of(exp, probing), exp);
+  let yielded = ref(false);
+  let on_compared = (_, _, _, state: EvaluatorState.t) =>
+    if (yielded^ && !Id.Map.is_empty(state.incr_eval.reused)) {
+      QuickAndSlow.reach(interrupted);
+    };
+  check_runs(
+    ~on_compared,
+    ~interrupt_after=(steps, () => yielded := true),
+    ~require_comparison=true,
+    ~may_diverge=true,
+    [run(exp), run(edited), run(ProgramEdits.apply(second, edited))],
+  );
+  true;
+};
+
+let interrupted_edits =
+  QCheck.(
+    triple(
+      Programs.arb({
+        ...Programs.running,
+        size: QuickAndSlow.is_quick_run ? 2 : Programs.running.size,
+      }),
+      make(Gen.pair(ProgramEdits.gen, ProgramEdits.gen)),
+      pair(int_range(1, 300), make(ProgramEdits.gen_probing)),
+    )
+  )
+  |> QCheck.set_print(((exp, (first, second), (steps, probing))) =>
+       Printf.sprintf(
+         "%s\n%s, then after %d transitions %s, %s",
+         Programs.show(exp),
+         ProgramEdits.show(first),
+         steps,
+         ProgramEdits.show(second),
+         ProgramEdits.show_probing(probing),
+       )
+     );
+
 let tests = (
   "Evaluator.IncrTypes",
-  edit_programs(~module_types=false, ~shadows=false, "programs that run")
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=150,
+    ~aims=[interrupted],
+    "An edit during evaluation agrees with a fresh run",
+    interrupted_edits,
+    interrupted_edit_agrees,
+  )
+  @ edit_programs(~module_types=false, ~shadows=false, "programs that run")
   @ edit_programs(
       ~module_types=false,
       ~shadows=true,
@@ -561,6 +643,11 @@ let tests = (
       "any expressions",
     )
   @ [
+    Alcotest.test_case(
+      "An edit during a fixpoint keeps both probe samples",
+      `Quick,
+      test_interrupted_fixpoint,
+    ),
     Alcotest.test_case(
       "An edit to a value beside a signature hole",
       `Quick,

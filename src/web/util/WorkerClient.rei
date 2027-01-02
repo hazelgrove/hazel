@@ -54,6 +54,17 @@ let supersede:
     callbacks
   ) =>
   (WorkerServer.Request.batch, callbacks, list((WorkerServer.key, int)));
+/* The batch, callbacks, and key owners of the request to send, given the one
+   in flight. */
+let prepare:
+  (
+    ~keep: (WorkerServer.key, int) => bool=?,
+    option(latest),
+    ~request_id: int,
+    WorkerServer.Request.batch,
+    callbacks
+  ) =>
+  (WorkerServer.Request.batch, callbacks, list((WorkerServer.key, int)));
 let request:
   (
     WorkerServer.Request.t,

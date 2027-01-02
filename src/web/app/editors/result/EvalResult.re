@@ -23,7 +23,7 @@ module Model = {
     cached_targets: Calc.saved(Sample.targets), /* Input targets for cache invalidation */
     result: Calc.t(ProgramResult.t(ProgramResult.inner)),
     dynamics: Calc.saved(option(Dynamics.t)),
-    /* The cache that the last finished evaluation left. */
+    /* Completed entries from one evaluation, possibly still running. */
     incr_eval: Calc.saved(EvaluatorState.incr_eval),
     streaming_outbox: Calc.saved(option(IncrEval.outbox(EvaluatorState.t))),
     streaming_state: Calc.saved(option(EvaluatorState.t)),
@@ -277,24 +277,31 @@ module Update = {
       }
       |> Updated.return_quiet
     | (MergeStreamingEval(stream), _) =>
-      let current =
-        model.streaming_outbox
-        |> Calc.get_saved(None)
-        |> Option.value(~default=IncrEval.empty_outbox);
-      {
-        ...model,
-        result: Calc.NewValue(ProgramResult.evaluating),
-        streaming_outbox:
-          Calc.Calculated(Some(IncrEval.merge_outbox(stream, current))),
-        streaming_state: Calc.Pending,
-        pending_eval_ids:
-          EvalWorklist.remove_streamed_ids(
-            ~finished=current,
-            stream,
-            model.pending_eval_ids,
-          ),
-      }
-      |> Updated.return_quiet;
+      (
+        switch (Calc.get_value(model.result)) {
+        | ProgramResult.ResultPending(AwaitingWorkerAck | Evaluating) =>
+          let current =
+            model.streaming_outbox
+            |> Calc.get_saved(None)
+            |> Option.value(~default=IncrEval.empty_outbox);
+          let merged = IncrEval.merge_outbox(stream, current);
+          {
+            ...model,
+            result: Calc.NewValue(ProgramResult.evaluating),
+            streaming_outbox: Calc.Calculated(Some(merged)),
+            streaming_state: Calc.Pending,
+            pending_eval_ids:
+              EvalWorklist.remove_streamed_ids(
+                ~finished=current,
+                stream,
+                model.pending_eval_ids,
+              ),
+          };
+        | ProgramResult.ResultOk(_)
+        | ProgramResult.ResultFail(_) => model
+        }
+      )
+      |> Updated.return_quiet
     };
   };
 
@@ -338,14 +345,38 @@ module Update = {
     let targets =
       Calc.set(~eq=Sample.equal_targets, statics.targets, cached_targets);
 
-    /* Previous incremental map, if the last evaluation produced one. Pull
-     * from the saved field so it survives intermediate pending states
-     * (during which `result` itself is ResultPending). What an evaluation
-     * that an edit cut short has sent is not added: entries hold for each
-     * other only when one evaluation made or reused them all. */
-    let prev_incr =
-      Calc.get_value(settings).incremental_eval
-        ? Calc.get_saved(IncrEval.empty, incr_eval) : IncrEval.empty;
+    /* Previous incremental cache, plus anything a still-running evaluation
+     * has completed so far. Keep an eligible saved cache until the partial
+     * cache would itself be reused by the worker; never combine entries from
+     * different evaluations. */
+    let saved_incr = Calc.get_saved(IncrEval.empty, incr_eval);
+    let streamed_incr =
+      streaming_outbox
+      |> Calc.get_saved(None)
+      |> Option.value_map(~default=IncrEval.empty, ~f=outbox =>
+           outbox.IncrEval.completed
+         );
+    let next_incr = ref(saved_incr);
+    let select_incr = (~expr, ~eval_info_map) => {
+      let usable = prev =>
+        WorkerServer.wants_incremental({
+          expr,
+          eval_info_map,
+          prev,
+        });
+      let chosen =
+        if (usable(streamed_incr)) {
+          streamed_incr;
+        } else if (usable(saved_incr)) {
+          saved_incr;
+        } else if (!IncrEval.is_empty(streamed_incr)) {
+          streamed_incr;
+        } else {
+          saved_incr;
+        };
+      next_incr := chosen;
+      chosen;
+    };
     /* Project statics to the serializable slice the incremental evaluator
      * needs. The raw info_map can't cross postMessage because LivelitCtx
      * entries contain OCaml closures. Lazy so unchanged updates skip
@@ -366,39 +397,35 @@ module Update = {
         // TODO[Matt]: We could make this more fine-grained, we only care about one setting
         and.calc settings = settings
         and.calc _ = targets;
-        switch (queue_worker) {
-        | _ when !checked || !settings.dynamics =>
+        if (!checked || !settings.dynamics) {
           asked := None;
           ProgramResult.awaiting_worker_ack;
-        // Using the webworker:
-        | Some(queue_worker) =>
-          asked :=
-            Some(
-              queue_worker({
-                expr: elab,
-                eval_info_map: Lazy.force(eval_info_map),
-                prev: prev_incr,
-              }),
-            );
-          ProgramResult.awaiting_worker_ack;
-        // Using the main thread:
-        | None =>
-          asked := None;
-          switch (
-            WorkerServer.evaluate_sync({
-              expr: elab,
-              eval_info_map: Lazy.force(eval_info_map),
-              prev: prev_incr,
-            })
-          ) {
-          | Ok((exp, state)) =>
-            ProgramResult.ResultOk(
-              ProgramResult.{
-                result: exp,
-                state,
-              },
-            )
-          | Error(e) => ProgramResult.ResultFail(e)
+        } else {
+          let eval_info_map = Lazy.force(eval_info_map);
+          let chosen = select_incr(~expr=elab, ~eval_info_map);
+          let request: WorkerServer.Request.value = {
+            expr: elab,
+            eval_info_map,
+            prev: settings.incremental_eval ? chosen : IncrEval.empty,
+          };
+          switch (queue_worker) {
+          // Using the webworker:
+          | Some(queue_worker) =>
+            asked := Some(queue_worker(request));
+            ProgramResult.awaiting_worker_ack;
+          // Using the main thread:
+          | None =>
+            asked := None;
+            switch (WorkerServer.evaluate_sync(request)) {
+            | Ok((exp, state)) =>
+              ProgramResult.ResultOk(
+                ProgramResult.{
+                  result: exp,
+                  state,
+                },
+              )
+            | Error(e) => ProgramResult.ResultFail(e)
+            };
           };
         };
       };
@@ -480,8 +507,7 @@ module Update = {
       |> {
         let.calc result = result;
         switch (result) {
-        | ProgramResult.ResultPending(_) =>
-          incr_eval |> Calc.get_saved(IncrEval.empty)
+        | ProgramResult.ResultPending(_) => next_incr^
         | ProgramResult.ResultFail(_) => IncrEval.empty
         | ProgramResult.ResultOk({ state, _ }) => state.incr_eval
         };

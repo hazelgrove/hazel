@@ -332,6 +332,27 @@ let supersede =
   };
 };
 
+/* What is sent for a batch: without the caches that the worker would not use,
+ * and with what the request in flight still owes. */
+let prepare =
+    (
+      ~keep=(_, _) => true,
+      in_flight: option(latest),
+      ~request_id: int,
+      batch: Request.batch,
+      callbacks: callbacks,
+    )
+    : (Request.batch, callbacks, list((key, int))) =>
+  supersede(
+    ~keep,
+    in_flight,
+    ~request_id,
+    List.map(batch, ~f=((key, value)) =>
+      (key, without_unused_cache(value))
+    ),
+    callbacks,
+  );
+
 let request =
     (
       request: Request.t,
@@ -344,7 +365,7 @@ let request =
     : unit => {
   clear_timeouts();
   let (batch, callbacks, owners) =
-    supersede(
+    prepare(
       ~keep,
       latest_request^,
       ~request_id=request.request_id,

@@ -897,6 +897,7 @@ let run_of = (ids, (result, state: EvaluatorState.t)): SameResults.run => {
    reports and probe samples included. Skips and `require_comparison` as above. */
 let check_incremental_runs =
     (
+      ~interrupt_after: option((int, unit => unit))=?,
       ~step_limit: int=10000,
       ~compared: option(ref(int))=?,
       ~same: option((Exp.t, Exp.t) => bool)=?,
@@ -974,7 +975,37 @@ let check_incremental_runs =
             EvaluatorState.get_probes(state_incr),
           );
           on_compared(before, exp, elab, state_incr);
-          go(~prev=Some((exp, state_incr.incr_eval)), rest);
+          let cache =
+            switch (interrupt_after, rest) {
+            | (Some((step_budget, note)), [_, ..._]) =>
+              let evaluation =
+                Evaluator.start_yielding_evaluation(
+                  ~prev,
+                  ~eval_info,
+                  ~env=Builtins.env_init,
+                  elab,
+                );
+              switch (Evaluator.run_yielding_slice(~step_budget, evaluation)) {
+              | EvaluationCompleted((_, state)) => state.incr_eval
+              | EvaluationYielded(evaluation) =>
+                let completed =
+                  Evaluator.drain_streaming_outbox(evaluation).completed;
+                if (!IncrEval.is_empty(completed)) {
+                  check(
+                    bool,
+                    "completed work carries its cost",
+                    true,
+                    completed.steps > 0,
+                  );
+                  note();
+                };
+                completed;
+              };
+            | (None, [_, ..._])
+            | (None, [])
+            | (Some(_), []) => state_incr.incr_eval
+            };
+          go(~prev=Some((exp, cache)), rest);
         | (Some(StepLimitExceeded), Some(StepLimitExceeded))
             when may_diverge =>
           ()
