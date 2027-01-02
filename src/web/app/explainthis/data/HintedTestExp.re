@@ -4,13 +4,13 @@ open ExplainThisForm;
 let hinted_test_true_ex = {
   sub_id: HintedTestTrue,
   term: mk_example("hint \"Always true\"\n test true end"),
-  message: "This is reported as a passing test because the body of the test is true.",
+  message: "This is reported as a passing test because the body of the test is `true`.",
 };
 
 let hinted_test_false_ex = {
   sub_id: HintedTestFalse,
   term: mk_example("hint \"Always false\"\n test 3 < 1 end"),
-  message: "This is reported as a failing test because the body of the test is 3 < 1 which evaluates to false.",
+  message: "This is reported as a failing test because the body of the test, `3 < 1`, is `false`.",
 };
 let exp_body = exp("e");
 let hint = exp("h");

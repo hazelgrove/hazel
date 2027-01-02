@@ -84,8 +84,19 @@ let example_feedback_view =
   );
 };
 
-let code_node = text =>
-  Node.span(~attrs=[clss(["code"])], [Node.text(text)]);
+let code_node = (attrs, text) =>
+  switch (attrs) {
+  | [("class", name)] when String.equal(name, Example.multiline_class) =>
+    Node.span(
+      ~attrs=[
+        clss(["code"]),
+        Attr.style(Css_gen.create(~field="white-space", ~value="pre-wrap")),
+      ],
+      [Node.text(Util.StringUtil.decompress(text))],
+    )
+  /* Ordinary inline code is already literal. */
+  | _ => Node.span(~attrs=[clss(["code"])], [Node.text(text)])
+  };
 
 let highlight =
     (
@@ -126,8 +137,9 @@ let memo_parse =
  italics: *word*
  fenced code: ```hazel ... ``` (also hazelnoeval, hazelnostatics)
  */
-let mk_translation_doc =
-    (~globals, ~inject, omd: Omd.doc): (list(Node.t), ColorSteps.t) => {
+let translate =
+    (~globals, ~inject, ~initial, omd: Omd.doc)
+    : (list(Node.t), ColorSteps.t) => {
   let rec translate_inline =
           (inline: Omd.inline(_), msg, mapping: ColorSteps.t, ~inject)
           : (list(Node.t), ColorSteps.t) => {
@@ -146,7 +158,10 @@ let mk_translation_doc =
         );
       (List.append(msg, nodes), mapping);
     | Omd.Text(_, d) => (List.append(msg, [Node.text(d)]), mapping)
-    | Omd.Code(_, d) => (List.append(msg, [code_node(d)]), mapping)
+    | Omd.Code(attrs, d) => (
+        List.append(msg, [code_node(attrs, d)]),
+        mapping,
+      )
     | Omd.Link(_, { label, destination, _ }) =>
       let (d, mapping) = translate_inline(label, [], mapping, ~inject);
       let id = Option.value(Id.of_string(destination), ~default=Id.invalid);
@@ -296,8 +311,11 @@ let mk_translation_doc =
     );
   };
 
-  translate_block(omd, ColorSteps.empty);
+  translate_block(omd, initial);
 };
+
+let mk_translation_doc = (~globals, ~inject, omd) =>
+  translate(~globals, ~inject, ~initial=ColorSteps.empty, omd);
 
 let mk_translation =
     (~globals, ~inject, text: string): (list(Node.t), ColorSteps.t) =>
@@ -429,13 +447,31 @@ let expander_deco =
   };
 };
 
+/* Allocate link colors in reading order, continuing the explanation's map.
+   The sidebar and the editor both use this pass. */
+let translate_examples = (~globals, ~inject, initial, examples) =>
+  List.fold_map(
+    examples,
+    ~init=initial,
+    ~f=(colors, ex: ExplainThisForm.example) => {
+      let (nodes, colors) =
+        translate(
+          ~globals,
+          ~inject,
+          ~initial=colors,
+          Omd.of_string(ex.message),
+        );
+      (colors, (ex, nodes));
+    },
+  );
+
 let example_view =
     (
       ~globals: Globals.t,
       ~inject,
       ~group_id,
       ~form_id,
-      ~examples: list(ExplainThisForm.example),
+      ~examples,
       ~model: ExplainThisModel.t,
     ) => {
   List.is_empty(examples)
@@ -443,9 +479,9 @@ let example_view =
     : [
       div(
         ~attrs=[Attr.id("examples")],
-        List.mapi(
+        List.map(
           ~f=
-            (_, { term, message, sub_id, _ }: ExplainThisForm.example) => {
+            (({ term, sub_id, _ }: ExplainThisForm.example, nodes)) => {
               let feedback =
                 globals.settings.explainThis.show_feedback
                   ? [
@@ -482,7 +518,10 @@ let example_view =
                          );
                     },
                   ),
-                  div_c("explanation", [text(message)] @ feedback),
+                  div_c(
+                    "explanation",
+                    [div_c("explanation-contents", nodes), ...feedback],
+                  ),
                 ],
               );
             },
@@ -522,14 +561,6 @@ let binder_names = (tpat: TPat.t): list((string, Id.t)) =>
        )
      );
 
-let rec bypass_parens_typ = (typ: Typ.t) => {
-  switch (typ.term) {
-  | Parens(t) => bypass_parens_typ(t)
-  /* Any form but parentheses is what they would be around. */
-  | _ => typ
-  };
-};
-
 /* The doc decision for one term: which group the cursor dispatched to, which of
    its forms is selected, that form's filled explanation, and the
    syntactic-form-piece -> user-term-id pairs used to highlight.
@@ -547,8 +578,8 @@ type doc = {
   explanation: string,
   colorings: list((Id.t, Id.t)),
   /* DeferredAp alone hand-builds its color map instead of deriving it from the
-     explanation's links; every other branch leaves this None. The view ignores
-     it — only the code highlighter reads it. */
+     explanation's links; every other branch leaves this None. The captions continue
+     from this map when present. */
   color_map: option(ColorSteps.t),
 };
 
@@ -598,7 +629,7 @@ let decide_deduction =
     | Some({ res: PartialCorrect(specced), _ }) =>
       if (globals.settings.explainThis.highlight == All) {
         sprintf(
-          "❓ Correct until stop at a hole %s)",
+          "❓ Correct until stop at a hole %s",
           RuleVerify.show_linked(specced),
         );
       } else {
@@ -1040,7 +1071,9 @@ let decide =
             ~fallback=basic,
             FunctionExp.functions_empty_hole(~pat_id, ~body_id),
           )
-        | MultiHole(_) =>
+        | MultiHole(_)
+        | Invalid(_)
+        | LabelLit(_) =>
           leveled(
             ~fallback=basic,
             FunctionExp.functions_multi_hole(~pat_id, ~body_id),
@@ -1164,9 +1197,7 @@ let decide =
             ~fallback=basic,
             FunctionExp.functions_ctr(~pat_id, ~body_id, ~name=v),
           )
-        | Invalid(_)
         | Parens(_)
-        | LabelLit(_)
         | Projector(_)
         | Qualified(_)
         | TypeParams(_)
@@ -1187,6 +1218,7 @@ let decide =
                 ~tup_id=Exp.rep_id(left),
               ),
             )
+      | Tuple([]) => get_message(TerminalExp.triv_exps)
       | Tuple(entries) =>
         switch (indicated_labeled_entry(~indicated, entries)) {
         /* the cursor is on this labeled entry's `=` */
@@ -1242,7 +1274,9 @@ let decide =
            issue... */
         | EmptyHole =>
           leveled(~fallback=basic, LetExp.lets_emptyhole(~def_id, ~pat_id))
-        | MultiHole(_) =>
+        | MultiHole(_)
+        | Invalid(_)
+        | LabelLit(_) =>
           leveled(~fallback=basic, LetExp.lets_multihole(~def_id, ~pat_id))
         | Wild =>
           leveled(
@@ -1370,8 +1404,6 @@ let decide =
             ~fallback=basic,
             LetExp.lets_ctr(~def_id, ~pat_id, ~name=v, ~body_id),
           )
-        | LabelLit(_)
-        | Invalid(_) => NoDoc // Shouldn't get hit
         | Parens(_)
         | Projector(_)
         | Qualified(_)
@@ -1439,7 +1471,7 @@ let decide =
           };
           /* Unlike every other branch, this one hand-builds its color map rather
              than deriving it from the explanation's links, so it rides along on
-             the decision. Only the code highlighter reads it; the sidebar renders
+             the decision. Caption links continue from that map. The sidebar renders
              this doc exactly like any other. */
           let color_map = {
             let color_fn = List.nth_exn(ColorSteps.child_colors, 0);
@@ -1711,7 +1743,7 @@ let decide =
       NoDoc
     };
   | Some(InfoTyp({ user_term: term, cls, _ } as typ_info)) =>
-    let typ = bypass_parens_typ(term);
+    let typ = Typ.strip_wrappers(term);
     switch (typ.term) {
     | _ when Typ.is_void(typ) => get_message(TerminalTyp.void)
     | Unknown(SynSwitch)
@@ -1859,36 +1891,36 @@ let decide =
     | Deferral => get_message(TypParamApTyp.deferral_typs)
     | ProdExtension(_) =>
       Prose("A product type with the entries of another product type added")
-    /* bypassed above */
-    | Parens(_) => NoDoc
-    | Sig(_) => message_single(SigTyp.single)
+    /* Stripped by Typ.strip_wrappers above. */
+    | Parens(_)
     | Projector(_) => NoDoc
+    | Sig(_) => message_single(SigTyp.single)
     | DrvQuoteTy(Jdmt) =>
-      Prose(
+      Markdown(
         "`DrvJdmt` is the type of derivation-mode judgements. Quote a judgement with `of_jdmt` to embed it as an expression.",
       )
     | DrvQuoteTy(Ctx) =>
-      Prose(
+      Markdown(
         "`DrvCtx` is the type of derivation-mode typing contexts, mapping ALFA variables to ALFA types. Quote a context with `of_ctx`.",
       )
     | DrvQuoteTy(Prop) =>
-      Prose(
+      Markdown(
         "`DrvProp` is the type of derivation-mode propositions (e.g., equalities between ALFA terms or types). Quote a proposition with `of_prop`.",
       )
     | DrvQuoteTy(Exp) =>
-      Prose(
+      Markdown(
         "`ALFAExp` is the type of ALFA expressions: terms in the object language of the derivation. Quote an ALFA expression with `of_alfa_exp`.",
       )
     | DrvQuoteTy(Pat) =>
-      Prose(
+      Markdown(
         "`DrvPat` is the type of ALFA patterns, used in binding positions within ALFA expressions.",
       )
     | DrvQuoteTy(Typ) =>
-      Prose(
+      Markdown(
         "`ALFATyp` is the type of ALFA types: the types of the object language of the derivation. Quote an ALFA type with `of_alfa_typ`.",
       )
     | DrvQuoteTy(TPat) =>
-      Prose(
+      Markdown(
         "`DrvTPat` is the type of ALFA type patterns, used in binding positions within ALFA type abstractions.",
       )
     };
@@ -1904,11 +1936,9 @@ let decide =
             /* Only that mark is sought. */
             | _ => false,
         );
-      Prose(
-        is_parameter
-          ? "A type parameter must be a name, such as `a`."
-          : "This is not a valid type name.",
-      );
+      is_parameter
+        ? Markdown("A type parameter must be a name, such as `a`.")
+        : Prose("This is not a valid type name.");
     | EmptyHole => get_message(HoleTPat.empty_hole_tpats)
     | MultiHole(_) => get_message(HoleTPat.multi_hole_tpats)
     | Var(v) =>
@@ -1963,7 +1993,9 @@ let view_doc =
   switch (decision) {
   | NoDoc => ([], ([text("No docs available")], ColorSteps.empty), [])
   | Prose(msg) => ([], ([text(msg)], ColorSteps.empty), [])
-  | Markdown(msg) => ([], mk_translation(~globals, ~inject=_ => (), msg), [])
+  | Markdown(msg) =>
+    let (nodes, color_map) = mk_translation(~globals, ~inject=_ => (), msg);
+    ([], ([div_c("explanation-contents", nodes)], color_map), []);
   | DrvSyntax(syntax, msg) => (
       [syntax |> CodeViewable.view_segment(~globals)],
       (
@@ -1977,9 +2009,16 @@ let view_doc =
       ),
       [],
     )
-  | Doc({ group, form, options, explanation, colorings, _ }) =>
+  | Doc({ group, form, options, explanation, colorings, color_map: override }) =>
     let (explanation, color_map) =
       mk_explanation(~globals, ~inject, group.id, form.id, explanation, docs);
+    let (color_map, examples) =
+      translate_examples(
+        ~globals,
+        ~inject,
+        Option.value(override, ~default=color_map),
+        form.examples,
+      );
     let root =
       switch (info) {
       | None => Sort.Any
@@ -2028,7 +2067,7 @@ let view_doc =
         ~inject,
         ~group_id=group.id,
         ~form_id=form.id,
-        ~examples=form.examples,
+        ~examples,
         ~model=docs,
       );
     ([syntactic_form_view], ([explanation], color_map), example_view);
@@ -2043,9 +2082,13 @@ let color_map_of = (~globals: Globals.t, decision: decision): ColorSteps.t =>
   | Prose(_)
   | DrvSyntax(_) => ColorSteps.empty
   | Markdown(msg) => snd(mk_translation(~globals, ~inject=_ => (), msg))
-  | Doc({ color_map: Some(color_map), _ }) => color_map
-  | Doc({ explanation, _ }) =>
-    snd(mk_translation(~globals, ~inject=_ => (), explanation))
+  | Doc({ form, explanation, color_map, _ }) =>
+    let inject = _ => ();
+    let initial =
+      Option.value_or_thunk(color_map, ~default=() =>
+        snd(mk_translation(~globals, ~inject, explanation))
+      );
+    fst(translate_examples(~globals, ~inject, initial, form.examples));
   };
 
 let section = (~section_clss: string, ~title: string, contents: list(Node.t)) =>

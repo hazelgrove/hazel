@@ -5,12 +5,12 @@ open Example;
 let labeled_example_1: example = {
   sub_id: Label1,
   term: mk_example("let (x=a) = (x=1) in a"),
-  message: "A labeled pattern for a singleton tuple, where the label x is bound to the variable a.",
+  message: "A labeled pattern for a singleton tuple, where the label `x` is bound to the variable `a`.",
 };
 let labeled_example_2: example = {
   sub_id: Label2,
   term: mk_example("let (a, b, y=c) =\n (1, 2, y=3)\n in c"),
-  message: "A tuple with first element a, second element b, and third element c with the label 'y'.",
+  message: "A tuple with first element `a`, second element `b`, and third element `c` with the label `y`.",
 };
 
 let lab = pat("x");

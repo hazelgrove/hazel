@@ -172,7 +172,13 @@ let gen_ident: (~minimal_idents: bool) => QCheck.Gen.t(string) =
 let gen_string_literal: QCheck.Gen.t(string) =
   // TODO This should be anything printable other than `"`
   QCheck.Gen.(
-    let* ascii = string_small_of(char_range('a', 'z'));
+    let* ascii =
+      string_small_of(
+        oneof_weighted([
+          (9, char_range('a', 'z')),
+          (1, oneof_list(['`', '*', '_', '\n'])),
+        ]),
+      );
     let+ extra = nonascii_name_suffix;
     ascii ++ extra
   );
@@ -216,7 +222,18 @@ module Constructor = {
 
 /* Names that only backticks make a label: with a space, a keyword, a number, an
    operator, a constructor's, a quotation mark, and none at all. */
-let quoted_names = ["a b", "let", "1", "a-b", "A", "a\"b", ""];
+let quoted_names = [
+  "a b",
+  "let",
+  "1",
+  "a-b",
+  "A",
+  "a\"b",
+  "",
+  "+",
+  "->",
+  "...",
+];
 
 /* Mostly the same names as variables, so labels pun with them (`(x=x)`). */
 let gen_label_name = (gen_name: QCheck.Gen.t(string)): QCheck.Gen.t(string) =>
