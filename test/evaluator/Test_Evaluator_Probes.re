@@ -879,8 +879,8 @@ in f([1, 2])|},
     {|^^probe(^^probe(^^probe(((1 > 2), 3 * 7) : (?, ?)) : (Bool, ?)) : (?, Int))|},
     [(0, ["(false, 21)", "(false, 21)", "(false, 21)"])],
   ),
-  /* Inconsistent types refuse to meet, so this chain never collapses and the
-   * outer ascription stays stuck. Both levels still sample the value. */
+  /* Inconsistent types leave the outer cast stuck on the finished tuple.
+   * Both levels still sample the value. */
   probe_line_test(
     "Probes on an ascription chain whose types do not meet",
     {|^^probe(^^probe(((1 > 2), 3 * 7) : (Bool, ?)) : (String, ?))|},
@@ -888,12 +888,8 @@ in f([1, 2])|},
   ),
 ];
 
-/* Tests that probe samples are not duplicated when values flow through
- * typed functions or are projected with dot access. Two independent
- * mechanisms caused duplicates:
- * 1. Dot projection with is_value:false re-evaluated already-final values
- * 2. Ascription distribution through typed functions re-evaluated inner
- *    compound elements at a deeper call_stack */
+/* Tests that probe samples are not duplicated when finished values flow
+ * through typed functions, partial applications, builtins, or dot projection. */
 let duplicate_prevention_tests = [
   probe_line_test(
     "A partial application consumes a stuck cast call once",
