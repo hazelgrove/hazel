@@ -46,7 +46,7 @@ type said = {
    check the types of the actual fields, even beneath inserted casts
    and implicit type functions. */
 let with_inferred_labels = (info, e: Exp.t, from: Typ.t) =>
-  switch (e.term, from.term) {
+  switch (e.term, Typ.written_term(from)) {
   | (Asc(v, _), Prod(ts)) when List.exists(ts, ~f=TupleEntry.label_unknown) =>
     let v = Exp.strip_wrappers(v);
     switch (v.term, Statics.Map.lookup_exp(Exp.rep_id(v), info)) {
@@ -55,19 +55,22 @@ let with_inferred_labels = (info, e: Exp.t, from: Typ.t) =>
         Some({
           label_inference:
             Some(MultiLabelInference({ introduced_labels, _ })),
-          elab_syn_ty: { term: Prod(recorded), _ },
+          elab_syn_ty,
           _,
         }),
-      )
-        when List.length(ts) == List.length(recorded) =>
-      let field = (t, label) =>
-        switch (t, TupleEntry.known_label_name(label)) {
-        | (Grammar.Unlabeled(ty), Some(name))
-            when List.mem(introduced_labels, name, ~equal=String.equal) =>
-          TupleEntry.labeled(name, ty)
-        | _ => t
-        };
-      Typ.temp(Prod(List.map2_exn(ts, recorded, ~f=field)));
+      ) =>
+      switch (Typ.written_term(elab_syn_ty)) {
+      | Prod(recorded) when List.length(ts) == List.length(recorded) =>
+        let field = (t, label) =>
+          switch (t, TupleEntry.known_label_name(label)) {
+          | (Grammar.Unlabeled(ty), Some(name))
+              when List.mem(introduced_labels, name, ~equal=String.equal) =>
+            TupleEntry.labeled(name, ty)
+          | _ => t
+          };
+        Typ.temp(Prod(List.map2_exn(ts, recorded, ~f=field)));
+      | _ => from
+      }
     | _ => from
     };
   | _ => from
@@ -151,7 +154,7 @@ let cast_fits = (e: Exp.t, from, to_) => {
                   Typ.type_function(params, Typ.temp(Unknown(Internal)));
                 Typ.somewhere(
                   ty =>
-                    switch (ty.term) {
+                    switch (Typ.written_term(ty)) {
                     | Unknown(Erased(_)) => true
                     | _ => false
                     },
@@ -279,7 +282,7 @@ type gaps = {
    Unknown arguments of that selection still count. */
 let has_gap =
   Typ.somewhere(t =>
-    switch (Typ.term_of(t)) {
+    switch (Typ.written_term(t)) {
     | Unknown(Erased(path)) => Typ.has_unknown(path)
     | Unknown(_) => true
     | Sig(s) =>
@@ -759,7 +762,7 @@ let applied = (elab: Exp.t): applied => {
   };
   ignore(Exp.map_term(~f_exp, elab));
   let has_label = (t: Typ.t) =>
-    switch (Typ.term_of(t)) {
+    switch (Typ.written_term(t)) {
     | Prod(entries) =>
       List.exists(entries, ~f=entry =>
         Option.is_some(TupleEntry.known_label_name(entry))

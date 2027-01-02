@@ -39,7 +39,7 @@ let names =
   TypWalk.somewhere((ty: T.t) =>
     TermBase.holds_other_terms(ty)
     || (
-      switch (ty.term) {
+      switch (T.written_term(ty)) {
       | Var(_)
       | TypeMember(_)
       | Rec(_)
@@ -52,7 +52,7 @@ let names =
 
 let refers =
   TypWalk.somewhere(~in_names=true, (ty: T.t) =>
-    switch (ty.term) {
+    switch (T.written_term(ty)) {
     | TypeMember(_) => true
     | _ => false
     }
@@ -66,7 +66,7 @@ let names_in = (of_term: T.term => list(string)): (T.t => String.Set.t) => {
     names(ty)
       ? ObjectTable.find_or_add(table, ty, () =>
           String.Set.union_list([
-            String.Set.of_list(of_term(ty.term)),
+            String.Set.of_list(of_term(T.written_term(ty))),
             ...List.map(TypWalk.parts(ty), ~f=go),
           ])
         )
@@ -126,7 +126,7 @@ let written_alike = (ty: T.t, a: scope, b: scope): bool => {
    even in the middle of a path. A value M still reads as M.T. */
 let projection = (t: T.t): T.t => {
   let rec from_type = (t: T.t) =>
-    switch (t.term) {
+    switch (T.written_term(t)) {
     | Rec(_)
     | Sig(Closed(_))
     | ProdProjection(_) => true
@@ -135,12 +135,12 @@ let projection = (t: T.t): T.t => {
     | Path(Select(inner, _, _)) => from_type(inner)
     | _ => false
     };
-  switch (t.term) {
+  switch (T.written_term(t)) {
   | Path(Select(p, _, l))
-      when IdTagged.IdTag.selected(t.annotation) && from_type(p) => {
-      ...t,
-      term: ProdProjection(p, l),
-    }
+      when
+        IdTagged.IdTag.selected(Grammar.written(t).annotation)
+        && from_type(p) =>
+    T.with_term(t, ProdProjection(p, l))
   | _ => t
   };
 };
@@ -323,7 +323,7 @@ let apart =
       };
     };
     let rec head = (ty: T.t) =>
-      switch (ty.term) {
+      switch (T.written_term(ty)) {
       | TypAbs(_, t)
       | Rec(_, t)
       | Parens(t)
@@ -332,7 +332,7 @@ let apart =
       };
     let constructors = (scope, member, ty) => {
       let sum = head(ty);
-      switch (sum.term) {
+      switch (T.written_term(sum)) {
       | Sum(entries) =>
         List.fold(entries, ~init=scope, ~f=(scope, entry) =>
           switch (entry) {
@@ -499,7 +499,7 @@ let apart =
         t;
       } else {
         let t = projection(t);
-        let (term, wrap): (T.term, T.term => T.t) = IdTagged.unwrap(t);
+        let (term, wrap): (T.term, T.term => T.t) = T.unwrap_written(t);
         let under = (tp, body, make) => {
           let (inside, tp) = binders(scope, tp);
           wrap(make(tp, typ(inside, body)));
@@ -539,37 +539,32 @@ let apart =
               ~written=true,
               ~in_type=typ(scope),
               (go, p) =>
-                switch (p.term) {
+                switch (T.written_term(p)) {
                 /* Statics resolves an application to a call and
                    selects the intermediate modules after reading. */
                 | Path(Call(fn, arg)) =>
-                  go({
-                    ...p,
-                    term: TypParamAp(fn, arg),
-                  })
+                  go(T.with_term(p, TypParamAp(fn, arg)))
                 | Path(Select(left, ModuleStep, label)) =>
-                  go({
-                    ...p,
-                    term: Path(Select(left, TypeStep, label)),
-                  })
-                | Var(x) => {
-                    ...p,
-                    term: Var(TyVar.of_written(value(~save, scope, x))),
-                  }
-                | TypeMember({ root: ValueRoot(x), up }) => {
-                    ...p,
-                    term:
-                      Var(
-                        TyVar.of_written(
-                          value(
-                            ~save,
-                            ~sibling=scope.depth - up,
-                            scope,
-                            TyVar.of_written(x),
-                          ),
+                  go(T.with_term(p, Path(Select(left, TypeStep, label))))
+                | Var(x) =>
+                  T.with_term(
+                    p,
+                    Var(TyVar.of_written(value(~save, scope, x))),
+                  )
+                | TypeMember({ root: ValueRoot(x), up }) =>
+                  T.with_term(
+                    p,
+                    Var(
+                      TyVar.of_written(
+                        value(
+                          ~save,
+                          ~sibling=scope.depth - up,
+                          scope,
+                          TyVar.of_written(x),
                         ),
                       ),
-                  }
+                    ),
+                  )
                 | _ => go(p)
                 },
               t,
@@ -728,19 +723,24 @@ let apart =
          an application of the family to its parameters. Name the
          family itself. A specialized value also needs its argument. */
       let rec family = (ty: T.t): (T.t, option(T.t)) =>
-        switch (ty.term) {
+        switch (T.written_term(ty)) {
         | Poly(p, t) =>
           let (def, arg) = family(t);
           (Option.is_some(arg) ? def : Make.Typ.typ_abs(p, def), None);
         | Arrow(_, t) => family(t)
-        | TypParamAp({ term: Rec(_), _ } as fn, arg) => (fn, Some(arg))
+        | TypParamAp(fn, arg) =>
+          switch (T.written_term(fn)) {
+          | Rec(_) => (fn, Some(arg))
+          /* Only a recursive callee exposes its argument separately here. */
+          | _ => (ty, None)
+          }
         | _ => (ty, None)
         };
       let (def, arg) = family(schema);
       let sum = head(def);
       let same = other => Equality.semantic.typ(sum, other);
       let restore = (~missing=false, ()) =>
-        switch (sum.term) {
+        switch (T.written_term(sum)) {
         /* Only a sum that declares x is a spelling for it. In an
            unfinished term the constructor can carry a recovery type. */
         | Sum(entries)
@@ -799,7 +799,7 @@ let apart =
          that name (a later declaration may have reused it). */
       let selection = () => {
         let rec result = (~poly, t: T.t) =>
-          switch (t.term) {
+          switch (T.written_term(t)) {
           | Poly(_, body) => result(~poly=true, body)
           | Arrow(_, out) => result(~poly, out)
           | _ => (poly, t)
@@ -817,7 +817,7 @@ let apart =
                  }
                );
         List.find_map(IdTagged.called(t), ~f=(name: IdTagged.IdTag.called) =>
-          switch (name.name.term) {
+          switch (T.written_term(name.name)) {
           | Path(Select(owner, TypeStep, _))
               when Option.is_none(TypWalk.find_root(~f=missing, owner)) =>
             TypWalk.as_expression(
@@ -836,7 +836,7 @@ let apart =
                    poly
                      ? dot
                      : List.fold(name.args, ~init=dot, ~f=(e, t) =>
-                         switch (t.term) {
+                         switch (T.written_term(t)) {
                          | Unknown(Internal) => e
                          | _ => Make.Exp.typ_ap(e, typ(scope, t))
                          }
@@ -873,19 +873,26 @@ let apart =
               )
               |> Option.value_or_thunk(~default=() => fst(family(v.typ)));
             let known =
-              switch (def.term, declared.term) {
-              | (Sum(entries), TypAbs(p, { term: Sum(known), _ })) =>
-                let parameters = TPat.tyvars_of(p);
-                ConstructorMap.equal(
-                  (payload, formal: T.t) =>
-                    switch (formal.term) {
-                    | Var(x) when List.mem(parameters, x, ~equal=TyVar.equal) =>
-                      true
-                    | _ => same_type(payload, formal)
-                    },
-                  entries,
-                  known,
-                );
+              switch (T.written_term(def), T.written_term(declared)) {
+              | (Sum(entries), TypAbs(p, body)) =>
+                switch (T.written_term(body)) {
+                | Sum(known) =>
+                  let parameters = TPat.tyvars_of(p);
+                  ConstructorMap.equal(
+                    (payload, formal: T.t) =>
+                      switch (T.written_term(formal)) {
+                      | Var(x)
+                          when List.mem(parameters, x, ~equal=TyVar.equal) =>
+                        true
+                      /* Only a formal parameter can stand for an arbitrary payload. */
+                      | _ => same_type(payload, formal)
+                      },
+                    entries,
+                    known,
+                  );
+                /* Only a sum body permits comparison by constructor payload. */
+                | _ => same_type(def, declared)
+                }
               | _ => same_type(def, declared)
               };
             known ? body : restore();

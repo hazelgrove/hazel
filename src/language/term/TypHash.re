@@ -134,7 +134,7 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
     let+ hs = Option.all(List.map(tys, ~f=hash));
     combine(n, hs);
   };
-  switch (ty.term) {
+  switch (Grammar.written(ty).term) {
   | Unknown(_) => Some(tag(1))
   | Atom(c) => Some(combine(2, [of_int(Hashtbl.hash(c))]))
   | DrvQuoteTy(s) => Some(combine(3, [of_int(Hashtbl.hash(s))]))

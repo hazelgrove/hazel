@@ -143,7 +143,7 @@ let typ_of_sig_item = (item: sig_t): option(typ_t) => {
 /* The types [ty] is made of, those of a signature's items among them. A label
    is no such part. */
 let typ_parts = (ty: typ_t): list(typ_t) =>
-  switch (ty.term) {
+  switch (Grammar.written(ty).term) {
   /* The type an ill-kinded one is held as is used where the `?` is */
   | Unknown(Hole(MultiHole([Typ(ty)]))) => [ty]
   | Unknown(_)
@@ -215,7 +215,7 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
     };
   let in_parts = (go, ty) => List.exists(typ_parts(ty), ~f=go);
   let rec go = (ty: typ_t) =>
-    switch (ty.term) {
+    switch (Grammar.written(ty).term) {
     | Sig(s) =>
       !through_signatures
       || ObjectTable.find_or_add(table, ty, () =>
@@ -341,7 +341,7 @@ module rec Any: {
     (
       ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
       ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
-      ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t=?,
+      ~f_typ: (TypMap.t => TypMap.t, TypMap.t) => TypMap.t=?,
       ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
       ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
@@ -414,7 +414,7 @@ module rec Any: {
         )
       | Typ(x) =>
         Typ(
-          Typ.map_term(
+          TypMap.map_term(
             ~f_exp,
             ~f_pat,
             ~f_typ,
@@ -575,7 +575,7 @@ and Exp: {
     (
       ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
       ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
-      ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t=?,
+      ~f_typ: (TypMap.t => TypMap.t, TypMap.t) => TypMap.t=?,
       ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
       ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
@@ -643,7 +643,7 @@ and Exp: {
         ~f_any,
       );
     let typ_map_term =
-      Typ.map_term(
+      TypMap.map_term(
         ~f_exp,
         ~f_pat,
         ~f_typ,
@@ -874,7 +874,7 @@ and Pat: {
     (
       ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
       ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
-      ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t=?,
+      ~f_typ: (TypMap.t => TypMap.t, TypMap.t) => TypMap.t=?,
       ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
       ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
@@ -940,7 +940,7 @@ and Pat: {
         ~f_any,
       );
     let typ_map_term =
-      Typ.map_term(
+      TypMap.map_term(
         ~f_exp,
         ~f_pat,
         ~f_typ,
@@ -1039,7 +1039,7 @@ and Pat: {
     x |> f_pat(rec_call);
   };
 }
-and Typ: {
+and TypMap: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = typ_term;
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -1051,7 +1051,7 @@ and Typ: {
     (
       ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
       ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
-      ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t=?,
+      ~f_typ: (TypMap.t => TypMap.t, TypMap.t) => TypMap.t=?,
       ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
       ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
@@ -1088,21 +1088,6 @@ and Typ: {
         ~f_any=continue,
         x,
       ) => {
-    let typ_map_term =
-      Typ.map_term(
-        ~f_exp,
-        ~f_pat,
-        ~f_typ,
-        ~f_tpat,
-        ~f_rul,
-        ~f_mod,
-        ~f_sig,
-        ~f_mpat,
-        ~f_hyp,
-        ~f_label,
-        ~f_eq,
-        ~f_any,
-      );
     let any_map_term =
       Any.map_term(
         ~f_exp,
@@ -1148,9 +1133,12 @@ and Typ: {
         ~f_eq,
         ~f_any,
       );
+    /* The callbacks are fixed for the whole walk. Re-entering map_term
+       for each child would keep them all on the stack at every level. */
+    let rec typ_map_term = ty => f_typ(rec_call, ty)
     /* Apart, as the names of every case of a function are in its frame in JavaScript,
        and [rec_call] is on the stack once for each level of a type. */
-    let path_map_term =
+    and path_map_term =
         (term: term, path: Grammar.path_step(IdTagged.IdTag.t)): term =>
       switch (path) {
       | Select(t, kind, l) =>
@@ -1170,8 +1158,8 @@ and Typ: {
             known: Known.map(~f=path => Some(typ_map_term(path)), known),
           }),
         )
-      };
-    let sig_map_term = (s: signature): term => {
+      }
+    and sig_map_term = (s: signature): term => {
       let item_map_term =
         Sig.map_term(
           ~f_exp,
@@ -1193,86 +1181,91 @@ and Typ: {
         | Closed(items) => Closed(ClosedSig.map(item_map_term, items))
         },
       );
-    };
-    let rec_call = ({ term, _ } as exp: t) => {
-      ...exp,
-      term:
-        switch (term) {
-        | Unknown(Hole(EmptyHole))
-        | Unknown(Hole(Invalid(_)))
-        | Unknown(SynSwitch)
-        | Unknown(Internal)
-        | Atom(_)
-        | DrvQuoteTy(_)
-        | Label(_)
-        | Deferral
-        | TypeMember(_)
-        | Var(_) => term
-        | List(t) => List(typ_map_term(t))
-        | TypAbs(tp, t) => TypAbs(tpat_map_term(tp), typ_map_term(t))
-        | TypParamAp(t1, t2) =>
-          TypParamAp(typ_map_term(t1), typ_map_term(t2))
-        | TypTuple(ts) => TypTuple(List.map(~f=typ_map_term, ts))
-        /* Erasure keeps a checked path or a public signature. It
-           has tags of its own even when evaluation sees only ?. */
-        | Unknown(Erased(t)) => Unknown(Erased(typ_map_term(t)))
-        | Unknown(Hole(MultiHole(things))) =>
-          Unknown(Hole(MultiHole(List.map(~f=any_map_term, things))))
-        | Prod(xs) =>
-          Prod(
-            List.map(
-              ~f=map_tuple_entry(f_eq, label_map_term, typ_map_term),
-              xs,
-            ),
-          )
-        | Parens(e) => Parens(typ_map_term(e))
-        | Projector(data, t) => Projector(data, typ_map_term(t))
-        | Arrow(t1, t2) => Arrow(typ_map_term(t1), typ_map_term(t2))
-        | Sum(variants) =>
-          Sum(
-            List.map(
-              ~f=
-                fun
-                | ConstructorMap.Variant(c, ann, t) => {
-                    /* We turn a variant back into its original term (see MakeTerm.parse_sum_term)
-                     * in order to map over it. The main reason this was implemented is so that
-                     * id renaming passes work. */
-                    switch (
-                      typ_map_term({
-                        term: Var(TyVar.of_written(c)),
-                        annotation: IdTagged.IdTag.mk_internal(ann.ids),
-                      })
-                    ) {
-                    | { term: Var(c), annotation: { ids, _ } } =>
-                      ConstructorMap.Variant(
-                        TyVar.written(c),
-                        {
-                          ids,
-                          secondary: ann.secondary,
-                        },
-                        Option.map(~f=typ_map_term, t),
-                      )
-                    | t => BadEntry(typ_map_term(t))
-                    };
-                  }
-                | ConstructorMap.BadEntry(t) =>
-                  ConstructorMap.BadEntry(typ_map_term(t)),
-              variants,
-            ),
-          )
-        | ProdProjection(t, l) =>
-          ProdProjection(typ_map_term(t), label_map_term(l))
-        | Path(path) => path_map_term(term, path)
-        | ProdExtension(t1, t2) =>
-          ProdExtension(typ_map_term(t1), typ_map_term(t2))
-        | Rec(tp, t) => Rec(tpat_map_term(tp), typ_map_term(t))
-        | Poly(tp, t) => Poly(tpat_map_term(tp), typ_map_term(t))
-        | Sig(s) => sig_map_term(s)
-        },
-    };
-    let rec_call = node => {
+    }
+    and rec_call = (ty: t) => {
       incr(IdTagged.built);
-      rec_call(node);
+      let node = Grammar.written(ty);
+      let term = node.term;
+      Grammar.typ({
+        ...node,
+        term:
+          switch (term) {
+          | Unknown(Hole(EmptyHole))
+          | Unknown(Hole(Invalid(_)))
+          | Unknown(SynSwitch)
+          | Unknown(Internal)
+          | Atom(_)
+          | DrvQuoteTy(_)
+          | Label(_)
+          | Deferral
+          | TypeMember(_)
+          | Var(_) => term
+          | List(t) => List(typ_map_term(t))
+          | TypAbs(tp, t) => TypAbs(tpat_map_term(tp), typ_map_term(t))
+          | TypParamAp(t1, t2) =>
+            TypParamAp(typ_map_term(t1), typ_map_term(t2))
+          | TypTuple(ts) => TypTuple(List.map(~f=typ_map_term, ts))
+          /* Erasure keeps a checked path or a public signature. It
+             has tags of its own even when evaluation sees only ?. */
+          | Unknown(Erased(t)) => Unknown(Erased(typ_map_term(t)))
+          | Unknown(Hole(MultiHole(things))) =>
+            Unknown(Hole(MultiHole(List.map(~f=any_map_term, things))))
+          | Prod(xs) =>
+            Prod(
+              List.map(
+                ~f=map_tuple_entry(f_eq, label_map_term, typ_map_term),
+                xs,
+              ),
+            )
+          | Parens(e) => Parens(typ_map_term(e))
+          | Projector(data, t) => Projector(data, typ_map_term(t))
+          | Arrow(t1, t2) => Arrow(typ_map_term(t1), typ_map_term(t2))
+          | Sum(variants) =>
+            Sum(
+              List.map(
+                ~f=
+                  fun
+                  | ConstructorMap.Variant(c, ann, t) => {
+                      /* We turn a variant back into its original term (see MakeTerm.parse_sum_term)
+                       * in order to map over it. The main reason this was implemented is so that
+                       * id renaming passes work. */
+                      switch (
+                        Grammar.written(
+                          typ_map_term(
+                            Grammar.typ({
+                              term: Var(TyVar.of_written(c)),
+                              annotation: IdTagged.IdTag.mk_internal(ann.ids),
+                            }),
+                          ),
+                        )
+                      ) {
+                      | { term: Var(c), annotation: { ids, _ } } =>
+                        ConstructorMap.Variant(
+                          TyVar.written(c),
+                          {
+                            ids,
+                            secondary: ann.secondary,
+                          },
+                          Option.map(~f=typ_map_term, t),
+                        )
+                      | t => BadEntry(typ_map_term(Grammar.typ(t)))
+                      };
+                    }
+                  | ConstructorMap.BadEntry(t) =>
+                    ConstructorMap.BadEntry(typ_map_term(t)),
+                variants,
+              ),
+            )
+          | ProdProjection(t, l) =>
+            ProdProjection(typ_map_term(t), label_map_term(l))
+          | Path(path) => path_map_term(term, path)
+          | ProdExtension(t1, t2) =>
+            ProdExtension(typ_map_term(t1), typ_map_term(t2))
+          | Rec(tp, t) => Rec(tpat_map_term(tp), typ_map_term(t))
+          | Poly(tp, t) => Poly(tpat_map_term(tp), typ_map_term(t))
+          | Sig(s) => sig_map_term(s)
+          },
+      });
     };
     /* Nothing given has anything to do here. Most maps are of expressions, and
        the types in those can be huge, with one object in many places. Even when
@@ -1296,7 +1289,7 @@ and Typ: {
         let f_typ = (cont, ty) =>
           has_nothing_to_map(ty)
             ? ty : ObjectTable.find_or_add(table, ty, () => cont(ty));
-        Typ.map_term(
+        TypMap.map_term(
           ~f_exp,
           ~f_pat,
           ~f_typ,
@@ -1313,7 +1306,7 @@ and Typ: {
         );
       };
     } else {
-      f_typ(rec_call, x);
+      typ_map_term(x);
     };
   };
 }
@@ -1327,7 +1320,7 @@ and TPat: {
     (
       ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
       ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
-      ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t=?,
+      ~f_typ: (TypMap.t => TypMap.t, TypMap.t) => TypMap.t=?,
       ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
       ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
@@ -1499,7 +1492,7 @@ and Rul: {
     (
       ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
       ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
-      ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t=?,
+      ~f_typ: (TypMap.t => TypMap.t, TypMap.t) => TypMap.t=?,
       ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
       ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
@@ -1612,7 +1605,7 @@ and Mod: {
     (
       ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
       ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
-      ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t=?,
+      ~f_typ: (TypMap.t => TypMap.t, TypMap.t) => TypMap.t=?,
       ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
       ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
@@ -1678,7 +1671,7 @@ and Mod: {
         ~f_any,
       );
     let typ_map_term =
-      Typ.map_term(
+      TypMap.map_term(
         ~f_exp,
         ~f_pat,
         ~f_typ,
@@ -1782,7 +1775,7 @@ and Sig: {
     (
       ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
       ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
-      ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t=?,
+      ~f_typ: (TypMap.t => TypMap.t, TypMap.t) => TypMap.t=?,
       ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
       ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
@@ -1833,7 +1826,7 @@ and Sig: {
         ~f_any,
       );
     let typ_map_term =
-      Typ.map_term(
+      TypMap.map_term(
         ~f_exp,
         ~f_pat,
         ~f_typ,
@@ -1925,7 +1918,7 @@ and MPat: {
     (
       ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
       ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
-      ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t=?,
+      ~f_typ: (TypMap.t => TypMap.t, TypMap.t) => TypMap.t=?,
       ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
       ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
@@ -2007,7 +2000,7 @@ and MPat: {
         ~f_any,
       );
     let typ_map_term =
-      Typ.map_term(
+      TypMap.map_term(
         ~f_exp,
         ~f_pat,
         ~f_typ,
@@ -2053,7 +2046,7 @@ and Label: {
     (
       ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
       ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
-      ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t=?,
+      ~f_typ: (TypMap.t => TypMap.t, TypMap.t) => TypMap.t=?,
       ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
       ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
@@ -2131,7 +2124,7 @@ and Hyp: {
     (
       ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
       ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
-      ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t=?,
+      ~f_typ: (TypMap.t => TypMap.t, TypMap.t) => TypMap.t=?,
       ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
       ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
@@ -2206,7 +2199,7 @@ and StepperFilterKind: {
     (
       ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
       ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
-      ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t=?,
+      ~f_typ: (TypMap.t => TypMap.t, TypMap.t) => TypMap.t=?,
       ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
       ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
@@ -2277,4 +2270,23 @@ and StepperFilterKind: {
         t => t
     );
   };
+};
+
+/* Keep accessors outside the recursive group so the JS compiler can inline them. */
+module Typ = {
+  include TypMap;
+  let written_term: t => term = ty => Grammar.written(ty).term;
+  let with_term = (ty, term) =>
+    Grammar.typ({
+      ...Grammar.written(ty),
+      term,
+    });
+  let ids = ty => IdTagged.ids(Grammar.written(ty));
+  let unwrap_written: t => (term, term => t) = ty => {
+    let (term, wrap) = IdTagged.unwrap(Grammar.written(ty));
+    (term, term => Grammar.typ(wrap(term)));
+  };
+  let rep_id: t => Id.t = ty => IdTagged.rep_id(Grammar.written(ty));
+
+  let fresh: term => t = term => Grammar.typ(IdTagged.fresh(term));
 };

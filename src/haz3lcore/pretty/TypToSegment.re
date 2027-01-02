@@ -80,12 +80,12 @@ let ids_sufficient = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
     Typ.map_term(
       ~f_typ=
         (cont, ty) => {
-          if (List.length(ty.annotation.ids) < PadIds.necessary_ids(ty)) {
+          if (List.length(Typ.ids(ty)) < PadIds.necessary_ids(ty)) {
             ok := false;
           };
           /* map_term visits the name as a Var. The application tile
              needs its own id on the variant, beside the name's. */
-          switch (ty.term) {
+          switch (Typ.written_term(ty)) {
           | Sum(variants) =>
             List.iter(
               ~f=

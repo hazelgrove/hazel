@@ -52,7 +52,7 @@ type sig_item_closed =
 let needs_entries_of_itself = (ctx, name, body) => {
   let rec go = (ctx, ty) => {
     let (operands, head) = Typ.operands_of_variable(ctx, name, ty);
-    switch (Typ.term_of(head)) {
+    switch (Typ.written_term(head)) {
     | TypAbs(params, body) =>
       let (ctx, _, body) = Typ.under_binder(ctx, params, body);
       operands @ go(ctx, body);
@@ -187,14 +187,20 @@ let close_recursive =
     let id = TPat.rep_id(binder);
     switch (Id.Map.find(scope.kinds, id)) {
     | Some((annotation, kind))
-        when independent && phys_equal(annotation, def.annotation) =>
+        when
+          independent
+          && phys_equal(annotation, Grammar.written(def).annotation) =>
       at(kind)
     | _ =>
       let first = read(bind(TypKind.Unknown));
       let kind = kind_of(first);
       if (independent) {
         scope.kinds =
-          Id.Map.set(scope.kinds, ~key=id, ~data=(def.annotation, kind));
+          Id.Map.set(
+            scope.kinds,
+            ~key=id,
+            ~data=(Grammar.written(def).annotation, kind),
+          );
       };
       TypKind.equal(kind, Unknown)
       || !
@@ -211,7 +217,7 @@ let close_recursive =
    member of this signature. Name resolution only binds its site. */
 let needs_closing =
   TypWalk.somewhere(t =>
-    switch (t.term) {
+    switch (Typ.written_term(t)) {
     | Sig(Open(_))
     | Path(Call(_))
     | Path(Literal(Int(_))) => true
@@ -219,7 +225,7 @@ let needs_closing =
     }
   );
 let rec argument = (ctx: Ctx.t, input, x) => {
-  let (term, wrap) = Typ.unwrap(x);
+  let (term, wrap) = Typ.unwrap_written(x);
   switch (term) {
   | Parens(a) => wrap(Parens(argument(ctx, input, a)))
   | Projector(d, a) => wrap(Projector(d, argument(ctx, input, a)))
@@ -237,7 +243,7 @@ let rec argument = (ctx: Ctx.t, input, x) => {
           | _ =>
             Typ.path_value_type(ctx, x)
             |> Option.bind(~f=t =>
-                 switch (Typ.tuple_type(MatchedTyp.head(ctx, t))) {
+                 switch (Typ.tuple_type(ctx, t)) {
                  | Entries(es) => Some(es)
                  | NoTuple => Some([])
                  | MayBeTuple => None
@@ -395,7 +401,7 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
         visits,
         ty,
         () => {
-          let (term, rewrap) = Typ.unwrap(ty);
+          let (term, rewrap) = Typ.unwrap_written(ty);
           switch (term) {
           | Sig(Open(items)) =>
             Sig(
@@ -424,7 +430,7 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
             let p = walk(continue, p);
             let keep = () => rewrap(Path(Select(p, ModuleStep, label)));
             let receiver = Typ.strip_wrappers(p);
-            switch (Typ.tuple_type(receiver)) {
+            switch (Typ.written_tuple(receiver)) {
             | Entries(es) =>
               let es = TupleEntry.without_repeated_labels(es);
               Typ.project_entry(es, name)
@@ -434,9 +440,9 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
               /* A later view can restore the tuple type, but cannot
                  recover the field identity erased by an earlier ?. */
               let rec erased = p =>
-                switch (Typ.strip_wrappers(p).term) {
+                switch (Typ.written_term(Typ.strip_wrappers(p))) {
                 | Path(Narrow(inner, t)) =>
-                  Typ.is_unknown(Typ.head(ctx, t)) || erased(inner)
+                  Typ.is_unknown(ctx, t) || erased(inner)
                 /* Only consecutive views describe this receiver. */
                 | _ => false
                 };
@@ -448,7 +454,7 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
             let t = walk(continue, t);
             let p =
               (
-                switch (Typ.tuple_type(Typ.strip_wrappers(p))) {
+                switch (Typ.written_tuple(Typ.strip_wrappers(p))) {
                 | Entries(_) => argument(ctx, t, p)
                 | MayBeTuple
                 | NoTuple => p
@@ -456,13 +462,19 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
               )
               |> walk(continue);
             let keep = () => rewrap(Path(Narrow(p, t)));
-            switch (Typ.tuple_type(Typ.strip_wrappers(p))) {
+            switch (Typ.written_tuple(Typ.strip_wrappers(p))) {
             | Entries(es) =>
               let parts =
                 Known.entries(
                   List.map(es, ~f=e => Known.at(TupleEntry.value(e))),
                 );
-              Definition.argument(ctx, t, Path.ascribed(ctx, t, parts))
+              let tuple = es => Typ.temp(Prod(es));
+              Definition.argument(
+                ~tuple,
+                ctx,
+                t,
+                Path.ascribed(ctx, t, parts),
+              )
               |> Option.value_or_thunk(~default=keep);
             | MayBeTuple
             | NoTuple => keep()

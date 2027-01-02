@@ -907,7 +907,14 @@ module Transition = (EV: EV_MODE) => {
       let specialize = (fn: DHExp.t, e: DHExp.t) =>
         IdTagged.IdTag.selected(fn.annotation)
           ? IdTagged.checked_selection(e) : e;
-      switch (Ascriptions.cast_constructor(d'), DHExp.term_of(d')) {
+      let schema =
+        switch (DHExp.term_of(d')) {
+        | Constructor(name, Some(Some(ty))) =>
+          Some((name, Typ.written_term(ty)))
+        /* Only a constructor with a recorded schema supplies both pieces. */
+        | _ => None
+        };
+      switch (Ascriptions.cast_constructor(d'), schema) {
       | (Some(({ term: Constructor(name, _), _ } as d'', tpat, body)), _) =>
         /* Specialized as below, and its cast with it, in one step. */
         let (binders, args) = DHExp.type_args(tpat, tau);
@@ -940,7 +947,7 @@ module Transition = (EV: EV_MODE) => {
           is_value: false,
           at: None,
         });
-      | (_, Constructor(name, Some(Some({ term: Poly(tpat, body), _ })))) =>
+      | (_, Some((name, Poly(tpat, body)))) =>
         /* A polymorphic constructor is specialized in place, keeping the
            enclosing `TypAp`'s id (`rewrap`, not `fresh`) so probes on
            constructors (both implicit `None` and explicit `None@<Int>`)
@@ -1401,7 +1408,7 @@ module Transition = (EV: EV_MODE) => {
             List.map(~f=d => generated(Dot(d, copy_label())), ds);
           let ty =
             (
-              switch (Typ.tuple_type(MatchedTyp.head(Ctx.empty, row))) {
+              switch (Typ.tuple_type(Ctx.empty, row)) {
               | Entries(entries) => TupleEntry.find(name, entries)
               | MayBeTuple
               | NoTuple => None

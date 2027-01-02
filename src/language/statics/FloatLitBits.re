@@ -194,7 +194,7 @@ and typ = (acc, t: TermBase.typ_t) =>
     };
   }
 and typ_with_terms = (acc, t: TermBase.typ_t) =>
-  switch (t.term) {
+  switch (Typ.written_term(t)) {
   | Unknown(prov) => type_provenance(acc, prov)
   | Atom(_)
   | DrvQuoteTy(_)

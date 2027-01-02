@@ -18,7 +18,7 @@ let strip_wrap =
         },
     ~f_typ=
       (cont, e) =>
-        switch (e.term) {
+        switch (Grammar.written(e).term) {
         | Parens(e) => cont(e)
         | _ => cont(e)
         },
@@ -281,11 +281,12 @@ let without_reasons_to_give_up = (e: Exp.t): Exp.t => {
         },
     ~f_typ=
       (continue, t) =>
-        switch (t.term) {
-        | Unknown(Hole(Invalid(_))) => {
-            ...t,
+        switch (Grammar.written(t).term) {
+        | Unknown(Hole(Invalid(_))) =>
+          Grammar.typ({
+            ...Grammar.written(t),
             term: Unknown(Hole(EmptyHole)),
-          }
+          })
         | _ => continue(t)
         },
     ~f_hyp=
@@ -475,7 +476,7 @@ let rare_forms_in = (e: Exp.t): list(rare_form) => {
         },
       ~f_typ=
         (continue, t) => {
-          switch (t.term) {
+          switch (Grammar.written(t).term) {
           | Sum([Variant("Void", _, None)]) => note(PlusVoid)
           | Sum([Variant("Void", _, Some(_))]) => note(AppliedVoid)
           | _ => ()
@@ -1328,16 +1329,26 @@ let (parse_cases, agreement_cases, read_back_cases) =
               let text = "type t = T(" ++ arg ++ ") in x";
               let ast = Haz3lcore.FastParse.parse_program(text);
               switch (Conversion.Exp.of_menhir_ast(ast).term) {
-              | TyAlias(_, { term: TypParamAp(_, arg), _ }, _) => arg
+              | TyAlias(_, ty, _) =>
+                switch (Grammar.written(ty).term) {
+                | TypParamAp(_, arg) => arg
+                | _ => fail(text)
+                }
               | _ => fail(text)
               };
             };
-            switch (slot("{{{_}}}")) {
+            switch (Grammar.written(slot("{{{_}}}"))) {
             | { term: Deferral, annotation: true } => ()
             | _ => fail("T({{{_}}}) should mark a deferral")
             };
-            switch (slot("(_)").term) {
-            | Parens({ term: Unknown(Hole(Invalid("_"))), _ }) => ()
+            switch (Grammar.written(slot("(_)")).term) {
+            | Parens(t)
+                when
+                  switch (Grammar.written(t).term) {
+                  | Unknown(Hole(Invalid("_"))) => true
+                  | _ => false
+                  } =>
+              ()
             | _ => fail("T((_)) should keep an invalid type in parentheses")
             };
           },
@@ -3933,9 +3944,13 @@ let found_parse = [
               Conversion.Exp.(get_indicated_ids(of_menhir_ast(e)));
             let field =
               switch (term.term) {
-              | Dot(_, field)
-              | TypAp(_, { term: Path(Select(_, _, field)), _ })
-              | TypAp(_, { term: ProdProjection(_, field), _ }) => field
+              | Dot(_, field) => field
+              | TypAp(_, t) =>
+                switch (Grammar.written(t).term) {
+                | Path(Select(_, _, field))
+                | ProdProjection(_, field) => field
+                | _ => fail(show_exp(e))
+                }
               | _ => fail(show_exp(e))
               };
             check(

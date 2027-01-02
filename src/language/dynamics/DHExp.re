@@ -268,8 +268,8 @@ let rec constructor_type = (d: t): option(Typ.t) =>
   switch (term_of(d)) {
   | Constructor(_, Some(Some(ty))) => Some(ty)
   | TypAp(d, tau) =>
-    switch (constructor_type(d)) {
-    | Some({ term: Poly(tpat, body), _ }) =>
+    switch (Option.map(constructor_type(d), ~f=Typ.written_term)) {
+    | Some(Poly(tpat, body)) =>
       let (binders, args) = type_args(tpat, tau);
       Some(Typ.subst_many(args, binders, body));
     /* It takes no type. */
@@ -327,29 +327,21 @@ let rec comparison_term = (d: t): term =>
   /* A successful cast to a list or signature has already yielded a
      value. Looking through a failed one would lose the conflict. */
   | Asc(inner, ty) =>
-    switch (Typ.term_of(Typ.head(Ctx.empty_post_elaboration, ty))) {
+    switch (Typ.view(Ctx.empty_post_elaboration, ty)) {
     | List(_)
     | Sig(_) => d.term
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
-    | Var(_)
-    | Arrow(_)
-    | TypAbs(_)
-    | TypParamAp(_)
-    | TypTuple(_)
-    | Deferral
-    | Sum(_)
-    | Prod(_)
     | Label(_)
-    | Parens(_)
-    | Projector(_)
-    | Rec(_)
+    | Arrow(_)
+    | Prod(_)
+    | Sum(_)
+    | TypAbs(_)
     | Poly(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | TypeMember(_)
-    | Path(_) => comparison_term(inner)
+    | TypTuple(_)
+    | Variable(_)
+    | Hidden(_) => comparison_term(inner)
     }
   | term => term
   };
@@ -507,16 +499,12 @@ let ty_comparable = (~on_group=?, d1: t, d2: t): bool => {
         let read = (term: term) =>
           switch (term) {
           | Constructor(_, Some(Some(ty))) => Some((ty, None))
-          | Ap(
-              _,
-              {
-                term:
-                  Constructor(c, Some(Some({ term: Arrow(_, ty), _ }))),
-                _,
-              },
-              arg,
-            ) =>
-            Some((ty, Some((c, arg))))
+          | Ap(_, { term: Constructor(c, Some(Some(schema))), _ }, arg) =>
+            switch (Typ.written_term(schema)) {
+            | Arrow(_, ty) => Some((ty, Some((c, arg))))
+            /* Only an arrow schema gives the result of a constructor application. */
+            | _ => None
+            }
           /* Only a typed constructor supplies a sum type. */
           | _ => None
           };

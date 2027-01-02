@@ -712,21 +712,18 @@ type S2 = + D((Int, R)) + ? in
 let x : S1 = C(7) in let y : S2 = (x : ?) in y|},
         );
       switch (value.term) {
-      | Ap(
-          _,
-          {
-            term:
-              Constructor("C", Some(Some({ term: Arrow(_, kept), _ }))),
-            _,
-          },
-          _,
-        ) =>
+      | Ap(_, { term: Constructor("C", Some(Some(schema))), _ }, _) =>
+        let kept =
+          switch (Typ.written_term(schema)) {
+          | Arrow(_, kept) => kept
+          | _ => fail("expected payload arrow")
+          };
         check(
           bool,
           "takes on what the later type says",
           true,
           Typ.is_more_precise(Ctx.empty, kept, typ("+ D((Int, ?)) + ?")),
-        )
+        );
       /* Anything else is the wrong value and fails the test. */
       | _ => failf("unexpected value: %s", Exp.show(value))
       };

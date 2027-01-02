@@ -920,7 +920,7 @@ let types =
     )
     : answer => {
   let written = (ty: TermBase.Typ.t) =>
-    switch (ty.term) {
+    switch (Grammar.written(ty).term) {
     | Unknown(_) => `Hole
     | Atom(c) => `Atom(c)
     | _ =>

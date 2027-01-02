@@ -57,8 +57,9 @@ let terms_have_right_sorts =
     | Any(_) => "Any";
   let sorts = ref(Util.Id.Map.empty);
   let see = (wrap, continue, tm) => {
-    List.iter(IdTagged.ids(tm), ~f=id =>
-      sorts := Util.Id.Map.add_multi(sorts^, ~key=id, ~data=sort(wrap(tm)))
+    let any = wrap(tm);
+    List.iter(Any.ids(any), ~f=id =>
+      sorts := Util.Id.Map.add_multi(sorts^, ~key=id, ~data=sort(any))
     );
     continue(tm);
   };
@@ -1747,11 +1748,12 @@ x",
         `Quick,
         () => {
           let int_to_bool = (continue, t: Language.Typ.t): Language.Typ.t =>
-            switch (t.term) {
-            | Atom(Int) => {
-                ...t,
+            switch (Language.Typ.written_term(t)) {
+            | Atom(Int) =>
+              Language.Grammar.typ({
+                ...Language.Grammar.written(t),
                 term: Atom(Bool),
-              }
+              })
             | _ => continue(t)
             };
           check(
@@ -1829,15 +1831,15 @@ x",
       ),
       test_case("Cross-sort kid: list type", `Quick, () =>
         switch (in_alias_def(bracket_at(ListLit, Exp)).term) {
-        | TyAlias(
-            _,
-            {
-              term: List({ term: Unknown(Hole(MultiHole([Exp(_)]))), _ }),
-              _,
-            },
-            _,
-          ) =>
-          ()
+        | TyAlias(_, ty, _) =>
+          switch (Language.Typ.written_term(ty)) {
+          | List(inner) =>
+            switch (Language.Typ.written_term(inner)) {
+            | Unknown(Hole(MultiHole([Exp(_)]))) => ()
+            | _ => Alcotest.fail("expected a cross-sort hole")
+            }
+          | _ => Alcotest.fail("expected a list type")
+          }
         | _ => Alcotest.fail("expected a list type of a cross-sort hole")
         }
       ),
@@ -1883,21 +1885,23 @@ x",
         List.iter(concrete_sorts, ~f=((sort, tag)) =>
           if (!Language.Sort.equal(sort, Typ)) {
             switch (in_alias_def(bracket_at(Parens, sort)).term) {
-            | TyAlias(
-                _,
-                {
-                  term:
-                    Parens({ term: Unknown(Hole(MultiHole([kid]))), _ }),
-                  _,
-                },
-                _,
-              ) =>
+            | TyAlias(_, ty, _) =>
+              let kid =
+                switch (Language.Typ.written_term(ty)) {
+                | Parens(inner) =>
+                  switch (Language.Typ.written_term(inner)) {
+                  | Unknown(Hole(MultiHole([kid]))) => kid
+                  | _ =>
+                    Alcotest.fail("expected a cross-sort hole for " ++ tag)
+                  }
+                | _ => Alcotest.fail("expected type parens for " ++ tag)
+                };
               check(
                 Alcotest.string,
                 "typ_kid " ++ tag,
                 tag,
                 any_sort_tag(kid),
-              )
+              );
             | _ =>
               Alcotest.fail(
                 "expected type parens around cross-sort hole for " ++ tag,
@@ -1997,11 +2001,11 @@ x",
         () => {
           let sig_items = src =>
             switch (parse_exp(src).term) {
-            | Let(
-                { term: Asc(_, { term: Sig(Open(items)), _ }), _ },
-                _,
-                _,
-              ) => items
+            | Let({ term: Asc(_, ty), _ }, _, _) =>
+              switch (Language.Typ.written_term(ty)) {
+              | Sig(Open(items)) => items
+              | _ => Alcotest.fail("expected a signature: " ++ src)
+              }
             | _ => Alcotest.fail("expected a signature ascription: " ++ src)
             };
           let check_sig = (src, expected) =>
@@ -2046,14 +2050,13 @@ x",
               let sig_body =
                 tile_at(Typ, ["{", "}"], [[bracket_at(Parens, sort)]]);
               switch (in_alias_def(sig_body).term) {
-              | TyAlias(
-                  _,
-                  {
-                    term: Sig(Open([{ term: MultiHole([Exp(e)]), _ }])),
-                    _,
-                  },
-                  _,
-                ) =>
+              | TyAlias(_, ty, _) =>
+                let e =
+                  switch (Language.Typ.written_term(ty)) {
+                  | Sig(Open([{ term: MultiHole([Exp(e)]), _ }])) => e
+                  | _ =>
+                    Alcotest.fail("expected a signature hole for " ++ tag)
+                  };
                 let kid: Language.Any.t =
                   switch (e.term) {
                   | Parens({ term: MultiHole([kid]), _ }) => kid
@@ -2491,24 +2494,33 @@ x",
             Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp);
           let payload =
             switch (term.term) {
-            | TyAlias(_, { term: Sum([Variant("Int", _, Some(t))]), _ }, _) => t
+            | TyAlias(_, def, _) =>
+              switch (Typ.written_term(def)) {
+              | Sum([Variant("Int", _, Some(t))]) => t
+              /* A rejected entry has no payload to inspect. */
+              | _ => fail(Exp.show(term))
+              }
             /* A rejected entry has no payload to inspect. */
             | _ => fail(Exp.show(term))
             };
           let types =
-            switch (payload.term) {
-            | Prod([
-                Unlabeled(
-                  { term: Unknown(Hole(Invalid("_"))), _ } as slot,
-                ),
-                Unlabeled({ term: Projector(_, inner), _ } as folded),
-              ])
-                when Poly.equal(slot.term, inner.term) => [
-                payload,
-                slot,
-                folded,
-                inner,
-              ]
+            switch (Typ.written_term(payload)) {
+            | Prod([Unlabeled(slot), Unlabeled(folded)]) =>
+              switch (Typ.written_term(slot), Typ.written_term(folded)) {
+              | (Unknown(Hole(Invalid("_"))), Projector(_, inner))
+                  when
+                    Poly.equal(
+                      Typ.written_term(slot),
+                      Typ.written_term(inner),
+                    ) => [
+                  payload,
+                  slot,
+                  folded,
+                  inner,
+                ]
+              /* A plain and a folded underscore must both be invalid types. */
+              | _ => fail(Typ.show(payload))
+              }
             /* A plain and a folded underscore must both be invalid types. */
             | _ => fail(Typ.show(payload))
             };
@@ -2545,26 +2557,18 @@ x",
             Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp);
           let (payload_id, eq_ids) =
             switch (term.term) {
-            | Language.Grammar.TyAlias(
-                _,
-                {
-                  term:
-                    Language.Grammar.Sum([
-                      Language.ConstructorMap.Variant(
-                        "C",
-                        _,
-                        Some(
-                          { term: Language.Grammar.Prod(entries), _ } as payload,
-                        ),
-                      ),
-                    ]),
-                  _,
-                },
-                _,
-              ) => (
-                Language.Typ.rep_id(payload),
-                Language.TupleEntry.eq_ids(entries),
-              )
+            | Language.Grammar.TyAlias(_, ty, _) =>
+              switch (Language.Typ.written_term(ty)) {
+              | Sum([Variant("C", _, Some(payload))]) =>
+                switch (Language.Typ.written_term(payload)) {
+                | Prod(entries) => (
+                    Language.Typ.rep_id(payload),
+                    Language.TupleEntry.eq_ids(entries),
+                  )
+                | _ => Alcotest.fail("Expected product payload")
+                }
+              | _ => Alcotest.fail("Expected variant C")
+              }
             | _ => Alcotest.fail("Expected sum type with labeled payload")
             };
           check(Alcotest.int, "two `=` tiles", 2, List.length(eq_ids));
@@ -2627,32 +2631,30 @@ x",
                 {
                   term:
                     Language.Grammar.Let(
-                      {
-                        term:
-                          Language.Grammar.Asc(
-                            _,
-                            {
-                              term:
-                                Language.Grammar.TypParamAp(
-                                  _,
-                                  { term: Language.Grammar.TypTuple(_), _ } as args,
-                                ),
-                              _,
-                            },
-                          ),
-                        _,
-                      },
+                      { term: Language.Grammar.Asc(_, ty), _ },
                       _,
                       _,
                     ),
                   _,
                 },
               ) =>
-              Language.Typ.rep_id(args)
+              switch (Language.Typ.written_term(ty)) {
+              | TypParamAp(_, args) =>
+                switch (Language.Typ.written_term(args)) {
+                | TypTuple(_) => Language.Typ.rep_id(args)
+                | _ => Alcotest.fail("Expected TypTuple args")
+                }
+              | _ => Alcotest.fail("Expected TypParamAp")
+              }
             | _ => Alcotest.fail("Expected TypParamAp with TypTuple args")
             };
           switch (Language.Id.Map.find_exn(terms, args_id)) {
-          | Language.Grammar.Typ({ term: Language.Grammar.TypTuple(_), _ }) =>
+          | Language.Grammar.Typ(ty)
+              when
+                switch (Language.Typ.written_term(ty)) {
+                | TypTuple(_) => true
+                | _ => false
+                } =>
             ()
           | other =>
             Alcotest.fail(
@@ -2790,8 +2792,12 @@ module InvalidText = {
         () => {
           let items = (text: string): list(Sig.term) =>
             switch (Option.value_exn(Typed.read(text)).term) {
-            | Asc(_, { term: Sig(items), _ }) =>
-              List.map(Sig.items(items), ~f=(item: Sig.t) => item.term)
+            | Asc(_, ty) =>
+              switch (Language.Typ.written_term(ty)) {
+              | Sig(items) =>
+                List.map(Sig.items(items), ~f=(item: Sig.t) => item.term)
+              | _ => []
+              }
             | _ => []
             };
           let unfinished_let_b = (e: Exp.t) =>
@@ -2848,10 +2854,10 @@ module InvalidText = {
               Exp.map_term(
                 ~f_typ=
                   (continue, t) => {
-                    switch (t.term) {
-                    | Sig(_) => of_sigs := IdTagged.ids(t) @ of_sigs^
+                    switch (Language.Typ.written_term(t)) {
+                    | Sig(_) => of_sigs := Typ.ids(t) @ of_sigs^
                     /* Every non-signature id must be disjoint from the signature. */
-                    | _ => of_others := IdTagged.ids(t) @ of_others^
+                    | _ => of_others := Typ.ids(t) @ of_others^
                     };
                     continue(t);
                   },

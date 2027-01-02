@@ -1061,11 +1061,19 @@ let module_with_int_type = text => {
         term.
         term
     ) {
-    | Asc(_, { term: Sig(Open([item, ..._])), _ }) => item
+    | Asc(_, ty) =>
+      switch (Language.Typ.written_term(ty)) {
+      | Sig(Open([item, ..._])) => item
+      | _ => Alcotest.fail(text)
+      }
     | _ => Alcotest.fail(text)
     };
   switch (item.term) {
-  | SigModule({ term: Asc(name, { term: Atom(Int), _ }), _ }) => name.term
+  | SigModule({ term: Asc(name, ty), _ }) =>
+    switch (Language.Typ.written_term(ty)) {
+    | Atom(Int) => name.term
+    | _ => Alcotest.fail(text)
+    }
   | _ => Alcotest.fail(text)
   };
 };

@@ -180,7 +180,8 @@ ci-coverage:
 ci-check:
 	python3 scripts/check_test_clocks.py
 	scripts/check_ppx_fuse_fun.sh
-	dune build @check --profile release
+	dune build @check scripts/check_typ.exe --profile release
+	bash scripts/check-typ.sh
 
 # The nightly extended run (.github/workflows/extended-tests.yml). QCHECK_LONG
 # puts qcheck-core in long mode, where it multiplies every ~count, max_gen and

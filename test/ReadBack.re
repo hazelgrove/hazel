@@ -144,10 +144,12 @@ let is_in_place = (e: Exp.t): bool => {
           | _ => false,
         ),
       ~f_typ=
-        ask(
-          fun
-          | (Unknown(Hole(Invalid(text))): Typ.term) => is_no_token(text)
-          | _ => false,
+        Grammar.map_written(
+          ask(
+            fun
+            | (Unknown(Hole(Invalid(text))): Typ.term) => is_no_token(text)
+            | _ => false,
+          ),
         ),
       ~f_tpat=
         ask(
@@ -392,7 +394,7 @@ let holes_as_text = (e: Exp.t): Exp.t => {
         },
     ~f_typ=
       (continue, t) =>
-        switch (t.term) {
+        switch (Typ.written_term(t)) {
         | Unknown(Hole(MultiHole(_))) =>
           Typ.fresh(Unknown(Hole(Invalid(text(Typ(t))))))
         | _ => continue(t)
@@ -562,7 +564,7 @@ let same_outside_argument_holes = (a: Exp.t, b: Exp.t): bool =>
         },
     ~excused_typ=
       (t: Typ.t) =>
-        switch (t.term) {
+        switch (Typ.written_term(t)) {
         | Unknown(Hole(MultiHole(_))) => hole_has_paren_after_piece(Typ(t))
         | _ => false
         },
@@ -698,12 +700,9 @@ let as_read =
         },
     ~f_typ=
       (continue, t) =>
-        switch (t.term) {
+        switch (Typ.written_term(t)) {
         | Sig(Closed(items)) =>
-          continue({
-            ...t,
-            term: Sig(Open(ClosedSig.items(items))),
-          })
+          continue(Typ.with_term(t, Sig(Open(ClosedSig.items(items)))))
         | TypeMember(r) => Typ.member_as_written(r)
         /* All other types retain their written form. */
         | _ => continue(t)
@@ -816,9 +815,9 @@ let quotations_as_text =
    print as `?` or as the name that they are for. With each type as its text,
    two terms differ in nothing else. */
 let types_as_text = {
-  let f_typ = (_, t: Typ.t) => {
-    ...t,
-    term: (
+  let f_typ = (_, t: Typ.t) =>
+    Typ.with_term(
+      t,
       Unknown(
         Hole(
           Invalid(
@@ -830,9 +829,8 @@ let types_as_text = {
             |> print_seg,
           ),
         ),
-      ): Typ.term
-    ),
-  };
+      ): Typ.term,
+    );
   Exp.map_term(~f_typ, _);
 };
 

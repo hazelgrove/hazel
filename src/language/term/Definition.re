@@ -1270,24 +1270,13 @@ and known_of_field = (s, p: path, name) =>
   | Nothing => Known.member(p.about, name)
   };
 
-let argument = (ctx, ty, k: Known.t) =>
+let argument = (~tuple, ctx, ty, k: Known.t) =>
   switch (k.at, k.parts) {
   | (None, Entries(parts)) =>
     let s = scope(ctx);
     switch (head_of(s, of_typ(s, ty))) {
     | Prod({ entries, _ }) =>
-      arguments(
-        s,
-        ~leaf=Option.some,
-        ~tuple=
-          es =>
-            {
-              term: Grammar.Prod(es),
-              annotation: IdTagged.IdTag.temp(),
-            },
-        entries,
-        parts,
-      )
+      arguments(s, ~leaf=Option.some, ~tuple, entries, parts)
     | _ => None
     };
   | _ => k.at
@@ -2480,16 +2469,16 @@ let labels_end = (s, v): bool => {
 /* RULE. A type is one of functions if it is an arrow, or a `?`, which can be one, or a
    `poly` whose body is. The least set: `type F = poly a -> F` is none, and
    `type F(b) = poly a -> F([b])`, which grows, is none either. */
-let is_function = (s, v): bool => {
+let function_form = (s, v) => {
   let says = ((), { head, at, _ }: seen) =>
     switch (head) {
-    | Unknown(_)
-    | Arrow(_) => [Here()]
+    | Unknown(_) => [Here(`Unknown)]
+    | Arrow(_) => [Here(`Arrow)]
     | Poly(_, body, env) => [In(None, (), under(s, ~at, body, env))]
     /* No other type is applied to a value. */
     | _ => []
     };
-  Option.is_some(nearest_that_says(s, ~says, (), v));
+  Option.map(nearest_that_says(s, ~says, (), v), ~f=snd);
 };
 
 /* A module that a path goes through is none of this type's. */

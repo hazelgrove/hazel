@@ -216,13 +216,12 @@ let rec data = (v: Exp.t): option(Typ.t) => {
     let* elements = common(vs);
     let+ t = merge(stored, elements);
     Typ.temp(List(t));
-  | Constructor(_, Some(Some(t)))
-  | Ap(
-      _,
-      { term: Constructor(_, Some(Some({ term: Arrow(_, t), _ }))), _ },
-      _,
-    ) =>
-    Option.some_if(!Typ.has_fun(t), t)
+  | Constructor(_, Some(Some(t))) => Option.some_if(!Typ.has_fun(t), t)
+  | Ap(_, { term: Constructor(_, Some(Some(schema))), _ }, _) =>
+    switch (Typ.written_term(schema)) {
+    | Arrow(_, t) => Option.some_if(!Typ.has_fun(t), t)
+    | _ => None
+    }
   /* Nothing else is data for equality. */
   | _ => None
   };
@@ -434,16 +433,13 @@ let rec supplies = (v: Exp.t, t) =>
          )
          && supplies(TupleEntry.value(e), TupleEntry.value(t))
        )
-  | (Constructor(_, Some(Some(s))), Sum(_))
-  | (
-      Ap(
-        _,
-        { term: Constructor(_, Some(Some({ term: Arrow(_, s), _ }))), _ },
-        _,
-      ),
-      Sum(_),
-    ) =>
+  | (Constructor(_, Some(Some(s))), Sum(_)) =>
     Typ.is_consistent(Ctx.empty, s, t)
+  | (Ap(_, { term: Constructor(_, Some(Some(schema))), _ }, _), Sum(_)) =>
+    switch (Typ.written_term(schema)) {
+    | Arrow(_, s) => Typ.is_consistent(Ctx.empty, s, t)
+    | _ => false
+    }
   /* These demands are on the outer constructor. */
   | (_, List(_) | Prod(_) | Sum(_)) => false
   /* No other type witnesses a failed primitive demand. */

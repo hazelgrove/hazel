@@ -336,6 +336,14 @@ and filter('a) = {
   act: FilterAction.t,
 };
 
+let typ = node => node;
+let written = ty => ty;
+
+/* Adapt the callback once. Wrapping its continuation would cost stack
+   frames for every level of a nested type. */
+type mapper('a) = ('a => 'a, 'a) => 'a;
+let map_written = visit => visit;
+
 let rec map_known: 'a 'b. (typ_t('a) => typ_t('b), known('a)) => known('b) =
         (f, { at, parts }) => {
   at: Option.map(~f, at),

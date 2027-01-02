@@ -45,7 +45,7 @@
      arguments and goes into no part that is not on the way to the head. Typ.head,
      last_call, folded and get_sum_constructors, MatchedTyp and
      ConstructorStaticsHelpers ask it. What is made of the answer for reading is a
-     type again, kept for each scope (Typ.normal_forms_in). Finding the kind of an
+     type again, kept for each scope (TypNormal.normal_forms_in). Finding the kind of an
      application also takes the kinds of all its arguments.
    - All parts of a type, reduced, each part once for each of its arguments:
      Definition.needs, obstacle and hides, and Question.

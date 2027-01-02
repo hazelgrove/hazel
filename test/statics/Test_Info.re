@@ -42,7 +42,8 @@ let typ_where = (infos, f) =>
     infos,
     ~f=
       fun
-      | InfoTyp({ user_term, _ }) => f(IdTagged.term_of(user_term))
+      | InfoTyp({ user_term, _ }) =>
+        f(IdTagged.term_of(Grammar.written(user_term)))
       | _ => false,
   );
 let tpat_where = (infos, f) =>

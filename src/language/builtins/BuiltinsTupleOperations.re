@@ -54,7 +54,7 @@ let without_field = (name: LabeledTuple.label, row: Typ.t): Typ.t => {
     )
       ? Some() : None;
   let without =
-    switch (Typ.tuple_type(MatchedTyp.head(Ctx.empty, row))) {
+    switch (Typ.tuple_type(Ctx.empty, row)) {
     | Entries(entries) => ListUtil.find_with_rest(is_field, entries)
     | MayBeTuple
     | NoTuple => None

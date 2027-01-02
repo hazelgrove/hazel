@@ -195,9 +195,9 @@ let same_names = (same: (Typ.t, Typ.t) => bool, t1: Typ.t, t2: Typ.t): bool =>
   };
 
 let has_leading_plus = (t: Typ.t): bool =>
-  switch (t.term) {
+  switch (Typ.written_term(t)) {
   | Sum(variants) =>
-    ConstructorMap.has_leading_plus(~ids=t.annotation.ids, variants)
+    ConstructorMap.has_leading_plus(~ids=Typ.ids(t), variants)
   /* airtight: a leading plus is a sum type's */
   | _ => false
   };
@@ -1095,23 +1095,14 @@ let equality_with =
        just this receiver as a call. Its arguments pass through
        receiver again, except for @<...> and the type of a view. */
     let rec as_call = (p: Typ.t): Typ.t =>
-      switch (p.term) {
-      | TypParamAp(f, arg) => {
-          ...p,
-          term: Path(Call(f, arg)),
-        }
-      | Parens(x) => {
-          ...p,
-          term: Parens(as_call(x)),
-        }
-      | Projector(data, x) => {
-          ...p,
-          term: Projector(data, as_call(x)),
-        }
+      switch (Typ.written_term(p)) {
+      | TypParamAp(f, arg) => Typ.with_term(p, Path(Call(f, arg)))
+      | Parens(x) => Typ.with_term(p, Parens(as_call(x)))
+      | Projector(data, x) => Typ.with_term(p, Projector(data, as_call(x)))
       | _ => p
       };
     let rec receiver = (p: Typ.t, q: Typ.t) =>
-      switch (p.term, q.term) {
+      switch (Typ.written_term(p), Typ.written_term(q)) {
       | (Parens(p), _) when ignore_parens => receiver(p, q)
       | (_, Parens(q)) when ignore_parens => receiver(p, q)
       | (Projector(_, p), _) when ignore_projectors => receiver(p, q)
@@ -1148,7 +1139,7 @@ let equality_with =
     let tpat' = tpat(~type_alpha);
     let expanded = (ty: Typ.t): Typ.t =>
       Option.value(TypDeferral.expand_ap(ty), ~default=ty);
-    switch (t1 |> Annotated.term_of, t2 |> Annotated.term_of) {
+    switch (Typ.written_term(t1), Typ.written_term(t2)) {
     /* One object, with the same variables in scope for both. An expression in it
        can still differ from itself, by the environments. */
     | _
@@ -1157,7 +1148,11 @@ let equality_with =
           && List.is_empty(alphas_typ)
           && independent(alphas_exp, t1) =>
       true
-    | _ when differs(t1, t2) || differently_called(typ', t1, t2) => false
+    | _
+        when
+          differs(Grammar.written(t1), Grammar.written(t2))
+          || differently_called(typ', t1, t2) =>
+      false
     // Deferred type applications: compare the type functions they are.
     | (TypParamAp(_, a1), _)
         when expand_deferred_type_args && TypDeferral.has_deferral(a1) =>
@@ -1805,7 +1800,7 @@ let ignoring_ascriptions = equality(ignoring_ascriptions_settings);
 /* Whether [ty] is made of types only (TypWalk.parts), and has no binder, label,
    signature item or expression, which have annotations of their own. */
 let is_of_types = (ty: Typ.t): bool =>
-  switch (ty.term) {
+  switch (Typ.written_term(ty)) {
   | Unknown(Hole(MultiHole(_)))
   | Path(_)
   | ProdProjection(_)
@@ -1866,7 +1861,11 @@ let annotations_to_types =
   let f_typ = (continue, ty: Typ.t) =>
     if (is_any(ty)) {
       entries :=
-        IdTagged.trace_node(~leading_plus=has_leading_plus(ty), entries^, ty);
+        IdTagged.trace_node(
+          ~leading_plus=has_leading_plus(ty),
+          entries^,
+          Grammar.written(ty),
+        );
       continue(ty);
     } else {
       types := [ty, ...types^];
@@ -1940,7 +1939,10 @@ let same_annotations = (a: Any.t, b: Any.t): bool => {
          && (
            /* The walk of [go] builds each node anew. Most types need none. */
            is_of_types(a) && is_of_types(b)
-             ? IdTagged.same_annotation_entry(a, b)
+             ? IdTagged.same_annotation_entry(
+                 Grammar.written(a),
+                 Grammar.written(b),
+               )
                && Bool.equal(has_leading_plus(a), has_leading_plus(b))
                && List.equal(same_type, TypWalk.parts(a), TypWalk.parts(b))
              : go(Typ(a), Typ(b))

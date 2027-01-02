@@ -349,11 +349,14 @@ let value_name_id = (items: list(t), name: Var.t): option(Id.t) =>
    is read as `let x : ?`: [f] is applied to `?`, and the item is ascribed
    the result unless that is still `?`. */
 let map_typ = (f: TermBase.Typ.t => TermBase.Typ.t, item: t): t => {
-  let refined = (): option(TermBase.Typ.t) =>
-    switch (f(Build.Typ.unknown(Internal))) {
-    | { term: Unknown(_), _ } => None
-    | ty => Some(ty)
+  let refined = (): option(TermBase.Typ.t) => {
+    let ty = f(Build.Typ.unknown(Internal));
+    switch (TermBase.Typ.written_term(ty)) {
+    | Unknown(_) => None
+    /* Keep the annotation whenever the transformation learned more than a hole. */
+    | _ => Some(ty)
     };
+  };
   let rec pat_map = (p: TermBase.Pat.t): TermBase.Pat.t =>
     switch (p.term) {
     | Asc(p', ty) => {

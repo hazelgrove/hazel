@@ -315,7 +315,7 @@ let meet_tests = (
                 Alcotest.bool,
                 "Unknown(Hole(Invalid(\"T\")))",
                 true,
-                switch (Option.map(~f=Typ.term_of, met)) {
+                switch (Option.map(~f=Typ.written_term, met)) {
                 | Some(Unknown(Hole(Invalid("T")))) => true
                 | _ => false
                 },
@@ -416,7 +416,7 @@ let alias_cycle_tests = {
             |> TypeDecl.bind(ctx);
           let ctx = alias(Ctx.empty, "A", "B") |> alias(_, "B", "A");
           let a = Typ.resolve_vars(ctx, F.Typ.var("A"));
-          switch (Typ.normalize(ctx, a).term) {
+          switch (Typ.written_term(Typ.normalize(ctx, a))) {
           | Unknown(Hole(Invalid("B"))) => ()
           | _ => fail("A should still refer to the unbound B")
           };
@@ -594,7 +594,7 @@ let closed_entry_tests = {
   let types = List.map(entries, ~f=e => F.Typ.prod_entries([e, last]));
   let pairs = List.cartesian_product(types, types);
   let first = (ty: Typ.t) =>
-    switch (ty.term) {
+    switch (Typ.written_term(ty)) {
     | Prod([e, _]) => e
     | _ => fail("expected a type of two entries")
     };
@@ -913,7 +913,8 @@ let bind_tvar_tests = {
   let arrow = (t1, t2) => Arrow(t1, t2) |> Typ.temp;
   let var = x => Var(x) |> Typ.temp;
   let t = written("T");
-  let var_at = (id, x) => IdTagged.mk_internal([id], Var(x): Typ.term);
+  let var_at = (id, x) =>
+    Grammar.typ(IdTagged.mk_internal([id], Var(x): Typ.term));
   let poly_at = (id, x, body) =>
     Poly(IdTagged.mk_internal([id], Var(x): TPat.term), body) |> Typ.temp;
   /* A binder at [binder] renamed apart from `T`, used at [use] beside `T`:
@@ -1051,7 +1052,7 @@ let bind_tvar_tests = {
               Var(written("A")) |> TPat.temp,
               poly_at(binder, written("B"), var(written("A"))),
             );
-          switch (Typ.term_of(renamed)) {
+          switch (Typ.written_term(renamed)) {
           | Poly(tp, _) =>
             check(testable_id, "binder id", binder, TPat.rep_id(tp));
             check(
@@ -1150,15 +1151,19 @@ let bind_tvar_tests = {
             "T -> [T], with T unbound, is ? -> [?]",
             true,
             switch (
-              Typ.term_of(
+              Typ.written_term(
                 Typ.forget_tokens(arrow(token, Typ.temp(List(token)))),
               )
             ) {
-            | Arrow(
-                { term: Unknown(Internal), _ },
-                { term: List({ term: Unknown(Internal), _ }), _ },
-              ) =>
-              true
+            | Arrow(a, b) =>
+              switch (Typ.written_term(a), Typ.written_term(b)) {
+              | (Unknown(Internal), List(c)) =>
+                switch (Typ.written_term(c)) {
+                | Unknown(Internal) => true
+                | _ => false
+                }
+              | _ => false
+              }
             | _ => false
             },
           );
@@ -1256,7 +1261,7 @@ let bind_tvar_tests = {
             );
           let hole = x => around(var(x));
           let same_exp = (t1: Typ.t, t2: Typ.t) =>
-            switch (t1.term, t2.term) {
+            switch (Typ.written_term(t1), Typ.written_term(t2)) {
             | (
                 Unknown(Hole(MultiHole([Exp(e1)]))),
                 Unknown(Hole(MultiHole([Exp(e2)]))),
@@ -1335,7 +1340,7 @@ let bind_tvar_tests = {
           let (first, m1) = bind(ctx1);
           let (second, m2) = bind(first);
           let inside = (ty: Typ.t) =>
-            switch (ty.term) {
+            switch (Typ.written_term(ty)) {
             | Unknown(Hole(MultiHole([Exp({ term: Asc(_, t), _ })]))) => t
             | _ => fail("lost the annotation inside the hole")
             };
@@ -1385,7 +1390,7 @@ let bind_tvar_tests = {
               Typ.map_term(
                 ~f_typ=
                   (continue, ty) => {
-                    switch (ty.term) {
+                    switch (Typ.written_term(ty)) {
                     | Var(x) => found := [x, ...found^]
                     | _ => ()
                     };
@@ -1777,7 +1782,7 @@ let bind_tvar_tests = {
                 poly_at(binder, b, arrow(var(b), var(a))),
               ),
             );
-          switch (Typ.term_of(renamed)) {
+          switch (Typ.written_term(renamed)) {
           | Poly(tp, _) =>
             check(testable_id, "binder id", binder, TPat.rep_id(tp));
             check(
@@ -2023,7 +2028,7 @@ let references = (ty: Typ.t): list(reference) => {
         body,
       );
     };
-    switch (IdTagged.term_of(ty)) {
+    switch (IdTagged.term_of(Grammar.written(ty))) {
     | Var(var) => [
         {
           id: Typ.rep_id(ty),
@@ -3101,7 +3106,7 @@ let sig_tests = {
             option(typ),
             "x projects to Int",
             Some(ti),
-            switch (Option.map(~f=Typ.term_of, Typ.meet(ctx, s, s))) {
+            switch (Option.map(~f=Typ.written_term, Typ.meet(ctx, s, s))) {
             | Some(Sig(s)) => Sig.find_value(Typ.sig_members(s), "x")
             | _ => None
             },
@@ -3277,7 +3282,7 @@ let sig_tests = {
             option(typ),
             "read independently, x is Int",
             Some(ti),
-            switch (Typ.term_of(closed)) {
+            switch (Typ.written_term(closed)) {
             | Sig(s) => Sig.find_value(Typ.sig_members(s), "x")
             | _ => None
             },
@@ -3916,8 +3921,11 @@ let recursive_def_tests = {
           let alias = F.TPat.var("T");
           let loop =
             switch (Typ.recursive_def(alias, F.Typ.var("T"))) {
-            | Recursive({ term: Rec(binder, _), _ }) => Some(binder)
-            | Recursive(_)
+            | Recursive(t) =>
+              switch (Typ.written_term(t)) {
+              | Rec(binder, _) => Some(binder)
+              | _ => None
+              }
             | Plain => None
             };
           check(
@@ -4414,7 +4422,7 @@ let type_function_tests = {
           bool,
           "an error, which is `?`",
           true,
-          Typ.is_unknown(
+          Typ.written_unknown(
             Typ.head(ctx, parse("(abs a, b -> (a, b))((Int, Bool))")),
           ),
         )
@@ -4574,8 +4582,12 @@ let type_function_tests = {
           "a sum",
           true,
           switch (
-            Typ.normalize(ctx, Typ.resolve_vars(ctx, parse("Option(Int)"))).
-              term
+            Typ.written_term(
+              Typ.normalize(
+                ctx,
+                Typ.resolve_vars(ctx, parse("Option(Int)")),
+              ),
+            )
           ) {
           | Sum(_) => true
           /* The alias must expand to a sum, so any other form is a failure. */
@@ -4591,8 +4603,12 @@ let type_function_tests = {
           switch (Typ.get_sum_constructors(ctx, nu_at("Bool"))) {
           | Some(sm) =>
             switch (ConstructorMap.get_entry("Cons", sm)) {
-            | Some(Some({ term: Prod([_, Unlabeled(tail)]), _ })) =>
-              Typ.fast_equal(tail, nu_at("(Int, Bool)"))
+            | Some(Some(ty)) =>
+              switch (Typ.written_term(ty)) {
+              | Prod([_, Unlabeled(tail)]) =>
+                Typ.fast_equal(tail, nu_at("(Int, Bool)"))
+              | _ => false
+              }
             /* `Cons` must carry a pair ending in the family, so any other
                payload is a failure. */
             | _ => false
@@ -4733,15 +4749,15 @@ let id_refresh_tests = {
             );
           let (ty, _) = Typ.uniquify_ids(F.Typ.arrow(single(), single()));
           let eq_owned =
-            switch (ty.term) {
+            switch (Typ.written_term(ty)) {
             | Arrow(t1, t2) =>
               List.map([t1, t2], ~f=(t: Typ.t) =>
-                switch (t.term) {
+                switch (Typ.written_term(t)) {
                 | Prod(entries) =>
                   List.equal(
                     Id.equal,
                     TupleEntry.eq_ids(entries),
-                    IdTagged.ids(t),
+                    Typ.ids(t),
                   )
                 | _ => fail("expected a product")
                 }
@@ -4758,10 +4774,10 @@ let id_refresh_tests = {
             Alcotest.bool,
             "the two products apart",
             false,
-            switch (ty.term) {
+            switch (Typ.written_term(ty)) {
             | Arrow(t1, t2) =>
-              List.exists(IdTagged.ids(t1), ~f=id =>
-                List.mem(IdTagged.ids(t2), id, ~equal=Id.equal)
+              List.exists(Typ.ids(t1), ~f=id =>
+                List.mem(Typ.ids(t2), id, ~equal=Id.equal)
               )
             | _ => fail("expected an arrow")
             },
@@ -4859,7 +4875,7 @@ let own_binder_tests = {
       Typ.map_term(
         ~f_typ=
           (continue, ty) =>
-            switch (ty.term) {
+            switch (Typ.written_term(ty)) {
             | Var(x) =>
               let index =
                 List.findi(bound, ~f=(_, y) =>
@@ -5028,7 +5044,7 @@ let member_site_tests = {
       Typ.map_term(
         ~f_typ=
           (continue, ty) =>
-            switch (ty.term) {
+            switch (Typ.written_term(ty)) {
             | Var(x) =>
               let site =
                 switch (TyVar.site(x)) {
@@ -5168,7 +5184,7 @@ let binder_property_tests = {
   };
   let value = (name, ty) => W.Sig.sig_let(W.Pat.asc(W.Pat.var(name), ty));
   let children = (ty: Typ.t): list(Typ.t) =>
-    switch (ty.term) {
+    switch (Typ.written_term(ty)) {
     | Poly(_, body)
     | Rec(_, body)
     | List(body)
@@ -5267,9 +5283,9 @@ let binder_property_tests = {
       )
     );
   let rec shrink = (ty: Typ.t): list(Typ.t) => {
-    let (_, rewrap) = Typ.unwrap(ty);
+    let (_, rewrap) = Typ.unwrap_written(ty);
     let under =
-      switch (ty.term) {
+      switch (Typ.written_term(ty)) {
       | Poly(tp, body) =>
         List.map(shrink(body), ~f=body => rewrap(Poly(tp, body)))
       | Rec(tp, body) =>
@@ -5330,7 +5346,7 @@ let binder_property_tests = {
     /* [bound]: the names in scope, the innermost first. [members]: the type
        members of each signature around, the innermost first. */
     let rec go = (bound, members, ty: Typ.t) =>
-      switch (ty.term) {
+      switch (Typ.written_term(ty)) {
       | Poly(tp, body)
       | Rec(tp, body) =>
         go([(TPat.tyvar_of_utpat(tp), number()), ...bound], members, body)
@@ -5913,7 +5929,7 @@ module PrecisionLaw = {
      it is with two labels, and for the comparison it is not. */
   let repeats_a_label =
     Typ.somewhere(t =>
-      switch (t.term) {
+      switch (Typ.written_term(t)) {
       | Prod(entries) =>
         List.exists(entries, ~f=TupleEntry.has_repeated_label(entries))
       /* No other form has entries. */
@@ -6064,7 +6080,7 @@ module PrecisionLaw = {
     );
 
   let has_form = (pred, ty) =>
-    Typ.somewhere(t => pred(Typ.term_of(t)), ty);
+    Typ.somewhere(t => pred(Typ.written_term(t)), ty);
 
   let aim_sig = QuickAndSlow.aim(~minimum=10, "contains a signature");
   let aim_rec = QuickAndSlow.aim(~minimum=10, "contains a rec type");
@@ -6188,7 +6204,7 @@ module PrecisionLaw = {
   let has_blocked_proj = ty =>
     has_form(
       fun
-      | ProdProjection({ term: Var(_), _ }, _) => true
+      | ProdProjection(of_, _) => Option.is_some(Typ.var_of(of_))
       /* Only projections from a variable count as blocked here. */
       | _ => false,
       ty,
@@ -6269,7 +6285,7 @@ module G : S -> S = fun m -> m in let x : ? = ? in x|},
     Typ.map_term(
       ~f_typ=
         (continue, t: Typ.t) =>
-          switch (t.term) {
+          switch (Typ.written_term(t)) {
           | Var(x) when String.equal(TyVar.written(x), "Q") => ty
           /* Every other part of the form stays. */
           | _ => continue(t)
@@ -6289,7 +6305,7 @@ module G : S -> S = fun m -> m in let x : ? = ? in x|},
       Typ.map_term(
         ~f_typ=
           (continue, t) =>
-            switch (t.term) {
+            switch (Typ.written_term(t)) {
             /* Of the names in a type that was read only these have no place. */
             | Var(x) when Option.is_none(TyVar.site(x)) => t
             /* Any other form is a part. */

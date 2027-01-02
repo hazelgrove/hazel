@@ -156,7 +156,7 @@ let no_names: names = {
 /* Whether a value of type [ty] may be a module, as far as the form of [ty]
    tells. A name can stand for the type of one, and `?` can be one. */
 let rec may_be_module = (ty: TermBase.typ_t): bool =>
-  switch (ty.term) {
+  switch (TermBase.Typ.written_term(ty)) {
   | Parens(ty)
   | Projector(_, ty)
   | Rec(_, ty) => may_be_module(ty)
@@ -184,7 +184,7 @@ let rec may_be_module = (ty: TermBase.typ_t): bool =>
 /* An expression in a type can also use the result of applying
    a function, possibly more than once, to supply a module. */
 let rec may_supply_module = (ty: TermBase.typ_t) =>
-  switch (ty.term) {
+  switch (TermBase.Typ.written_term(ty)) {
   | Parens(ty)
   | Projector(_, ty)
   | Rec(_, ty)
@@ -544,7 +544,7 @@ let lookup_ctr = (ctx: t, name: string): option(var_entry) =>
    constructor schema's result-type head with an analysis target's
    head for type-directed disambiguation. */
 let rec result_head_name_of = (ty: TermBase.Typ.t): option(TyVar.t) =>
-  switch (ty.term) {
+  switch (TermBase.Typ.written_term(ty)) {
   /* Look-through forms: walk towards the result-type's head. */
   | Poly(_, body) => result_head_name_of(body)
   | Arrow(_, out) => result_head_name_of(out)
@@ -659,10 +659,7 @@ let lookup_alias = (ctx: t, name: TyVar.t): option(TermBase.Typ.t) =>
   | Some(Abstract) => None
   | Some(Called(_))
   | None =>
-    Some(
-      (Unknown(Hole(Invalid(TyVar.written(name)))): TermBase.Typ.term)
-      |> IdTagged.fresh,
-    )
+    Some(TermBase.Typ.fresh(Unknown(Hole(Invalid(TyVar.written(name))))))
   };
 
 /* The type a constructor of a family produces: the family applied
@@ -673,7 +670,7 @@ let lookup_alias = (ctx: t, name: TyVar.t): option(TermBase.Typ.t) =>
 let result_type_for_params =
     (head: TermBase.Typ.t, param_groups: list(list(TermBase.TPat.t)))
     : TermBase.Typ.t => {
-  let typ = (term: TermBase.Typ.term) => IdTagged.fresh(term);
+  let typ = TermBase.Typ.fresh;
   let arg = (param: TermBase.TPat.t) =>
     switch (TermBase.TPat.tyvar_of_utpat(param)) {
     | Some(param_name) => typ(Var(param_name))
@@ -699,11 +696,11 @@ let result_type_for_params =
 let quantify_params = (params: list(TermBase.TPat.t), ty: TermBase.Typ.t) =>
   switch (params) {
   | [] => ty
-  | [param] => (Poly(param, ty): TermBase.Typ.term) |> IdTagged.fresh
+  | [param] => (Poly(param, ty): TermBase.Typ.term) |> TermBase.Typ.fresh
   | [_, _, ..._] =>
     let tuple_binder: TermBase.TPat.t =
       (Tuple(params): TermBase.TPat.term) |> IdTagged.fresh;
-    (Poly(tuple_binder, ty): TermBase.Typ.term) |> IdTagged.fresh;
+    (Poly(tuple_binder, ty): TermBase.Typ.term) |> TermBase.Typ.fresh;
   };
 
 let constructor_schema = (head, param_groups) => {
@@ -714,7 +711,7 @@ let constructor_schema = (head, param_groups) => {
       switch (payload) {
       | None => result_ty
       | Some(typ) =>
-        (Arrow(typ, result_ty): TermBase.Typ.term) |> IdTagged.fresh
+        (Arrow(typ, result_ty): TermBase.Typ.term) |> TermBase.Typ.fresh
       };
     quantify_params(params, typ);
   };
@@ -729,10 +726,7 @@ let add_ctrs_with_params =
     )
     : t => {
   let schema =
-    constructor_schema(
-      IdTagged.fresh(Var(name): TermBase.Typ.term),
-      param_groups,
-    );
+    constructor_schema(TermBase.Typ.fresh(Var(name)), param_groups);
   /* From the last, so that the first is the newest. */
   List.fold_right(ctrs, ~init=ctx, ~f=(ctr, ctx) =>
     switch (ctr) {

@@ -409,7 +409,7 @@ let drops_the_type_of_items = (value: Exp.t): bool =>
   switch (value.term, cut(12, value).shown.term) {
   | (ListLit(_), ListLit((_, t)))
   | (Cons(_), Cons(_, _, t))
-  | (ListConcat(_), ListConcat(_, _, t)) => Typ.is_unknown(t)
+  | (ListConcat(_), ListConcat(_, _, t)) => Typ.written_unknown(t)
   | _ => false
   };
 

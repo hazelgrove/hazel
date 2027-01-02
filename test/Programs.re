@@ -3162,17 +3162,16 @@ let smaller = (info_map: Statics.Map.t, e: Exp.t): list(Exp.t) => {
   let ty =
     Statics.Map.lookup_exp(Exp.rep_id(e), info_map)
     |> Option.map(~f=(info: Statics.Info.exp) =>
-         Typ.head(info.ctx, info.elab_syn_ty)
+         Typ.view(info.ctx, info.elab_syn_ty)
        );
   let literals =
     switch (e.term, ty) {
     | (Atom(_) | ListLit(([] | [_], _)), _) => []
-    | (_, Some({ term: Atom(Int), _ })) =>
-      literal(Atom(Int(Bigint.of_int(1))))
-    | (_, Some({ term: Atom(Bool), _ })) => literal(Atom(Bool(true)))
-    | (_, Some({ term: Atom(String), _ })) => literal(Atom(String("s")))
-    | (_, Some({ term: Atom(Float), _ })) => literal(Atom(Float(1.5)))
-    | (_, Some({ term: List(_), _ })) =>
+    | (_, Some(Atom(Int))) => literal(Atom(Int(Bigint.of_int(1))))
+    | (_, Some(Atom(Bool))) => literal(Atom(Bool(true)))
+    | (_, Some(Atom(String))) => literal(Atom(String("s")))
+    | (_, Some(Atom(Float))) => literal(Atom(Float(1.5)))
+    | (_, Some(List(_))) =>
       literal(ListLit(([], Typ.fresh(Unknown(SynSwitch)))))
     /* A smaller part has to do for the other types. */
     | _ => []

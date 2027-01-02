@@ -539,28 +539,25 @@ let rec same_value = (v1: value, v2: value): bool =>
    type [ty] says of it. */
 let rec keeps_type = (e: Exp.t, ty: Typ.t): bool => {
   let precise = (kept, ty) => is_meet(Ctx.empty, kept, ty, kept);
-  switch (e.term, Typ.term_of(Typ.head(Ctx.empty, ty))) {
+  switch (e.term, Typ.view(Ctx.empty, ty)) {
   | (Parens(e), _) => keeps_type(e, ty)
   | (Constructor(_, Some(Some(kept))), _) => precise(kept, ty)
   | (
-      Ap(
-        _,
-        {
-          term: Constructor(c, Some(Some({ term: Arrow(_, kept), _ }))),
-          _,
-        },
-        e,
-      ),
+      Ap(_, { term: Constructor(c, Some(Some(schema))), _ }, e),
       Sum(entries),
     ) =>
-    precise(kept, ty)
-    && (
-      switch (ConstructorMap.get_entry(c, entries)) {
-      | Some(Some(ty)) => keeps_type(e, ty)
-      | Some(None) => false
-      | None => ConstructorMap.has_bad_entry(entries)
-      }
-    )
+    switch (Typ.written_term(schema)) {
+    | Arrow(_, kept) =>
+      precise(kept, ty)
+      && (
+        switch (ConstructorMap.get_entry(c, entries)) {
+        | Some(Some(ty)) => keeps_type(e, ty)
+        | Some(None) => false
+        | None => ConstructorMap.has_bad_entry(entries)
+        }
+      )
+    | _ => true
+    }
   | (ListLit((es, kept)), List(ty)) =>
     precise(kept, ty) && List.for_all(es, ~f=keeps_type(_, ty))
   | (Tuple(es), Prod(tys)) =>

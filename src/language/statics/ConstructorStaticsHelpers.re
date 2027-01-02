@@ -21,7 +21,7 @@ let ctr_ana_typ = (ctx, ana, ctr) =>
    length of that tuple. */
 let schema_arity = (ty: Typ.t): int => {
   let rec go = (ty: Typ.t, n) =>
-    switch (ty.term) {
+    switch (Typ.written_term(ty)) {
     | Poly(b, body) =>
       let arity = List.length(TPat.binders_of(b));
       go(body, n + arity);
@@ -50,7 +50,7 @@ let wrap_typ_param_aps =
 /* The number of arrows in a constructor's schema: none for a nullary
    constructor, one for a constructor with a payload. */
 let rec schema_arrows = (ty: Typ.t): int =>
-  switch (ty.term) {
+  switch (Typ.written_term(ty)) {
   | Poly(_, body) => schema_arrows(body)
   | Arrow(_, out) => 1 + schema_arrows(out)
   | Atom(_)
@@ -84,7 +84,7 @@ let rec owner_args =
   switch (Typ.called_by_family(ctx, ~owner, ty)) {
   | Some(args) => Some(args)
   | None =>
-    switch (Typ.head(ctx, ty).term) {
+    switch (Typ.view(ctx, ty)) {
     | Arrow(_, out) when arrows > 0 =>
       owner_args(ctx, ~owner, ~arrows=arrows - 1, out)
     /* Nothing else has a result. */
@@ -93,7 +93,7 @@ let rec owner_args =
   };
 
 let is_poly = (ty: Typ.t): bool =>
-  switch (ty.term) {
+  switch (Typ.written_term(ty)) {
   | Poly(_, _) => true
   | Atom(_)
   | Unknown(_)
@@ -172,12 +172,15 @@ let constructors =
   open Util.OptUtil.Syntax;
   let rec go = (opened, ctx: Ctx.t, source: Typ.t) => {
     let* ty = Typ.written_head(ctx, source);
-    switch (Typ.term_of(ty)) {
+    switch (Typ.written_term(ty)) {
     | Sum(ctrs) => Some(([], ctrs))
     /* A disputed member keeps its variants under its parameters. */
-    | Unknown(Hole(MultiHole([Typ({ term: Sum(ctrs), _ })])))
-        when disputed =>
-      Some(([], ctrs))
+    | Unknown(Hole(MultiHole([Typ(sum)]))) when disputed =>
+      switch (Typ.written_term(sum)) {
+      | Sum(ctrs) => Some(([], ctrs))
+      /* Recover alternatives only from a disputed sum. */
+      | _ => None
+      }
     | TypAbs(params, body) =>
       /* Returning to an abstraction without applying it can never lead to a sum. */
       let site = Typ.recursive_site(ctx, source);
@@ -374,7 +377,7 @@ let explicit_type = (ctx, name, ana) =>
     switch (MatchedTyp.constructor(ctx, name, ana)) {
     | (DeclaredInAna(id), Some(typ)) =>
       let result =
-        switch (typ.term) {
+        switch (Typ.written_term(typ)) {
         | Arrow(_, result) => result
         /* A nullary constructor already has the result type. */
         | _ => typ
@@ -422,7 +425,7 @@ let resolve =
     at(SynTy.unknown_internal(), [Mark.FreeConstructor(name)]);
   let instance = (schema: Typ.t, expected) => {
     let syn = Option.value(expected, ~default=schema);
-    switch (schema.term) {
+    switch (Typ.written_term(schema)) {
     /* A pattern already given its type by the scrutinee needs no
        instantiation. A bare polymorphic pattern gets unknown arguments. */
     | Poly(binder, body) when allow_poly || is_poly(syn) =>
@@ -476,7 +479,7 @@ let resolve =
 let declaration_if_unsaid = (ctx, name, ana) =>
   switch (resolve(ctx, name, ana, None)) {
   | { annotation, type_args: [_, ..._] as args, _ }
-      when List.for_all(args, ~f=Typ.is_unknown) =>
+      when List.for_all(args, ~f=Typ.written_unknown) =>
     Some(annotation)
   | { type_args: _, _ } => None
   };
@@ -504,11 +507,10 @@ let typ_if_unsaid = (info: Info.t) =>
   | _ => None
   };
 
-let takes_no_argument = ty =>
-  !Typ.is_unknown(ty) && !Typ.is_arrow(~under_polys=true, ty);
+let takes_no_argument = (ctx, ty) => !Typ.is_function(ctx, ty);
 
-let applied_marks = (~applied, name, typ, marks) =>
-  applied && List.is_empty(marks) && takes_no_argument(typ)
+let applied_marks = (~applied, ctx, name, typ, marks) =>
+  applied && List.is_empty(marks) && takes_no_argument(ctx, typ)
     ? [Mark.CtrExtraArg(name)] : marks;
 
 let exp_typ = (ctx, name, ana, ty) => {
@@ -524,11 +526,11 @@ let pat_typ = (~is_ap_head, ~qualified=?, ctx, name, ana, ty) => {
      constructor that takes an argument needs one here, even when the
      scrutinee is itself a function (issue 1547). */
   let missing_arg =
-    !is_ap_head && List.is_empty(marks) && Typ.is_arrow(Typ.head(ctx, syn));
+    !is_ap_head && List.is_empty(marks) && Typ.is_arrow(ctx, syn);
   (
     syn,
     missing_arg
       ? [Mark.CtrPatMissingArg(name)]
-      : applied_marks(~applied=is_ap_head, name, syn, marks),
+      : applied_marks(~applied=is_ap_head, ctx, name, syn, marks),
   );
 };

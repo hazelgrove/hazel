@@ -79,14 +79,14 @@ let the_info = (src, pred): Info.typ =>
   };
 
 let is_deferred_ap = (info: Info.typ) =>
-  switch (info.user_term.term) {
+  switch (Typ.written_term(info.user_term)) {
   | TypParamAp(_, arg) => TypDeferral.has_deferral(arg)
   /* Only an application has arguments to defer. */
   | _ => false
   };
 
 let is_deferral_slot = (info: Info.typ) =>
-  switch (info.user_term.term) {
+  switch (Typ.written_term(info.user_term)) {
   | Deferral => true
   /* Only the `_` node itself matches. */
   | _ => false
@@ -568,9 +568,11 @@ let tests = (
         let callee_is = (name, info: Info.typ) =>
           is_deferred_ap(info)
           && (
-            switch (info.user_term.term) {
-            | TypParamAp({ term: Var(x), _ }, _) =>
-              String.equal(TyVar.written(x), name)
+            switch (Typ.written_term(info.user_term)) {
+            | TypParamAp(callee, _) =>
+              Option.exists(Language.Typ.var_of(callee), ~f=x =>
+                String.equal(TyVar.written(x), name)
+              )
             /* Only an application of the named variable is sought. */
             | _ => false
             }
@@ -1162,9 +1164,11 @@ let tests = (
           Kinding.kind_of_typ(app.ctx, app.user_term),
         );
         let is_bad_ap = (info: Info.typ) =>
-          switch (info.user_term.term) {
-          | TypParamAp({ term: Var(x), _ }, _) =>
-            String.equal(TyVar.written(x), "Bad")
+          switch (Typ.written_term(info.user_term)) {
+          | TypParamAp(callee, _) =>
+            Option.exists(Language.Typ.var_of(callee), ~f=x =>
+              String.equal(TyVar.written(x), "Bad")
+            )
           /* Only an application of `Bad` is sought. */
           | _ => false
           };

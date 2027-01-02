@@ -245,9 +245,15 @@ let is_postfix_piece = (piece: Any.t) =>
   switch (piece) {
   | Exp({ term: Parens(_) | Tuple([]), annotation })
   | Pat({ term: Parens(_) | Tuple([]), annotation })
-  | Typ({ term: Parens(_) | Prod([]), annotation })
   | TPat({ term: Parens(_), annotation }) =>
     IdTagged.IdTag.is_hole_parens(annotation)
+  | Typ(t) =>
+    switch (Grammar.written(t)) {
+    | { term: Parens(_) | Prod([]), annotation } =>
+      IdTagged.IdTag.is_hole_parens(annotation)
+    /* Only parentheses and the empty product can carry hole parentheses. */
+    | _ => false
+    }
   /* No other piece can stand for postfix parentheses. */
   | _ => false
   };
@@ -431,7 +437,7 @@ let token_ends_type = (token: Token.t): bool =>
 
 /* Whether what follows a type is read as part of it: not after such a token. */
 let rec stays_type = (typ: Typ.t): bool =>
-  switch (typ.term) {
+  switch (Typ.written_term(typ)) {
   | Unknown(Hole(Invalid(token))) => !token_ends_type(token)
   | Unknown(Hole(MultiHole(pieces))) =>
     switch (List.last(pieces)) {
@@ -578,7 +584,7 @@ let rec sides = (piece: Any.t): sides => {
     | MultiHole(pieces) => hole_sides(Sort.Pat, p.annotation, pieces)
     }
   | Typ(t) =>
-    switch (t.term) {
+    switch (Typ.written_term(t)) {
     | Path(Literal(_) | Hidden(_) | This) => closed
     | Path(Call(_) | Instantiate(_)) => postfix(Precedence.type_dot)
     | Path(Narrow(_, t)) => before_type(Precedence.asc, t)
@@ -591,7 +597,7 @@ let rec sides = (piece: Any.t): sides => {
     | Arrow(_, t) => before_type(Precedence.type_arrow, t)
     | Sum([]) => closed // the atomic token Void
     | Sum(variants)
-        when ConstructorMap.has_leading_plus(~ids=t.annotation.ids, variants) =>
+        when ConstructorMap.has_leading_plus(~ids=Typ.ids(t), variants) =>
       prefix(Precedence.or_)
     | Sum(_) => infix(Precedence.type_plus)
     | TypTuple([]) => closed
@@ -614,7 +620,7 @@ let rec sides = (piece: Any.t): sides => {
     | List(_)
     | Sig(_) => closed
     | Unknown(Hole(MultiHole(pieces))) =>
-      hole_sides(Sort.Typ, t.annotation, pieces)
+      hole_sides(Sort.Typ, Grammar.written(t).annotation, pieces)
     }
   | TPat(tp) =>
     switch (tp.term) {
@@ -711,7 +717,7 @@ let external_precedence = (piece: Any.t): Precedence.t => {
 let rec holds_other_sort = (~in_binder=false, typ: Typ.t): bool => {
   incr(types_searched);
   let holds = holds_other_sort(~in_binder);
-  switch (typ.term) {
+  switch (Typ.written_term(typ)) {
   | Unknown(Hole(Invalid(token))) => in_binder && token_ends_type(token)
   | Unknown(Hole(MultiHole(pieces))) =>
     List.exists(
@@ -773,7 +779,7 @@ let rec holds_other_sort = (~in_binder=false, typ: Typ.t): bool => {
    is no better to read. Between delimiters, as in `[A + B]`, it is bare. So is a
    binder, but for whoever reads it not in a tuple: `((poly t -> t), Int)`. */
 let external_precedence_typ = (typ: Typ.t): Precedence.t =>
-  switch (typ.term) {
+  switch (Typ.written_term(typ)) {
   | _ when holds_other_sort(typ) => external_precedence(Typ(typ))
   | Sum([_, ..._]) => Precedence.mod_seq
   | Rec(_)
@@ -889,8 +895,9 @@ let paren_typ_at =
 /* The hole made of pieces that a type is, or that its last part is: the `a ; b`
    of `poly t -> a ; b`. */
 let rec last_pieces = (typ: Typ.t): option((IdTagged.IdTag.t, list(Any.t))) =>
-  switch (typ.term) {
-  | Unknown(Hole(MultiHole(pieces))) => Some((typ.annotation, pieces))
+  switch (Typ.written_term(typ)) {
+  | Unknown(Hole(MultiHole(pieces))) =>
+    Some((Grammar.written(typ).annotation, pieces))
   | Rec(_, t)
   | Poly(_, t)
   | TypAbs(_, t)
@@ -928,18 +935,26 @@ let enclose = (piece: Any.t): Any.t =>
 /* A type with parens around what would be items at the end of the hole that it
    ends in. In parens as a whole `1 = (Int  a.b)` would be a labeled tuple. */
 let rec paren_last_piece = (typ: Typ.t): Typ.t => {
-  let at = (term: Typ.term) => {
-    ...typ,
-    term,
-  };
-  switch (typ.term) {
+  let at = (term: Typ.term) =>
+    Grammar.typ({
+      ...Grammar.written(typ),
+      term,
+    });
+  switch (Typ.written_term(typ)) {
   | Unknown(Hole(MultiHole(pieces))) =>
     let close = (piece: Any.t) =>
       switch (piece) {
       | Exp({ term: MultiHole(inner), annotation })
-      | Typ({ term: Unknown(Hole(MultiHole(inner))), annotation })
           when reads_as_items(annotation, inner) =>
         enclose(piece)
+      | Typ(t) =>
+        switch (Grammar.written(t)) {
+        | { term: Unknown(Hole(MultiHole(inner))), annotation }
+            when reads_as_items(annotation, inner) =>
+          enclose(piece)
+        /* Only a multi-hole that reads as items needs this enclosure. */
+        | _ => piece
+        }
       /* any other piece ends no item, or not here */
       | _ => piece
       };
@@ -980,9 +995,13 @@ let rec has_type_piece = (piece: Any.t): bool =>
    that are types. Where no delimiter closes the type, they would be read as
    terms. */
 let rec is_cut_short = (typ: Typ.t): bool =>
-  switch (typ.term) {
+  switch (Typ.written_term(typ)) {
   | Unknown(Hole(MultiHole(pieces))) =>
-    operator_ends_type(~before_term=true, typ.annotation, pieces)
+    operator_ends_type(
+      ~before_term=true,
+      Grammar.written(typ).annotation,
+      pieces,
+    )
     && List.exists(List.drop(pieces, 1), ~f=has_type_piece)
     || List.exists(pieces, ~f=piece =>
          Option.exists(Any.is_typ(piece), ~f=is_cut_short)
@@ -1057,7 +1076,7 @@ let paren_typ_assoc_at =
    types, which would end it. */
 let paren_last_typ = (~parenthesization, t: Typ.t): Typ.t => {
   let ends_early =
-    switch (t.term) {
+    switch (Typ.written_term(t)) {
     | Unknown(Hole(MultiHole(_))) => true
     | _ => Equality.has_leading_plus(t)
     };
@@ -1250,11 +1269,17 @@ let paren_juxtaposed =
   let rec ends_at_plus = (piece: Any.t) =>
     switch (piece) {
     /* `Void`, the sum of nothing, has no `+`. */
-    | Typ({ term: Sum(variants), _ }) => !List.is_empty(variants)
-    | Typ({ term: Unknown(Hole(MultiHole(pieces))), _ }) =>
-      List.exists(pieces, ~f=ends_at_plus)
-    | Typ({ term: Rec(_, t) | Poly(_, t) | TypAbs(_, t), _ }) =>
-      ends_at_plus(Typ(t))
+    | Typ(ty) =>
+      switch (Typ.written_term(ty)) {
+      | Sum(variants) => !List.is_empty(variants)
+      | Unknown(Hole(MultiHole(pieces))) =>
+        List.exists(pieces, ~f=ends_at_plus)
+      | Rec(_, t)
+      | Poly(_, t)
+      | TypAbs(_, t) => ends_at_plus(Typ(t))
+      /* Other forms cannot expose a trailing plus here. */
+      | _ => false
+      }
     /* no other piece has a type's `+` outside parens */
     | _ => false
     };
@@ -1265,8 +1290,15 @@ let paren_juxtaposed =
        would be a term if the parentheses came off. */
     let loses_sort =
       switch (piece) {
-      | Typ({ term: Unknown(Hole(Invalid(token))), _ }) =>
-        Sort.equal(sort, Typ) && after_operator(i) && token_ends_type(token)
+      | Typ(ty) =>
+        switch (Typ.written_term(ty)) {
+        | Unknown(Hole(Invalid(token))) =>
+          Sort.equal(sort, Typ)
+          && after_operator(i)
+          && token_ends_type(token)
+        /* This ambiguity concerns invalid tokens that could parse as terms. */
+        | _ => false
+        }
       | _ => false
       };
     !(Sort.equal(sort, Exp) && ends_at_plus(piece))
@@ -2088,7 +2120,7 @@ and parenthesize_typ =
   let enclosed = (inner: Typ.t) =>
     already_paren || !should_auto_wrap_tuple || holds_other_sort(inner)
       ? inner : Parens(inner) |> Typ.fresh;
-  let (term, rewrap) = Typ.unwrap(typ);
+  let (term, rewrap) = Typ.unwrap_written(typ);
   switch (term) {
   // Indivisible forms dont' change
   | TypeMember(_)
@@ -2120,7 +2152,7 @@ and parenthesize_typ =
     let inner =
       Prod([
         Labeled(
-          IdTagged.IdTag.mk_internal(IdTagged.ids(typ)),
+          IdTagged.IdTag.mk_internal(Typ.ids(typ)),
           Label.temp(ExplicitNonlabel),
           parenthesize_typ(t) |> paren_typ_at(Precedence.comma),
         ),
@@ -2135,7 +2167,7 @@ and parenthesize_typ =
         Labeled(
           {
             ...eq,
-            ids: IdTagged.ids(typ),
+            ids: Typ.ids(typ),
           },
           parenthesize_label(~beside=Precedence.lab, l),
           parenthesize_typ(t) |> paren_typ_at(Precedence.comma),
@@ -2234,7 +2266,7 @@ and parenthesize_typ =
            ~parens=paren_typ_at(Precedence.type_arrow),
            Precedence.type_arrow,
          ),
-      switch (t2.term) {
+      switch (Typ.written_term(t2)) {
       /* Of `A -> B -> C`, only the C is asked whether it can end an arrow: the
          `B -> C` ends as it does, and has no other operator open. To ask each
          arrow of a chain would go through all that follow it. */
@@ -2329,7 +2361,7 @@ and parenthesize_typ =
      `?` it is, and not as the type it holds. A stranded prefix op is a
      multihole of the same shape, which has the op for a lexeme. */
   | Unknown(Hole(MultiHole([Typ(_)])))
-      when Option.is_none(op_lexeme(typ.annotation)) =>
+      when Option.is_none(op_lexeme(Grammar.written(typ).annotation)) =>
     Unknown(Internal) |> rewrap
   | Unknown(Hole(MultiHole(xs))) =>
     Unknown(
@@ -2345,7 +2377,7 @@ and parenthesize_typ =
           |> paren_juxtaposed(
                ~parenthesization,
                ~sort=Sort.Typ,
-               typ.annotation,
+               Grammar.written(typ).annotation,
              ),
         ),
       ),
@@ -2868,9 +2900,14 @@ and parenthesize_label =
                 None,
                 None,
                 Exp({ term: Parens(_), _ }) | Pat({ term: Parens(_), _ }) |
-                Typ({ term: Parens(_), _ }) |
                 TPat({ term: Parens(_), _ }),
               ) => kids
+            | (None, None, Typ(t)) =>
+              switch (Typ.written_term(t)) {
+              | Parens(_) => kids
+              /* A child without its own parentheses needs an enclosure here. */
+              | _ => [enclose(kid)]
+              }
             /* bare, a name would be the label, and a literal a broken one */
             | (None, None, _) => [enclose(kid)]
             /* A prefix such as `use T in` can take the next comma
@@ -4974,12 +5011,17 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
 }
 and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   let go = typ_to_pretty(~settings: Settings.t);
-  let wrap = wrap_with_secondary(~secondary=settings.secondary);
+  let wrap = (ty, seg) =>
+    wrap_with_secondary(
+      ~secondary=settings.secondary,
+      Grammar.written(ty),
+      seg,
+    );
   let (@) = concat_segment(~secondary=settings.secondary);
   /* The delimiter closing a type argument cannot join the next
      token in M@<A>.T or f@<A>(x). */
   let postfix = (t: Typ.t, left, right) =>
-    switch (t.term) {
+    switch (Typ.written_term(t)) {
     | Path(Instantiate(_)) => list_append(left, right)
     | _ => left @ right
     };
@@ -5027,7 +5069,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
         );
       }
     | BadEntry(x) => go(x);
-  switch (typ |> Typ.term_of) {
+  switch (typ |> Typ.written_term) {
   | Unknown(Hole(Invalid(s))) =>
     wrap(typ, invalid_to_pretty(typ |> Typ.rep_id, Sort.Typ, s))
   | Deferral =>
@@ -5037,7 +5079,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   | Unknown(Hole(EmptyHole)) =>
     wrap(
       typ,
-      switch (hole_lexeme(typ.annotation)) {
+      switch (hole_lexeme(Grammar.written(typ).annotation)) {
       | Some(tok) => text_to_pretty(typ |> Typ.rep_id, Sort.Typ, tok)
       | None =>
         if (settings.show_unknown_as_hole && !settings.hole_tiles) {
@@ -5057,7 +5099,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
         ~secondary=settings.secondary,
         Sort.Typ,
         typ |> Typ.rep_id,
-        typ.annotation,
+        Grammar.written(typ).annotation,
         pieces,
         segs,
       ),
@@ -5092,7 +5134,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
       t
       @ List.concat(
           List.map2_exn(
-            IdTagged.ids(typ) |> PadIds.pad_ids(PadIds.necessary_ids(typ)),
+            Typ.ids(typ) |> PadIds.pad_ids(PadIds.necessary_ids(typ)),
             ts,
             ~f=(id, t) =>
             [mk_form(Comma, id, [])] @ t
@@ -5105,7 +5147,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
       text_to_pretty(
         typ |> Typ.rep_id,
         Sort.Typ,
-        quoted_label_lexeme(~settings, typ.annotation, l),
+        quoted_label_lexeme(~settings, Grammar.written(typ).annotation, l),
       ),
     )
   | Path(Hidden({ name, _ })) =>
@@ -5121,7 +5163,12 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
       text_to_pretty(
         Typ.rep_id(typ),
         Sort.Typ,
-        atom_lexeme(~settings, ~as_literal=true, typ.annotation, a),
+        atom_lexeme(
+          ~settings,
+          ~as_literal=true,
+          Grammar.written(typ).annotation,
+          a,
+        ),
       ),
     )
   | Path(Instantiate(p, t)) =>
@@ -5135,7 +5182,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   | Path(Select(t, _, l))
   | ProdProjection(t, l) =>
     let form: Form.family =
-      switch (typ.term) {
+      switch (Typ.written_term(typ)) {
       | ProdProjection(_) => DoubleDot
       | _ => Dot
       };
@@ -5202,9 +5249,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
       t
       @ List.concat(
           List.map2_exn(
-            IdTagged.ids(typ) |> PadIds.pad_ids(List.length(ts)),
-            ts,
-            ~f=(id, t) =>
+            Typ.ids(typ) |> PadIds.pad_ids(List.length(ts)), ts, ~f=(id, t) =>
             [mk_form(Comma, id, [])] @ t
           ),
         ),
@@ -5221,7 +5266,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   | Sum([t, ...ts]) =>
     let n = PadIds.necessary_ids(typ);
     let has_leading =
-      ConstructorMap.has_leading_plus(~ids=IdTagged.ids(typ), [t, ...ts]);
+      ConstructorMap.has_leading_plus(~ids=Typ.ids(typ), [t, ...ts]);
     /* The entries after the first, each behind its plus. Not List.concat,
        which would put no space before a plus. */
     let plus_entries = (ids, ts) =>
@@ -5231,12 +5276,12 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     let+ t = go_constructor(t)
     and+ ts = ts |> List.map(~f=go_constructor) |> all;
     if (has_leading) {
-      let ids = IdTagged.ids(typ) |> PadIds.pad_ids(n);
+      let ids = Typ.ids(typ) |> PadIds.pad_ids(n);
       let id = List.hd_exn(ids);
       let ids = List.tl_exn(ids);
       wrap(typ, [mk_form(SumSingle, id, [])] @ t @ plus_entries(ids, ts));
     } else {
-      let ids = IdTagged.ids(typ) |> PadIds.pad_ids(n - 1);
+      let ids = Typ.ids(typ) |> PadIds.pad_ids(n - 1);
       wrap(typ, t @ plus_entries(ids, ts));
     };
   | Sig(s) when List.is_empty(Sig.items(s)) =>
@@ -5247,8 +5292,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     )
   | Sig(s) =>
     /* Non-empty sig: { let x : Int; type T = Bool; ... } */
-    let ids =
-      IdTagged.ids(typ) |> PadIds.pad_ids(PadIds.necessary_ids(typ));
+    let ids = Typ.ids(typ) |> PadIds.pad_ids(PadIds.necessary_ids(typ));
     let id = List.hd_exn(ids);
     let ids = List.tl_exn(ids);
     let+ items_pretty =
@@ -5738,7 +5782,7 @@ let iter_annotations =
       ~f_exp=f,
       ~f_pat=f,
       /* A list or cast holds a whole type, one object at many of them. */
-      ~f_typ=TypWalk.once_in_term(f),
+      ~f_typ=TypWalk.once_in_term(Grammar.map_written(f)),
       ~f_tpat=f,
       ~f_rul=f,
       ~f_mod=f,
@@ -7032,8 +7076,9 @@ let rec complete_data = (~settings: Settings.t, e: Exp.t) => {
     | Constructor(c, None) => Token.is_ctr(c)
     | Ap(Forward, f, x) => complete_data(f) && complete_data(x)
     | Parens(x) => complete_data(x)
-    | ListLit((xs, { term: Unknown(_), annotation })) =>
-      List.is_empty(annotation.incomplete)
+    | ListLit((xs, ty)) =>
+      Typ.written_unknown(ty)
+      && List.is_empty(Grammar.written(ty).annotation.incomplete)
       && List.for_all(xs, ~f=complete_data)
     | Tuple(xs) =>
       List.for_all(

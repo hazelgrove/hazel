@@ -253,7 +253,7 @@ let orders =
                arg,
              );
         let { ana, ctx, _ }: Info.exp = hole_in(fst(statics(src)));
-        switch (Typ.term_of(ana)) {
+        switch (Typ.written_term(ana)) {
         | Arrow(nest, other) =>
           let before = TypWalk.work^;
           let met = Option.is_some(Typ.meet(ctx, nest, other));
@@ -322,7 +322,7 @@ let doubled_names =
               ),
             ),
           );
-        switch (Typ.term_of(ana)) {
+        switch (Typ.written_term(ana)) {
         | Arrow(a, b) =>
           let met = Typ.meet(ctx, a, b) |> Option.value_exn;
           let count = ref(0);
@@ -787,9 +787,9 @@ let cut_together =
    parts, and not for the arguments of an application together: `P(…, …)`. Goes
    no further through [whole] than [cut] does. */
 let rec is_whole_down_to_cuts = (cut: Typ.t, whole: Typ.t): bool =>
-  switch (Typ.term_of(cut)) {
+  switch (Typ.written_term(cut)) {
   | Var(name) when TyVar.equal(name, Typ.cut_mark) =>
-    switch (Typ.term_of(whole)) {
+    switch (Typ.written_term(whole)) {
     | TypTuple(_) => false
     /* Any other form is a type. */
     | _ => !List.is_empty(TypWalk.parts(whole))
@@ -983,7 +983,7 @@ let walks = [
       };
       let ty = Typ.fresh(Unknown(Hole(MultiHole([Hyp(name)]))));
       let name_in = (ty: Typ.t) =>
-        switch (ty.term) {
+        switch (Typ.written_term(ty)) {
         | Unknown(Hole(MultiHole([Hyp(h)]))) => h
         | _ => fail("lost the type hole")
         };

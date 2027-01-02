@@ -35,7 +35,8 @@ type said =
 let unknown: Typ.t = Unknown(Internal) |> Typ.temp;
 let temp = Typ.temp;
 
-let head = (ty: Typ.t): Typ.term => Typ.term_of(Typ.head(Ctx.empty, ty));
+let head = (ty: Typ.t): Typ.term =>
+  Typ.written_term(Typ.head(Ctx.empty, ty));
 
 /* A definition that depends on a hidden sibling can be checked
    against this module's choice of representation. References to an
@@ -53,7 +54,7 @@ let published = ty =>
   Typ.map_term(
     ~f_typ=
       TypWalk.once((continue, t) =>
-        switch (t.term) {
+        switch (Typ.written_term(t)) {
         | Sig(Closed(s)) =>
           let items =
             Sig.realize(ClosedSig.items(s), ~by=(_, _) => Some(unknown));
@@ -69,14 +70,14 @@ let published = ty =>
    its type. Use the closed unlabeled entry of an elaborated tuple.
    Opening it instead would disagree with a closed parameter field
    such as _=b when unfolding a recursive application at b = ?. */
-let as_written = (~of_type=Typ.is_unknown, t) => {
+let as_written = (~of_type=Typ.written_unknown, t) => {
   let field = entry => {
     let ty = Typ.strip_wrappers(TupleEntry.value(entry));
     of_type(ty) && Option.is_none(TupleEntry.known_label_name(entry))
       ? TupleEntry.close_type_if(true, Grammar.Unlabeled(ty)) : entry;
   };
   let f_typ = (continue, t: Typ.t) =>
-    switch (t.term) {
+    switch (Typ.written_term(t)) {
     | Prod(es) => continue(Typ.temp(Prod(List.map(es, ~f=field))))
     | _ => continue(t)
     };
@@ -88,12 +89,14 @@ let as_written = (~of_type=Typ.is_unknown, t) => {
    but not in the definition. */
 let has_open_parameter: Typ.t => bool =
   Typ.somewhere(t =>
-    switch (t.term) {
+    switch (Typ.written_term(t)) {
     | TypAbs(tp, body) =>
       let is_open = entry =>
         Option.is_none(TupleEntry.known_label_name(entry))
         && (
-          switch (Typ.term_of(Typ.strip_wrappers(TupleEntry.value(entry)))) {
+          switch (
+            Typ.written_term(Typ.strip_wrappers(TupleEntry.value(entry)))
+          ) {
           | Var(x) => List.mem(TPat.tyvars_of(tp), x, ~equal=TyVar.equal)
           /* Only at a parameter is another type put in its place. */
           | _ => false
@@ -101,7 +104,7 @@ let has_open_parameter: Typ.t => bool =
         );
       Typ.somewhere(
         t =>
-          switch (t.term) {
+          switch (Typ.written_term(t)) {
           | Prod(es) => List.exists(es, ~f=is_open)
           /* No other form has entries. */
           | _ => false
@@ -450,7 +453,7 @@ let returned = (exports, outside, ty) => {
     let leaves = name => Ctx.TyVarMap.mem(siblings, name) && local(name);
     let reveal =
       TypWalk.once((go, t) =>
-        switch (t.term) {
+        switch (Typ.written_term(t)) {
         | Unknown(Erased(path))
             when Option.exists(Typ.long_path_root(path), ~f=leaves) => path
         | _ => go(t)
@@ -799,7 +802,7 @@ let rec type_of =
         | _ => None
         };
       switch (arrow) {
-      | None => Typ.is_unknown(fn_ty) ? Some(unknown) : None
+      | None => Typ.written_unknown(fn_ty) ? Some(unknown) : None
       | Some((ty_in, out)) =>
         switch (MatchedTyp.args(Ctx.empty, ty_in, List.length(args))) {
         | Error(_) => indet
@@ -969,14 +972,15 @@ let rec type_of =
       switch (
         List.find_map(last, ~f=(m: Sig.member) =>
           switch (m) {
-          | TypeManifest(
-              _,
-              {
-                term: Unknown(Erased({ term: Sig(Closed(_)), _ } as view)),
-                _,
-              },
-            ) =>
-            Some(view)
+          | TypeManifest(_, ty) =>
+            switch (Typ.written_term(ty)) {
+            | Unknown(Erased(view)) =>
+              switch (Typ.written_term(view)) {
+              | Sig(Closed(_)) => Some(view)
+              | _ => None
+              }
+            | _ => None
+            }
           | _ => None
           }
         )
@@ -1049,7 +1053,7 @@ let at_evaluation = (info, ctx, ty) => {
     : Typ.map_term(
         ~f_typ=
           TypWalk.once((go, t) =>
-            switch (t.term) {
+            switch (Typ.written_term(t)) {
             | Path(Select(_, TypeStep, _))
             | TypParamAp(_)
                 when
@@ -1165,19 +1169,13 @@ let rec ill_held = (v: Exp.t): option(string) => {
              && is_of(value(v), value(ty))
            )
          )
-    | (Constructor(_, Some(Some(own))), _)
-    | (
-        Ap(
-          _,
-          {
-            term: Constructor(_, Some(Some({ term: Arrow(_, own), _ }))),
-            _,
-          },
-          _,
-        ),
-        _,
-      ) =>
+    | (Constructor(_, Some(Some(own))), _) =>
       Typ.is_consistent(Ctx.empty, own, ty)
+    | (Ap(_, { term: Constructor(_, Some(Some(schema))), _ }, _), _) =>
+      switch (Typ.written_term(schema)) {
+      | Arrow(_, own) => Typ.is_consistent(Ctx.empty, own, ty)
+      | _ => true
+      }
     | (Atom(_) | ListLit(_) | Tuple(_), _) => false
     /* A function, which looks at its argument itself, or no value. */
     | _ => true

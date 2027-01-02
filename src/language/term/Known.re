@@ -19,9 +19,9 @@ let at = (path: typ): t => {
   parts: Nothing,
 };
 
-let hole = at(IdTagged.fresh(Unknown(Internal): typ_term(_)));
+let hole = at(IdTagged.FreshGrammar.Typ.unknown(Internal));
 let is_a_hole = (path: typ) =>
-  switch (path.term) {
+  switch (Grammar.written(path).term) {
   | Unknown(_) => true
   /* Any other path names a thing. */
   | _ => false

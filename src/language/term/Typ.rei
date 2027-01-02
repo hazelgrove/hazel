@@ -43,13 +43,8 @@ include (module type of {
   include TermBase.Typ;
 });
 
-let term_of: t => term;
-
 /* The name of a single token, including a built-in type spelling. */
 let name_token: term => option(TyVar.t);
-
-let unwrap: t => (term, term => t);
-
 /* Walk the value occurrences of a type. In addition to expressions a
    written module path has a value for its root. An earlier signature
    member can bind a root. Resolved names are already bound by site. */
@@ -62,10 +57,6 @@ let map_values:
     t
   ) =>
   t;
-
-let rep_id: t => Id.t;
-
-let fresh: term => t;
 
 let fresh_atom: Atom.cls => t;
 
@@ -95,18 +86,18 @@ let cls_of_term: Grammar.typ_term('a) => cls;
 
 let show_cls: cls => string;
 
-/* A function type; with [under_polys], also one that `poly`s are around. */
-let is_arrow: (~under_polys: bool=?, t) => bool;
+/* The shape of a constructor schema built by statics. */
+let written_arrow: t => bool;
 
 let has_fun: t => bool;
 
-let is_sig: t => bool;
+let written_sig: t => bool;
 
 /* Whether a signature that is not closed yet is anywhere in the type
    (TypeDecl.close). */
 let has_open_sig: t => bool;
 
-let is_void: t => bool;
+let written_void: t => bool;
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type source = {
@@ -126,10 +117,8 @@ let strip_wrappers: t => t;
 /* What a product entry says about its label (TupleEntry.claim) */
 let label_claim: TupleEntry.t(t) => TupleEntry.claim;
 
-/* TupleEntry.close_type_if and map_types: an entry that takes no label still
-   takes none, whatever its type becomes. */
+/* Close an entry conditionally, preserving an explicit nonlabel. */
 let closed_if: (bool, TupleEntry.t(t)) => TupleEntry.t(t);
-let map_entries: (t => t, list(TupleEntry.t(t))) => list(TupleEntry.t(t));
 let is_closed: TupleEntry.t(t) => bool;
 
 /* Whether two product entries' labels agree, or may once their label holes
@@ -162,13 +151,13 @@ let is_open_entry: TupleEntry.t(t) => bool;
 
 /* What a type in weak head normal form says about its values being tuples:
    their entries, or that they may yet be tuples, or that none is one as the
-   type stands. A recursive type has to be unrolled first
-   (MatchedTyp.head). */
+   type stands. [tuple_type] unfolds definitions, including recursive ones.
+   [written_tuple] inspects only the form supplied by its caller. */
 type tuple_type =
   | Entries(list(TupleEntry.t(t)))
   | MayBeTuple
   | NoTuple;
-let tuple_type: t => tuple_type;
+let written_tuple: t => tuple_type;
 
 /* What the entry says about the label its values already have. The value of
    an open entry may have any label or none, so that is as unknown as a label
@@ -212,7 +201,7 @@ let hole_signatures_to_unknown: t => t;
 
 /* `{ ? }`, the type of a module of which nothing is known. */
 let any_module: t;
-let is_any_module: t => bool;
+let written_any_module: t => bool;
 
 /* Whether a signature other than `{ ? }` is in it. */
 let knows_a_module: t => bool;
@@ -445,7 +434,15 @@ let hides_members: (~by_a_hole: bool=?, Ctx.t, t) => bool;
 /* Whether the labels around a value of this type come to an end: they do not in
    `type R = (x=R)`. */
 let labels_end: (Ctx.t, t) => bool;
-/* Whether it is the type of a function, or can be, also below `poly`s. */
+/* Follow `poly` bodies and report an arrow, an unknown, or None for neither. */
+let function_form:
+  (Ctx.t, t) =>
+  option(
+    [
+      | `Arrow
+      | `Unknown
+    ],
+  );
 let is_function: (Ctx.t, t) => bool;
 /* Whether it leads to a definition that calls itself at more and more, as
    `type P(a) = (a, [P((a, a))])` does, so that there is no end of types in it. */
@@ -613,6 +610,34 @@ let product_extension:
    error where it is written. A type variable, an abstract type `P.T` and a
    reference to a member of the signature around ([TypeMember]) are heads. */
 let head: (Ctx.t, t) => t;
+
+/* A parameter and a hidden member can themselves take type arguments.
+   Only these rigid heads retain the groups of arguments. A hidden type
+   carries its path (P.T), or its reference inside a closed signature.
+   TypTuple groups arguments of a single application, distinct from a
+   product supplied as one argument. Definition unfolds rec on the way to a head. */
+module View: {
+  type nonrec t =
+    | Unknown(TermBase.type_provenance)
+    | Atom(Atom.cls)
+    | DrvQuoteTy(DrvSort.t)
+    | Label(string)
+    | List(t)
+    | Arrow(t, t)
+    | Prod(list(TupleEntry.t(t)))
+    | Sum(ConstructorMap.ordered(t))
+    | TypAbs(TPat.t, t)
+    | Poly(TPat.t, t)
+    | Sig(TermBase.signature)
+    | TypTuple(list(t))
+    | Variable(TyVar.t, list(t))
+    | Hidden(t, list(t));
+};
+let view: (Ctx.t, t) => View.t;
+let is_unknown: (Ctx.t, t) => bool;
+let is_arrow: (Ctx.t, t) => bool;
+let tuple_type: (Ctx.t, t) => tuple_type;
+
 /* The last call of a definition on the way to the head, `Option(Int)` for a type
    `type T = Option(Int)`: what it is called, by which constructors are looked
    up. The head if there is none. */
@@ -640,7 +665,6 @@ let operands_of_variable: (Ctx.t, TyVar.t, t) => (list(list(t)), t);
 /* How many normal forms this scope keeps by name or by hash, in tables that let go
    of nothing. For the test that they do not grow with each type that comes by. */
 let forms_held: Ctx.t => int;
-
 /* The members of a closed signature, each read on its own: a reference to a
    sibling (`this.T`, `this.I.T`) is replaced by the member's definition or,
    given the module path [self] the signature is read through, by the member of
@@ -729,10 +753,6 @@ let is_module: (Ctx.t, t) => bool;
 /* The definition of the type member the path [ty] names (`M.T`), as its
    signature gives it, read on its own. None if it is no path to one. */
 let member_definition: (Ctx.t, t) => option(t);
-
-/* What the path [ty] denotes: the definition of the type member it names, or,
-   for a path into a tuple type or to nothing, its head, unknown for nothing. */
-let path_definition: (Ctx.t, t) => t;
 
 /* RULE. [ty] written out: by its head, with its parts written out, unless a call
    comes back to itself ([folded]). Then it stays that call, with its
@@ -883,7 +903,6 @@ let guarded_payload: (Ctx.t, t, t) => option(t);
 let hash_for_cast: t => option(TypHash.t);
 
 /* Each `?` that asks for synthesis made one that is not known */
-let has_synswitch: t => bool;
 let synswitch_to_internal: t => t;
 
 /* Fill synthesis requests from corresponding parts of the second type.
@@ -930,7 +949,7 @@ let get_sum_constructors: (Ctx.t, t) => option(sum_map);
 let is_syn: t => bool;
 /* Exactly Unknown(SynSwitch), without is_syn's look-through. */
 let is_syn_switch: t => bool;
-let is_unknown: t => bool;
+let written_unknown: t => bool;
 /* TypWalk.somewhere */
 let somewhere: (~in_names: bool=?, t => bool, t) => bool;
 
@@ -959,11 +978,7 @@ let pretty_print_short: t => string;
    argument is written in its own parentheses: `T((a, b))`. */
 let tuple_elements: t => option(list(TupleEntry.t(t)));
 
-/* A labeled argument `a=Int` of `T(a=Int, b)` is the tuple of one label that
-   it is in `T(a=Int)`: [arg_of_entry] makes it one, and [entry_of_arg] gives
-   the entry back, for the places that list entries. The same goes for `_=Int`,
-   which is the tuple of one entry that `(_=Int)` is. */
-let arg_of_entry: TupleEntry.t(t) => t;
+/* Recover the labeled entry from a single-entry tuple argument. */
 let entry_of_arg: t => TupleEntry.t(t);
 
 /* The ids of the nodes of [ty'] that [ty] does not account for -- what has

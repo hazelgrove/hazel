@@ -1540,7 +1540,7 @@ let vars_in = (ty: Typ.t) => {
     Typ.map_term(
       ~f_typ=
         (continue, t) =>
-          switch (t.term) {
+          switch (Typ.written_term(t)) {
           | Var(x) =>
             note(Typ.rep_id(t), x);
             t;
@@ -1548,7 +1548,7 @@ let vars_in = (ty: Typ.t) => {
              binder cannot bind it, even with the same spelling. */
           | Path(Select(left, _, _)) =>
             let root = Typ.strip_wrappers(left);
-            switch (root.term) {
+            switch (Typ.written_term(root)) {
             | Var(x) =>
               note(~as_root=true, Typ.rep_id(root), x);
               t;
@@ -1667,7 +1667,7 @@ let places =
     : Id.Map.t((Id.t, string)) => {
   let of_inserted = (ctx, ana, tp, body) => {
     let quantified =
-      switch (MatchedTyp.head(ctx, ana).term) {
+      switch (Typ.written_term(MatchedTyp.head(ctx, ana))) {
       | Poly(tp, ty) => List.map(TPat.binders_of(tp), ~f=b => (b, ty))
       /* Any other type has no variable for the `typfun`. */
       | _ => []

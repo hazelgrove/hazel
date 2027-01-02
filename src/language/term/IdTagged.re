@@ -411,23 +411,28 @@ let checked_selection = (x: t('a)): t('a) =>
     };
   };
 
-let names = (x: t('a)): IdTag.names => x.annotation.called;
-let called = (x: t('a)): list(IdTag.called) =>
+let names = (x: Grammar.typ_t(IdTag.t)): IdTag.names =>
+  Grammar.written(x).annotation.called;
+let called = (x: Grammar.typ_t(IdTag.t)): list(IdTag.called) =>
   switch (names(x)) {
   | Names(names) => names
   | Disagree(_) => []
   };
-let with_names = (called: IdTag.names, x: t('a)): t('a) => {
+let with_names =
+    (called: IdTag.names, x: Grammar.typ_t(IdTag.t)): Grammar.typ_t(IdTag.t) => {
   incr(built);
-  {
+  let x = Grammar.written(x);
+  Grammar.typ({
     ...x,
     annotation: {
       ...x.annotation,
       called,
     },
-  };
+  });
 };
-let with_called = (names: list(IdTag.called)): (t('a) => t('a)) =>
+let with_called =
+    (names: list(IdTag.called))
+    : (Grammar.typ_t(IdTag.t) => Grammar.typ_t(IdTag.t)) =>
   with_names(Names(names));
 
 type annotation_entry = IdTag.annotation_entry;

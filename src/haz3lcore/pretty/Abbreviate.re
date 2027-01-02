@@ -268,21 +268,25 @@ let guard = limit => {
    the regular walk so binders, variant names and pieces count too. */
 let rec check_syntax = (check, node: Any.t) => {
   check();
+  let simple = ty =>
+    switch (Typ.written_term(ty)) {
+    | List(_)
+    | Arrow(_)
+    | TypTuple(_)
+    | TypParamAp(_)
+    | ProdExtension(_)
+    | Parens(_)
+    | Projector(_)
+    | Atom(_)
+    | Label(_)
+    | Deferral
+    | DrvQuoteTy(_)
+    | Var(_) => true
+    /* Other forms need the full syntax walk to count binders, labels and pieces. */
+    | _ => false
+    };
   switch (node) {
-  | Typ(
-      {
-        term:
-          List(_) | Arrow(_) | TypTuple(_) | TypParamAp(_) | ProdExtension(_) |
-          Parens(_) |
-          Projector(_) |
-          Atom(_) |
-          Label(_) |
-          Deferral |
-          DrvQuoteTy(_) |
-          Var(_),
-        _,
-      } as t,
-    ) =>
+  | Typ(t) when simple(t) =>
     List.iter(TypWalk.parts(t), ~f=t => check_syntax(check, Typ(t)))
   | _ =>
     ignore(
@@ -467,48 +471,63 @@ let sequence = (limit, node: Any.t): option(sequence) => {
         }),
       s => Unlabeled(p(s)),
     )
-  | Typ({ term: Prod(xs), annotation }) =>
-    make(
-      ~least=1,
-      xs,
-      ys =>
-        Typ({
-          term: Prod(ys),
-          annotation: ann(annotation),
-        }),
-      s => Unlabeled(t(s)),
-    )
-  | Typ({ term: TypTuple(xs), annotation }) =>
-    make(
-      ~least=1,
-      xs,
-      ys =>
-        Typ({
-          term: TypTuple(ys),
-          annotation: ann(annotation),
-        }),
-      t,
-    )
-  | Typ({ term: Sum(xs), annotation }) =>
-    make(
-      xs,
-      ys =>
-        Typ({
-          term: Sum(ys),
-          annotation: ann(annotation),
-        }),
-      s => ConstructorMap.Variant(s, ConstructorMap.empty_variant_ann, None),
-    )
-  | Typ({ term: Sig(sig_), annotation }) =>
-    make(
-      Sig.items(sig_),
-      ys =>
-        Typ({
-          term: Sig(Open(ys)),
-          annotation: ann(annotation),
-        }),
-      s => IdTagged.fresh(Invalid(s): Sig.term),
-    )
+  | Typ(ty) =>
+    let annotation = Grammar.written(ty).annotation;
+    switch (Typ.written_term(ty)) {
+    | Prod(xs) =>
+      make(
+        ~least=1,
+        xs,
+        ys =>
+          Typ(
+            Grammar.typ({
+              term: Prod(ys),
+              annotation: ann(annotation),
+            }),
+          ),
+        s => Unlabeled(t(s)),
+      )
+    | TypTuple(xs) =>
+      make(
+        ~least=1,
+        xs,
+        ys =>
+          Typ(
+            Grammar.typ({
+              term: TypTuple(ys),
+              annotation: ann(annotation),
+            }),
+          ),
+        t,
+      )
+    | Sum(xs) =>
+      make(
+        xs,
+        ys =>
+          Typ(
+            Grammar.typ({
+              term: Sum(ys),
+              annotation: ann(annotation),
+            }),
+          ),
+        s =>
+          ConstructorMap.Variant(s, ConstructorMap.empty_variant_ann, None),
+      )
+    | Sig(sig_) =>
+      make(
+        Sig.items(sig_),
+        ys =>
+          Typ(
+            Grammar.typ({
+              term: Sig(Open(ys)),
+              annotation: ann(annotation),
+            }),
+          ),
+        s => IdTagged.fresh(Invalid(s): Sig.term),
+      )
+    /* Only the collections above can be shortened by omitting entries. */
+    | _ => None
+    };
   | Exp({ term: Module(xs), annotation }) =>
     make(
       xs,
@@ -661,8 +680,13 @@ let token = (node: Any.t): option((string, int => Any.t)) => {
   | Exp({ term: Undefined, _ }) => cut(exp, Token.undefined)
   | Pat({ term: Var(s) | Constructor(s, _) | LabelLit(s), _ }) =>
     cut(pat, s)
-  | Typ({ term: Var(x), _ }) => cut(typ, TyVar.written(x))
-  | Typ({ term: Label(s), _ }) => cut(typ, s)
+  | Typ(ty) =>
+    switch (Typ.written_term(ty)) {
+    | Var(x) => cut(typ, TyVar.written(x))
+    | Label(s) => cut(typ, s)
+    /* Only names and labels supply a single string to truncate. */
+    | _ => None
+    }
   | TPat({ term: Var(x), _ }) =>
     cut(
       s => TPat(TPat.fresh(Var(TyVar.of_written(s)))),
@@ -829,26 +853,18 @@ let group = (~cleanup, ~first, ~enclosed, room, budget, width, node, offer) => {
     };
   };
 
-  switch (sequence(room, node), first, node) {
+  switch (sequence(room, node), first, Any.is_module_or_sig(node)) {
   | (None, _, _)
   /* A single declaration has no following items to elide. Its name
      and body can take the remaining space like any other slots. */
-  | (
-      Some({ count: 1, _ }),
-      _,
-      Exp({ term: Module(_), _ }) | Typ({ term: Sig(_), _ }),
-    ) => (
+  | (Some({ count: 1, _ }), _, true) => (
       false,
       trial(~complete=true, node),
     )
   /* A run of declarations keeps a prefix of whole items. Opening
      individual slots would produce a row of identical ellipses, or a
      declaration with just its type missing. */
-  | (
-      Some({ count, build, _ }),
-      _,
-      Exp({ term: Module(_), _ }) | Typ({ term: Sig(_), _ }),
-    ) =>
+  | (Some({ count, build, _ }), _, true) =>
     if (count == 0
         || !
              batch(~cleanup, room, budget, width, offer, count, n =>
@@ -1105,9 +1121,17 @@ let shorten = (~show_implicit_quantifiers=true, ~render, available, root) => {
                   switch (slot.shown) {
                   /* Leave an opened field to its own pending retries. */
                   | Exp({ term: ListLit(_) | Tuple(_) | Module(_), _ })
-                  | Pat({ term: ListLit(_) | Tuple(_), _ })
-                  | Typ({ term: Prod(_) | TypTuple(_) | Sum(_) | Sig(_), _ }) =>
+                  | Pat({ term: ListLit(_) | Tuple(_), _ }) =>
                     phys_equal(pending, cut_short^)
+                  | Typ(ty) =>
+                    switch (Typ.written_term(ty)) {
+                    | Prod(_)
+                    | TypTuple(_)
+                    | Sum(_)
+                    | Sig(_) => phys_equal(pending, cut_short^)
+                    /* Without a collection to reopen, retry only a token. */
+                    | _ => Option.is_some(token(slot.shown))
+                    }
                   | x => Option.is_some(token(x))
                   };
                 if (budget < limit && retry) {

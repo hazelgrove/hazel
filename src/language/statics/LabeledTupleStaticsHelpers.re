@@ -50,7 +50,7 @@ let check_label =
 /* The known labels of the product [ana], if it is one, and how many of
    its entries are open (Typ.is_open_entry) */
 let product_labels = (ctx: Ctx.t, ana: Typ.t): option((list(string), int)) =>
-  switch (MatchedTyp.head(ctx, ana).term) {
+  switch (Typ.view(ctx, ana)) {
   | Prod(ts) =>
     let names =
       List.filter_map(
@@ -62,23 +62,15 @@ let product_labels = (ctx: Ctx.t, ana: Typ.t): option((list(string), int)) =>
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
-  | Var(_)
+  | TypTuple(_)
+  | Variable(_)
   | List(_)
   | Arrow(_)
   | Sum(_)
   | TypAbs(_)
-  | TypParamAp(_)
-  | TypTuple(_)
-  | Deferral
   | Label(_)
-  | Parens(_)
-  | Projector(_)
-  | Rec(_)
   | Poly(_)
-  | Path(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | TypeMember(_)
+  | Hidden(_)
   | Sig(_) => None
   };
 
@@ -133,7 +125,7 @@ let asks_for_labels = (ctx: Ctx.t, ana: Typ.t): bool => {
       let (ctx, _, body) = Typ.under_binder(ctx, tpat, body);
       go_in(ctx, body);
     };
-    switch (Typ.head(ctx, ty).term) {
+    switch (Typ.view(ctx, ty)) {
     | Prod(entries) =>
       List.exists(entries, ~f=entry =>
         !Typ.is_open_entry(entry) || go(TupleEntry.value(entry))
@@ -151,24 +143,17 @@ let asks_for_labels = (ctx: Ctx.t, ana: Typ.t): bool => {
           | Variant(_, _, None)
           | BadEntry(_) => false,
       )
-    /* Of a type variable, or of an abstract type */
-    | TypParamAp(_, arg) => List.exists(TypDeferral.slots(arg), ~f=go)
+    | TypTuple(args) => List.exists(args, ~f=go)
+    | Variable(_, args)
+    | Hidden(_, args) =>
+      Option.exists(List.last(args), ~f=arg =>
+        List.exists(TypDeferral.slots(arg), ~f=go)
+      )
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
-    | Var(_)
     | Label(_)
-    | Path(_)
-    | TypeMember(_)
-    | Sig(_)
-    /* These are no heads. */
-    | Rec(_)
-    | ProdProjection(_)
-    | TypTuple(_)
-    | Parens(_)
-    | Projector(_)
-    | Deferral
-    | ProdExtension(_) => false
+    | Sig(_) => false
     };
   };
   go_in(ctx, ana);
@@ -177,31 +162,22 @@ let asks_for_labels = (ctx: Ctx.t, ana: Typ.t): bool => {
 /* Whether no tuple is of type `ty`. A type not known yet may still turn out
    to be a tuple type. */
 let is_no_tuple = (ctx: Ctx.t, ty: Typ.t): bool => {
-  let head = MatchedTyp.head(ctx, ty);
-  switch (head.term) {
+  switch (Typ.view(ctx, ty)) {
   | Atom(_)
   | DrvQuoteTy(_)
-  | Var(_)
+  | TypTuple(_)
+  | Variable(_)
   | List(_)
   | Arrow(_)
   | Sum(_)
   | TypAbs(_)
-  | TypTuple(_)
-  | Deferral
   | Label(_)
   | Poly(_)
   | Sig(_) => true
-  /* An application that is still one is of a type variable. */
-  | TypParamAp(_) => true
+  | Hidden(_, [_, ..._]) => true
   | Prod(_)
   | Unknown(_)
-  | Parens(_)
-  | Projector(_)
-  | Rec(_)
-  | Path(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | TypeMember(_) => false
+  | Hidden(_, []) => false
   };
 };
 
@@ -209,30 +185,22 @@ let is_no_tuple = (ctx: Ctx.t, ty: Typ.t): bool => {
    entry's label: the field of a tuple type of one field, or [ana] itself
    where no tuple is expected, as (1) is just 1. */
 let sole_value_type = (ctx: Ctx.t, ana: Typ.t): option(Typ.t) =>
-  switch (MatchedTyp.head(ctx, ana).term) {
+  switch (Typ.view(ctx, ana)) {
   | Prod([field]) => Some(TupleEntry.value(field))
   | Prod([])
   | Prod([_, _, ..._]) => None
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
-  | Var(_)
+  | TypTuple(_)
+  | Variable(_)
   | List(_)
   | Arrow(_)
   | Sum(_)
   | TypAbs(_)
-  | TypParamAp(_)
-  | TypTuple(_)
-  | Deferral
   | Label(_)
-  | Parens(_)
-  | Projector(_)
-  | Rec(_)
   | Poly(_)
-  | Path(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | TypeMember(_)
+  | Hidden(_)
   | Sig(_) => is_no_tuple(ctx, ana) ? Some(ana) : None
   };
 
@@ -243,7 +211,7 @@ let sole_value_type = (ctx: Ctx.t, ana: Typ.t): option(Typ.t) =>
 let sole_labeled_field =
     (ctx: Ctx.t, ana: Typ.t)
     : option((TupleEntry.t(Typ.t), LabeledTuple.label, Typ.t)) =>
-  switch (Typ.tuple_type(MatchedTyp.head(ctx, ana))) {
+  switch (Typ.tuple_type(ctx, ana)) {
   | Entries([entry]) =>
     Typ.match_tup_label(entry)
     |> Option.filter(~f=((_, ty)) => Typ.labels_end(ctx, ty))
@@ -542,7 +510,7 @@ let rec labels_missing_around =
     |> Option.map(~f=((labels, ty)) => ([label, ...labels], ty))
   | None =>
     let may_be_read =
-      switch (Typ.tuple_type(MatchedTyp.head(ctx, ana)), entries) {
+      switch (Typ.tuple_type(ctx, ana), entries) {
       | (NoTuple, _) => false
       | (MayBeTuple, _) => true
       | (Entries(fields), [_]) => List.exists(fields, ~f=is_only_entry_for)
@@ -593,7 +561,7 @@ let shape_mismatch_message =
     (~written_size=?, ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t)
     : option(list(Message.part)) => {
   let labels = (ty: Typ.t) =>
-    switch (MatchedTyp.head(ctx, ty).term) {
+    switch (Typ.view(ctx, ty)) {
     | Prod([_, ..._] as tys) =>
       Some((
         List.map(tys, ~f=t => Typ.match_tup_label(t) |> Option.map(~f=fst)),
@@ -603,24 +571,16 @@ let shape_mismatch_message =
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
-    | Var(_)
+    | TypTuple(_)
+    | Variable(_)
     | List(_)
     | Arrow(_)
     | Sum(_)
-    | Deferral
     | Label(_)
-    | Parens(_)
-    | Projector(_)
-    | Rec(_)
     | Poly(_)
-    | Path(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
     | TypAbs(_)
-    | TypParamAp(_)
-    | TypTuple(_)
     | Sig(_)
-    | TypeMember(_) => None
+    | Hidden(_) => None
     };
   switch (labels(ana), labels(syn)) {
   | (Some((expected, ana_has_hole)), Some((actual, syn_has_hole))) =>
@@ -671,7 +631,7 @@ let labels_in = (ty: Typ.t): list(LabeledTuple.label) => {
   let names = ref([]);
   TypWalk.each(
     ty =>
-      switch (Typ.term_of(ty)) {
+      switch (Typ.written_term(ty)) {
       | Prod(entries) =>
         List.iter(entries, ~f=entry =>
           switch (TupleEntry.known_label_name(entry)) {
@@ -758,30 +718,22 @@ let repeats_explain_misfit =
     (ctx: Ctx.t, ~ana: Typ.t, ~written: int, ~distinct: int): bool =>
   distinct < written
   && (
-    switch (MatchedTyp.head(ctx, ana).term) {
+    switch (Typ.view(ctx, ana)) {
     | Prod(tys) =>
       let expected = List.length(tys);
       distinct <= expected && expected <= written;
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
-    | Var(_)
+    | TypTuple(_)
+    | Variable(_)
     | List(_)
     | Arrow(_)
     | Sum(_)
     | TypAbs(_)
-    | TypParamAp(_)
-    | TypTuple(_)
-    | Deferral
     | Label(_)
-    | Parens(_)
-    | Projector(_)
-    | Rec(_)
     | Poly(_)
-    | Path(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | TypeMember(_)
+    | Hidden(_)
     | Sig(_) => false
     }
   );
@@ -796,7 +748,7 @@ type partial_application = {
    without labels. An open entry may have one. */
 let expects_no_labels = (ctx: Ctx.t, ~ana: Typ.t, ~is_only: bool): bool => {
   let (input, _) = MatchedTyp.arrow_tolerant(ctx, ana);
-  switch (Typ.tuple_type(MatchedTyp.head(ctx, input))) {
+  switch (Typ.tuple_type(ctx, input)) {
   | NoTuple => true
   | MayBeTuple => false
   | Entries([] | [_, _, ..._]) when is_only => true

@@ -140,7 +140,7 @@ module Typ = {
     Typ.map_term(
       ~f_typ=
         TypWalk.once((continue, ty) =>
-          switch (Typ.term_of(ty)) {
+          switch (Typ.written_term(ty)) {
           | Unknown(_) => Typ.temp(Unknown(Internal))
           /* Any other form is gone through for the unknown types in it. */
           | _ => continue(ty)

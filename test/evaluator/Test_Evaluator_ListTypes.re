@@ -205,9 +205,9 @@ let constructed = (rs): (string, string) => {
 
 /* Any `?` is the same, wherever it comes from. */
 let same_unknowns = (continue, ty: Typ.t) =>
-  switch (ty.term) {
-  | Unknown(_)
-  | Parens({ term: Unknown(_), _ }) => Typ.temp(Unknown(Internal))
+  switch (Language.Typ.written_term(ty)) {
+  | Unknown(_) => Typ.temp(Unknown(Internal))
+  | Parens(t) when Typ.written_unknown(t) => Typ.temp(Unknown(Internal))
   /* Any other type is what its parts are. */
   | _ => continue(ty)
   };
@@ -269,25 +269,21 @@ let rec cast_each_part = (d: Exp.t, ty: Typ.t): Exp.t => {
   let (term, rewrap) = Exp.unwrap(d);
   let of_entry = (entry, ty) =>
     TupleEntry.map(cast_each_part(_, TupleEntry.value(ty)), entry);
-  switch (term, Typ.term_of(Ascriptions.head_of(ty))) {
+  switch (term, Typ.written_term(Ascriptions.head_of(ty))) {
   | (
       Ap(
         dir,
-        {
-          term: Constructor(name, Some(Some({ term: Arrow(own, _), _ }))),
-          _,
-        } as con,
+        { term: Constructor(name, Some(Some(schema))), _ } as con,
         arg,
       ),
       Sum(ctrs),
     ) =>
-    switch (ConstructorMap.get_entry(name, ctrs)) {
-    | Some(Some(ty)) =>
+    switch (Typ.written_term(schema), ConstructorMap.get_entry(name, ctrs)) {
+    | (Arrow(own, _), Some(Some(ty))) =>
       let ty = Typ.meet(Ctx.empty, own, ty) |> Option.value(~default=ty);
       Ap(dir, con, cast_each_part(arg, ty)) |> rewrap;
     /* It is not of the sum, or takes nothing there. */
-    | Some(None)
-    | None => Ascriptions.cast(d, ty)
+    | _ => Ascriptions.cast(d, ty)
     }
   | (Tuple(es), Prod(tys)) when List.length(es) == List.length(tys) =>
     Tuple(List.map2_exn(es, tys, ~f=of_entry)) |> rewrap
@@ -335,21 +331,18 @@ let bad_parts = (e: Exp.t): list(Exp.t) => {
         found := [e, ...found^];
       };
       continue(e);
-    | Ap(
-        _,
-        {
-          term: Constructor(_, Some(Some({ term: Arrow(ty, sum), _ }))),
-          _,
-        },
-        arg,
-      ) =>
-      let inside = () =>
-        switch (Exp.term_of(Ascriptions.cast(e, sum))) {
-        | Ap(_, _, v) => Some(v)
-        | _ => None
+    | Ap(_, { term: Constructor(_, Some(Some(schema))), _ }, arg) =>
+      switch (Typ.written_term(schema)) {
+      | Arrow(ty, sum) =>
+        let inside = () =>
+          switch (Exp.term_of(Ascriptions.cast(e, sum))) {
+          | Ap(_, _, v) => Some(v)
+          | _ => None
+          };
+        if (is_final(arg) && !passes(~inside, arg, ty)) {
+          found := [e, ...found^];
         };
-      if (is_final(arg) && !passes(~inside, arg, ty)) {
-        found := [e, ...found^];
+      | _ => ()
       };
       continue(e);
     /* Any other form carries no type of its parts. */
@@ -563,11 +556,8 @@ let steps = (rs): (string, (string, string), ty) => {
 let named_as_written = (e: Exp.t): Exp.t => {
   let written = x => TyVar.of_written(TyVar.written(x));
   let f_typ = (continue, ty: Typ.t) =>
-    switch (ty.term) {
-    | Var(x) => {
-        ...ty,
-        term: (Var(written(x)): Typ.term),
-      }
+    switch (Language.Typ.written_term(ty)) {
+    | Var(x) => Language.Typ.with_term(ty, Var(written(x)): Typ.term)
     /* No other type is a name. */
     | _ => continue(ty)
     };

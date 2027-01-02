@@ -87,7 +87,7 @@ module Map = {
       /* A submodule can have the same name. Follow the result of the
          selection already checked, even if another type was expected. */
       let (ctx, ty) =
-        switch (syn_ty.term) {
+        switch (Typ.written_term(syn_ty)) {
         | Poly(p, t) =>
           let (ctx, _, t) = Typ.under_binder(ctx, p, t);
           (ctx, t);
@@ -130,10 +130,13 @@ module Map = {
       };
     let* (carrier, step) =
       switch (parent_ci_of(m, Info.id_of(info))) {
-      | Some(InfoTyp({ ty: { term: Path(Select(t, kind, _)), _ }, _ })) =>
-        Some((t, Some(kind)))
-      | Some(InfoTyp({ ty: { term: ProdProjection(t, _), _ }, _ })) =>
-        Some((t, None))
+      | Some(InfoTyp({ ty, _ })) =>
+        switch (Typ.written_term(ty)) {
+        | Path(Select(t, kind, _)) => Some((t, Some(kind)))
+        | ProdProjection(t, _) => Some((t, None))
+        /* Only projections supply a carrier. */
+        | _ => None
+        }
       | _ => None
       };
     let signature = Option.is_some(step) ? Typ.path_sig : Typ.as_sig;
@@ -178,7 +181,7 @@ module Map = {
       | None =>
         let head =
           MatchedTyp.head(ctx, Kinding.erase_kind_errors(ctx, carrier));
-        switch (Typ.tuple_type(head)) {
+        switch (Typ.written_tuple(head)) {
         | Entries(ts) =>
           switch (Typ.project_entry(ts, name)) {
           | Some(Labeled(_, { annotation: { ids: [id, ..._], _ }, _ }, _)) =>
@@ -210,34 +213,23 @@ module Map = {
 
   /* As own_binding_site_of, where a projection (`M.x` or `M.T`) has the binding site
      of its label: at the label, the caret indicates the projection. */
-  let binding_site_of = (m: t, info: Info.t): option(Id.t) =>
-    switch (info) {
-    | InfoExp({ user_term: { term: Dot(_, label), _ }, _ })
-    | InfoPat({ user_term: { term: Qualified(_, label), _ }, _ })
-    | InfoTyp({
-        user_term:
-          {
-            term: ProdProjection(_, label) | Path(Select(_, _, label)),
-            _,
-          },
-        _,
-      }) =>
+  let binding_site_of = (m: t, info: Info.t): option(Id.t) => {
+    let label =
+      switch (info) {
+      | InfoPat({ user_term: { term: Qualified(_, label), _ }, _ }) =>
+        Some(label)
+      /* Qualified patterns name their own label. Delegate other selections. */
+      | _ => Info.projection_label(info)
+      };
+    switch (label) {
+    | Some(label) =>
       Option.bind(
         lookup(Label.rep_id(label), m),
         ~f=own_binding_site_of(m),
       )
-    | InfoTyp(_)
-    | InfoExp(_)
-    | InfoPat(_)
-    | InfoTPat(_)
-    | InfoDrv(_)
-    | InfoMod(_)
-    | InfoSig(_)
-    | InfoHyp(_)
-    | InfoMPat(_)
-    | InfoLabel(_)
-    | Secondary(_) => own_binding_site_of(m, info)
+    | None => own_binding_site_of(m, info)
     };
+  };
 
   /* Collect all infos whose binding site is `binding_id`, plus `binding_id`
      itself. Of a projected type only the label is one, not the projection.
@@ -263,14 +255,16 @@ module Map = {
         switch (ci) {
         | Info.InfoPat({ user_term: { term: Var(_), _ }, _ })
         | Info.InfoTPat({ user_term: { term: Var(_), _ }, _ })
-        | Info.InfoMPat({ user_term: { term: Var(_), _ }, _ })
+        | Info.InfoMPat({ user_term: { term: Var(_), _ }, _ }) =>
+          Some(Info.id_of(ci))
         | Info.InfoTyp({
-            user_term: { term: Var(_), _ },
+            user_term,
             expects:
               TypExpectation.ConstructorExpected(_, _) |
               TypExpectation.VariantExpected(_),
             _,
-          }) =>
+          })
+            when Option.is_some(Typ.var_of(user_term)) =>
           Some(Info.id_of(ci))
         | InfoDrv(_)
         | InfoExp(_)
@@ -732,7 +726,10 @@ let fixed_typ = (ctx: Ctx.t, ana: Typ.t, elab_syn_ty: Typ.t): Typ.t =>
 let rec same_type_function = (ctx: Ctx.t, fn1: Typ.t, fn2: Typ.t): bool =>
   Typ.equal_up_to_aliases(ctx, fn1, fn2)
   || (
-    switch (Typ.strip_wrappers(fn1).term, Typ.strip_wrappers(fn2).term) {
+    switch (
+      Typ.written_term(Typ.strip_wrappers(fn1)),
+      Typ.written_term(Typ.strip_wrappers(fn2)),
+    ) {
     | (TypParamAp(fn1, _), TypParamAp(fn2, _)) =>
       same_type_function(ctx, fn1, fn2)
     /* Only an application has a callee of its own. */
@@ -814,7 +811,10 @@ let refined_where_consistent =
       };
       let unapplied = ty => Typ.last_call(ctx, ty);
       let by_arguments =
-        switch (unapplied(ana).term, unapplied(syn).term) {
+        switch (
+          Typ.written_term(unapplied(ana)),
+          Typ.written_term(unapplied(syn)),
+        ) {
         | (TypParamAp(ana_fn, ana_arg), TypParamAp(syn_fn, syn_arg))
             when same_type_function(ctx, ana_fn, syn_fn) =>
           switch (
@@ -840,7 +840,7 @@ let refined_where_consistent =
         let ana_head = Typ.head(ctx, ana);
         let syn_head = Typ.head(ctx, syn);
         let refined =
-          switch (ana_head.term, syn_head.term) {
+          switch (Typ.written_term(ana_head), Typ.written_term(syn_head)) {
           | (Prod(anas), Prod(syns))
               when
                 only_conflicts
@@ -988,7 +988,7 @@ let refined_where_consistent =
    a `fix` as the user wrote it, what is written is made more precise by what the
    place expects, as that is what the body is checked against. */
 let rec binder_typ = (ctx: Ctx.t, m: Map.t, ty: Typ.t, p: Pat.t): Typ.t =>
-  switch (p.term, MatchedTyp.head(ctx, ty).term) {
+  switch (p.term, Typ.view(ctx, ty)) {
   | (Parens(p) | Projector(_, p), _) => binder_typ(ctx, m, ty, p)
   | (Asc(_), _) =>
     switch (Map.lookup_pat(Pat.rep_id(p), m)) {
@@ -1150,7 +1150,7 @@ let rec refined_by_binder =
     let ty = Typ.temp(term);
     Typ.fast_equal(ty, ana_head) ? ana : ty;
   };
-  switch (p.term, ana_head.term) {
+  switch (p.term, Typ.written_term(ana_head)) {
   | (Parens(p) | Projector(_, p), _) => go(ana, p)
   | (Asc(_), _) =>
     switch (info(p)) {
@@ -1294,16 +1294,16 @@ let expected_in_message = {
     };
   let has_implicit =
     Typ.somewhere(ty =>
-      switch (ty.term) {
+      switch (Typ.written_term(ty)) {
       | Prod(ts) => List.exists(ts, ~f=implicit)
       | _ => false
       }
     );
   let rec show = (ana: Typ.t, syn: Typ.t): Typ.t =>
-    switch (ana.term) {
+    switch (Typ.written_term(ana)) {
     | Prod(ts) when has_implicit(ana) =>
       let actual =
-        switch (Typ.strip_wrappers(syn).term) {
+        switch (Typ.written_term(Typ.strip_wrappers(syn))) {
         | Prod(es) when List.length(es) == List.length(ts) => es
         | _ => List.map(ts, ~f=_ => Grammar.Unlabeled(unknown))
         };
@@ -1316,20 +1316,14 @@ let expected_in_message = {
             TupleEntry.map(_ => ty, implicit(t) ? e : t);
           },
         );
-      {
-        ...ana,
-        term: Prod(entries),
-      };
+      Typ.with_term(ana, Prod(entries));
     | List(t) when has_implicit(ana) =>
       let elem =
-        switch (Typ.strip_wrappers(syn).term) {
+        switch (Typ.written_term(Typ.strip_wrappers(syn))) {
         | List(elem) => elem
         | _ => unknown
         };
-      {
-        ...ana,
-        term: List(show(t, elem)),
-      };
+      Typ.with_term(ana, List(show(t, elem)));
     | _ => ana
     };
   show;
@@ -1469,9 +1463,9 @@ let module_depth = {
       () => {
         let deepest = tys =>
           List.fold(tys, ~init=0, ~f=(n, t) => max(n, go(~argument, t)));
-        switch (ty.term) {
+        switch (Typ.written_term(ty)) {
         | Sig(s) =>
-          (argument || Typ.is_any_module(ty) ? 0 : 1)
+          (argument || Typ.written_any_module(ty) ? 0 : 1)
           + deepest(
               List.filter_map(Typ.sig_members(s), ~f=(m: Sig.member) =>
                 switch (m) {
@@ -1507,7 +1501,7 @@ let without_modules = () => {
       if (module_depth(~argument, ty) == 0) {
         ty;
       } else {
-        switch (Typ.term_of(ty)) {
+        switch (Typ.written_term(ty)) {
         | Arrow(param, body) =>
           Arrow(
             go(~argument=!argument, ~level, param),
@@ -1557,7 +1551,7 @@ let guards_at_unknown = (ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t): list(Typ.t) => {
      arrows and polymorphic types made solely of synthesis holes,
      none of which casts a value. Decide these before looking up any
      names, since this is asked at every expression. */
-  switch (ty.term) {
+  switch (Typ.written_term(ty)) {
   | Atom(_)
   | Label(_)
   | Deferral
@@ -1597,8 +1591,8 @@ let guards_at_unknown = (ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t): list(Typ.t) => {
         go(~visits=(snd(visits), fst(visits)), ~level=reverse(level));
       let go = go(~visits, ~level);
       switch (
-        Typ.term_of(Typ.strip_wrappers(ty)),
-        Typ.term_of(Typ.strip_wrappers(ana)),
+        Typ.written_term(Typ.strip_wrappers(ty)),
+        Typ.written_term(Typ.strip_wrappers(ana)),
       ) {
       | (Unknown(SynSwitch), _)
       | (_, Unknown(SynSwitch)) => None
@@ -1784,9 +1778,13 @@ let cast_unless_equal = (ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
    as cast_unless_equal is. */
 let ascribe = (ctx: Ctx.t, ty: option(Typ.t)): ((Exp.t, Typ.t) => Exp.t) =>
   switch (ty) {
-  | Some({ term: Unknown(Internal), _ })
   | None => ((d, _) => d)
-  | Some(ty) => cast_unless_equal(ctx, ty)
+  | Some(ty) =>
+    switch (Typ.written_term(ty)) {
+    | Unknown(Internal) => ((d, _) => d)
+    /* Only the internal placeholder suppresses the cast unconditionally. */
+    | _ => cast_unless_equal(ctx, ty)
+    }
   };
 
 /* Casts to `ty` as ascribe does, for what is passed on: `d`, of type `t`, unless
@@ -1801,7 +1799,7 @@ let rec ascribe_parts =
         : ((Exp.t, Typ.t) => Exp.t) => {
   let whole = ascribe(ctx, Some(ty));
   let entries = ty =>
-    switch (Typ.tuple_type(MatchedTyp.head(ctx, ty))) {
+    switch (Typ.tuple_type(ctx, ty)) {
     | Entries(tys) => Some(tys)
     | MayBeTuple
     | NoTuple => None
@@ -1936,13 +1934,18 @@ let ascribe_argument_of =
    (Ascriptions.cast_function). It is not one that `ascribe` inserted. */
 let ascribe_constructor = (d: Exp.t): Exp.t =>
   switch (DHExp.constructor_type(d)) {
-  | Some({ term: Arrow(_) | Poly(_), _ } as ty) =>
-    IdTagged.derived(
-      ~salt="constructor-type",
-      Exp.rep_id(d),
-      Asc(d, ty): Exp.term,
-    )
-  | Some(_)
+  | Some(ty) =>
+    switch (Typ.written_term(ty)) {
+    | Arrow(_)
+    | Poly(_) =>
+      IdTagged.derived(
+        ~salt="constructor-type",
+        Exp.rep_id(d),
+        Asc(d, ty): Exp.term,
+      )
+    /* Only a constructor taking an argument or type needs its own cast. */
+    | _ => d
+    }
   | None => d
   };
 
@@ -1962,7 +1965,7 @@ let guard_pattern = (ctx: Ctx.t, ~ana: Typ.t, p: Pat.t, ty: Typ.t): Pat.t =>
 /* Whether each variable of the elaborated `p` is bound to a value cast to `ty`,
    or to its part of it, whatever `p` is matched on. */
 let rec casts_to = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): bool =>
-  switch (p.term, Typ.term_of(Typ.head(ctx, ty))) {
+  switch (p.term, Typ.view(ctx, ty)) {
   | (_, Unknown(_)) => true
   | (Asc(_, t), _) => Typ.equal_up_to_aliases(ctx, t, ty)
   | (Parens(p) | Projector(_, p), _) => casts_to(ctx, p, ty)
@@ -1992,7 +1995,7 @@ let cast_param = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): Pat.t =>
 let rec without_idle_types = (ctx: Ctx.t, ty: Typ.t, p: Pat.t): Pat.t => {
   let go = without_idle_types(ctx);
   let (term, rewrap) = Pat.unwrap(p);
-  switch (term, MatchedTyp.head(ctx, ty).term) {
+  switch (term, Typ.view(ctx, ty)) {
   | (Asc(p, written), _) =>
     let p = go(written, p);
     Typ.equal_up_to_aliases(ctx, written, ty)

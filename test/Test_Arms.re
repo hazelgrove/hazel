@@ -181,29 +181,21 @@ let label_error_ids = (label: Language.Label.t): list(Id.t) =>
 let measured_projections = (editor: Editor.Model.t): list(projection) => {
   let { term_data, terms, measured, _ }: CachedSyntax.t = editor.syntax;
   Id.Map.to_alist(terms)
-  |> List.filter_map(~f=((id, any: Language.Any.t)) =>
-       switch (any) {
-       | Language.Grammar.Exp({ term: Dot(_, label), _ })
-       | Typ({
-           term: ProdProjection(_, label) | Path(Select(_, _, label)),
-           _,
-         })
-           when Id.equal(id, Language.Any.rep_id(any)) =>
-         let is_typ =
-           switch (any) {
-           | Typ(_) => true
-           | Exp(_)
-           | Pat(_)
-           | TPat(_)
-           | Rul(_)
-           | Drv(_)
-           | Mod(_)
-           | Sig(_)
-           | Hyp(_)
-           | MPat(_)
-           | Label(_)
-           | Any () => false
-           };
+  |> List.filter_map(~f=((id, any: Language.Any.t)) => {
+       let projection =
+         switch (any) {
+         | Language.Grammar.Exp({ term: Dot(_, label), _ }) =>
+           Some((false, label))
+         | Typ(ty) =>
+           switch (Language.Typ.written_term(ty)) {
+           | ProdProjection(_, label)
+           | Path(Select(_, _, label)) => Some((true, label))
+           | _ => None
+           }
+         | _ => None
+         };
+       switch (projection) {
+       | Some((is_typ, label)) when Id.equal(id, Language.Any.rep_id(any)) =>
          switch (
            TermData.root_tile(id, term_data),
            Id.Map.find(measured.tiles, id),
@@ -220,21 +212,10 @@ let measured_projections = (editor: Editor.Model.t): list(projection) => {
              is_typ,
            })
          | _ => None
-         };
-       | Exp(_)
-       | Pat(_)
-       | Typ(_)
-       | TPat(_)
-       | Rul(_)
-       | Drv(_)
-       | Mod(_)
-       | Sig(_)
-       | Hyp(_)
-       | MPat(_)
-       | Label(_)
-       | Any () => None
-       }
-     );
+         }
+       | _ => None
+       };
+     });
 };
 
 let editor_of_src = (src: string): Editor.Model.t =>
