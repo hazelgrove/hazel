@@ -1361,6 +1361,48 @@ let tests = (
   "SaveLeft",
   [
     quick(
+      "resuming slides keeps live entries when another tab changed names",
+      with_clean_store(() => {
+        let mk = (current, scratchpads) =>
+          Editors.Model.Scratch({
+            current,
+            scratchpads,
+          });
+        let a = ScratchMode.Scratchpad.blank_code("A");
+        let b = ScratchMode.Scratchpad.blank_code("B");
+        let c = ScratchMode.Scratchpad.dormant_code("C");
+        /* Same length, renamed/replaced slot: live dormant C must stay. */
+        let renamed =
+          Editors.Model.resume(~saved=mk(1, [a, b]), mk(1, [c, b]));
+        let names =
+          switch (renamed) {
+          | Some(Editors.Model.Scratch(m)) =>
+            List.map(m.scratchpads, ~f=(s: ScratchMode.Scratchpad.t) =>
+              s.name
+            )
+          | _ => []
+          };
+        check(list(string), "renamed slide stays", ["C", "B"], names);
+        /* Different length: live list stays. */
+        let resized =
+          Editors.Model.resume(~saved=mk(0, [a]), mk(1, [c, b]));
+        let resized_names =
+          switch (resized) {
+          | Some(Editors.Model.Scratch(m)) =>
+            List.map(m.scratchpads, ~f=(s: ScratchMode.Scratchpad.t) =>
+              s.name
+            )
+          | _ => []
+          };
+        check(
+          list(string),
+          "resized slide list stays",
+          ["C", "B"],
+          resized_names,
+        );
+      }),
+    ),
+    quick(
       "history after reopening a mode on another slide or lesson",
       with_clean_store(() => {
         let round_trip = (mode: EditorMode.t, before, after) => {
