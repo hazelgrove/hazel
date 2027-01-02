@@ -89,10 +89,12 @@ let part_changes = [
 let apply_change =
     (parse: string => Exp.t, change: change, t: Typ.t): option(Typ.t) => {
   let with_term = (term: Typ.term) =>
-    Some({
-      ...t,
-      term,
-    });
+    Some(
+      Grammar.typ({
+        ...Grammar.written(t),
+        term,
+      }),
+    );
   let labeled = (label, t: Typ.t): TupleEntry.t(Typ.t) =>
     Labeled(
       IdTagged.IdTag.fresh(),
@@ -104,13 +106,13 @@ let apply_change =
     | Labeled(_) => true
     | Unlabeled(_) => false
     };
-  switch (change, t.term) {
+  switch (change, Typ.written_term(t)) {
   /* The type that a list carries, which nobody wrote (see ListLit in
      Grammar.re). A `?` that is written is a hole. */
   | (_, Unknown(SynSwitch)) => None
   | (Write(text), _) =>
     switch (parse("? : " ++ text).term) {
-    | Asc(_, { term, _ }) => with_term(term)
+    | Asc(_, ty) => with_term(Typ.written_term(ty))
     /* An ascription was written, so any other form means that the
        replacement does not parse. */
     | _ => failwith("not a type: " ++ text)
@@ -233,7 +235,7 @@ let edit_type = (index, change, place: place, exp: Exp.t): option(Exp.t) => {
          for id renaming. Only their payloads are types here. */
       let rec f_typ = (continue, t: Typ.t) => {
         let parts = (t: Typ.t): Typ.t =>
-          switch (t.term) {
+          switch (Typ.written_term(t)) {
           | Sum(_) => TypWalk.map_parts(TermBase.Typ.map_term(~f_typ), t)
           /* Only sums have constructor names masquerading as types. */
           | _ => continue(t)
@@ -310,7 +312,7 @@ let spell_out_type = (index, exp: Exp.t): option(Exp.t) => {
   ignore(Exp.map_term(~f_mod, ~f_sig, exp));
   let statics = lazy(fst(StandaloneProgram.statics_and_elab(exp)));
   let meant = (t: Typ.t): option(Typ.t) =>
-    switch (t.term) {
+    switch (Typ.written_term(t)) {
     | Path(Select(_, TypeStep, _))
     | ProdProjection(_) =>
       let map = Lazy.force(statics);
@@ -339,10 +341,7 @@ let spell_out_type = (index, exp: Exp.t): option(Exp.t) => {
               )
          )
       |> Option.map(~f=ty =>
-           {
-             ...t,
-             term: Exp.replace_all_ids_typ(ty).term,
-           }
+           Typ.with_term(t, Typ.written_term(Exp.replace_all_ids_typ(ty)))
          );
     /* Other types can contain a projection but do not name a member. */
     | _ => None
@@ -595,10 +594,7 @@ let apply_at_another_type = (index, exp: Exp.t): option(Exp.t) => {
     e =>
       switch (e.term) {
       | Ap(dir, { term: TypAp(f, t), _ } as fn, arg) =>
-        let t: Typ.t = {
-          ...t,
-          term: t',
-        };
+        let t: Typ.t = Typ.with_term(t, t');
         let fn: Exp.t = {
           ...fn,
           term: TypAp(f, t),
@@ -704,19 +700,22 @@ let break_signature = (index, item, replaces, exp) =>
         } else {
           let broken =
             switch (parse("(? : { " ++ item ++ " })").term) {
-            | Parens({ term: Asc(_, { term: Sig(Open([item])), _ }), _ })
-            | Asc(_, { term: Sig(Open([item])), _ }) => item
+            | Parens({ term: Asc(_, ty), _ })
+            | Asc(_, ty) =>
+              switch (Typ.written_term(ty)) {
+              | Sig(Open([item])) => item
+              | _ => Alcotest.fail("Not a signature of one item: " ++ item)
+              }
             | _ => Alcotest.fail("Not a signature of one item: " ++ item)
             };
           replaces ? [broken] : [written, broken];
         };
       let f_typ = (continue: Typ.t => Typ.t, t: Typ.t) =>
-        switch (t.term) {
+        switch (Typ.written_term(t)) {
         | Sig(Open(items)) =>
-          continue({
-            ...t,
-            term: Sig(Open(List.concat_map(items, ~f=change))),
-          })
+          continue(
+            Typ.with_term(t, Sig(Open(List.concat_map(items, ~f=change)))),
+          )
         /* No other type has written declarations. */
         | _ => continue(t)
         };
@@ -724,12 +723,105 @@ let break_signature = (index, item, replaces, exp) =>
     },
   );
 
+/* Keep all ids below the boundary, including that of the module name. */
+let reseal = (index, exp) =>
+  at_place(
+    index,
+    here => {
+      let f_mpat = (continue, p: MPat.t) =>
+        switch (p.term) {
+        | Asc(inner, _) => here() ? inner : p
+        | Var(_) when here() =>
+          MPat.fresh(Asc(p, Typ.fresh(Sig(Open([])))))
+        | _ => continue(p)
+        };
+      Exp.map_term(~f_mpat, exp);
+    },
+  );
+
+/* The first declaration leaves the module and retains its binding site. */
+let move_member = (index, exp) =>
+  change_exp(
+    index,
+    e =>
+      switch (e.term) {
+      | ModuleExp(
+          mp,
+          {
+            term: Module([{ term: ModLet(p, def), _ } as item, ...rest]),
+            _,
+          } as m,
+          body,
+        ) =>
+        let inside: Exp.t = {
+          ...e,
+          term:
+            ModuleExp(
+              mp,
+              {
+                ...m,
+                term: Module(rest),
+              },
+              body,
+            ),
+        };
+        Some(
+          {
+            annotation: item.annotation,
+            term: Let(p, def, inside),
+          }: Exp.t,
+        );
+      | _ => None
+      },
+    exp,
+  );
+
+let redirect = (index, exp) => {
+  let modules = ref([]);
+  let f_mpat = (continue, mp) => {
+    Option.iter(MPat.name(mp), ~f=x => modules := [x, ...modules^]);
+    continue(mp);
+  };
+  ignore(Exp.map_term(~f_mpat, exp));
+  let names = modules^ @ bound_names(exp);
+  change_exp(
+    index,
+    e =>
+      switch (e.term) {
+      | Ap(dir, fn, { term: Var(x) | Constructor(x, None), _ } as arg) =>
+        List.find(names, ~f=y => !String.equal(x, y))
+        |> Option.map(~f=y => {
+             let term: Exp.term =
+               Token.is_ctr(y) ? Constructor(y, None) : Var(y);
+             (
+               {
+                 ...e,
+                 term:
+                   Ap(
+                     dir,
+                     fn,
+                     {
+                       ...arg,
+                       term,
+                     },
+                   ),
+               }: Exp.t
+             );
+           })
+      | _ => None
+      },
+    exp,
+  );
+};
+
 type edit =
   | Type(int, change, place)
   | Spell_out(int)
   | Break_signature(int, string, bool)
   /* and whether it is one in a derivation term */
   | Number(int, bool)
+  /* Erase a binder or fill a pattern hole with a name or wildcard. */
+  | Binder(int, option(string))
   | Label(int, Label.term)
   /* and whether its uses are renamed too */
   | Rename(int, bool)
@@ -738,7 +830,37 @@ type edit =
   | Delete(int)
   | Swap(int)
   | Apply(int)
-  | Misplace(int);
+  | Misplace(int)
+  /* Change only a module boundary or the identity used by a call. */
+  | Reseal(int)
+  | Move_member(int)
+  | Redirect(int);
+
+let edit_binder = (index, replacement, exp) => {
+  let change = (p: Pat.t): option(Pat.t) =>
+    switch (p.term, replacement) {
+    | (Var(_), None) =>
+      Some({
+        ...p,
+        term: EmptyHole,
+      })
+    | (EmptyHole, Some("_")) =>
+      Some({
+        ...p,
+        term: Wild,
+      })
+    | (EmptyHole, Some(x)) =>
+      Some({
+        ...p,
+        term: Var(x),
+      })
+    /* Only simple binders and holes are edited. */
+    | _ => None
+    };
+  at_place(index, is_here =>
+    Exp.map_term(~f_pat=change_if(is_here, change), exp)
+  );
+};
 
 let rec apply = (edit: edit, exp: Exp.t): Exp.t => {
   let (edited, otherwise) =
@@ -754,6 +876,10 @@ let rec apply = (edit: edit, exp: Exp.t): Exp.t => {
       )
     | Break_signature(i, x, r) => (break_signature(i, x, r, exp), None)
     | Spell_out(index) => (spell_out_type(index, exp), None)
+    | Binder(index, replacement) => (
+        edit_binder(index, replacement, exp),
+        None,
+      )
     | Number(index, quoted) => (
         edit_number(index, ~quoted, exp),
         quoted ? Some(Number(index, false)) : None,
@@ -767,6 +893,9 @@ let rec apply = (edit: edit, exp: Exp.t): Exp.t => {
     | Delete(index) => (delete_definition(index, exp), None)
     | Swap(index) => (swap_definitions(index, exp), None)
     | Apply(index) => (apply_at_another_type(index, exp), None)
+    | Reseal(index) => (reseal(index, exp), None)
+    | Move_member(index) => (move_member(index, exp), None)
+    | Redirect(index) => (redirect(index, exp), None)
     | Misplace(index) => (misplace(index, exp), None)
     };
   switch (edited, otherwise) {
@@ -798,6 +927,12 @@ let show =
     )
   | Spell_out(index) =>
     Printf.sprintf("name %d of a module's type written out", index)
+  | Binder(index, replacement) =>
+    Printf.sprintf(
+      "binder %d changed to %s",
+      index,
+      Option.value(replacement, ~default="?"),
+    )
   | Number(index, quoted) =>
     Printf.sprintf(
       "%s %d changed",
@@ -822,6 +957,9 @@ let show =
   | Swap(index) =>
     Printf.sprintf("definition %d swapped with the next", index)
   | Apply(index) => Printf.sprintf("application %d at another type", index)
+  | Reseal(i) => Printf.sprintf("change seal %d", i)
+  | Move_member(i) => Printf.sprintf("move member %d", i)
+  | Redirect(i) => Printf.sprintf("redirect call %d", i)
   | Misplace(index) =>
     Printf.sprintf("expression %d replaced by a literal", index);
 
@@ -830,7 +968,12 @@ let gen = (st): edit => {
   let pair = QCheck.Gen.int_range(0, 999999, st);
   let index = pair mod 1000;
   if (percent(50, st)) {
-    switch (QCheck.Gen.int_range(0, 7, st)) {
+    switch (QCheck.Gen.int_range(0, 11, st)) {
+    | 11 =>
+      Binder(index, pick([None, None, Some("_"), Some("edited")], st))
+    | 8 => Reseal(index)
+    | 9 => Move_member(index)
+    | 10 => Redirect(index)
     | 6 =>
       Break_signature(
         index,
@@ -892,12 +1035,14 @@ let probes_of =
         (continue, e) => {
           ids := [Exp.rep_id(e), ...ids^];
           switch (e.term) {
-          | Module(_)
-          | Asc(
-              _,
-              { term: Path(Select(_, TypeStep, _)) | ProdProjection(_), _ },
-            ) =>
-            at_modules := [Exp.rep_id(e), ...at_modules^]
+          | Module(_) => at_modules := [Exp.rep_id(e), ...at_modules^]
+          | Asc(_, ty) =>
+            switch (Typ.written_term(ty)) {
+            | Path(Select(_, TypeStep, _))
+            | ProdProjection(_) =>
+              at_modules := [Exp.rep_id(e), ...at_modules^]
+            | _ => ()
+            }
           /* Any other form is only among all of them. */
           | _ => ()
           };

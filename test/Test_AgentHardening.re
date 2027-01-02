@@ -4,9 +4,303 @@ open Language;
 open Web;
 open Test_AgentTools;
 
+let agent_editor_at = z => {
+  let statics =
+    CachedStatics.init(
+      ~settings=Settings.Model.init.core,
+      ~is_dynamic_term=false,
+      ~stitch=Fn.id,
+      ~root=Exp,
+      z,
+    );
+  CodeWithStatics.Model.mk(~statics, Editor.Model.mk(~root=Exp, z));
+};
+
+let agent_editor = code => agent_editor_at(mk_zipper(code));
+
+let chat_view = (agent: AgentModel.Model.t, id) =>
+  ChatSystem.Utils.find_chat(id, agent.chat_system).agent_view;
+
+let apply_tool = (id, action, (agent, editor)) => {
+  /* These tools run outside the page that would consume the request. */
+  let force = CodeWithStatics.StaticsDebounce.force_on_next;
+  let saved = force^;
+  Fun.protect(
+    ~finally=() => force := saved,
+    () =>
+      switch (
+        AgentToolCallHandler.update(
+          ~settings=Settings.Model.init,
+          action,
+          agent,
+          editor,
+          id,
+        )
+      ) {
+      | Ok(state) => state
+      | Error(Info(msg)) => fail(msg)
+      },
+  );
+};
+
+/* A name that disappears between tools starts collapsed when it returns. */
+let replace_expanded_binding = () => {
+  let agent = Agent.Utils.init();
+  let id = agent.chat_system.current;
+  let tool = apply_tool(id);
+  let expanded =
+    tool(
+      AgentContextAction(Expand(["a"])),
+      (agent, agent_editor("let a = 1 in 0")),
+    );
+  check(
+    list(string),
+    "expanded",
+    ["a"],
+    chat_view(fst(expanded), id).expanded_paths,
+  );
+  let force = CodeWithStatics.StaticsDebounce.force_on_next;
+  let before = force^;
+  let deleted =
+    Fun.protect(
+      ~finally=() => force := before,
+      () => {
+        force := false;
+        let deleted =
+          tool(EditorAction(Delete(BindingClause, "a")), expanded);
+        check(bool, "no leaked statics request", false, force^);
+        deleted;
+      },
+    );
+  check(
+    list(string),
+    "last binding gone",
+    [],
+    chat_view(fst(deleted), id).expanded_paths,
+  );
+  let (agent, editor) =
+    tool(InsertAtProgramBoundary(Before, "let a = 2 in"), deleted);
+  check_rendered(
+    "new definition",
+    "let a = 2 in 0",
+    render_zipper(editor.editor.state.zipper),
+  );
+  check_rendered(
+    "replacement starts collapsed",
+    "let a = ⋱ in 0",
+    CompositionView.Public.print(editor.editor, chat_view(agent, id)),
+  );
+};
+
+let refresh = (id, editor, agent) =>
+  AgentUtils.update_context(
+    ~session_mode=Settings.Model.init.agent_globals.session_mode,
+    agent,
+    editor,
+    id,
+  );
+
+/* Context refresh drops a missing path but retains a name with new syntax ids. */
+let refresh_expanded_bindings = () => {
+  let agent = Agent.Utils.init();
+  let id = agent.chat_system.current;
+  let refresh = refresh(id);
+  let editor = agent_editor("let a = 1 in let b = 2 in b");
+  let (agent, _) =
+    apply_tool(
+      id,
+      AgentContextAction(Expand(["a", "b"])),
+      (agent, editor),
+    );
+  let renamed = agent_editor("let c = 1 in let b = 2 in b");
+  let waiting = CodeWithStatics.Model.mk(renamed.editor);
+  let agent = refresh(waiting, agent);
+  check(
+    list(string),
+    "no statics yet",
+    ["a", "b"],
+    chat_view(agent, id).expanded_paths,
+  );
+  let deferred = {
+    ...renamed,
+    statics: {
+      ...renamed.statics,
+      catch_up: Some(_ => renamed.statics),
+    },
+  };
+  let agent = refresh(deferred, agent);
+  check(
+    list(string),
+    "deferred statics",
+    ["a", "b"],
+    chat_view(agent, id).expanded_paths,
+  );
+  let agent = refresh(renamed, agent);
+  check(
+    list(string),
+    "only b can still expand",
+    ["b"],
+    chat_view(agent, id).expanded_paths,
+  );
+  let agent = refresh(renamed, agent) |> refresh(editor);
+  check(
+    list(string),
+    "a stays collapsed",
+    ["b"],
+    chat_view(agent, id).expanded_paths,
+  );
+};
+
+/* A boundary insert can make a formerly unique path ambiguous. */
+let ambiguous_after_insert = () => {
+  let agent = Agent.Utils.init();
+  let id = agent.chat_system.current;
+  let tool = apply_tool(id);
+  let expanded =
+    tool(
+      AgentContextAction(Expand(["a", "b"])),
+      (agent, agent_editor("let a = 1 in let b = 2 in b")),
+    );
+  let (agent, _) =
+    tool(InsertAtProgramBoundary(Before, "let a = 3 in"), expanded);
+  check(
+    list(string),
+    "only unambiguous paths survive",
+    ["b"],
+    chat_view(agent, id).expanded_paths,
+  );
+};
+
+/* Only the diff reads the offered map for the old editor. Omit the
+   definition there so the diff fails after the deletion has succeeded. */
+let delete_with_incomplete_diff = (agent, id, editor: CodeWithStatics.Model.t) => {
+  let settings = Settings.Model.init;
+  let z = editor.editor.state.zipper;
+  let info_map = editor.statics.info_map;
+  let node =
+    HighLevelNodeMap.Public.path_to_node(
+      AgentContext.Utils.nodes(z, info_map),
+      "a",
+    );
+  let rhs =
+    CompositionView.Local.Utils.def_id_of_binding(node.info)
+    |> Option.value_exn;
+  let saved = CachedStatics.offered^;
+  let force = CodeWithStatics.StaticsDebounce.force_on_next;
+  let before = force^;
+  Fun.protect(
+    ~finally=
+      () => {
+        force := before;
+        CachedStatics.offered := saved;
+      },
+    () => {
+      force := false;
+      CachedStatics.offered :=
+        [
+          {
+            settings: settings.core,
+            source: Zipper.unselect_and_zip(~erase_buffer=true, z),
+            probes: Id.Map.empty,
+            statics: {
+              ...editor.statics,
+              info_map: Id.Map.remove(info_map, rhs),
+            },
+          },
+        ];
+      let state =
+        AgentToolExec.execute_one_tool_call(
+          ~tool_call=
+            Test_AgentUX.mk_tc(
+              ~name="delete_binding_clause",
+              ~args=mk_json_args([("path", "a")]),
+            ),
+          ~model=agent,
+          ~cell_editor={
+            editor,
+            result: EvalResult.Model.init,
+          },
+          ~settings,
+          ~chat_id=id,
+        );
+      check(bool, "edit succeeded before diff", true, force^);
+      state;
+    },
+  );
+};
+
+/* A failed diff restores the expansion along with its binding. */
+let failed_diff = () => {
+  let agent = Agent.Utils.init();
+  let id = agent.chat_system.current;
+  let (agent, editor) =
+    apply_tool(
+      id,
+      AgentContextAction(Expand(["a"])),
+      (agent, agent_editor("let a = 1 in 0")),
+    );
+  let (agent, cell, msg) = delete_with_incomplete_diff(agent, id, editor);
+  switch (msg.role) {
+  | ToolResult({ success: false, _ }) => ()
+  | _ => fail("expected failed diff")
+  };
+  check_rendered(
+    "original code",
+    "let a = 1 in 0",
+    render_zipper(cell.model.editor.editor.state.zipper),
+  );
+  check(
+    list(string),
+    "original expansion",
+    ["a"],
+    chat_view(agent, id).expanded_paths,
+  );
+};
+
+let refresh_outside_binding = () => {
+  let z = Test_Editing.parse_zipper("(let a = ¦1 in a) + 2");
+  let editor = agent_editor_at(z);
+  let agent = Agent.Utils.init();
+  let id = agent.chat_system.current;
+  let (agent, _) =
+    apply_tool(id, AgentContextAction(Expand(["a"])), (agent, editor));
+  let agent = refresh(id, editor, agent);
+  check(
+    list(string),
+    "expanded inside binding",
+    ["a"],
+    chat_view(agent, id).expanded_paths,
+  );
+  let outside =
+    CodeWithStatics.Model.mk(
+      ~statics=editor.statics,
+      Editor.Model.mk(~root=Exp, Move.to_end(z)),
+    );
+  let agent = refresh(id, outside, agent);
+  check(
+    list(string),
+    "still expanded outside binding",
+    ["a"],
+    chat_view(agent, id).expanded_paths,
+  );
+};
+
 let tests = (
   "AgentHardening",
   [
+    test_case("refresh outside binding", `Quick, refresh_outside_binding),
+    test_case("a failed diff restores the expansion", `Quick, failed_diff),
+    test_case(
+      "replace an expanded binding",
+      `Quick,
+      replace_expanded_binding,
+    ),
+    test_case("refresh expanded paths", `Quick, refresh_expanded_bindings),
+    test_case(
+      "a boundary insert shadows a path",
+      `Quick,
+      ambiguous_after_insert,
+    ),
     test_case(
       "old saved tool result remains readable",
       `Quick,
@@ -86,7 +380,7 @@ let tests = (
       "member comment semicolon is preserved",
       `Quick,
       () => {
-        let code = "let a = 1 # first; second #; let b = 2";
+        let code = "let a = 1 #( first; second )#; let b = 2";
         let actual =
           apply_and_render(
             "let m = { let x = 0 } in m",
@@ -212,7 +506,13 @@ let tests = (
             ~settings,
             ~is_edited=true,
             ~statics_mode,
-            ~queue_worker=Some(r => requests := [r, ...requests^]),
+            ~queue_worker=
+              Some(
+                r => {
+                  requests := [r, ...requests^];
+                  WorkerClient.new_request_id();
+                },
+              ),
             ~stitch=x => x,
             {
               ...ce,

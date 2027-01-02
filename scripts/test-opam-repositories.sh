@@ -56,11 +56,27 @@ done
 echo '# nothing' > $file
 ! "$scripts/bump-opam-repositories.sh" > /dev/null 2>&1 || fail "accepted an empty file"
 
+# Check the server and one indirect dependency in the generated files.
+# xdg currently enters the lock only through the server.
+optional() {
+  grep -Eq "\"$1\" [{][^}]*& with-dev-setup[}]" "$scripts/../$2" ||
+    fail "$1 should be optional in $2"
+}
+optional ocaml-lsp-server hazel.opam
+optional ocaml-lsp-server hazel.opam.locked
+optional xdg hazel.opam.locked
+
 # `make change-deps` repins only if the lock file it writes differs from HEAD,
 # and never with SKIP_OPAM_REPO_BUMP set. The stub `opam lock` writes $LOCK
 # plus a host- line, which the target strips before comparing.
 cat > "$tmp/bin/opam" <<'STUB'
 #!/bin/sh
+if [ "$1" = install ] && [ "$2" = ./hazel.opam ]; then
+  case " $* " in
+    *" --with-dev-setup "*) ;;
+    *) echo "change-deps missed optional dependencies" >&2; exit 1 ;;
+  esac
+fi
 [ "$1" != lock ] || printf '%s\nhost-arch\n' "$LOCK" > hazel.opam.locked
 STUB
 printf '#!/bin/sh\n' > "$tmp/bin/dune"

@@ -135,9 +135,6 @@ let known: list(exception_) = {
     "nested derivations",
   ];
   List.concat([
-    /* M_i.T is a path to M_{i-1}.T, and so on to the first: to compare it,
-       all of them are gone through (Definition.look). */
-    hold(2., Statics, ["module type chain"]),
     /* M_i uses M_(i/2) for i > 0, so a changing range of modules is free
        in each remaining body. IncrEval.project reads all those names at
        each let to record exactly which bindings its cached result needs. */
@@ -162,11 +159,6 @@ let known: list(exception_) = {
     /* The fast parser (menhirParser) has no derivations, so these are typed in a
        character at a time. */
     hold(2., Parse, ["nested derivations"]),
-    /* Each T_i is looked up through the whole chain of aliases before it. */
-    hold(2., Statics, ["type chain"]),
-    /* Checking a match for exhaustive and redundant rules goes through all of
-       them for each constructor (Coverage.check_matrix). */
-    hold(2., Statics, ["sum type"]),
     /* The source has n² dots. The labels offered at them, and the shape
        of the product, are shared by all the uses of its name. */
     hold(
@@ -320,7 +312,7 @@ let with_caret_at =
     let* (id, _) =
       List.find_opt(
         ((_, shards)) => ends_there(shards),
-        Id.Map.to_alist(measured.tiles),
+        Measured.tile_positions(measured),
       );
     Move.jump_to_side_of_id(Right, zipper, id);
   };
@@ -395,7 +387,8 @@ let measure_editor = (family: Families.t, n: int): list((stage, float)) => {
           zipper: with_caret_at(caret, syntax_cache.measured, zipper),
           col_target: None,
         },
-        pending_edit: false,
+        pending_edit: `Idle,
+        sample_source: None,
         syntax: syntax_cache,
       };
       let model = calculate(~settings, ~is_edited=false, cached, model);
@@ -642,7 +635,7 @@ let caret_work = n => {
   let z = EditorWork.zipper_of(text);
   let make = (z, seg) => {
     ignore(MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp));
-    ignore(MakeTerm.go(seg));
+    ignore(MakeTerm.for_syntax(seg));
   };
   make(z, Zipper.unselect_and_zip(z));
   let moved = Option.get(Zipper.move(Util.Direction.Left, z));
@@ -665,6 +658,19 @@ let proof_work = n => {
     count(() => ProofHacks.nth_exp(x, ProofHacks.exp_idx(x, term), term));
   if (!Id.equal(Exp.rep_id(x), Exp.rep_id(Option.get(found)))) {
     failwith("Proof step found a different occurrence");
+  };
+  work;
+};
+
+/* Unequal sizes rule out equal entries without scanning a common prefix. */
+let unequal_context_work = n => {
+  let entry = Ctx.LivelitEntry(List.hd(Livelit.livelits));
+  let ctx = Ctx.of_entries(List.init(n, _ => entry));
+  let longer = Ctx.extend(ctx, entry);
+  skip_uncounted();
+  let (same, work) = count(() => Ctx.same_entries(ctx, longer));
+  if (same) {
+    failwith("Different context sizes compared equal");
   };
   work;
 };
@@ -745,6 +751,29 @@ let nested_members = n => {
       children: [],
     });
   [nest(n, token(Exp, "1")), space(), token(Exp, "+"), space(), bracket];
+};
+
+/* Check coverage alone. In whole-program statics, other work can hide a
+   quadratic walk. Each C_i occurs twice, and all the branches must share
+   the same second column's table. */
+let coverage_work = n => {
+  let names = List.init(n, i => "C" ++ string_of_int(i));
+  let arg = Some(Typ.temp(Atom(Bool)));
+  let variant = c =>
+    ConstructorMap.Variant(c, ConstructorMap.empty_variant_ann, arg);
+  let sum = Typ.temp(Sum(List.map(variant, names)));
+  let pair = Typ.temp(Prod([Unlabeled(sum), Unlabeled(sum)]));
+  let arms =
+    List.concat_map(
+      c => {
+        open Coverage.Constraint;
+        let arm = b => Tuple([Ap(c, Some(b)), Ap(c, Some(Truth))]);
+        [arm(true_), arm(false_)];
+      },
+      names,
+    );
+  skip_uncounted();
+  snd(count(() => Coverage.check(arms, pair)));
 };
 
 /* Moving between a list and the next row must cost at most a linear
@@ -947,10 +976,8 @@ let probe_rows = () => {
 /* A gap is one secondary piece per space. Looking past it from each
    piece instead of just a sign used to cost the square of its length. */
 let spaces = "spaces before an operator";
-let format_spaces = n => {
-  let seg =
-    EditorWork.zipper_of("1" ++ String.make(n, ' ') ++ "+2")
-    |> Zipper.unselect_and_zip;
+let comments = "standalone comments";
+let format_work = seg => {
   skip_uncounted();
   let (_, work): (Segment.t, float) =
     count(() => PrettySegment.prettify(seg));
@@ -1003,13 +1030,34 @@ let jump_rows = () => {
 };
 
 let check = (~verbose: bool, name: string) => {
+  let parsed = text => EditorWork.zipper_of(text) |> Zipper.unselect_and_zip;
   let rows =
     if (name == probe) {
       probe_rows();
     } else if (name == jumps) {
       jump_rows();
     } else if (name == spaces) {
-      [measure_row(spaces, Format, [1000, 2000, 4000], format_spaces)];
+      [
+        measure_row(spaces, Format, [1000, 2000, 4000], n =>
+          format_work(parsed("1" ++ String.make(n, ' ') ++ "+2"))
+        ),
+      ];
+    } else if (name == comments) {
+      /* Exercise both the empty item map and a missing semicolon. */
+      let row = (label, parse, suffix) =>
+        measure_row(label, Format, [500, 1000, 2000], n =>
+          format_work(
+            parse(String.concat("", List.init(n, _ => "# x #\n")) ++ suffix),
+          )
+        );
+      [
+        row(comments, parsed, "0"),
+        row(
+          "comments before a module",
+          text => Option.get(Parser.to_segment(~root=Exp, text)),
+          "module M = { let x = 1\nlet y = 2 } in 0",
+        ),
+      ];
     } else {
       let family =
         switch (
@@ -1045,6 +1093,65 @@ let check = (~verbose: bool, name: string) => {
     print_string(String.concat("", problems));
     exit(1);
   };
+};
+
+/* A definition per line, either inside one module or in an in-chain.
+   The digit leaves the program finished. The next two keys open a
+   call and edit its argument while the closing parenthesis is missing. */
+let completion_program = (shape, n) =>
+  switch (shape) {
+  | "chain" => Families.module_chain(n - 1)
+  | "members" =>
+    "module M = {\n"
+    ++ String.concat(
+         ";\n",
+         List.init(n - 2, i =>
+           Printf.sprintf("  let x%d = %s", i, Families.lit(i))
+         ),
+       )
+    ++ "\n} in M.x0"
+  | _ => failwith("expected chain or members")
+  };
+
+/* Measure one real editor update, its preview, the semantic parse
+   and the syntax refresh, with no type checking or evaluation. */
+let completion_key = (shape, n, model, key) => {
+  let settings = EditorWork.settings;
+  let st = CachedStatics.empty;
+  skip_uncounted();
+  let (model, action) =
+    count(() => update(~settings, Insert(key), st, model));
+  let z = model.state.zipper;
+  let (preview, chips) =
+    count(() => CanonicalCompletion.for_editor(MakeTerm.semantic_source(z)));
+  let (_, read) = count(() => MakeTerm.from_zip_for_sem(z, ~root=Exp));
+  let (model, syntax) =
+    count(() => calculate(~settings, ~is_edited=true, st, model));
+  Printf.printf(
+    "%s %d %s %.0f %.0f %.0f %.0f %d\n%!",
+    shape,
+    n,
+    key,
+    action,
+    chips,
+    read,
+    syntax,
+    List.length(preview.shard_records),
+  );
+  model;
+};
+
+let completion_counts = (shape, n) => {
+  let text = completion_program(shape, n);
+  let z = EditorWork.zipper_of(text);
+  let syntax = CachedSyntax.init(z);
+  let point = point_after(~sub=Families.middle_lit(n), text);
+  let z = with_caret_at(point, syntax.measured, z);
+  let model = Editor.Model.mk(~root=Exp, z);
+  ignore(CanonicalCompletion.for_editor(MakeTerm.semantic_source(z)));
+  ignore(MakeTerm.from_zip_for_sem(z, ~root=Exp));
+  print_endline("shape lines key action preview semantic syntax records");
+  ignore(List.fold_left(completion_key(shape, n), model, ["1", "(", "2"]));
 };
 
 /* Isolate export collection and assigning each pattern its expected
@@ -1094,8 +1201,132 @@ let export_work = (~signed, n) => {
   work;
 };
 
+/* Switching Auto Probe from Off to All changes a probe on each line.
+   Count only the second check, including the cost of indexing the change. */
+let probe_refresh_work = n => {
+  let line = i => Printf.sprintf("let x%d = 1 in\n", i);
+  let z =
+    EditorWork.zipper_of(String.concat("", List.init(n, line)) ++ "0");
+  let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  let ctx = Builtins.ctx_init(Some(Int));
+  let (info_map, _, previous) =
+    Statics.incremental(~previous=None, ctx, term);
+  let z =
+    AutoProbePerform.update_autoprobe(
+      ~mode=All,
+      ~syntax=CachedSyntax.init(z),
+      ~info_map,
+      z,
+    );
+  let probe_ids = CachedStatics.probe_ids_of_zipper(z);
+  if (Id.Map.length(probe_ids) < n) {
+    failwith("expected a probe on each definition");
+  };
+  skip_uncounted();
+  snd(
+    count(() =>
+      Statics.incremental(~previous=Some(previous), ~probe_ids, ctx, term)
+    ),
+  );
+};
+
+/* Check after a real key. Each engine gets the same starting process,
+   same zipper and edits, and its own type memos. Parsing, movement and
+   assertions are outside the counters. */
+let check_text = (shape, n, i) => {
+  let name = Printf.sprintf("x%d", i);
+  switch (shape) {
+  | "let" => (
+      EditorWork.let_chain(n),
+      i == 0 ? "x0 = 0" : Printf.sprintf("%s = x%d + 1", name, i - 1),
+    )
+  | "module" =>
+    let members =
+      List.init(n, k => Printf.sprintf("let x%d = 1", k))
+      |> String.concat(";\n");
+    (
+      Printf.sprintf("module M = {\n%s\n} in M.x%d", members, n - 1),
+      name ++ " = 1",
+    );
+  | "function" => (Families.function_chain(n), Families.lit(i))
+  | _ => invalid_arg(shape)
+  };
+};
+
+let check_key = (engine, shape, n, side) => {
+  let (text, sub) = check_text(shape, n, side == "first" ? 0 : n - 1);
+  let z = EditorWork.zipper_of(text);
+  let z =
+    with_caret_at(
+      point_after(~sub, text),
+      CachedSyntax.init(z).measured,
+      z,
+    );
+  let ctx = Builtins.ctx_init(Some(Int));
+  let check = (previous, z) => {
+    let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+    skip_uncounted();
+    let ((m, _, cache), work) =
+      count(() =>
+        switch (engine) {
+        | "reuse" =>
+          let (m, elab, cache) = Statics.incremental(~previous, ctx, term);
+          (m, elab, Some(cache));
+        | "whole" =>
+          let (m, elab) = Statics.whole(ctx, term);
+          (m, elab, None);
+        | _ => invalid_arg(engine)
+        }
+      );
+    if (!Id.Map.is_empty(m) && Statics.Map.error_ids(m) == []) {
+      Printf.printf("%.0f\n%!", work);
+    } else {
+      failwith("expected a well typed program");
+    };
+    cache;
+  };
+  let source = z =>
+    Printer.of_segment(
+      ~holes="?",
+      ~refractors=[],
+      MakeTerm.semantic_source(z),
+    );
+  let start_length = String.length(source(z));
+  let next = ((z, previous), (key, digits)) => {
+    let after = EditorWork.perform(z, [key]);
+    let edited = source(after);
+    if (String.length(edited) != start_length + String.length(digits)) {
+      failwith("unexpected edit length");
+    };
+    ignore(point_after(~sub=sub ++ digits, edited));
+    (after, check(previous, after));
+  };
+  /* A cut on one key must not charge the next key for rebuilding the
+     discarded suffix. Measure each successor against its own whole check. */
+  let keys: list((Action.t, string)) = [
+    (Insert("2"), "2"),
+    (Insert("3"), "23"),
+    (Destruct(Local(Left, ByChar)), "2"),
+  ];
+  ignore(List.fold_left(next, (z, check(None, z)), keys));
+};
+
 let () =
   switch (List.tl(Array.to_list(Sys.argv))) {
+  | ["--key", engine, shape, n, side] =>
+    check_key(engine, shape, int_of_string(n), side)
+  | [("--typing" | "--actions") as mode, shape, n] =>
+    let (target, program) =
+      EditorWork.drawing_program(
+        ~brackets=String.equal(mode, "--actions"),
+        shape,
+        int_of_string(n),
+      );
+    print_endline(target);
+    print_string(program);
+  | ["--completion", shape, n] => completion_counts(shape, int_of_string(n))
+  | ["--coverage", n] =>
+    Printf.printf("%s %.0f\n", n, coverage_work(int_of_string(n)))
   | ["--list"] =>
     self_test();
     /* The graph module must take the batch path. Typing its characters
@@ -1115,6 +1346,7 @@ let () =
       );
       exit(1);
     };
+    check_constant("Comparing unequal context sizes", unequal_context_work);
     check_constant("Caret move: MakeTerm", caret_work);
     check_clicks(~sep=", ", "single-line list");
     check_clicks(~sep=",\n", "list with one number per line");
@@ -1143,7 +1375,21 @@ let () =
       },
       [("exported_names", false, 8.), ("pattern expectations", true, 5.)],
     );
+    let small = probe_refresh_work(128);
+    let large = probe_refresh_work(512);
+    if (large > 6. *. small) {
+      Printf.eprintf(
+        "Auto Probe grew from %.0f blocks (128 bindings) to %.0f (512)\n",
+        small,
+        large,
+      );
+      exit(1);
+    };
     check_constant("Finding the first occurrence in a proof", proof_work);
+    check_linear(
+      "Checking pairs of constructors",
+      List.map(coverage_work, [64, 128, 256]),
+    );
     check_read(
       "unfinished definitions",
       open_definitions,
@@ -1153,11 +1399,14 @@ let () =
     print_endline(probe);
     print_endline(spaces);
     print_endline(jumps);
+    print_endline(comments);
     List.iter((f: Families.t) => print_endline(f.name), Families.all);
   | ["--verbose", name] => check(~verbose=true, name)
   | [name] => check(~verbose=false, name)
   | []
   | [_, _, ..._] =>
-    prerr_endline("usage: scaling.bc.js --list | [--verbose] FAMILY");
+    prerr_endline(
+      "usage: scaling.bc.js --list | --completion SHAPE LINES | (--typing | --actions) SHAPE LINES | --coverage N | [--verbose] FAMILY",
+    );
     exit(2);
   };

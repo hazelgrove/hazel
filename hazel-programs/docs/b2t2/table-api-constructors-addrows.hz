@@ -1,4 +1,4 @@
-# (benchmark) addRows #
+# (benchmark) addRows 
 let requires = [
   (enforced=("static"), "for all r in rs, schema(r) is equal to schema(t1)")
 ] in
@@ -6,11 +6,11 @@ let ensures = [
   (enforced=("static"), "schema(t2) is equal to schema(t1)"),
   (enforced=("no"), "nrows(t2) is equal to nrows(t1) + length(rs)")
 ] in
-#Hazel tables are lists; so add_rows is just list concatenation#
+#Hazel tables are lists; so add_rows is just list concatenation
 let add_rows =
   typfun row -> fun (rs : [row], rs' : [row]) -> rs @ rs' in
 
-# Examples #
+# Examples 
 type GradebookEntry = (
   name= String,
   age= Int,

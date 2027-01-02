@@ -336,6 +336,7 @@ let other_marks_on_a_typ =
               Haz3lcore.ErrorPrint.string_of_marks(info, [mark]),
             ),
         Mark.[
+          DynamicError(DivideByZero),
           BuiltinError(ArgumentMustBeTuple),
           Free("x"),
           IsBadPartialAp(NoDeferredArgs),
@@ -479,6 +480,18 @@ let fixes = [
   "let p : (?, Int) = fix ((a=x, a=y), z) -> ((1, 2), 3) in p",
 ];
 
+let probe_site = program => {
+  let map = statics(parse_exp(program));
+  let f =
+    info_where(
+      map,
+      fun
+      | Var("f") => true
+      | _ => false,
+    );
+  (map, f);
+};
+
 let tests = (
   "Statics.Settling",
   [
@@ -487,18 +500,39 @@ let tests = (
       "type H={type T;type V=T} in fun (a:{let i:H}, f:H->H) -> let _=([]:[f(a.i).V]) in 0",
     ),
     test_case(
+      "auto-probing reads types in their type context",
+      `Quick,
+      () => {
+        let (map, f) = probe_site("type R = Int -> Int in fun f -> (f : R)");
+        let id = Exp.rep_id(f.user_term);
+        /* The expression sees a local R. Its expectation still names the outer R. */
+        let ctx =
+          Ctx.extend_alias(
+            f.ctx,
+            Option.value_exn(Typ.var_of(f.ana)),
+            Id.mk(),
+            Typ.fresh(Atom(Int)),
+          );
+        let data =
+          Info.InfoExp({
+            ...f,
+            ctx,
+          });
+        let map = Id.Map.set(map, ~key=id, ~data);
+        check(
+          bool,
+          "outer R is an arrow",
+          true,
+          Haz3lcore.MultiProbe.has_function_type(id, map),
+        );
+      },
+    ),
+    test_case(
       "A ? expected to be a function counts as one for auto-probing",
       `Quick,
       () => {
         let is_function = program => {
-          let map = statics(parse_exp(program));
-          let f =
-            info_where(
-              map,
-              fun
-              | Var("f") => true
-              | _ => false,
-            );
+          let (map, f) = probe_site(program);
           Haz3lcore.MultiProbe.has_function_type(
             Exp.rep_id(f.user_term),
             map,
@@ -509,6 +543,18 @@ let tests = (
           "expected to be a function",
           true,
           is_function("fun f -> (f : Int -> Int)"),
+        );
+        check(
+          bool,
+          "expected to be a function by its name",
+          true,
+          is_function("type R = Int -> Int in fun f -> (f : R)"),
+        );
+        check(
+          bool,
+          "an unknown expectation alone is no evidence of a function",
+          false,
+          is_function("type R = ? in fun f -> (f : R)"),
         );
         check(
           bool,
@@ -733,9 +779,12 @@ let tests = (
       () => {
         let map = statics(parse_exp("let x : Int = (? : (Int, Int)) in x"));
         switch (marked(map)) {
-        | [
-            InfoTyp({ user_term: { term: Prod(_), _ } as tuple, _ } as info),
-          ] =>
+        | [InfoTyp({ user_term: tuple, _ } as info)]
+            when
+              switch (Typ.written_term(tuple)) {
+              | Prod(_) => true
+              | _ => false
+              } =>
           check(
             string,
             "message",
@@ -1069,12 +1118,12 @@ let tests = (
         switch (marked(map)) {
         | [
             InfoTyp({
-              user_term: { term: Atom(String), _ },
+              user_term,
               marks:
                 [
                   ExpectationMismatch({
-                    ana: { term: Var(ana_var), _ },
-                    syn: { term: Atom(String), _ },
+                    ana,
+                    syn,
                     written_size: None,
                     is_undecided: false,
                   }),
@@ -1082,7 +1131,15 @@ let tests = (
               _,
             }),
           ] =>
-          check(string, "expected alias", "t", TyVar.written(ana_var))
+          switch (
+            Typ.written_term(user_term),
+            Typ.written_term(ana),
+            Typ.written_term(syn),
+          ) {
+          | (Atom(String), Var(ana_var), Atom(String)) =>
+            check(string, "expected alias", "t", TyVar.written(ana_var))
+          | _ => fail("expected String marked against t")
+          }
         /* The mark must name t, not the Int it stands for, and be the only
            one. No other list of marked nodes will do, whatever sorts, types
            and marks are added. */
@@ -1244,7 +1301,11 @@ let tests = (
       "A shadowing type alias's syn type keeps the outer alias it does not bind",
       "type T = Int in let a : T = 1 in let x : T = (type T = String in a) in x",
       fun
-      | TyAlias(_, { term: Atom(String), _ }, _) => true
+      | TyAlias(_, t, _) =>
+        switch (Typ.written_term(t)) {
+        | Atom(String) => true
+        | _ => false
+        }
       | _ => false,
       ~syn=T.var("T"),
       ~elab_syn=T.var("T"),
@@ -1920,13 +1981,15 @@ let tests = (
       "let x : (Int, Int) = (1, 2) in x",
       ~tuple=(info: Info.t) =>
       switch (info) {
-      | InfoTyp({
-          user_term:
-            { term: Parens({ term: Prod(_), _ } as inner), _ } as outer,
-          _,
-        }) =>
-        Some((Typ.rep_id(outer), Typ.rep_id(inner)))
-      | InfoTyp(_)
+      | InfoTyp({ user_term: outer, _ }) =>
+        switch (Typ.written_term(outer)) {
+        | Parens(inner) =>
+          switch (Typ.written_term(inner)) {
+          | Prod(_) => Some((Typ.rep_id(outer), Typ.rep_id(inner)))
+          | _ => None
+          }
+        | _ => None
+        }
       | InfoExp(_)
       | InfoPat(_)
       | InfoDrv(_)
@@ -2309,6 +2372,8 @@ let tests = (
         "project_labels((a=1, b=2), 1, a)",
         "select_labels((a=1, b=2), ?)",
         "omit_labels(?, 1)",
+        "omit_labels(x=f, `x`)",
+        "group_by_label(table=[(a=1, b=2)], `a`)",
         "group_by_label([(a=1, b=2)], a)",
       ],
       ~f=p =>

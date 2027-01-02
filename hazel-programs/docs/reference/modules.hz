@@ -1,9 +1,9 @@
-# MODULES #
+# MODULES 
 
-# 1. MODULES #
+# 1. MODULES 
 
-# A module groups definitions. Write them in braces, separated by semicolons. #
-# Use a dot to refer to a member from outside. #
+# A module groups definitions. Write them in braces, separated by semicolons. 
+# Use a dot to refer to a member from outside. 
 module Geometry = {
   type Point = (Int, Int);
   let origin : Point = (0, 0);
@@ -13,11 +13,11 @@ module Geometry = {
     (x1 + x2, y1 + y2)
 } in
 
-# Point is a type member, so Geometry.Point is a type. #
+# Point is a type member, so Geometry.Point is a type. 
 let p : Geometry.Point = (3, 4) in
 test Geometry.add(p, Geometry.add(p, Geometry.origin)) == (6, 8) end;
 
-# A module can define a sum type. Its constructors are members too. #
+# A module can define a sum type. Its constructors are members too. 
 module Shape = {
   type T =
     + Circle(Int)
@@ -31,7 +31,7 @@ module Shape = {
 let s : Shape.T = Shape.Rect(2, 5) in
 test Shape.area(s) == 10 end;
 
-# Modules can be nested. #
+# Modules can be nested. 
 module Units = {
   module Length = {
     type T = Int;
@@ -41,10 +41,10 @@ module Units = {
 } in
 let distance : Units.Length.T = Units.marathon in
 
-# 2. SIGNATURES #
+# 2. SIGNATURES 
 
-# The type of a module is called a signature. It lists the members and #
-# their types. A signature can be given a name, like any other type. #
+# The type of a module is called a signature. It lists the members and 
+# their types. A signature can be given a name, like any other type. 
 type Stack = {
   let empty : [Int];
   let push : (Int, [Int]) -> [Int]
@@ -56,13 +56,13 @@ module ListStack : Stack = {
 } in
 test ListStack.push(1, ListStack.empty) == [1] end;
 
-# Stack does not list count, so count is private. This is an error. #
+# Stack does not list count, so count is private. This is an error. 
 let error1 = ListStack.count in
 
-# 3. ABSTRACT TYPES #
+# 3. ABSTRACT TYPES 
 
-# A signature can declare a type without saying what it is. #
-# This is an abstract type. #
+# A signature can declare a type without saying what it is. 
+# This is an abstract type. 
 type Counter = {
   type T;
   let start : T;
@@ -76,33 +76,33 @@ module A : Counter = {
   let read(n) = n
 } in
 
-# Inside A, the type T is Int. Outside, A.T is some type that we know #
-# nothing about. We can pass A.start to A.next and A.read. #
+# Inside A, the type T is Int. Outside, A.T is some type that we know 
+# nothing about. We can pass A.start to A.next and A.read. 
 let one : A.T = A.next(A.start) in
 test A.read(one) == 1 end;
 
-# But we cannot add 1 to it. This is an error. #
+# But we cannot add 1 to it. This is an error. 
 let error2 = A.start + 1 in
 
-# 4. ALIASES AND NEW ABSTRACT TYPES #
+# 4. ALIASES AND NEW ABSTRACT TYPES 
 
-# B is a second name for A. The types A.T and B.T are the same. #
+# B is a second name for A. The types A.T and B.T are the same. 
 module B = A in
 test B.read(one) == 1 end;
 
-# The annotation makes T abstract again, so Other.T is a new type. #
-# Other.read does not accept a value of type A.T. This is an error. #
+# The annotation makes T abstract again, so Other.T is a new type. 
+# Other.read does not accept a value of type A.T. This is an error. 
 module Other : Counter = A in
 let error3 = Other.read(one) in
 
-# 5. MODULES ARE VALUES #
+# 5. MODULES ARE VALUES 
 
-# A function can take a module as an argument. In the pattern of a let #
-# or a fun, use a lowercase name. A capitalized one is a constructor. #
+# A function can take a module as an argument. In the pattern of a let 
+# or a fun, use a lowercase name. A capitalized one is a constructor. 
 let count_to_two = fun (c : Counter) -> c.read(c.next(c.next(c.start))) in
 test count_to_two(A) == 2 end;
 
-# An if can choose between two modules. #
+# An if can choose between two modules. 
 module Tens : Counter = {
   type T = Int;
   let start = 0;
@@ -112,11 +112,11 @@ module Tens : Counter = {
 let c = if true then Tens else A in
 test c.read(c.next(c.start)) == 10 end;
 
-# 6. COERCION INSTEAD OF SUBTYPING #
+# 6. COERCION INSTEAD OF SUBTYPING 
 
-# Hazel has no subtyping on signatures. A function that expects a #
-# Counter needs a module with exactly this signature. #
-# N defines T in its signature, and Counter leaves it abstract. #
+# Hazel has no subtyping on signatures. A function that expects a 
+# Counter needs a module with exactly this signature. 
+# N defines T in its signature, and Counter leaves it abstract. 
 module N = {
   type T = Int;
   let start = 5;
@@ -124,17 +124,17 @@ module N = {
   let read(n : Int) = n
 } in
 
-# A type annotation coerces N to the signature Counter. #
-# A coercion can make types abstract and leave out members. #
+# A type annotation coerces N to the signature Counter. 
+# A coercion can make types abstract and leave out members. 
 test count_to_two(N : Counter) == 7 end;
 
-# Without it, the call is an error. #
+# Without it, the call is an error. 
 let error4 = count_to_two(N) in
 
-# 7. MODULE FUNCTIONS #
+# 7. MODULE FUNCTIONS 
 
-# A function can also return a module. Double takes a counter and #
-# returns one whose next calls the next of the first one twice. #
+# A function can also return a module. Double takes a counter and 
+# returns one whose next calls the next of the first one twice. 
 module Double(X : Counter) : Counter = {
   type T = X.T;
   let start = X.start;
@@ -144,24 +144,24 @@ module Double(X : Counter) : Counter = {
 module D = Double(A) in
 test D.read(D.next(D.start)) == 2 end;
 
-# 8. SIGNATURES WITH PARAMETERS #
+# 8. SIGNATURES WITH PARAMETERS 
 
-# Order(a) is the signature of modules that can compare two values #
-# of type a. #
+# Order(a) is the signature of modules that can compare two values 
+# of type a. 
 type Order(a) = { let less : (a, a) -> Bool } in
 module Up : Order(Int) = { let less(x, y) = x < y } in
 
-# max works for every type that has an ordering. A lowercase type name #
-# that is not defined, like a here, becomes a type parameter. #
-# In a call, @<Int> passes the type Int for it. #
+# max works for every type that has an ordering. A lowercase type name 
+# that is not defined, like a here, becomes a type parameter. 
+# In a call, @<Int> passes the type Int for it. 
 let max(o : Order(a), x : a, y : a) = if o.less(x, y) then y else x in
 test max@<Int>(Up, 3, 5) == 5 end;
 
-# 9. MODULE FUNCTIONS WITH TYPE PARAMETERS #
+# 9. MODULE FUNCTIONS WITH TYPE PARAMETERS 
 
-# Sorted makes sorted lists of any element type, given an ordering. #
-# T is abstract, so other code can build a T only with empty and insert. #
-# If less is an ordering, every T is sorted. #
+# Sorted makes sorted lists of any element type, given an ordering. 
+# T is abstract, so other code can build a T only with empty and insert. 
+# If less is an ordering, every T is sorted. 
 module Sorted(O : Order(a)) : {
   type T;
   let empty : T;
@@ -181,8 +181,8 @@ module Ints = Sorted@<Int>(Up) in
 let sorted = Ints.insert(3, Ints.insert(5, Ints.insert(4, Ints.empty))) in
 test Ints.to_list(sorted) == [3, 4, 5] end;
 
-# Separate several parameters by commas. Table adds up the values that #
-# are stored under the same key. #
+# Separate several parameters by commas. Table adds up the values that 
+# are stored under the same key. 
 type Key(k) = { let same : (k, k) -> Bool } in
 type Sum(v) = { let zero : v; let plus : (v, v) -> v } in
 module Table(K : Key(k), V : Sum(v)) : {
@@ -207,47 +207,47 @@ module Bill = Table@<String, Int>(Name, Price) in
 let bill = Bill.add(Bill.add(Bill.empty, "tea", 3), "tea", 4) in
 test Bill.total(bill, "tea") == 7 end;
 
-# 10. THE TYPES OF AN APPLICATION #
+# 10. THE TYPES OF AN APPLICATION 
 
-# The result of Sorted@<Int>(Up) is a module. Its type member T is #
-# written Sorted@<Int>(Up).T. Applying a module function twice to the #
-# same arguments gives the same types. #
+# The result of Sorted@<Int>(Up) is a module. Its type member T is 
+# written Sorted@<Int>(Up).T. Applying a module function twice to the 
+# same arguments gives the same types. 
 let again : Sorted@<Int>(Up).T = sorted in
 test Sorted@<Int>(Up).to_list(again) == [3, 4, 5] end;
 
-# Another argument gives another type. This is an error. #
+# Another argument gives another type. This is an error. 
 module Down : Order(Int) = { let less(x, y) = y < x } in
 let error5 = Sorted@<Int>(Down).to_list(sorted) in
 
-# 11. ONE DOT OR TWO #
+# 11. ONE DOT OR TWO 
 
-# In a type, one dot selects a type from a module. Two dots select a #
-# component from a type. #
+# In a type, one dot selects a type from a module. Two dots select a 
+# component from a type. 
 type Person = (name=String, age=Int) in
 let alice : Person = (name="Alice", age=41) in
 let next_year : Person..age = alice.age + 1 in
 test next_year == 42 end;
 
-# 12. SCOPE AND SHADOWING #
+# 12. SCOPE AND SHADOWING 
 
-# A type stays the same when its name goes out of scope or is shadowed. #
-# Hazel finds another name for it. Put the cursor on a variable and look #
-# at the cursor inspector to see its type. #
+# A type stays the same when its name goes out of scope or is shadowed. 
+# Hazel finds another name for it. Put the cursor on a variable and look 
+# at the cursor inspector to see its type. 
 
-# Alias exists only inside this definition. two has type A.T. #
+# Alias exists only inside this definition. two has type A.T. 
 let two =
   module Alias = A in
   Alias.next(one) in
 test A.read(two) == 2 end;
 
-# The module and the value leave its scope together. The module is now #
-# called m, so three has type m.T. #
+# The module and the value leave its scope together. The module is now 
+# called m, so three has type m.T. 
 let (m, three) =
   module Local : Counter = A in
   (Local, Local.next(Local.next(Local.next(Local.start)))) in
 test m.read(three) == 3 end;
 
-# This A shadows the first one. The type of one is now shown as B.T. #
+# This A shadows the first one. The type of one is now shown as B.T. 
 module A : Counter = Tens in
 test B.read(one) == 1 end;
 test A.read(A.next(A.start)) == 10 end

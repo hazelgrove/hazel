@@ -162,21 +162,24 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
   | (Variant, Ap(_, fn, arg)) =>
     switch (readable(fn)) {
     | Some({ term: Constructor(name, _), _ } as ctor)
-        when !Ascriptions.is_nullary(ctor) =>
+        when Ascriptions.takes_value_arg(ctor) =>
       Matches((name, Some(arg)))
     | Some(_)
     | None => IndetMatch
     }
+  | (SumNoArg(_), Constructor(_, Some(Some(_))))
+      when !Ascriptions.is_nullary(expr) =>
+    DoesNotMatch
   | (SumNoArg(name1), Constructor(name2, _))
       when String.equal(name1, name2) =>
     Matches()
   | (SumNoArg(_), Constructor(_)) => DoesNotMatch
-  /* One that takes no argument, given one, is no value. */
+  /* One that takes no value argument, given one, is no value. */
   | (
       SumNoArg(_) | SumWithArg(_),
       Ap(_, { term: Constructor(_), _ } as d, _),
     )
-      when Ascriptions.is_nullary(d) =>
+      when !Ascriptions.takes_value_arg(d) =>
     IndetMatch
   | (SumNoArg(_), Ap(_, { term: Constructor(_), _ }, _)) => DoesNotMatch
   | (SumWithArg(_), Constructor(_)) => DoesNotMatch

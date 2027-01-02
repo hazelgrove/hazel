@@ -139,6 +139,26 @@ in f(5)|});
     },
   ),
   test_case(
+    "The call_stack names the functions called on the way to a probe",
+    `Quick,
+    () => {
+      let samples =
+        get_all_samples(
+          {|let f = fun x -> ^^probe(x) in
+let g = fun n -> if n == 0 then f(n) else g(n - 1) in
+g(1)|},
+        );
+      check(
+        list(list(option(string))),
+        "innermost first, a recursive function with a +",
+        [[Some("f"), Some("g+"), Some("g+")]],
+        List.map(samples, ~f=s =>
+          List.map(s.call_stack, ~f=(frame: CallStack.frame) => frame.name)
+        ),
+      );
+    },
+  ),
+  test_case(
     "Different calls to same function have different call_stacks",
     `Quick,
     () => {
@@ -535,63 +555,8 @@ go(3)|},
 /* Every id in a term, in traversal order. */
 let ids_of_term = (e: Exp.t): list(Id.t) => {
   let acc = ref([]);
-  let f
-      :
-          'a.
-          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
-          IdTagged.t('a)
-         =
-      (continue, t) => {
-    acc := List.rev_append(t.annotation.ids, acc^);
-    continue(t);
-  };
-  let f_eq = (ann: IdTagged.IdTag.t) => {
-    acc := List.rev_append(ann.ids, acc^);
-    ann;
-  };
-  let _: Exp.t =
-    Exp.map_term(
-      ~f_exp=f,
-      ~f_pat=f,
-      ~f_typ=f,
-      ~f_tpat=f,
-      ~f_rul=f,
-      ~f_label=f,
-      ~f_eq,
-      e,
-    );
+  Exp.each_tag(tag => acc := List.rev_append(tag.ids, acc^), e);
   List.rev(acc^);
-};
-
-/* The term with every id replaced by a fresh Id.mk one, as another process
- * building it would mint. */
-let with_fresh_ids = (e: Exp.t): Exp.t => {
-  let f_eq = (ann: IdTagged.IdTag.t): IdTagged.IdTag.t => {
-    ...ann,
-    ids: List.map(~f=_ => Id.mk(), ann.ids),
-  };
-  let f
-      :
-          'a.
-          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
-          IdTagged.t('a)
-         =
-      (continue, t) =>
-    {
-      ...t,
-      annotation: f_eq(t.annotation),
-    }
-    |> continue;
-  Exp.map_term(
-    ~f_exp=f,
-    ~f_pat=f,
-    ~f_typ=f,
-    ~f_tpat=f,
-    ~f_rul=f,
-    ~f_label=f,
-    ~f_eq,
-    e,
-  );
 };
 
 let library_term = (name: string): Exp.t =>
@@ -665,42 +630,119 @@ let library_frame_tests = [
     "Library ids do not depend on the process that built the library",
     `Quick,
     () => {
-      /* Each process builds the library once with its own random ids;
-         rebuilding map's term with fresh ids stands in for another one. */
-      let map = library_term("map");
-      let elsewhere = with_fresh_ids(map);
-      check(
-        bool,
-        "the stand-in has other ids",
-        false,
-        ids_of_term(elsewhere) == ids_of_term(map),
-      );
-      check(
-        bool,
-        "its stable ids are the same",
-        true,
-        ids_of_term(BuiltinsUtil.with_stable_ids("map", elsewhere))
-        == ids_of_term(map),
-      );
+    /* Rebuild each bare definition from independent input IDs, before
+       attaching dependencies with names of their own. */
+    List.iter(
+      Builtins.builtins,
+      ~f=builtin => {
+        let (name, own) = BuiltinsUtil.imp_of_builtin(builtin);
+        let elsewhere = QCheck_Util.with_fresh_ids(own);
+        let ids = ids_of_term(own);
+        check(
+          bool,
+          name ++ " fresh input",
+          false,
+          ids_of_term(elsewhere) == ids,
+        );
+        check(
+          bool,
+          name ++ " rebuilt independently",
+          true,
+          ids == ids_of_term(BuiltinsUtil.with_stable_ids(name, elsewhere)),
+        );
+      },
+    )
+  }),
+  test_case(
+    "The two equals tiles receive stable ids",
+    `Quick,
+    () => {
       let record = parse_exp("(a=1, b=2).a");
-      let stable = e =>
-        ids_of_term(BuiltinsUtil.with_stable_ids("record", e));
+      let stable = e => {
+        let numbered = BuiltinsUtil.with_stable_ids("record", e);
+        let equals = ref([]);
+        ignore(
+          Exp.map_term(
+            ~f_eq=
+              tag => {
+                equals := tag.ids @ equals^;
+                tag;
+              },
+            numbered,
+          ),
+        );
+        check(int, "both equals tiles", 2, List.length(equals^));
+        check(
+          bool,
+          "both numbered",
+          true,
+          List.for_all(equals^, ~f=id =>
+            Char.equal(Id.to_string(id).[14], '5')
+          ),
+        );
+        (ids_of_term(numbered), equals^);
+      };
       check(
         bool,
         "nor do those of labels and their `=`",
         true,
-        stable(with_fresh_ids(record)) == stable(record),
+        stable(QCheck_Util.with_fresh_ids(record)) == stable(record),
       );
-      /* Id.mk mints version 4 UUIDs; stable ids are version 5 */
-      check(
-        bool,
-        "no session ids",
-        true,
-        List.for_all(
-          ~f=id => Char.equal(Id.to_string(id).[14], '5'),
-          ids_of_term(map),
-        ),
+    },
+  ),
+  test_case(
+    "Builtins have distinct stable ids and keep those of their dependencies",
+    `Quick,
+    () => {
+      let captures = ref(0);
+      let seen = Hash_set.create((module Id));
+      List.iter(
+        Environment.to_list(Builtins.env_init),
+        ~f=((name, e)) => {
+          let own =
+            switch (e.term) {
+            | FixF(p, body, Some(env)) =>
+              List.iter(
+                Environment.to_list(env),
+                ~f=((x, value)) => {
+                  incr(captures);
+                  check(
+                    bool,
+                    name ++ " captures " ++ x,
+                    true,
+                    ids_of_term(value) == ids_of_term(library_term(x)),
+                  );
+                },
+              );
+              {
+                ...e,
+                term: Grammar.FixF(p, body, None),
+              };
+            /* Only a closed library function carries dependencies. */
+            | _ => e
+            };
+          let ids = ids_of_term(own);
+          List.iter(
+            ids,
+            ~f=id => {
+              if (Hash_set.mem(seen, id)) {
+                failf("%s reused builtin id %s", name, Id.to_string(id));
+              };
+              Hash_set.add(seen, id);
+            },
+          );
+          check(
+            bool,
+            name,
+            true,
+            ids != []
+            && List.for_all(ids, ~f=id =>
+                 Char.equal(Id.to_string(id).[14], '5')
+               ),
+          );
+        },
       );
+      check(bool, "some dependencies", true, captures^ > 0);
     },
   ),
   test_case(
@@ -719,7 +761,7 @@ let library_frame_tests = [
         Builtins.builtins
         |> List.map(~f=b => {
              let (name, imp) = BuiltinsUtil.imp_of_builtin(b);
-             let imp = with_fresh_ids(imp);
+             let imp = QCheck_Util.with_fresh_ids(imp);
              (name, stable ? BuiltinsUtil.with_stable_ids(name, imp) : imp);
            })
         |> List.fold(~init=Environment.empty, ~f=Environment.extend);

@@ -60,24 +60,7 @@ let by_token = (d: Direction.t, z: t): option(t) =>
    moves) and selection resizing are exempt: click into indentation
    and movement is normal until the caret exits the run. */
 let in_skippable_indent = (z: t): bool =>
-  z.caret == Outer
-  && List.is_empty(z.selection.content)
-  && (
-    switch (z.relatives.siblings) {
-    | (l, [Piece.Secondary(w), ..._]) when Secondary.is_space(w) =>
-      let rec all_white = (ps: list(Piece.t)) =>
-        /* scanning right-to-left from the caret */
-        switch (ps) {
-        | [] => List.is_empty(z.relatives.ancestors) /* buffer start */
-        | [Piece.Secondary(s), ...rest] =>
-          Secondary.is_space(s)
-            ? all_white(rest) : Secondary.is_linebreak(s)
-        | _ => false
-        };
-      all_white(List.rev(l));
-    | _ => false
-    }
-  );
+  right_sibling_is_space(z) && in_leading_whitespace(z);
 
 let local = (chunkiness: Action.chunkiness, d: Direction.t, z: t): option(t) => {
   let z = unselect(z);
@@ -163,6 +146,7 @@ let to_point = (~measured: Measured.t, ~goal: Point.t, z: t): option(t) =>
     do_towards_point(~measured, towards(~measured, ~goal), goal, z)
     |> Option.value(~default=z),
   );
+
 /* Do move_action until the indicated piece is such that piece_p is true,
    restarting from the beginning/end if not found in forward direction.
    If no such piece is found, don't move. */
@@ -205,20 +189,23 @@ let jump_to_side_of_id_by_walking = (d: Direction.t, z, id): option(t) => {
  * side). That zipper is built here directly. A piece inside a projector's
  * syntax, or no such piece, is left to the walk. Test_Move checks the two
  * agree. */
-let rec has_id_deep = (id: Id.t, seg: Segment.t): bool =>
-  List.exists(
-    ~f=
-      (p: Piece.t) =>
-        Id.equal(Piece.id(p), id)
-        || (
-          switch (p) {
-          | Tile(t) => List.exists(t.children, ~f=has_id_deep(id))
-          | Projector(pr) => has_id_deep(id, [pr.syntax])
-          | Grout(_)
-          | Secondary(_) => false
-          }
-        ),
-    seg,
+/* The ordinary caret stops on the projector. An explicit jump into
+   folded code also needs to know which folds stand in the way. */
+let rec projector_path = (id: Id.t, seg: Segment.t) =>
+  List.find_map(seg, ~f=p =>
+    if (Id.equal(Piece.id(p), id)) {
+      Some([]);
+    } else {
+      switch (p) {
+      | Tile(t) => List.find_map(t.children, ~f=projector_path(id))
+      | Projector(pr) =>
+        Option.map(projector_path(id, [pr.syntax]), ~f=rest =>
+          [pr, ...rest]
+        )
+      | Grout(_)
+      | Secondary(_) => None
+      };
+    }
   );
 
 exception Not_through_tiles;
@@ -273,7 +260,8 @@ let relatives_beside_id =
         | Some(_) as found => found
         | None => go([p, ...pre_rev], rest)
         };
-      | [Projector(_) as p, ..._] when has_id_deep(id, [p]) =>
+      | [Projector(_) as p, ..._]
+          when Option.is_some(projector_path(id, [p])) =>
         raise(Not_through_tiles)
       | [p, ...rest] => go([p, ...pre_rev], rest)
       };
@@ -327,6 +315,96 @@ let jump_to_tile = (z: t, id: Id.t): option(t) =>
     let* z_l = jump_to_side_of_id(Left, z, id);
     by_char(Right, z_l);
   };
+
+/* Look past layout at the focus, never back over a token the user typed.
+   The operand immediately before a new delimiter can itself be new,
+   as with the condition in 'if ' followed by Tab. */
+let rec before_layout = rs =>
+  switch (Relatives.pop(Left, rs)) {
+  | Some((Secondary(s), rest)) when Secondary.is_space(s) =>
+    before_layout(rest)
+  | Some((Grout(_), rest)) => before_layout(rest)
+  | Some((Tile(_) | Secondary(_) | Projector(_), _))
+  | None => Relatives.tokens_before(rs)
+  };
+
+/* The body after 'in' is a sibling. A written '?' is a tile, so it
+   never appears in Segment.holes. */
+let completion_target = (~was, ~before, z, delimiter: Tile.t) => {
+  let* (seg, i, p) = Segment.find_ctx(Zipper.zip(z), delimiter.id);
+  let* t =
+    switch (p) {
+    | Tile(t) => Some(t)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => None
+    };
+  let next = Tile.child_index_before(t, Tile.r_shard(delimiter)) + 1;
+  let rec leading = rs =>
+    switch (Relatives.pop(Left, rs)) {
+    | Some((Secondary(s), rest)) when Secondary.is_space(s) => leading(rest)
+    | Some((Grout({ shape: Convex, id, _ }), rest))
+        when
+          next > 0
+          && Relatives.tokens_before(rest)
+          >= before_layout(Zipper.unselect(was).relatives) =>
+      Some(id)
+    | Some((Tile(_) | Grout(_) | Secondary(_) | Projector(_), _))
+    | None => None
+    };
+  let children = List.drop(t.children, next);
+  let first = child =>
+    List.find(Segment.holes(child), ~f=g => g.shape == Convex)
+    |> Option.map(~f=Grout.id);
+  switch (
+    Option.first_some(leading(before), List.find_map(children, ~f=first))
+  ) {
+  | Some(id) => Some((Direction.Left, id))
+  | None =>
+    switch (Segment.next_content(~skip=Piece.is_secondary, seg, i + 1)) {
+    | Some((_, Grout({ shape: Convex, id, _ })))
+        when snd(Tile.nibs(t)).shape != Convex =>
+      Some((Left, id))
+    /* With no following operand hole, jumping past a filled form depends only on t. */
+    | _
+        when
+          Tile.is_complete(t) && Tile.r_shard(t) > Tile.r_shard(delimiter) =>
+      Some((Right, t.id))
+    /* Without a target in this form, keep the insertion point regardless of the next sibling. */
+    | _ => None
+    }
+  };
+};
+
+/* Use the delimiter that typing actually produced. Its form may have
+   acquired a new id, or its two brackets may now be a single token. */
+let after_completion = (~was, z: t) => {
+  let rec delimiter = z =>
+    switch (Relatives.pop(Left, z.relatives)) {
+    | Some((Secondary(_) | Grout(_), _)) =>
+      let* prev = move(Left, z);
+      delimiter(prev);
+    | Some((Tile(t), before)) => Some((t, before, z))
+    | Some((Projector(_), _))
+    | None => None
+    };
+  let* (t, before, at_delimiter) = delimiter(z);
+  let token = Tile.token(t, Tile.r_shard(t));
+  if (Token.is_empty_tuple(token)
+      || Token.is_empty_list(token)
+      || Token.is_empty_module(token)) {
+    by_char(Left, at_delimiter);
+  } else if (Tile.is_multidelimiter(t)) {
+    switch (completion_target(~was, ~before, z, t)) {
+    | Some((side, id)) => jump_to_side_of_id(side, z, id)
+    | None => Some(z)
+    };
+  } else {
+    None;
+        /* A trigger may have consumed the entire call, leaving its
+           operand beside the caret. Keep the trigger's own placement. */
+  };
+};
 
 let to_next_grout: (Direction.t, t) => option(t) =
   move_until_wrap(neighbors =>

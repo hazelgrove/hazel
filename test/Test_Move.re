@@ -124,8 +124,8 @@ let walk = Test_SelectionEdits.walk;
 let by_walking: list((Action.t, Zipper.t => Zipper.t)) = [
   (Move(Start), z => walk(Move.local(ByToken, Left), Zipper.unselect(z))),
   (Move(End), z => walk(Move.local(ByToken, Right), Zipper.unselect(z))),
-  (Select(Resize(Start)), walk(Select.local(Left))),
-  (Select(Resize(End)), walk(Select.local(Right))),
+  (Select(Resize(Start)), walk(Select.local(ByToken, Left))),
+  (Select(Resize(End)), walk(Select.local(ByToken, Right))),
 ];
 
 let programs =
@@ -161,7 +161,8 @@ let select_actions = (n: int): list(Action.t) => {
 };
 
 /* Direct Move(Start | End) and Select(Resize(Start | End)) must reach the
-   exact same zipper as walking a token at a time. */
+   same zipper as walking a token at a time. Only action dispatch updates
+   the pending comment inverse, which the local token walk never sees. */
 let extreme_matches_walk = (z: Zipper.t): option(string) => {
   let perform =
     Test_Editing.perform_from(~settings=Test_RoundtripFuzz.settings, z);
@@ -179,7 +180,13 @@ let extreme_matches_walk = (z: Zipper.t): option(string) => {
           )
         };
       let expected = walked(z);
-      if (Poly.equal(direct, expected)) {
+      if (Poly.equal(
+            direct,
+            {
+              ...expected,
+              reversal: direct.reversal,
+            },
+          )) {
         None;
       } else {
         Some(
@@ -204,14 +211,14 @@ let ends_where_walking_does =
     QCheck.(
       triple(
         int_bound(Array.length(programs) - 1),
-        list_size(Gen.int_range(0, 8), int_bound(1000000)),
+        EditorKeys.walk(~min=0, ~max=8, EditorKeys.burst),
         list_size(Gen.int_range(0, 5), int_bound(1000000)),
       )
       |> set_print(((start, edits, selects)) =>
            Printf.sprintf(
              "program %d, edits [%s], selects [%s]",
              start,
-             String.concat(~sep="; ", List.map(~f=string_of_int, edits)),
+             String.concat(~sep="; ", List.map(~f=Action.show, edits)),
              String.concat(~sep="; ", List.map(~f=string_of_int, selects)),
            )
          )
@@ -221,9 +228,7 @@ let ends_where_walking_does =
         String.equal(programs[start], "")
           ? Zipper.init()
           : Option.value_exn(Parser.to_zipper(~root=Exp, programs[start]));
-      let actions =
-        List.map(~f=Test_RoundtripFuzz.wide_action_of, edits)
-        @ List.concat_map(~f=select_actions, selects);
+      let actions = edits @ List.concat_map(~f=select_actions, selects);
       let z = List.fold_left(~f=Test_RoundtripFuzz.apply, ~init=z, actions);
       switch (extreme_matches_walk(z)) {
       | None => true
@@ -257,7 +262,8 @@ let check_closing_shard = (name, actions) => {
         bool,
         name ++ " no missing shard",
         false,
-        Zipper.can_put_down(direct),
+        Zipper.equal_caret(direct.caret, Outer)
+        && Option.is_some(Zipper.missing_shards_hd(direct)),
       );
       check(
         bool,
@@ -381,7 +387,8 @@ let clicks = {
 let clicks_agree = ((text, select, first, second)) => {
   let z = Parser.to_zipper(~root=Exp, text) |> Option.value_exn;
   let measured = CachedSyntax.init(z).measured;
-  let z = select ? Select.local(Left, z) |> Option.value(~default=z) : z;
+  let z =
+    select ? Select.local(ByToken, Left, z) |> Option.value(~default=z) : z;
   let agrees = (z, goal) => {
     let walked =
       Zipper.do_towards_point(~measured, Move.local(ByChar), goal, z)

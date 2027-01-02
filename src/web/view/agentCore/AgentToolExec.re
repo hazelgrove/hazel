@@ -23,19 +23,71 @@ let report_tool_exn = (tool: string, exn: exn): unit =>
 module Utils = AgentUtils;
 module ToolCallHandler = AgentToolCallHandler;
 
+/* What a tool action does, for the bookkeeping around running it: the diff
+   and before/after snapshots shown in the chat, and whether it is listed in
+   the active subtask's "Tools Used". Every such decision below goes through
+   [[classify]], which lists every constructor, so a new action is a compile
+   error here instead of silently getting no diff or no workbench entry. */
+module ActionKind = {
+  type program_change =
+    /* a path-addressed structural edit: CompositionGo.Local.get_diff
+       picks the span to show */
+    | StructuralEdit(Action.Structural.t)
+    /* changes the program text as a whole (a pathless insert, or a probe,
+       statics or syntax projector placed in it): the diff is the whole
+       program, when its text changed */
+    | WholeProgram
+    /* leaves the program alone */
+    | Untouched;
+
+  type t = {
+    program: program_change,
+    /* listed under the active subtask's "Tools Used"; only the workbench's
+       own tools are left out, as the workbench already shows their effect */
+    in_subtask: bool,
+  };
+
+  let classify = (action: CompositionActions.action): t =>
+    switch (action) {
+    | EditorAction(edit) => {
+        program: StructuralEdit(edit),
+        in_subtask: true,
+      }
+    | InsertAtProgramBoundary(_)
+    | ProbeAction(_)
+    | StaticsAction(_)
+    | SyntaxProjectorAction(_) => {
+        program: WholeProgram,
+        in_subtask: true,
+      }
+    | AgentContextAction(_)
+    | LanguageServerAction(_) => {
+        program: Untouched,
+        in_subtask: true,
+      }
+    | WorkbenchAction(_) => {
+        program: Untouched,
+        in_subtask: false,
+      }
+    };
+};
+
 let add_tool_result_to_active_subtask =
     (
+      ~session_mode: AgentGlobals.Model.session_mode,
       ~tool_result: AgentToolResult.tool_result,
-      ~action: CompositionActions.action,
+      ~kind: ActionKind.t,
       ~model: Model.t,
       ~chat_id: Id.t,
     )
     : Model.t => {
-  switch (action) {
-  // Only add editor and context tools to subtask tool results for now
-  // i.e. don't include workbench tool calls in the workbench view lol
-  | EditorAction(_)
-  | AgentContextAction(_) =>
+  let has_workbench =
+    switch (session_mode) {
+    | Converse => false
+    | Edit
+    | Plan => true
+    };
+  if (has_workbench && kind.in_subtask) {
     let chat_system =
       ChatSystem.Update.update(
         ChatSystem.Update.Action.ChatAction(
@@ -55,7 +107,8 @@ let add_tool_result_to_active_subtask =
       ...model,
       chat_system,
     };
-  | _ => model
+  } else {
+    model;
   };
 };
 
@@ -65,11 +118,11 @@ let mk_diff =
       ~old_editor: Editor.t,
       ~old_statics: CachedStatics.t,
       ~new_editor: Editor.t,
-      action: CompositionActions.action,
+      kind: ActionKind.t,
     )
     : option(AgentToolResult.diff) => {
-  switch (action) {
-  | EditorAction(edit_action) =>
+  switch (kind.program) {
+  | StructuralEdit(edit_action) =>
     /* the diff of an Update/Delete resolves its path in both programs'
        node maps, which want statics: the editor already has the old
        program's, the tool path offered the new program's — a fresh pass
@@ -104,9 +157,7 @@ let mk_diff =
       )
     | None => None
     };
-  | SyntaxProjectorAction(_)
-  | ProbeAction(_)
-  | StaticsAction(_) =>
+  | WholeProgram =>
     let old_segment = Select.all(old_editor.state.zipper).selection.content;
     let new_segment = Select.all(new_editor.state.zipper).selection.content;
     let old_s = CompositionView.Public.print_segment(old_segment);
@@ -121,29 +172,16 @@ let mk_diff =
         },
       );
     };
-  | _ => None
+  | Untouched => None
   };
 };
 
-let mk_segment_snapshots =
-    (
-      ~old_editor: Editor.t,
-      ~new_editor: Editor.t,
-      action: CompositionActions.action,
-    )
-    : (option(string), option(string)) => {
-  switch (action) {
-  | EditorAction(_)
-  | InsertAtProgramBoundary(_)
-  | ProbeAction(_)
-  | StaticsAction(_)
-  | SyntaxProjectorAction(_) =>
-    let text = (ed: Editor.t) =>
-      PersistentZipper.to_string(ed.state.zipper) ++ "\n";
-    (Some(text(old_editor)), Some(text(new_editor)));
-  | _ => (None, None)
+let snapshot = (kind: ActionKind.t, ed: Editor.t) =>
+  switch (kind.program) {
+  | StructuralEdit(_)
+  | WholeProgram => Some(PersistentZipper.to_string(ed.state.zipper) ++ "\n")
+  | Untouched => None
   };
-};
 
 /** Run one tool; returns chat message to append (caller batches append + one LLM request). */
 let execute_one_tool_call =
@@ -155,13 +193,26 @@ let execute_one_tool_call =
       ~chat_id: Id.t,
     )
     : (Model.t, Updated.t(CellEditor.Model.t), Message.Model.t) => {
-  switch (
-    CompositionUtils.Public.action_of(
-      ~tool_name=tool_call.name,
-      ~args=tool_call.args,
-    )
-  ) {
+  let action =
+    if (AgentSend.tool_enabled(
+          ~mode=settings.agent_globals.session_mode,
+          model.prompting,
+          tool_call.name,
+        )) {
+      CompositionUtils.Public.action_of(
+        ~tool_name=tool_call.name,
+        ~args=tool_call.args,
+      );
+    } else {
+      CompositionUtils.Failure(
+        tool_call.name
+        ++ " is disabled by the current session mode or tool settings.",
+      );
+    };
+  switch (action) {
   | Action(action) =>
+    let kind = ActionKind.classify(action);
+    let before_text = snapshot(kind, cell_editor.editor.editor);
     switch (
       try(
         ToolCallHandler.update(
@@ -181,7 +232,7 @@ let execute_one_tool_call =
         Error(Failure.Info(Exn.to_string(exn)));
       }
     ) {
-    | Ok((model, editor)) =>
+    | Ok((updated_model, editor)) =>
       /* the context the agent reads is rebuilt right before each send
          (AgentSend); rebuilding it after every tool as well was most of a
          tool call's cost (statics + fold + print of the whole program) and
@@ -190,12 +241,7 @@ let execute_one_tool_call =
         "The "
         ++ tool_call.name
         ++ " tool call was successful and has been applied to the model.";
-      let (before_text, after_text) =
-        mk_segment_snapshots(
-          ~old_editor=cell_editor.editor.editor,
-          ~new_editor=editor.editor,
-          action,
-        );
+      let after_text = snapshot(kind, editor.editor);
       let diff_result =
         try(
           Ok(
@@ -204,7 +250,7 @@ let execute_one_tool_call =
               ~old_editor=cell_editor.editor.editor,
               ~old_statics=cell_editor.editor.statics,
               ~new_editor=editor.editor,
-              action,
+              kind,
             ),
           )
         ) {
@@ -212,7 +258,7 @@ let execute_one_tool_call =
         };
       switch (diff_result) {
       | Error(exn) =>
-        /* mk_diff can raise (e.g. path_to_id); report to agent, keep state */
+        /* A failed diff rolls back both the edit and its expansion changes. */
         let msg = Exn.to_string(exn);
         let tool_result: AgentToolResult.tool_result = {
           tool_call,
@@ -220,21 +266,16 @@ let execute_one_tool_call =
           skipped: false,
           expanded: false,
           diff: None,
-          before_text:
-            Some(
-              PersistentZipper.to_string(
-                cell_editor.editor.editor.state.zipper,
-              )
-              ++ "\n",
-            ),
+          before_text,
           after_text: None,
           content: msg,
           content_is_payload: false,
         };
         let model =
           add_tool_result_to_active_subtask(
+            ~session_mode=settings.agent_globals.session_mode,
             ~tool_result,
-            ~action,
+            ~kind,
             ~model,
             ~chat_id,
           );
@@ -257,9 +298,10 @@ let execute_one_tool_call =
         };
         let model =
           add_tool_result_to_active_subtask(
+            ~session_mode=settings.agent_globals.session_mode,
             ~tool_result,
-            ~action,
-            ~model,
+            ~kind,
+            ~model=updated_model,
             ~chat_id,
           );
         (
@@ -275,17 +317,6 @@ let execute_one_tool_call =
     | Error(error) =>
       switch (error) {
       | Failure.Info(msg) =>
-        let before_text =
-          switch (action) {
-          | EditorAction(_) =>
-            Some(
-              PersistentZipper.to_string(
-                cell_editor.editor.editor.state.zipper,
-              )
-              ++ "\n",
-            )
-          | _ => None
-          };
         let tool_result: AgentToolResult.tool_result = {
           tool_call,
           success: false,
@@ -299,8 +330,9 @@ let execute_one_tool_call =
         };
         let model =
           add_tool_result_to_active_subtask(
+            ~session_mode=settings.agent_globals.session_mode,
             ~tool_result,
-            ~action,
+            ~kind,
             ~model,
             ~chat_id,
           );
@@ -310,7 +342,7 @@ let execute_one_tool_call =
           Message.Utils.mk_tool_result_message(tool_result),
         );
       }
-    }
+    };
   | DocsRequest(topic) =>
     /* Answered from the DocPacks registry; no editor change */
     let (success, content) =

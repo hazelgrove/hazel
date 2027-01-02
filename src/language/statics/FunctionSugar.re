@@ -42,6 +42,7 @@ let add_binder_infos =
       cls: Cls.Pat(ApFunc),
       ty: f_info.ana,
       syn_ty: f_info.ana,
+      warnings: [],
     };
     /* A probe can be placed on a whole written header or any prefix.
        Record the function's name (which evaluation binds and samples) in
@@ -51,7 +52,7 @@ let add_binder_infos =
       let probe_targets =
         SubexpProbeTargets.add_self(
           ~is_probed=Id.Map.mem(probe_ids, id),
-          ~captures=() => Pat.bound_vars(f_name),
+          ~captures=() => Pat.bindings(f_name),
           f_id,
           targets,
         );

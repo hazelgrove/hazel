@@ -1,3 +1,4 @@
+let sort_classes: option(Language.Info.t) => list(string);
 let view:
   (
     ~measured: Haz3lcore.Measured.t,

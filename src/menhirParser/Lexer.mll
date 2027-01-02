@@ -43,7 +43,13 @@ let projects = function
    starts a fact name or a projection label. *)
 let last_token = ref ("", 0, false, false)
 
-let reset () = delim_stack := []; open_hints := 0; last_token := ("", 0, false, false)
+let comment_pairs = ref (Language.QuotedText.pairs ())
+
+let reset () =
+  delim_stack := [];
+  open_hints := 0;
+  last_token := ("", 0, false, false);
+  comment_pairs := Language.QuotedText.pairs ()
 
 (* Whether the editor reads two tokens otherwise for the gap between them.
    Without one, it goes on with a token as long as it can: `a|=>b` has the
@@ -63,7 +69,7 @@ let gap_matters ~is_potential_token ~gap last next =
         else fst (Language.Token.split_nth next 1) in
       (* A trigger separates its argument from its neighbours, even in
          `in^^probe((x))`. Check here, before the weave removes the trigger. *)
-      is_potential_token (last ^ first)
+      is_potential_token (Language.Token.operand_edge Util.Direction.Right last ^ first)
       && Option.is_none (Language.Token.of_projector_invoke next)
 
 (* Keywords matched after lexing an identifier rather than as rules of their
@@ -73,6 +79,7 @@ let gap_matters ~is_potential_token ~gap last next =
    name. *)
 let ident_or_keyword = function
   | "undefined" -> UNDEF
+  | "nonrec" -> NONREC
   | "theorem" -> THEOREM
   | "forall" -> FORALL
   (* Menhir has no derivation syntax, and the editor expands these words as
@@ -136,13 +143,12 @@ let parse_float_string s =
 
 }
 (* TODO We don't yet support negative floats in MakeTerm *)
-(* Require leading digits before dot or exponent; no sign in the exponent
-   because the editor splits `-` as an operator token. *)
+let exponent = ['e' 'E'] '-'? ['0'-'9']+
 let float =
-  ['0'-'9']+ '.' ['0'-'9']* (['e' 'E'] ['0'-'9']+)?
-  | ['0'-'9']+ ['e' 'E'] ['0'-'9']+
+  ['0'-'9']+ '.' ['0'-'9']* exponent?
+  | ['0'-'9']+ exponent
 (* negative ints are done through unop *)
-let int = ['0'-'9'] ['0'-'9']*
+let ints = ['0'-'9'] ['0'-'9' '_']*
 
 (* As Token.is_string and Token.is_quoted_label: a backslash is a character like any other. *)
 let string = '"' [^ '"']* '"'
@@ -204,12 +210,10 @@ let var_rest = name_rest | '\''
 let identifier = (name_start | '$' (name_start | ['A'-'Z'])) var_rest*
 let constructor_ident = ['A'-'Z'] var_rest*
 let sexp_string = '`' [^'`']* '`'
-let ints = ['0'-'9']+
 let projector_invoke = "^^" ['a'-'z' 'A'-'Z' '0'-'9' '_']+
 (* Same name alphabet as `identifier`, minus `'`, matching Token.is_livelit:
    `^é` is a livelit in the editor, so it must be one token here too. *)
 let livelit_ident = '^' name_start name_rest*
-let comment = '#' [^ '#']* '#'
 (* Face-shaped invalid tiles (same set as AST.invalid_token_examples).
    Exact matches so Menhir can round-trip MakeTerm Invalids; longest-match
    keeps these ahead of `?`/`_`/`o`/unknown `^`. *)
@@ -220,7 +224,8 @@ rule raw_token =
     parse 
     | invalid_face as s { INVALID s }
     | whitespace { raw_token lexbuf }
-    | comment as text { advance_lines lexbuf text; raw_token lexbuf }
+    | '#' { let text, _ = Language.QuotedText.after_hash ~pairs:!comment_pairs lexbuf in
+            advance_lines lexbuf text; raw_token lexbuf }
     | newline { advance_line lexbuf; raw_token lexbuf }
     | ints as i { INT (Bigint.of_string i) }
     | float as f { FLOAT (parse_float_string f )}
@@ -332,7 +337,10 @@ rule raw_token =
     | "poly" {POLY}
     | "rec" {REC}
     | identifier as i { name i ~ascii:ident_or_keyword }
-    | constructor_ident as i { name i ~ascii:(fun i -> CONSTRUCTOR_IDENT i) }
+    | constructor_ident as i {
+        if String.equal i Language.BaseAtom.dynamic_token then DYNAMIC_TYPE
+        else name i ~ascii:(fun i -> CONSTRUCTOR_IDENT i)
+      }
     | eof { EOF }
     | _ { raise (Failure ("Lex error: unknown char: '" ^ Lexing.lexeme lexbuf ^ "'")) }
 
@@ -354,6 +362,16 @@ let token ~is_potential_token lexbuf =
     raise (Failure ("Lex error: the editor reads '" ^ last ^ "' and '" ^ text ^ "' otherwise here"));
   if label && spelling_lost text token then
     raise (Failure ("Lex error: the editor keeps the spelling of the label '" ^ text ^ "'"));
+  (* A trigger and its opening parenthesis leave the argument in
+     the same position, including under another trigger. *)
+  let opens_trigger = match token with
+    | OPEN_PAREN -> Option.is_some (Language.Token.of_projector_invoke last)
+    | _ -> false in
+  let label = match token with
+    (* Conversion.Exp.label_of_menhir_ast also looks through indications.
+       Other tokens start their own context, except the trigger's paren. *)
+    | PROJECTOR_INVOKE _ | OPEN_TRIPLE_CURLY -> label
+    | _ -> projects token || (label && opens_trigger) in
   (* A projector stands for a pattern here. Dropping the wrapper in the
      grammar would turn a misplaced pattern into a fact name. A refractor
      such as a probe only decorates the token and leaves the name bare. *)
@@ -365,8 +383,7 @@ let token ~is_potential_token lexbuf =
         ~f:Language.ProjectorKind.of_name_opt in
       if Option.exists kind ~f:Language.ProjectorKind.is_refractor then true
       else raise (Failure "Lex error: projector in place of a theorem name")
-    | OPEN_PAREN when fact_name -> Option.is_some (Language.Token.of_projector_invoke last)
-    | _ -> false in
-  last_token := (text, lexeme_end lexbuf, fact_name, projects token);
+    | _ -> fact_name && opens_trigger in
+  last_token := (text, lexeme_end lexbuf, fact_name, label);
   token
 }

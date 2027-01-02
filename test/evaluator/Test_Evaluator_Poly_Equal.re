@@ -41,10 +41,11 @@ let tests = (
       },
     ),
     test_case(
-      "Labels that differ inside a constructor keep equality indeterminate",
+      "Values with labels that differ inside a constructor cannot be compared",
       `Quick,
       () =>
       parse_and_evaluate_test(
+        ~ignore_dynamic_errors=true,
         ~ignore_constructor_types=true,
         "Some(a=1, b=2) == Some(a=3, c=2)",
         "type T = + Some(?) in Some((a=1, b=2)) == Some((a=3, c=2))",
@@ -190,10 +191,10 @@ let tests = (
           false,
           "type S = +A(?)+B(Int) in [A(1), B(0)] == [A(true), B(1)]",
         );
-        /* When the decided member is equal, an indeterminate sibling still leaves == stuck. */
+        /* An equal field leaves the incompatible payloads to decide the error. */
         check(
           Alcotest.bool,
-          "equal member + indeterminate member stays stuck",
+          "an equal field leaves the comparison incomparable",
           true,
           switch (
             DHExp.term_of(
@@ -202,8 +203,11 @@ let tests = (
               ),
             )
           ) {
-          | BinOp(Poly(Equals), _, _) => true
-          /* Any other root means the comparison itself did not stay stuck. */
+          | DynamicErrorHole(
+              { term: BinOp(Poly(Equals), _, _), _ },
+              Incomparable,
+            ) =>
+            true
           | _ => false
           },
         );
@@ -330,7 +334,11 @@ let tests = (
             msg,
             true,
             switch (DHExp.term_of(parse_and_evaluate(s))) {
-            | BinOp(Poly(Equals), _, _) => true
+            | DynamicErrorHole(
+                { term: BinOp(Poly(Equals), _, _), _ },
+                Incomparable,
+              ) =>
+              true
             /* Anything else means `==` was decided (a Bool) or the term
                evaluated to some other form, neither of which is stuck. */
             | _ => false

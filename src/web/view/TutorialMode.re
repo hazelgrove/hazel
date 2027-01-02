@@ -89,6 +89,18 @@ module Model = {
     } else {
       exercise.editors.title;
     };
+
+  let map_editors =
+      (
+        ~editor: Editor.t => Editor.t,
+        ~cell: CellEditor.Model.t => CellEditor.Model.t,
+        model: t,
+      )
+      : t => {
+    spec: model.spec,
+    editors: Tutorial.map(model.editors, editor, editor),
+    cells: Tutorial.map_stitched((_, c) => cell(c), model.cells),
+  };
 };
 
 module Update = {
@@ -138,10 +150,7 @@ module Update = {
         };
       let* new_code_editor =
         // Hack[Matt]: put Editor.t into a CodeEditor.t to use its update function
-        {
-          ...cell.editor,
-          editor,
-        }
+        CellEditor.Model.with_editor(editor, cell).editor
         |> CodeEditable.Update.update(~settings, action);
       {
         ...model,
@@ -182,6 +191,13 @@ module Update = {
         };
       | None => Updated.return_quiet(model)
       }
+    | Editor(pos, DrawerRows(_) as action) =>
+      let cell = Tutorial.get_stitched(pos, model.cells);
+      let* new_cell = CellEditor.Update.update(~settings, action, cell);
+      {
+        ...model,
+        cells: Tutorial.put_stitched(pos, model.cells, new_cell),
+      };
     | Editor(pos, ResultAction(result_action) as action)
         when
           Tutorial.is_editable(pos, ~instructor_mode)
@@ -243,11 +259,7 @@ module Update = {
       );
 
     let stitched_elabs = Tutorial.stitch_term(model.editors);
-    let worker_request = ref([]);
-    let queue_worker = (pos, req_value: WorkerServer.Request.value) => {
-      worker_request :=
-        worker_request^ @ [(pos |> Tutorial.key_for_statics, req_value)];
-    };
+    let requests = EvalRequest.mk();
     let cells =
       Tutorial.map2_stitched(
         (
@@ -255,47 +267,33 @@ module Update = {
           { term, editor }: Tutorial.TermItem.t,
           cell: CellEditor.Model.t,
         ) =>
-          {
-            editor: {
-              editor,
-              statics: cell.editor.statics,
-              dynamics: EvalResult.Model.dynamics(cell.result),
-              context_menu: cell.editor.context_menu,
-            },
-            result: cell.result,
-          }
+          cell
+          |> CellEditor.Model.with_editor(editor)
           |> CellEditor.Update.calculate(
                ~settings,
                ~autoprobe_mode,
                ~is_edited,
                ~statics_mode,
-               ~queue_worker=Some(queue_worker(pos)),
+               ~queue_worker=
+                 Some(
+                   EvalRequest.queue(
+                     requests,
+                     Tutorial.key_for_statics(pos),
+                   ),
+                 ),
                ~stitch=_ =>
                term
              ),
         stitched_elabs,
         model.cells,
       );
-    EvalRequest.request(
-      worker_request^,
+    EvalRequest.send(
+      requests,
       ~pos_of_key=Tutorial.pos_of_key,
+      ~asked=pos => Tutorial.get_stitched(pos, cells).result.asked,
       ~dispatch=
         (pos, action) =>
           schedule_action(Editor(pos, ResultAction(action))),
-      ~on_timeout=
-        _ =>
-          ignore(
-            Tutorial.map_stitched(
-              (pos, _) =>
-                schedule_action(
-                  Editor(
-                    pos,
-                    ResultAction(UpdateResult(ResultFail(Timeout))),
-                  ),
-                ),
-              model.cells,
-            ),
-          ),
     );
     /* The following section pulls statics back from cells into the editors
        There are many ad-hoc things about this code, including the fact that

@@ -6,6 +6,14 @@ module Model: {
       )
     | Stepper(StepperView.Model.t);
   [@deriving (show({ with_path: false }), sexp, yojson)]
+  type settled = {
+    outcome: Util.Result.t(Language.Exp.t, Language.ProgramResult.error),
+    targets: Language.Sample.targets,
+    probes: Language.Sample.Map.t,
+    stopped_early: bool,
+    outdated: bool,
+  };
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     cached_settings: Util.Calc.saved(Language.CoreSettings.t),
     elab: Util.Calc.saved(Language.Exp.t),
@@ -20,8 +28,11 @@ module Model: {
       ),
     streaming_state: Util.Calc.saved(option(Language.EvaluatorState.t)),
     pending_eval_ids: Language.EvalWorklist.t,
+    asked: option(int),
+    settled: option(settled),
     display,
     theorems: Theorems.Model.t,
+    probe_steps: option(ProbeSteps.t),
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
@@ -29,11 +40,27 @@ module Model: {
     theorems: Theorems.Model.persistent,
   };
   let init: t;
+  let settle:
+    (
+      option(settled),
+      Language.ProgramResult.t(Language.ProgramResult.inner),
+      ~last_expression: option(Language.Id.t),
+      ~targets: Language.Sample.targets,
+      Language.Sample.Map.t
+    ) =>
+    option(settled);
   let persist: t => persistent;
   let unpersist: persistent => t;
   let probe_results: t => option(Language.Sample.Map.t);
   let test_results: t => option(Language.TestResults.t);
+  let runtime_errors: t => Util.Id.Map.t(Language.InvalidOperationError.t);
   let dynamics: t => Language.Dynamics.Map.t;
+  /* How far a finished run got when it never reached [tail]. */
+  type stop =
+    | Stuck(Language.Exp.t)
+    | Failed(Language.ProgramResult.error);
+  let stopped: (~tail: option(Language.Id.t), t) => option(stop);
+
   type shown =
     | Nothing
     | Message(Language.ProgramResult.error)
@@ -47,25 +74,35 @@ module Model: {
   let latest_incr_eval: t => Language.EvaluatorState.incr_eval;
   let eval_is_pending: t => bool;
   let pending_eval_ids: t => Language.EvalWorklist.t;
+  let takes_answer: (int, t) => bool;
   let get_elaboration: t => option(Language.Exp.t);
   let get_value: t => option(Language.Exp.t);
+  let drop_results: t => t;
+  let ask_again: (~statics: Haz3lcore.CachedStatics.t, t) => t;
 };
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | ToggleStepper
     | StepperAction(StepperView.Update.t)
+    | ProbeStepperAction(StepperView.Update.t)
     | EvalEditorAction(CodeSelectable.Update.t)
     | UpdateResult(Language.ProgramResult.t(Language.ProgramResult.inner))
     | StartStreamingEval
     | MergeStreamingEval(Language.IncrEval.outbox(Language.EvaluatorState.t))
+    /* Each worker action carries the number of the request it answers. */
+    | Answer(int, t)
     | TheoremsAction(Theorems.Update.t);
   let applies_to_read_only: t => bool;
   let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);
   let calculate:
     (
       ~settings: Language.CoreSettings.t,
-      ~queue_worker: option(WorkerServer.Request.value => unit),
+      ~queue_worker: option(WorkerServer.Request.value => int),
+      ~result_row: bool=?,
+      ~last_expression: option(Language.Id.t)=?,
+      ~tail: option(Language.Id.t)=?,
+      ~stepping: option(Language.Sample.span_ref)=?,
       ~is_edited: bool,
       Haz3lcore.CachedStatics.t,
       Model.t
@@ -77,6 +114,7 @@ module Selection: {
   type t =
     | Evaluation(CodeSelectable.Selection.t)
     | Stepper(StepperView.Focus.t)
+    | ProbeSteps(Language.Sample.span_ref, StepperView.Focus.t)
     | Theorems(Theorems.Focus.t);
   let get_cursor_info:
     (~inject: Update.t => Ui_effect.t(unit), ~selection: t, Model.t) =>
@@ -104,6 +142,16 @@ module View: {
       option(('a, CodeSelectable.Model.t))
     ) =>
     Virtual_dom.Vdom.Node.t;
+  let dynamics:
+    (
+      ~proofs: list(Language.Id.t),
+      ~tail: bool=?,
+      ~toggle_tail: Ui_effect.t(unit)=?,
+      Model.t
+    ) =>
+    Virtual_dom.Vdom.Node.t;
+  let stopped_view:
+    (~globals: Globals.t, Model.stop) => Virtual_dom.Vdom.Node.t;
   let footer:
     (
       ~globals: Globals.t,
@@ -121,23 +169,19 @@ module View: {
       Haz3lcore.Measured.Shards.t
     ) =>
     option(Virtual_dom.Vdom.Node.t);
-  let test_result_layer:
-    (
-      ~font_metrics: FontMetrics.t,
-      ~measured: Haz3lcore.Measured.t,
-      Language.TestResults.t
-    ) =>
-    Util.WebUtil.Node.t;
+  let report_visits: ref(int);
   let view:
     (
       ~globals: Globals.t,
       ~signal: event => Ui_effect.t(unit),
       ~inject: Update.t => Ui_effect.t(unit),
       ~selected: option(Selection.t),
+      ~test_reports: list(Language.TestMap.report)=?,
       ~result_kind:
         [
           | `Custom(Virtual_dom.Vdom.Node.t)
           | `EvalResults
+          | `StatusLine
           | `JustTheorems
           | `NoResults
           | `NoTheorems

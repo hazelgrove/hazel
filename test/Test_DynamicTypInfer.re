@@ -2,45 +2,12 @@ open Alcotest;
 open Haz3lcore;
 open Language;
 
-/* Pipeline: parse code with probes → statics → elaborate → evaluate → get samples.
-   Returns (samples_by_probe_id, info_map) so tests can exercise
-   DynamicTypInfer.dynamic_typ_of_samples with the real program context. */
-let evaluate_probes = (code: string): (Sample.Map.t, Statics.Map.t) => {
-  switch (Parser.to_zipper(~root=Exp, code)) {
-  | None => failf("did not parse: %s", code)
-  | Some(z) =>
-    let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
-    let probe_ids =
-      Id.Map.merge_skewed(
-        Id.Map.map(Id.Map.of_list(z.refractors.manuals), ~f=_ => ()),
-        Id.Map.map(z.refractors.multis.ephemerals, ~f=_ => ()),
-        ~combine=(~key as _, _, _) =>
-        ()
-      );
-    let (info_map, elaborated) =
-      Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-    let targets: Sample.targets =
-      Id.Map.fold(
-        probe_ids,
-        ~init=Id.Map.empty,
-        ~f=(~key as id, ~data as (), acc) => {
-          let refs =
-            switch (Statics.Map.lookup(id, info_map)) {
-            | Some(InfoExp(_)) => Statics.Map.refs_in(info_map, id)
-            | Some(InfoPat(_)) => Statics.Map.bound_in(info_map, id)
-            | _ => []
-            };
-          Id.Map.set(acc, ~key=id, ~data=Sample.{ refs: refs });
-        },
-      );
-    let (_, state) =
-      Evaluator.evaluate(
-        ~eval_info=EvalInfo.of_targets(targets),
-        ~env=Builtins.env_init,
-        elaborated,
-      );
-    (EvaluatorState.get_probes(state), info_map);
-  };
+/* Use the editor's capture targets and the same evaluation as the drawer
+   laws. Here the subject is the type inferred from those samples. */
+let evaluate_probes = code => {
+  let (statics, (_, state)) =
+    Test_TailProbe.run(Test_TailProbe.zipper(code));
+  (EvaluatorState.get_probes(state), statics.info_map);
 };
 
 /* The samples the first probe in [code] recorded, and the context it was
@@ -215,7 +182,7 @@ in [f(true), f(false)]|},
    Driven through shown_diff with Typ.show_vars_in, the
    composition the projector runs, because the ids that reach the printer
    come from statics -- which stamps every node with the same Id.invalid.
-   QCheck_Util.arb_typ mints a distinct id per node, so a generator cannot
+   QCheck_Util.arb_typ_full mints a distinct id per node, so a generator cannot
    reach this; it takes a real program. */
 let uncoloured_tiles_test = (name: string, code: string) =>
   test_case(

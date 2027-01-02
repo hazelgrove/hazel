@@ -12,7 +12,7 @@ let rec_typ_coloring_ids =
 let peano_ex = {
   sub_id: RecTyp,
   term: mk_example("type Peano = \n rec P -> Z + S(P) \n in S(S(S(Z)))"),
-  message: "The type of the Peano numbers and the representation of the number 3.",
+  message: "The type of the Peano numbers and the representation of the number `3`.",
 };
 let both_ways_ex = {
   sub_id: RecTypFunction,
@@ -20,7 +20,7 @@ let both_ways_ex = {
     mk_example(
       "type T(a) =\n + Leaf + Branch(T(a)) in \n type T' = rec R -> abs a ->\n + Leaf + Branch(R(a)) in \n let x : T(Int) = Branch(Leaf) in \n let y : T'(Int) = x in y",
     ),
-  message: "The same recursive type function written both ways. In T', R stands for the type function itself, so its recursive use is R(a).",
+  message: "The same recursive type function written both ways. In `T'`, `R` stands for the type function itself, so its recursive use is `R(a)`.",
 };
 let rec_typ_form = [mk_rec([[space(), tpat, space()]]), typ_arg];
 let rec_typ =

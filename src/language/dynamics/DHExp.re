@@ -97,17 +97,9 @@ let rec ty_subst = (~into_closures: bool, s: Typ.t, tpat: TPat.t, exp: t): t => 
     /* Many casts and lists hold one type object, and go on holding one. */
     let subst =
       TypWalk.once_in_term((_, typ) => Typ.subst(s, tpat, typ), Fn.id);
-    let envs = ref(Id.Map.empty);
-    let once = (id, rebuild) =>
-      switch (Id.Map.find(envs^, id)) {
-      | Some(env) => env
-      | None =>
-        let env = rebuild();
-        envs := Id.Map.set(envs^, ~key=id, ~data=env);
-        env;
-      };
+    let memo = Environment.memo(~same=Environment.id_equal);
     let rec in_env = env =>
-      into_closures ? Environment.map(~once, go, env) : env
+      into_closures ? Environment.map(~memo, go, env) : env
     and go = exp =>
       Exp.map_term(
         ~f_typ=(_, typ) => subst(typ),
@@ -268,8 +260,8 @@ let rec constructor_type = (d: t): option(Typ.t) =>
   switch (term_of(d)) {
   | Constructor(_, Some(Some(ty))) => Some(ty)
   | TypAp(d, tau) =>
-    switch (constructor_type(d)) {
-    | Some({ term: Poly(tpat, body), _ }) =>
+    switch (Option.map(constructor_type(d), ~f=Typ.written_term)) {
+    | Some(Poly(tpat, body)) =>
       let (binders, args) = type_args(tpat, tau);
       Some(Typ.subst_many(args, binders, body));
     /* It takes no type. */
@@ -286,20 +278,21 @@ let rec constructor_type = (d: t): option(Typ.t) =>
 let same_atom_class = (t1: Atom.t, t2: Atom.t): bool =>
   Atom.equal_cls(Atom.cls_of_t(t1), Atom.cls_of_t(t2));
 
-let common_type = types =>
+let common_type = (~labels_known, types) =>
   OptUtil.fold_left_opt(
-    Typ.meet(~labels_known=true, Ctx.empty_post_elaboration),
+    Typ.meet(~labels_known, Ctx.empty_post_elaboration),
     List.tl_exn(types),
     List.hd_exn(types),
   );
 
 /* A hole in one stored type must not hide a function in another. */
-let comparable_type = types =>
-  List.exists(types, ~f=Typ.has_fun) ? None : common_type(types);
+let comparable_type = (~labels_known, types) =>
+  List.exists(types, ~f=Typ.has_fun)
+    ? None : common_type(~labels_known, types);
 
 /* A module retains type evidence, which can be observed by a cast
    after going through ?. Include it in the type of the group. */
-let common_types = (items, others) => {
+let common_types = (~labels_known, items, others) => {
   let first = Mod.type_bindings(items);
   let rest = List.map(others, ~f=Mod.type_bindings);
   let* () =
@@ -310,49 +303,16 @@ let common_types = (items, others) => {
   OptUtil.traverse(
     ((key, (_, ty))) => {
       let* defs = OptUtil.traverse(types => Map.find(types, key), rest);
-      let+ ty = common_type([ty, ...List.map(defs, ~f=snd)]);
+      let+ ty = common_type(~labels_known, [ty, ...List.map(defs, ~f=snd)]);
       Sig.item_of_member(TypeManifest(key, ty));
     },
     Map.to_alist(first),
   );
 };
 
-/* A comparison needs one common type for every set of values in the
-   same position. For lists all the elements share one position. For a
-   sum each tag has its own argument position, even across a list. */
-let rec comparison_term = (d: t): term =>
-  switch (d.term) {
-  | Parens(d)
-  | Projector(_, d) => comparison_term(d)
-  /* A successful cast to a list or signature has already yielded a
-     value. Looking through a failed one would lose the conflict. */
-  | Asc(inner, ty) =>
-    switch (Typ.term_of(Typ.head(Ctx.empty_post_elaboration, ty))) {
-    | List(_)
-    | Sig(_) => d.term
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Var(_)
-    | Arrow(_)
-    | TypAbs(_)
-    | TypParamAp(_)
-    | TypTuple(_)
-    | Deferral
-    | Sum(_)
-    | Prod(_)
-    | Label(_)
-    | Parens(_)
-    | Projector(_)
-    | Rec(_)
-    | Poly(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | TypeMember(_)
-    | Path(_) => comparison_term(inner)
-    }
-  | term => term
-  };
+/* A cast still present on data has not succeeded. In particular a
+   label hole can change the value that would be compared. */
+let comparison_term = d => term_of(strip_wrappers(d));
 
 /* A constructor argument can carry type evidence the sum leaves
    unknown. Leave ordinary values to poly_equal, which can decide
@@ -406,7 +366,7 @@ let observed_elements = rows =>
     );
   };
 
-let ty_comparable = (~on_group=?, d1: t, d2: t): bool => {
+let ty_comparable = (~labels_known=true, ~on_group=?, d1: t, d2: t): bool => {
   let completed = lazy(ValueGroups.create(16));
   /* Return the common type to the enclosing list. Even a single
      observed element can contradict a different list's stored type. */
@@ -428,7 +388,7 @@ let ty_comparable = (~on_group=?, d1: t, d2: t): bool => {
        comparison_term preserves a possible failed list or module cast.
        An intervening cast can still contradict the annotation. */
     | [{ term: Asc({ term: EmptyHole, _ }, ty), _ }] =>
-      comparable_type([ty])
+      comparable_type(~labels_known, [ty])
     | [value, ...rest] =>
       let first = comparison_term(value);
       let others = List.map(rest, ~f=comparison_term);
@@ -467,9 +427,9 @@ let ty_comparable = (~on_group=?, d1: t, d2: t): bool => {
             others,
           );
         let (elements, types) = List.unzip([(xs, ty), ...lists]);
-        let* stored = comparable_type(types);
+        let* stored = comparable_type(~labels_known, types);
         let* observed = common(observed_elements(elements));
-        let+ ty = common_type([stored, observed]);
+        let+ ty = common_type(~labels_known, [stored, observed]);
         Typ.temp(List(ty));
       | Tuple(xs) =>
         let* ys =
@@ -507,22 +467,18 @@ let ty_comparable = (~on_group=?, d1: t, d2: t): bool => {
         let read = (term: term) =>
           switch (term) {
           | Constructor(_, Some(Some(ty))) => Some((ty, None))
-          | Ap(
-              _,
-              {
-                term:
-                  Constructor(c, Some(Some({ term: Arrow(_, ty), _ }))),
-                _,
-              },
-              arg,
-            ) =>
-            Some((ty, Some((c, arg))))
+          | Ap(_, { term: Constructor(c, Some(Some(schema))), _ }, arg) =>
+            switch (Typ.written_term(schema)) {
+            | Arrow(_, ty) => Some((ty, Some((c, arg))))
+            /* Only an arrow schema gives the result of a constructor application. */
+            | _ => None
+            }
           /* Only a typed constructor supplies a sum type. */
           | _ => None
           };
         let* sums = OptUtil.traverse(read, [first, ...others]);
         let (types, args) = List.unzip(sums);
-        let* ty = comparable_type(types);
+        let* ty = comparable_type(~labels_known, types);
         let groups = List.filter_opt(args) |> String.Map.of_alist_multi;
         Option.some_if(Map.for_all(groups, ~f=payloads_agree), ty);
       | Module(items) =>
@@ -535,7 +491,7 @@ let ty_comparable = (~on_group=?, d1: t, d2: t): bool => {
               },
             others,
           );
-        let* types = common_types(items, others);
+        let* types = common_types(~labels_known, items, others);
         /* Pair with itself too so a singleton contributes its fields. */
         let* rows =
           OptUtil.traverse(Mod.paired_bindings(items), [items, ...others]);
@@ -568,7 +524,7 @@ let ty_comparable = (~on_group=?, d1: t, d2: t): bool => {
 /* Returns Some(true) if they are definitely equal, Some(false) if they are definitely not equal, and None if either d1 or d2 is indet or incomparable.*/
 let rec poly_equal = (d1, d2): option(bool) => {
   // With assumption that the types are consistent and have no arrow type
-  switch (term_of(d1), term_of(d2)) {
+  switch (comparison_term(d1), comparison_term(d2)) {
   // If either is indet or incomparable, return None
   | (Invalid(_), _)
   | (EmptyHole, _)
@@ -603,14 +559,9 @@ let rec poly_equal = (d1, d2): option(bool) => {
   | (Use(_), _)
   | (BuiltinFun(_), _) => None
 
-  // Wrapping forms: just look through them, on either side. The wildcards are
-  // safe: whatever the other operand is, the recursive call classifies it.
-  | (Parens(d1), _) => poly_equal(d1, d2)
-  | (_, Parens(d2)) => poly_equal(d1, d2)
-  | (Projector(_, d1), _) => poly_equal(d1, d2)
-  | (_, Projector(_, d2)) => poly_equal(d1, d2)
-  | (Asc(d1, _), _) => poly_equal(d1, d2)
-  | (_, Asc(d2, _)) => poly_equal(d1, d2)
+  | (Asc(_), _)
+  /* Already stripped by comparison_term. */
+  | (Parens(_) | Projector(_), _) => None
 
   // Comparable forms
   | (Atom(t1), Atom(t2)) =>

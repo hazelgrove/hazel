@@ -31,6 +31,7 @@ let segments = (p: t): list(string) => p.folders @ [p.leaf];
 let to_string = (p: t): string =>
   segments(p) |> String.concat(~sep=separator);
 
+[@for_tests]
 let folder = (p: t): option(string) =>
   switch (p.folders) {
   | [] => None

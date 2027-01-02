@@ -39,7 +39,7 @@ let funapp_pat = (~x_id: Id.t, ~arg_id: Id.t): form => {
   expandable_id: None,
   explanation:
     sprintf(
-      "Defines a function [*function*](%s) with [*arguments*](%s).",
+      "Defines a [*function*](%s) with [*arguments*](%s).",
       Id.to_string(x_id),
       Id.to_string(arg_id),
     ),

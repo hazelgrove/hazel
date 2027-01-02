@@ -11,7 +11,7 @@ let students : [Student] = (
   ]
 ) in
 
-# (benchmark) groupBySubtractive #
+# (benchmark) groupBySubtractive 
 let requires = [
   (enforced=("no"), "c is in header(t1)"),
   (enforced=("no"), "schema(t1)[c] is a categorical sort")
@@ -28,20 +28,20 @@ let ensures = [
 
 let group_by_subtractive =
   let get_value = (
-    fun (r : ?, label : String) ->
+    fun (r : Any, label : String) ->
       find_opt(to_lvs(r), fun e -> e.label == label)
       |> option_map(_, fun e -> e.value)
   ) in
   let remove_duplicates =
-    fun (xs : [?]) ->
+    fun (xs : [Any]) ->
       fold_left(
         xs,
         fun (seen, x) -> if mem(seen, x) then seen else seen @ [x],
         []
       )
-      : [?] in
-  fun (t1 : [?], c : String) ->
-    let get_key = fun (r : ?) -> get_value(r, c) in
+      : [Any] in
+  fun (t1 : [Any], c : String) ->
+    let get_key = fun (r : Any) -> get_value(r, c) in
     let keys =
       map(t1, get_key)
       |> filter_map(_, fun opt -> opt)

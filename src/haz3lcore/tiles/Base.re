@@ -58,6 +58,20 @@ let unparenthesize = (piece: piece): segment =>
   | _ => [piece]
   };
 
+/* The spaces that a hole stands in for are there, unless a mark is put in
+   their place. */
+let grout_to_string =
+    (~holes: string, ~concave_holes: string, { shape, spaces, _ }: Grout.t)
+    : string => {
+  let hole =
+    switch (shape) {
+    | Concave => concave_holes
+    | Convex => holes
+    };
+  String.for_all(hole, ~f=Char.equal(' '))
+    ? String.make(max(spaces, String.length(hole)), ' ') : hole;
+};
+
 let rec segment_to_string =
         (
           ~holes=" ",
@@ -103,16 +117,7 @@ and piece_to_string =
       ~projector_to_segment,
       t,
     )
-  /* The spaces that a hole stands in for are there, unless a mark is put in
-     their place. */
-  | Grout({ shape, spaces, _ }) =>
-    let hole =
-      switch (shape) {
-      | Concave => concave_holes
-      | Convex => holes
-      };
-    String.for_all(hole, ~f=Char.equal(' '))
-      ? String.make(max(spaces, String.length(hole)), ' ') : hole;
+  | Grout(g) => grout_to_string(~holes, ~concave_holes, g)
   | Secondary(w) => Secondary.get_string(w.content)
   | Projector(p) =>
     segment_to_string(

@@ -199,7 +199,7 @@ and known_parts('a) =
   | Result(known('a))
   /* Of each element of a list. */
   | Elements(known('a))
-and typ_t('a) = Annotated.t(typ_term('a), 'a)
+and typ_t('a)
 /* A signature type as written, its items scoping sequentially (a later item
    may mention an earlier type member), or closed (TypeDecl.close). */
 and signature('a) =
@@ -211,6 +211,7 @@ and tpat_term('a) =
   | MultiHole(list(any_t('a)))
   | Var(TyVar.t)
   | Param(tpat_t('a), list(tpat_t('a)))
+  | Nonrec(tpat_t('a))
   /* the binder list of `poly a, b -> …` (also `typfun`, `abs`) */
   | Tuple(list(tpat_t('a)))
   | Parens(tpat_t('a))
@@ -274,6 +275,7 @@ and type_hole('a) =
   | EmptyHole
   | MultiHole(list(any_t('a)))
 and type_provenance('a) =
+  | Dynamic
   | SynSwitch
   | Hole(type_hole('a))
   /* A hidden type makes no runtime demand. Retain its checked
@@ -286,7 +288,36 @@ and filter('a) = {
   pat: exp_t('a),
   act: FilterAction.t,
 };
+/* The spelling of a type belongs to the grammar. Keep the same abstraction
+   inside expressions, annotations, signature items and type arguments. */
+let typ: Annotated.t(typ_term('a), 'a) => typ_t('a);
+let written: typ_t('a) => Annotated.t(typ_term('a), 'a);
+
+/* Adapt the callback once. Wrapping its continuation would cost stack
+   frames for every level of a nested type. */
+type mapper('a) = ('a => 'a, 'a) => 'a;
+let map_written:
+  mapper(Annotated.t(typ_term('a), 'a)) => mapper(typ_t('a));
+
 let map_known: (typ_t('a) => typ_t('b), known('a)) => known('b);
+/* A definition, filter or sequence has the rest of the program as its
+   body. Menhir has the same structure in a different representation. */
+let program_body: exp_t('a) => option(exp_t('a));
+/* Enter through the last expression, run [leaf] on the non-chain tail, then
+   finish each line in reverse order with its already-folded body answer.
+   Stop before any known suffix. */
+let fold_program:
+  (
+    ~body_of: 'a => option('a),
+    ~find: 'a => option('b)=?,
+    ~enter: 'a => 'frame,
+    ~leaf: 'a => 'b,
+    ~finish: ('frame, 'b) => 'b,
+    'a
+  ) =>
+  'b;
+/* Use the supplied mapper only for the body returned by [body_of]. */
+let map_program: (~body_of: 'a => option('a), ('a => 'b, 'a) => 'b, 'a) => 'b;
 let map_exp_annotation: ('a => 'b, exp_t('a)) => exp_t('b);
 let map_any_annotation: ('a => 'b, any_t('a)) => any_t('b);
 let map_pat_annotation: ('a => 'b, pat_t('a)) => pat_t('b);

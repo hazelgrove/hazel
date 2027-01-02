@@ -87,6 +87,20 @@ let module_patterns = (n: int): string =>
     }
   );
 
+/* let x = (0, 0) in case x | (0, ?) => 0 | (1000, 0) => 0 | (1001, 0) => 0
+   | (1002, ?) => 0 | (1003, 0) => 0 ... | _ => 0 end
+   3n rules between the first, which x matches through the hole, and the last,
+   the only other that it matches: evaluation asks this of each once. Every
+   third has a hole. Whether a rule is redundant does not depend on those before
+   it with a hole, and is to be asked of all of them at once: of each on its
+   own, work would grow as n^2 (#3419). */
+let rules_with_holes = (n: int): string =>
+  "let x = (0, 0) in\ncase x\n| (0, ?) => 0\n"
+  ++ repeat(3 * n, i =>
+       Printf.sprintf("| (%s, %s) => 0\n", lit(i), i mod 3 == 2 ? "?" : "0")
+     )
+  ++ "| _ => 0\nend";
+
 /* type A = Int in type B = + L(A) + R(A) in type T = + C0(B) + C1(B) + ... in
    let f : Int -> T = fun x -> C0(L(x)) in
    let xs : [T] = [f(1000), f(1001), ...] in xs
@@ -411,6 +425,18 @@ let nested_called =
 /* test 1000 > 0 end; test 1001 > 0 end; ... 7 */
 let test_chain = (n: int): string =>
   repeat(n, i => Printf.sprintf("test %s > 0 end;\n", lit(i))) ++ "7";
+
+/* let loop = fun m -> if m < 1 then 0 else loop(m - 1) in
+   let y0 = loop(0) + 1000 in let y1 = loop(0) + 1001 in ... loop(8n)
+   With everything probed, `loop` records many samples per probe and appears on
+   both sides of every `let`: checking dominance by scanning existing samples or
+   joining a probe's samples with `@` makes evaluation grow faster than n. */
+let lets_around_loop = (n: int): string =>
+  "let loop = fun m -> if m < 1 then 0 else loop(m - 1) in\n"
+  ++ repeat(n, i =>
+       Printf.sprintf("let y%d = loop(0) + %s in\n", i, lit(i))
+     )
+  ++ Printf.sprintf("loop(%d)", 8 * n);
 
 /* As nested functions, but each calls itself, so statics takes the recursive
    path at every level. */
@@ -783,6 +809,14 @@ let editor_families: list(t) = [
     probed: false,
   },
   {
+    name: "rules with holes",
+    by_typing: false,
+    text: rules_with_holes,
+    edit_after: n => lit(3 * n / 2),
+    largest: 32,
+    probed: false,
+  },
+  {
     name: "growing list",
     text: growing_list,
     edit_after: _ => "n - 1",
@@ -828,6 +862,16 @@ let editor_families: list(t) = [
     name: "probed let chain",
     text: EditorWork.let_chain,
     edit_after: n => Printf.sprintf("x%d + 1", n / 2 - 1),
+    largest: 64,
+    by_typing: false,
+    probed: true,
+  },
+  {
+    /* In "probed let chain" each probe has one sample, and at sizes that take
+       seconds, joining what was recorded is still little beside the rest. */
+    name: "lets around a probed loop",
+    text: lets_around_loop,
+    edit_after: middle_lit,
     largest: 64,
     by_typing: false,
     probed: true,
