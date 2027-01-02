@@ -103,6 +103,21 @@ async function scratch(page, source, token) {
   assert.equal(tokens(pasted), tokens(source), "Scratch contains only the requested program");
 }
 
+// A bare caret cannot supply a clipboard entry or a deletion for Cut.
+async function emptyCopy(page) {
+  await page.setViewportSize({width: 820, height: 400});
+  await scratch(page, "678", "678");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  await frames(page);
+  for (const key of ["Control+c", "Control+x"]) {
+    await page.keyboard.press(key);
+    await frames(page);
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "678", key + " keeps the clipboard");
+    assert.equal(await code(page).getByText("678", {exact: true}).count(), 1, key + " keeps the code");
+  }
+}
+
 async function focus(page, name, nth = 0) {
   const term = code(page).getByText(name, {exact: true}).nth(nth);
   await term.scrollIntoViewIfNeeded();
@@ -857,14 +872,15 @@ async function run(url, check) {
     });
     console.log(check ? "branch" : "dev", browser.version(),
       JSON.stringify({counts: h.counts, scroll: h.scrolls, stats, errors: h.errors}));
-    assert.deepEqual(h.errors, [], "page errors");
     if (check) {
       assert(stats.passes && stats.displays, "exercise the page observer and display reads");
       assert.equal(stats.frames, stats.passes, "one page pass per frame");
       assert(stats.bar > 0, "exercise the bar measurement");
       assert.equal(stats.outside, 0, "measure displays and bar only after layout");
       assert.equal(stats.duplicate, 0, "one read per display and bar per frame");
+      await emptyCopy(h.page);
     }
+    assert.deepEqual(h.errors, [], "page errors");
     return {counts: h.counts, scroll: h.scrolls};
   } finally {
     await browser.close();

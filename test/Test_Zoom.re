@@ -256,7 +256,6 @@ let offer = () =>
       [
         (Action.Destruct(Local(Left, ByChar)), Action.Start),
         (Destruct(Local(Right, ByChar)), End),
-        (Cut, Start),
       ],
       ~f=((a, edge)) => {
         let at = key(z, Move(edge));
@@ -634,7 +633,7 @@ let reference = (m, a: Action.t) =>
           ) =>
       `Members(body)
     | Destruct(Local(d, _)) when bare && edge(d) => `Stop
-    | Cut when bare && edge(Left) => `Stop
+    | Cut when Selection.nothing_selected(z.selection) => `Stop
     | Reparse
     | Buffer(_)
     | Paste(_)
@@ -2089,11 +2088,6 @@ let tests = (
       "Backspace retypes a comment in its enclosing module",
       `Quick,
       uncomment,
-    ),
-    test_case(
-      "Cut on a visible token in a member",
-      `Quick,
-      unwrap(true, End, Cut),
     ),
     test_case(
       "Shift Backspace on a visible token in a zoom",

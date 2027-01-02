@@ -804,7 +804,7 @@ let in_cell =
     | Down => nav()
     };
   | Perform(Destruct(Local(d, _) | Line(d))) => erase(d)
-  | Perform(Cut | AdjustIndent(_, AtBoundary)) => erase(Left)
+  | Perform(AdjustIndent(_, AtBoundary)) => erase(Left)
   /* A jump can lead to a closed definition. Resolve its destination
      in the whole program, including a sample's function parameters. */
   | Perform(Move(Goal(_)) | Probe(StepInto(_)))
@@ -817,7 +817,7 @@ let in_cell =
   | ContextMenu(_)
   | DebugConsole(_) => nav()
   | Perform(
-      Reparse | Format(_) | AdjustIndent(_, Always) |
+      Cut | Reparse | Format(_) | AdjustIndent(_, Always) |
       ApplyCompletion(All | One(_)) |
       Probe(_) |
       Introduce |

@@ -1295,7 +1295,7 @@ module Mixed = {
   let stops = (z, a: Action.t) =>
     switch (a) {
     | Destruct(Local(d, _) | Line(d)) => edge(z, d)
-    | Cut
+    | Cut => Selection.nothing_selected(z.selection)
     | AdjustIndent(_, AtBoundary) => edge(z, Left)
     | AdjustIndent(_, Always)
     | Reparse
@@ -2477,6 +2477,81 @@ let selected_pane = (~cut=false, m, text) => {
   check(list(string), "whole destination pane", [text], copied);
   after;
 };
+
+/* A pane's keys are queued, so its listener can be older than the
+   selection. Whether anything is selected is asked when they run. */
+let queued_selection = () =>
+  with_slide("let x = 12 in\n0", (m, rows) => {
+    let x = List.hd_exn(rows).id;
+    let bare = click(show(m, x), x, 0, 9);
+    let selected = key(bare, Select(All));
+    let send = (drawn, m, k) => {
+      let ctrl = List.mem(["a", "c", "x"], k, ~equal=String.equal);
+      frame(drawn, ~ctrl, m, k);
+    };
+    let run = (drawn, keys) =>
+      clipboard("", () => List.fold(keys, ~init=drawn, ~f=send(drawn)));
+    let whole = "let x = 12 in";
+    let (copied, text) = run(bare, ["a", "c"]);
+    check(list(string), "select and copy", [whole], text);
+    check(string, "copy keeps the code", U.text_of(m), U.text_of(copied));
+    let (cut, text) = run(bare, ["a", "x"]);
+    check(list(string), "select and cut", [whole], text);
+    check(string, "cut deletes the pane's text", "\n0", U.text_of(cut));
+    let (deleted, _) = run(bare, ["a", "Delete"]);
+    check(string, "as Delete does", U.text_of(deleted), U.text_of(cut));
+    let nothing = (name, drawn, before) =>
+      List.iter(
+        ["c", "x"],
+        ~f=k => {
+          let (after, text) = run(drawn, before @ [k]);
+          let name = name ++ ", " ++ k;
+          check(list(string), name ++ ": clipboard", [], text);
+          check(
+            string,
+            name ++ ": code",
+            U.text_of(drawn),
+            U.text_of(after),
+          );
+          check(
+            int,
+            name ++ ": no undo entry",
+            U.undo_len(drawn),
+            U.undo_len(after),
+          );
+        },
+      );
+    nothing("bare caret", bare, []);
+    nothing("selection dropped in the same frame", selected, ["ArrowLeft"]);
+    let offered = key(click(bare, x, 0, 10), Buffer(Set(LLM("+3"))));
+    check(
+      bool,
+      "suggestion",
+      true,
+      Selection.non_empty_parsed_buffer(zipper(offered).selection),
+    );
+    nothing("suggestion", offered, []);
+    let disabled = m => {
+      module H = Virtual_dom_test_helpers.Node_helpers;
+      let { editor, statics, _ }: CodeEditable.Model.t = pane(m, x);
+      ContextMenu.view(
+        ~inject=_ => Ui_effect.Ignore,
+        ~inject_menu=_ => Ui_effect.Ignore,
+        ~syntax=editor.syntax,
+        ~info_map=statics.info_map,
+        ~elaborated=statics.elaborated,
+        ~font_metrics=FontMetrics.init,
+        ~model=ContextMenu.Model.opened,
+        editor.state.zipper,
+      )
+      |> H.unsafe_convert_exn
+      |> H.select(~selector=".disabled")
+      |> List.length;
+    };
+    check(int, "menu with a selection", 0, disabled(selected));
+    check(int, "menu with a bare caret", 2, disabled(bare));
+    check(int, "menu with a suggestion", 2, disabled(offered));
+  });
 let jump_cut = (result, ()) =>
   with_slide(
     "1;" ++ result,
@@ -2877,6 +2952,11 @@ let tests = (
   ]
   @ Neighbours.law
   @ [
+    test_case(
+      "copy and cut judge the selection when they run",
+      `Quick,
+      queued_selection,
+    ),
     test_case("cut after jump across a shared edge", `Quick, jump_cut("2")),
     test_case("cut after jump past a space", `Quick, jump_cut(" 2")),
     test_case(

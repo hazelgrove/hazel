@@ -27,6 +27,8 @@ let mk:
   t;
 let mk_buffer: (buffer, ~smart_rounded: bool=?, Segment.t) => t;
 let is_buffer: t => bool;
+/* A bare caret, also beside a suggestion: that is no code until accepted. */
+let nothing_selected: t => bool;
 let non_empty_parsed_buffer: t => bool;
 let buffer_cls: t => string;
 let selection_ids: t => list(Util.Id.t);
